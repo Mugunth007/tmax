@@ -34,3 +34,9 @@ named follow-ups, out of v1 scope per the issue.)
       immediate permanent (typed-throw test against a stub daemon)
 - [x] Cancel via q/Esc mid-ladder (cancel test: no further attempts, no
       exhaustion event)
+
+Named follow-ups (v1 scope per the issue + gate polish notes):
+daemon-restart recovery; in-flight turn continuation; a client-side
+messages note on permanent failure; banner-at-t=0 (a sub-750ms recovery
+reconnects bannerless) and exhaustion firing up to one 2s backoff past
+the 30s mark.

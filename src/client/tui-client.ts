@@ -248,9 +248,6 @@ Requires a running tmax daemon. Start one with:
   // passenger during reconnect (input banner-swallowed, nothing queued).
   let reconnectLadder: LadderHandle | undefined;
   const renderDisconnectedNow = () => renderDisconnected(lastState);
-  const noteInMessages = (msg: string): void => {
-    void msg; // best-effort client-side note only when a socket exists
-  };
   const startReconnect = (): void => {
     if (reconnecting() || disconnected) return;
     reconnectLadder = runReconnectLadder({
@@ -272,7 +269,6 @@ Requires a running tmax daemon. Start one with:
         reconnectLadder = undefined;
         disconnected = true;
         renderDisconnectedNow();
-        noteInMessages("daemon disconnected after 30s of reconnect attempts");
       },
     });
   };

@@ -170,7 +170,10 @@ describe("#301 RemoteEditor.reconnect (live daemon)", () => {
           try {
             const req = JSON.parse(line);
             if (req.method === "connect-frame") {
-              sock.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { clientId: "c", frameId: "f", protocolVersion: "0.0-test-mismatch" } }) + "\n");
+              // Refuse the way the REAL gate does (router.ts: -32600 +
+              // data.kind='protocol_mismatch') — not a fabricated success
+              // shape (verify-gate r1 catch).
+              sock.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32600, message: "Invalid Request: protocol_mismatch (client=0.0-stub, server=0.0-test)", data: { kind: "protocol_mismatch" } } }) + "\n");
             }
           } catch { /* ignore */ }
         }

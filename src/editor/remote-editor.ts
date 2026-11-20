@@ -203,7 +203,16 @@ export class RemoteEditor {
         clearTimeout(pending.timer);
         this.pending.delete(response.id);
         if (response.error) {
-          pending.reject(new Error(`${response.error.code}: ${response.error.message}`));
+          // #301: the daemon's protocol gate refuses mismatched clients with
+          // -32600 + data.kind='protocol_mismatch' — flatten would hide it,
+          // and the reconnect ladder would retry a PERMANENT failure for its
+          // full 30s. Tag the typed code so reconnect() exits immediately.
+          const rpcErr = new Error(`${response.error.code}: ${response.error.message}`) as Error & { code?: string };
+          const data = (response.error as { data?: { kind?: string } }).data;
+          if (response.error.code === -32600 && data?.kind === "protocol_mismatch") {
+            rpcErr.code = "PROTOCOL_MISMATCH";
+          }
+          pending.reject(rpcErr);
         } else {
           pending.resolve(response.result);
         }
