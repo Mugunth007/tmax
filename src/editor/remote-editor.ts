@@ -160,6 +160,11 @@ export class RemoteEditor {
     return new Promise((resolve, reject) => {
       const socket = new Socket();
       this.socket = socket;
+      // #301 (gate r3): a fresh socket starts a fresh response stream — a
+      // fragment from a mid-line socket death must NOT merge with the new
+      // socket's first response (the parse failure silently dropped the
+      // connect-frame reply and the re-attach hung to its 30s timeout).
+      this.responseBuffer = "";
       socket.on("data", (data: Buffer) => this.onData(data));
       // Null the socket on close/error so later sendRequest calls fail FAST via
       // the !this.socket guard (was: wrote to the dead socket and waited 30s).

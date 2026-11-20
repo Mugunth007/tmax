@@ -164,6 +164,24 @@ describe("#301 RemoteEditor.reconnect (live daemon)", () => {
     expect(again).toBeDefined();
   });
 
+  test("mid-line socket death does not poison the reconnect (stale fragment cleared)", async () => {
+    const remote = new RemoteEditor(sockPath);
+    await remote.start();
+    // Simulate a mid-line death: inject a partial response fragment into
+    // the buffer, then kill the socket (the daemon stays alive).
+    const anyRemote = remote as unknown as { responseBuffer: string; socket: { destroy(): void } | null };
+    anyRemote.responseBuffer = '{"jsonrpc":"2.0","id":99,"result":{"partial":';
+    anyRemote.socket?.destroy();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(remote.isConnected).toBe(false);
+    // The reconnect must survive the stale fragment and re-attach cleanly.
+    const state = await remote.reconnect();
+    expect(remote.isConnected).toBe(true);
+    expect(state).toBeDefined();
+    const again = await remote.refreshState();
+    expect(again).toBeDefined();
+  });
+
   test("version mismatch on a successful connect is PERMANENT (typed throw, no retry fuel)", async () => {
     // A stub daemon that completes the handshake with a mismatched version.
     const stubDir = mkdtempSync(join(tmpdir(), "i301-stub-"));
