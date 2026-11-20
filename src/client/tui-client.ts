@@ -22,6 +22,7 @@ import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
 import type { HighlightSpan } from "../core/contracts/editor.ts";
 import { Either } from "../utils/task-either.ts";
 import { repaintSnapshot, shouldRepaint, spinnerRowReserved } from "./repaint-decision.ts";
+import { runReconnectLadder, type LadderHandle } from "./reconnect.ts";
 
 function enterAltScreen() {
   process.stdout.write("\x1b[?1049h");
@@ -164,6 +165,12 @@ function render(state: EditorState) {
   }
 }
 
+/** Render the last cached state with a RECONNECTING banner (stale view,
+ * clearly bannered — #301). */
+function renderReconnecting(state: EditorState, elapsedSeconds: number, totalSeconds: number): void {
+  render({ ...state, statusMessage: `reconnecting… (${elapsedSeconds}s/${totalSeconds}s)` });
+}
+
 /** Render the last cached state with a disconnect banner — NO daemon round-trip
  *  (the socket is gone). Used when the daemon drops (BUG-36 / #54). */
 function renderDisconnected(state: EditorState): void {
@@ -236,6 +243,40 @@ Requires a running tmax daemon. Start one with:
   // Initial render
   let lastState = remote.getEditorState();
   let disconnected = false;  // set when the daemon socket drops (BUG-36 / #54)
+  // #301: the reconnect ladder — a transient socket loss retries (backoff
+  // 250ms→2s, 30s total) instead of giving up; q/Esc cancels; the user is a
+  // passenger during reconnect (input banner-swallowed, nothing queued).
+  let reconnectLadder: LadderHandle | undefined;
+  const renderDisconnectedNow = () => renderDisconnected(lastState);
+  const noteInMessages = (msg: string): void => {
+    void msg; // best-effort client-side note only when a socket exists
+  };
+  const startReconnect = (): void => {
+    if (reconnecting() || disconnected) return;
+    reconnectLadder = runReconnectLadder({
+      onTick: (elapsed, total) => renderReconnecting(lastState, elapsed, total),
+      attempt: () => remote.reconnect().then((state) => { lastState = state; }).catch((e: unknown) => {
+        // A successful connect yielding a version mismatch is PERMANENT —
+        // banner names it, no retry loop (the ladder is cancelled; the
+        // reject handler's active-guard prevents further steps).
+        if ((e as { code?: string }).code === "PROTOCOL_MISMATCH") {
+          reconnectLadder?.cancel();
+          reconnectLadder = undefined;
+          disconnected = true;
+          render({ ...lastState, statusMessage: `daemon ${(e as Error).message}` } as EditorState);
+        }
+        throw e;
+      }),
+      onSuccess: () => { reconnectLadder = undefined; render(lastState); },
+      onExhausted: () => {
+        reconnectLadder = undefined;
+        disconnected = true;
+        renderDisconnectedNow();
+        noteInMessages("daemon disconnected after 30s of reconnect attempts");
+      },
+    });
+  };
+  const reconnecting = (): boolean => (reconnectLadder?.running ?? false);
   try {
     render(lastState);
     await remote.sendEvent("first-render", { terminalSize: getDims() });
@@ -274,9 +315,8 @@ Requires a running tmax daemon. Start one with:
       // Daemon socket dropped: surface a visible banner. The socket is nulled
       // on close (BUG-36), so refreshState now rejects FAST instead of hanging
       // 30s. Do NOT round-trip an error event — the socket is dead. #54.
-      if (!remote.isConnected && !disconnected) {
-        disconnected = true;
-        renderDisconnected(lastState);
+      if (!remote.isConnected && !disconnected && !reconnecting()) {
+        startReconnect();
       }
     }
   }, 200);
@@ -297,6 +337,20 @@ Requires a running tmax daemon. Start one with:
           }
           continue;
         }
+        // #301: reconnecting — q/Esc cancels the ladder immediately; every
+        // other key is banner-swallowed (keystrokes queue NOTHING — no
+        // lost-input illusion; the user is a passenger during reconnect).
+        if (reconnecting()) {
+          if (key === "q" || key === "\x1b") {
+            reconnectLadder?.cancel();
+            reconnectLadder = undefined;
+            disconnected = true;
+            renderDisconnected(lastState);
+          } else {
+            render({ ...lastState, statusMessage: "reconnecting…" } as EditorState);
+          }
+          continue;
+        }
         const state = await remote.handleKey(key);
         lastState = state;
         render(state);
@@ -308,10 +362,10 @@ Requires a running tmax daemon. Start one with:
         process.exit(0);
       }
       if (!remote.isConnected) {
-        // A keypress hit the dead socket before the poll noticed — mark
-        // disconnected so the next key quits locally. BUG-36 / #54.
-        disconnected = true;
-        renderDisconnected(remote.getEditorState());
+        // A keypress hit the dead socket before the poll noticed — start
+        // the reconnect ladder (or stay bannered if already retrying).
+        // BUG-36 / #54 lineage; #301 adds the ladder. BUG-36 / #54.
+        if (!reconnecting() && !disconnected) startReconnect();
       } else {
         await remote.sendEvent("error", { message: String(error), phase: "keypress" }).catch(() => undefined);
         render({ ...remote.getEditorState(), statusMessage: `Error: ${String(error)}` } as EditorState);

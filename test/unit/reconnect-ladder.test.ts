@@ -1,0 +1,190 @@
+/**
+ * @file reconnect-ladder.test.ts
+ * @description #301 — the client reconnect ladder + RemoteEditor.reconnect.
+ * Ladder scheduling/cancel/exhaustion with injected timers (deterministic);
+ * the live reconnect against a real daemon (socket force-killed mid-stream,
+ * re-attach as a NEW frame, state re-sync); the version-mismatch permanent
+ * path against a stub daemon.
+ */
+import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { createServer, type Server, type Socket } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runReconnectLadder, reconnectDelayMs, RECONNECT_TOTAL_MS } from "../../src/client/reconnect.ts";
+import { RemoteEditor } from "../../src/editor/remote-editor.ts";
+import { TmaxServer } from "../../src/server/server.ts";
+import { testSocketPath } from "../fixtures/server-test-helpers.ts";
+
+describe("#301 ladder scheduling (injected timers)", () => {
+  test("delay schedule: 250, 500, 1s, then 2s flat", () => {
+    expect(reconnectDelayMs(0)).toBe(250);
+    expect(reconnectDelayMs(1)).toBe(500);
+    expect(reconnectDelayMs(2)).toBe(1000);
+    expect(reconnectDelayMs(3)).toBe(2000);
+    expect(reconnectDelayMs(4)).toBe(2000);
+    expect(reconnectDelayMs(50)).toBe(2000);
+  });
+
+  test("ECONNREFUSED-class failures take the NEXT step — never immediate permanent", async () => {
+    const fired: string[] = [];
+    let clock = 0;
+    const timers: Array<{ fn: () => void; at: number }> = [];
+    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
+    const drain = async () => {
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const due = timers.splice(0, timers.findIndex((t) => t.at > clock) === -1 ? timers.length : timers.findIndex((t) => t.at > clock));
+        if (!due.length) break;
+        for (const t of due) t.fn();
+        await Promise.resolve(); await Promise.resolve(); // let .then handlers schedule the next step
+      }
+    };
+    let calls = 0;
+    const h = runReconnectLadder({
+      onTick: (e) => fired.push(`tick${e}`),
+      attempt: () => { calls++; return calls < 3 ? Promise.reject(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })) : Promise.resolve(); },
+      onSuccess: () => fired.push("success"),
+      onExhausted: () => fired.push("exhausted"),
+    }, { setTimeoutFn: setT, now: () => clock });
+    clock = 250; await drain(); // attempt 1: refused
+    clock = 750; await drain(); // attempt 2: refused
+    clock = 1750; await drain(); // attempt 3: SUCCESS
+    expect(calls).toBe(3);
+    expect(fired).toContain("success");
+    expect(fired).not.toContain("exhausted");
+    expect(h.running).toBe(false);
+  });
+
+  test("30s elapsed → onExhausted (permanent), ticks along the way", async () => {
+    const fired: string[] = [];
+    let clock = 0;
+    const timers: Array<{ fn: () => void; at: number }> = [];
+    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
+    const drain = async () => {
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const idx = timers.findIndex((t) => t.at > clock);
+        const due = timers.splice(0, idx === -1 ? timers.length : idx);
+        if (!due.length) break;
+        for (const t of due) t.fn();
+        await Promise.resolve(); await Promise.resolve();
+      }
+    };
+    runReconnectLadder({
+      onTick: (e) => fired.push(`tick${e}`),
+      attempt: () => Promise.reject(new Error("connect ECONNREFUSED")),
+      onSuccess: () => fired.push("success"),
+      onExhausted: () => fired.push("exhausted"),
+    }, { setTimeoutFn: setT, now: () => clock });
+    clock = RECONNECT_TOTAL_MS + 1; await drain();
+    expect(fired).toContain("exhausted");
+    expect(fired).not.toContain("success");
+  });
+
+  test("q/Esc cancel: no further attempts, no terminal events", async () => {
+    let calls = 0;
+    const fired: string[] = [];
+    let clock = 0;
+    const timers: Array<{ fn: () => void; at: number }> = [];
+    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
+    const drain = async () => {
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const idx = timers.findIndex((t) => t.at > clock);
+        const due = timers.splice(0, idx === -1 ? timers.length : idx);
+        if (!due.length) break;
+        for (const t of due) t.fn();
+        await Promise.resolve(); await Promise.resolve();
+      }
+    };
+    const h = runReconnectLadder({
+      onTick: () => {},
+      attempt: () => { calls++; return Promise.reject(new Error("refused")); },
+      onSuccess: () => fired.push("success"),
+      onExhausted: () => fired.push("exhausted"),
+    }, { setTimeoutFn: setT, now: () => clock });
+    clock = 250; await drain();
+    h.cancel(); // the user pressed q
+    clock = 60_000; await drain();
+    expect(calls).toBe(1); // no further attempts after cancel
+    expect(fired).toEqual([]); // cancelled ≠ exhausted
+    expect(h.running).toBe(false);
+  });
+});
+
+describe("#301 RemoteEditor.reconnect (live daemon)", () => {
+  let server: TmaxServer;
+  let sockPath: string;
+  let isoHome: string;
+
+  beforeEach(async () => {
+    isoHome = mkdtempSync(join(tmpdir(), "i301-home-"));
+    process.env.HOME = isoHome;
+    process.env.TMAX_WORKSPACE_AUTOSAVE_MS = "2147483647";
+    server = new TmaxServer(testSocketPath("reconnect"), true);
+    await server.start();
+    sockPath = (server as unknown as { socketPath: string }).socketPath;
+  });
+  afterEach(async () => {
+    await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.();
+    rmSync(isoHome, { recursive: true, force: true });
+  });
+
+  test("socket killed mid-stream → reconnect re-attaches as a NEW frame and re-syncs state", async () => {
+    const remote = new RemoteEditor(sockPath);
+    await remote.start();
+    const frame1 = remote.frameId;
+    expect(frame1).toBeTruthy();
+
+    // The outage: the daemon force-closes the client's socket (the
+    // transient-loss shape — daemon STAYS running and listening).
+    const anyServer = server as unknown as { clients: Map<string, { socket: Socket }> };
+    for (const c of anyServer.clients.values()) c.socket.destroy();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(remote.isConnected).toBe(false);
+
+    const state = await remote.reconnect();
+    expect(remote.isConnected).toBe(true);
+    expect(remote.frameId).toBeTruthy();
+    expect(remote.frameId).not.toBe(frame1); // NEW frame (existing contract)
+    expect(state).toBeDefined();
+    // Streaming resumes: a refresh round-trips on the new socket.
+    const again = await remote.refreshState();
+    expect(again).toBeDefined();
+  });
+
+  test("version mismatch on a successful connect is PERMANENT (typed throw, no retry fuel)", async () => {
+    // A stub daemon that completes the handshake with a mismatched version.
+    const stubDir = mkdtempSync(join(tmpdir(), "i301-stub-"));
+    const stubPath = join(stubDir, "stub.sock");
+    const stub: Server = createServer((sock) => {
+      let buf = "";
+      sock.on("data", (d) => {
+        buf += d.toString();
+        let nl = buf.indexOf("\n");
+        while (nl >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          nl = buf.indexOf("\n");
+          try {
+            const req = JSON.parse(line);
+            if (req.method === "connect-frame") {
+              sock.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { clientId: "c", frameId: "f", protocolVersion: "0.0-test-mismatch" } }) + "\n");
+            }
+          } catch { /* ignore */ }
+        }
+      });
+    });
+    await new Promise<void>((r) => stub.listen(stubPath, r));
+    try {
+      // No start(): reconnect() runs the handshake itself; the stub's
+      // mismatched protocolVersion must surface as the typed permanent.
+      const remote = new RemoteEditor(stubPath);
+      await expect(remote.reconnect()).rejects.toMatchObject({ code: "PROTOCOL_MISMATCH" });
+    } finally {
+      stub.close();
+      rmSync(stubDir, { recursive: true, force: true });
+    }
+  });
+});

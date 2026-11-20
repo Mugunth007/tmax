@@ -66,6 +66,37 @@ export class RemoteEditor {
     this.applyStateJson(stateJson as Record<string, unknown>);
   }
 
+  /**
+   * #301: re-attach to a STILL-RUNNING daemon after transient socket loss.
+   * The client becomes a NEW frame (the server deletes client frames on
+   * disconnect — the existing contract) and the view is reconstructed from
+   * the daemon's CURRENT state (full fetch — no delta assumptions).
+   * Throws `PROTOCOL_MISMATCH` when a successful connect yields a version
+   * mismatch (permanent per the spec — no retry loop).
+   */
+  async reconnect(): Promise<EditorState> {
+    if (this.socket) return this.cachedState; // already connected
+    await this.connect();
+    const frameResult = await this.sendRequest("connect-frame", {
+      clientType: "tui",
+      clientName: "tmax-tui",
+      clientCwd: process.cwd(),
+      ...(this.workspaceId ? { workspaceId: this.workspaceId } : {}),
+    });
+    if (frameResult.protocolVersion && frameResult.protocolVersion !== PROTOCOL_VERSION) {
+      // Permanent: a successful connect with a mismatched daemon — banner
+      // names it; the ladder must NOT keep retrying.
+      const err = new Error(`protocol version mismatch: client ${PROTOCOL_VERSION}, daemon ${String(frameResult.protocolVersion)}`) as Error & { code?: string };
+      err.code = "PROTOCOL_MISMATCH";
+      throw err;
+    }
+    this._clientId = frameResult.clientId ?? null;
+    this._frameId = frameResult.frameId;
+    const stateJson = await this.sendRequest("render-state", { frameId: this._frameId });
+    this.applyStateJson(stateJson as Record<string, unknown>);
+    return this.cachedState;
+  }
+
   get frameId(): string | null {
     return this._frameId;
   }
