@@ -18,9 +18,9 @@ named follow-ups, out of v1 scope per the issue.)
   deletes frames on disconnect — existing contract); the view is rebuilt
   from the daemon's CURRENT state (full fetch, no delta assumptions);
   streaming resumes on the new socket.
-- **Permanent = exactly two causes**: ladder exhaustion (30s; banner +
-  client note) and a successful connect with a protocol/version
-  mismatch (typed `PROTOCOL_MISMATCH`; banner names it; no retry loop).
+- **Permanent = exactly two causes**: ladder exhaustion (30s; banner —
+  a client-side messages note is a named follow-up below, not v1) and a
+  protocol/version mismatch (typed `PROTOCOL_MISMATCH`; banner names it; no retry loop).
 - **Passenger semantics**: during reconnecting, input other than q/Esc
   is banner-swallowed — nothing queues (no lost-input illusion).
 

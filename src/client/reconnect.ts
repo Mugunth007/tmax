@@ -63,10 +63,13 @@ export function runReconnectLadder(
       events.onExhausted();
       return;
     }
+    // Emit EVERY crossed second — schedule() runs at backoff granularity
+    // (up to 2s), but the banner promise is per-second (verify-gate r2:
+    // half the seconds never rendered).
     const elapsedSeconds = Math.floor(elapsed / 1000);
-    if (elapsedSeconds > lastTickSecond) {
-      lastTickSecond = elapsedSeconds;
-      events.onTick(elapsedSeconds, RECONNECT_TOTAL_MS / 1000);
+    while (lastTickSecond < elapsedSeconds) {
+      lastTickSecond++;
+      events.onTick(lastTickSecond, RECONNECT_TOTAL_MS / 1000);
     }
     setT(runAttempt, reconnectDelayMs(attempt));
   };

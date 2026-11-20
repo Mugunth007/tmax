@@ -56,7 +56,7 @@ describe("#301 ladder scheduling (injected timers)", () => {
     expect(h.running).toBe(false);
   });
 
-  test("30s elapsed → onExhausted (permanent), ticks along the way", async () => {
+  test("30s elapsed → onExhausted; per-second ticks fire along the way", async () => {
     const fired: string[] = [];
     let clock = 0;
     const timers: Array<{ fn: () => void; at: number }> = [];
@@ -77,9 +77,19 @@ describe("#301 ladder scheduling (injected timers)", () => {
       onSuccess: () => fired.push("success"),
       onExhausted: () => fired.push("exhausted"),
     }, { setTimeoutFn: setT, now: () => clock });
-    clock = RECONNECT_TOTAL_MS + 1; await drain();
+    // Stepped clock (1s at a time): every elapsed second ticks before the
+    // exhaustion check lands (verify-gate r2 — zero-tick coverage gap).
+    for (let t = 1000; t <= RECONNECT_TOTAL_MS; t += 1000) {
+      clock = t; await drain();
+    }
+    // Past the deadline by more than one full 2s backoff so the pending
+    // attempt's next schedule() pass actually runs the exhaustion check.
+    clock = RECONNECT_TOTAL_MS + 2500; await drain();
     expect(fired).toContain("exhausted");
     expect(fired).not.toContain("success");
+    for (const t of ["tick1", "tick2", "tick15", "tick16", "tick28", "tick29"]) {
+      expect(fired).toContain(t);
+    }
   });
 
   test("q/Esc cancel: no further attempts, no terminal events", async () => {
