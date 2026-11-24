@@ -186,6 +186,28 @@ describe("#301 the schedule the ladder actually uses (injected timers)", () => {
     await settle();
     expect(ladder.fired).toEqual([`exhausted@${RECONNECT_TOTAL_MS}`]);
   });
+
+  test("a backoff that carries the ladder past the limit buys no further attempt: none begins after 30 seconds", async () => {
+    const ladder = failingLadder();
+    let started = 0;
+    for (;;) {
+      ladder.timers.sort((a, b) => a.at - b.at);
+      const next = ladder.timers.shift();
+      if (!next) break;
+      ladder.setClock(next.at); // an attempt's due time: one begins here, or the ladder ends here
+      next.fn();
+      await settle();
+      if (ladder.fired.length) break;
+      started++;
+      ladder.failPending(); // every attempt is refused the moment it begins
+      await settle();
+    }
+    // Attempts begin at 0.25s, 0.75s, 1.75s and then every 2s — the last at 29.75s. Its
+    // backoff falls due at 31.75s, past the limit: the ladder ends there instead of beginning
+    // an attempt that could then have held its whole 2s deadline on top (measured: 33.75s).
+    expect(started).toBe(17);
+    expect(ladder.fired).toEqual(["exhausted@31750"]);
+  });
 });
 
 describe("#301 attempt deadline (a daemon that accepts and never answers)", () => {

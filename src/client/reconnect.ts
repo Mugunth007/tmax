@@ -55,13 +55,14 @@ export function runReconnectLadder(
   let active = true;
 
   const stop = () => { active = false; };
+  const expired = (): boolean => now() - start >= RECONNECT_TOTAL_MS;
+  const exhaust = (): void => { stop(); events.onExhausted(); };
 
   const schedule = (): void => {
     if (!active) return;
     const elapsed = now() - start;
-    if (elapsed >= RECONNECT_TOTAL_MS) {
-      stop();
-      events.onExhausted();
+    if (expired()) {
+      exhaust();
       return;
     }
     // Emit EVERY crossed second — schedule() runs at backoff granularity
@@ -77,6 +78,13 @@ export function runReconnectLadder(
 
   const runAttempt = (): void => {
     if (!active) return;
+    // The limit is also kept when an attempt is DUE, not only when one is scheduled. A
+    // backoff can carry the ladder past it; without this check the attempt it armed began
+    // after the 30 seconds and could hold its whole deadline on top of them.
+    if (expired()) {
+      exhaust();
+      return;
+    }
     // ECONNREFUSED and every other failure takes the NEXT step — never an
     // immediate permanent failure (a restarting daemon has no listener).
     void events.attempt().then(

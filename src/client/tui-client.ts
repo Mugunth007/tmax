@@ -54,7 +54,20 @@ function getDims() {
   };
 }
 
-function render(state: EditorState) {
+/** BANNER on ROW: cut to the terminal's width, the rest of the row cleared. Nothing when
+ *  there is no banner. */
+function drawBanner(banner: string | undefined, row: number, width: number): void {
+  if (banner === undefined) return;
+  writeAt(row, 0, (banner.length > width ? banner.slice(0, width - 1) : banner) + "\x1b[K");
+}
+
+/** Draw STATE. BANNER tells the user the client is not listening (it is reconnecting, or has
+ *  given up), so it goes in the frame's INPUT line — the command line, the minibuffer's
+ *  prompt line, a terminal's last row — and it is drawn last, in every kind of frame: keys
+ *  are swallowed from the moment it goes up, and whatever it covers is dead input until it
+ *  goes. (It used to ride `statusMessage`, a row that command, M-x, minibuffer and terminal
+ *  frames never draw — there the banner was invisible. #301.) */
+function render(state: EditorState, banner?: string) {
   const { width, height } = getDims();
 
   // #201 (BUG-84): terminal mode renders the daemon's PTY screen — not the
@@ -69,6 +82,7 @@ function render(state: EditorState) {
     writeAt(height - 1, 0, renderStatusLine(state, width));
     const tc = state.terminalCursor;
     if (tc) moveTo(Math.max(0, Math.min(height - 2, tc.row)), Math.max(0, Math.min(width - 1, tc.col)));
+    drawBanner(banner, height - 2, width);
     return;
   }
 
@@ -150,6 +164,10 @@ function render(state: EditorState) {
     overlayLines.forEach((line, i) => writeAt(overlayStart + i, 0, line));
   }
 
+  // Last, so nothing draws over it. A minibuffer's input line is its prompt line, the first
+  // of its rows; every other frame's is the row above the mode line.
+  drawBanner(banner, minibuffer ? height - 1 - minibuffer.lines.length : height - 2, width);
+
   if (minibuffer) {
     moveTo(height - 1 - minibuffer.lines.length + minibuffer.cursorRow, minibuffer.cursorColumn);
   } else {
@@ -167,16 +185,16 @@ function render(state: EditorState) {
 
 const DISCONNECTED_STATUS = "daemon disconnected — press q or Esc to quit";
 
-/** Draw STATE with STATUS in its status row. Before the daemon has sent any state — the
- *  socket can be lost mid-handshake (#301) — there is no frame to draw a banner over, so
- *  the screen is blank except for that row. */
-function showState(state: EditorState | undefined, status?: string): void {
+/** Draw STATE under BANNER (none when undefined). Before the daemon has sent any state — the
+ *  socket can be lost mid-handshake (#301) — there is no frame to draw a banner over, so the
+ *  screen is blank except for that line. */
+function showState(state: EditorState | undefined, banner?: string): void {
   if (!state) {
     clearScreen();
-    writeAt(0, 0, (status ?? "") + "\x1b[K");
+    writeAt(0, 0, (banner ?? "") + "\x1b[K");
     return;
   }
-  render(status === undefined ? state : ({ ...state, statusMessage: status } as EditorState));
+  render(state, banner);
 }
 
 // #250: exported so main.ts can route the launcher's internal --tui-client
@@ -225,11 +243,13 @@ Requires a running tmax daemon. Start one with:
     await remote.start();
   } catch (error) {
     // A daemon that was never reached is fatal. So is any failure that leaves the socket
-    // alive. But a handshake that completed once (there is a frame) and then lost its
-    // socket is the transient loss this feature exists for: fall through to the loop, whose
-    // poll notices the dead socket and starts the ladder. The client has an empty state to
-    // show until the re-attach brings the real one.
-    if (remote.frameId === null || remote.isConnected) cannotConnect(error);
+    // alive (a refused handshake, a daemon that accepts and never answers). But a connection
+    // that was made and then lost — before the handshake's reply as much as after it — is the
+    // transient loss this feature exists for: fall through to the loop, whose poll notices
+    // the dead socket and starts the ladder. The client has an empty state to show until the
+    // re-attach brings the real one. (The frame used to be the signal, so a socket lost while
+    // the FIRST reply was awaited ended the client.)
+    if (!remote.everConnected || remote.isConnected) cannotConnect(error);
   }
 
   // #301: a socket that drops DURING STARTUP is a transient loss like any other — the live
@@ -276,8 +296,23 @@ Requires a running tmax daemon. Start one with:
   // 250ms→2s, 30s, total) instead of giving up; q/Esc cancels; the user is a
   // passenger during reconnect (input banner-swallowed, nothing queued).
   let reconnectLadder: LadderHandle | undefined;
+  /** The client has given up: the ladder is over for good, BANNER names why and stays until
+   *  quit — and the socket goes, including a re-attach still in flight. A client that has
+   *  given up holds no socket: with one, a late reply or the poll repaints a normal frame
+   *  over the banner while every key but q and Esc is swallowed (#301, gate r4). */
+  const giveUp = (banner: string): void => {
+    reconnectLadder?.cancel();
+    reconnectLadder = undefined;
+    disconnected = true;
+    remote.abort();
+    showState(lastState, banner);
+  };
   const startReconnect = (): void => {
     if (reconnecting() || disconnected) return;
+    // The banner goes up the moment the loss is noticed — not at the ladder's first tick,
+    // which is a second away, and a hanging first attempt's whole deadline away. Keys are
+    // passenger input from this moment, and for exactly as long as the banner is up.
+    showState(lastState, "reconnecting…");
     reconnectLadder = runReconnectLadder({
       onTick: (elapsed, total) => showState(lastState, `reconnecting… (${elapsed}s/${total}s)`),
       // The terminal size rides along: the re-attached client is a NEW frame,
@@ -293,19 +328,12 @@ Requires a running tmax daemon. Start one with:
         // banner names it, no retry loop (the ladder is cancelled; the
         // reject handler's active-guard prevents further steps).
         if ((e as { code?: string }).code === "PROTOCOL_MISMATCH") {
-          reconnectLadder?.cancel();
-          reconnectLadder = undefined;
-          disconnected = true;
-          showState(lastState, `daemon ${(e as Error).message}`);
+          giveUp(`daemon ${(e as Error).message}`);
         }
         throw e;
       }),
       onSuccess: () => { reconnectLadder = undefined; showState(lastState); },
-      onExhausted: () => {
-        reconnectLadder = undefined;
-        disconnected = true;
-        showState(lastState, DISCONNECTED_STATUS);
-      },
+      onExhausted: () => giveUp(DISCONNECTED_STATUS),
     });
   };
   const reconnecting = (): boolean => (reconnectLadder?.running ?? false);
@@ -384,10 +412,7 @@ Requires a running tmax daemon. Start one with:
         // lost-input illusion; the user is a passenger during reconnect).
         if (reconnecting()) {
           if (key === "q" || key === "\x1b") {
-            reconnectLadder?.cancel();
-            reconnectLadder = undefined;
-            disconnected = true;
-            showState(lastState, DISCONNECTED_STATUS);
+            giveUp(DISCONNECTED_STATUS);
           } else {
             showState(lastState, "reconnecting…");
           }
@@ -415,10 +440,10 @@ Requires a running tmax daemon. Start one with:
     }
   });
 
-  // Handle terminal resize. During an outage the redraw keeps the banner (every frame
-  // while the ladder runs is bannered).
+  // Handle terminal resize. During an outage, and after the client has given up, the redraw
+  // keeps the banner: every frame is bannered until the client is listening again.
   process.stdout.on("resize", () => {
-    showState(lastState, reconnecting() ? "reconnecting…" : undefined);
+    showState(lastState, disconnected ? DISCONNECTED_STATUS : reconnecting() ? "reconnecting…" : undefined);
     void remote.sendEvent("resize", { terminalSize: getDims() }).catch(() => undefined);
   });
 }

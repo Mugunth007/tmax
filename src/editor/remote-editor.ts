@@ -33,10 +33,18 @@ export class RemoteEditor {
   private _frameId: string | null = null;
   private _clientId: string | null = null;
   private workspaceId?: string;
+  private _everConnected = false;
 
   constructor(socketPath?: string, workspaceId?: string) {
     this.socketPath = socketPath || defaultSocketPath();
     this.workspaceId = workspaceId;
+  }
+
+  /** #301: has the daemon been reached — a connection made — at any point? A connection
+   *  that was made and then lost, before or after the handshake's reply, is the transient
+   *  loss the ladder exists for. Only a daemon that was never reached is fatal. */
+  get everConnected(): boolean {
+    return this._everConnected;
   }
 
   /** Has the daemon sent a state yet? False until the handshake's render-state reply. */
@@ -203,7 +211,7 @@ export class RemoteEditor {
       };
       socket.on("close", () => onLost(new Error("Socket closed")));
       socket.on("error", (err) => onLost(err));
-      socket.connect(this.socketPath, () => resolve());
+      socket.connect(this.socketPath, () => { this._everConnected = true; resolve(); });
       // Reject connect on error before connection established
       socket.once("error", reject);
     });
