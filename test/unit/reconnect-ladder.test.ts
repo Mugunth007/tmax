@@ -123,10 +123,78 @@ describe("#301 ladder scheduling (injected timers)", () => {
   });
 });
 
+describe("#301 the schedule the ladder actually uses (injected timers)", () => {
+  /** A ladder whose every attempt fails the moment it starts. Returns what it scheduled. */
+  function failingLadder(): { clock: () => number; setClock: (ms: number) => void; timers: { fn: () => void; at: number }[]; delays: number[]; fired: string[]; failPending: () => void } {
+    let clock = 0;
+    const timers: { fn: () => void; at: number }[] = [];
+    const delays: number[] = [];
+    const fired: string[] = [];
+    let rejectAttempt: ((error: Error) => void) | undefined;
+    runReconnectLadder({
+      onTick: () => {},
+      // Pending until the test rejects it, so the test chooses WHEN each failure lands.
+      attempt: () => new Promise<void>((_, reject) => { rejectAttempt = reject; }),
+      onSuccess: () => fired.push("success"),
+      onExhausted: () => fired.push(`exhausted@${clock}`),
+    }, { setTimeoutFn: (fn, ms) => { delays.push(ms); timers.push({ fn, at: clock + ms }); }, now: () => clock });
+    return {
+      clock: () => clock,
+      setClock: (ms) => { clock = ms; },
+      timers,
+      delays,
+      fired,
+      failPending: () => { rejectAttempt!(new Error("refused")); },
+    };
+  }
+
+  const settle = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); };
+
+  test("the backoff the ladder schedules: 250ms, 500ms, 1s, then 2s flat — every failure advances it", async () => {
+    const ladder = failingLadder();
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      ladder.timers.sort((a, b) => a.at - b.at);
+      const next = ladder.timers.shift()!;
+      ladder.setClock(next.at); // the attempt starts when its timer is due…
+      next.fn();
+      await settle();
+      ladder.failPending();     // …and fails at that same instant
+      await settle();
+    }
+    expect(ladder.delays.slice(0, 7)).toEqual([250, 500, 1000, 2000, 2000, 2000, 2000]);
+    // So the eighth attempt starts at 0.25 + 0.5 + 1 + 2 + 2 + 2 + 2 seconds.
+    expect(ladder.clock()).toBe(11_750);
+    expect(ladder.fired).toEqual([]);
+  });
+
+  test("the ladder gives up AT 30 seconds, not after them", async () => {
+    const ladder = failingLadder();
+    for (;;) {
+      ladder.timers.sort((a, b) => a.at - b.at);
+      const next = ladder.timers.shift()!;
+      ladder.setClock(next.at);
+      next.fn();
+      await settle();
+      if (ladder.clock() >= 29_750) break; // the attempt that starts at 29.75 s is in flight
+      ladder.failPending();
+      await settle();
+    }
+    expect(ladder.fired).toEqual([]); // 29.75 s in: still trying
+    // That attempt fails with the clock exactly at the limit.
+    ladder.setClock(RECONNECT_TOTAL_MS);
+    ladder.failPending();
+    await settle();
+    expect(ladder.fired).toEqual([`exhausted@${RECONNECT_TOTAL_MS}`]);
+  });
+});
+
 describe("#301 attempt deadline (a daemon that accepts and never answers)", () => {
-  test("the deadline is well inside the ladder's budget", () => {
-    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeGreaterThan(250);
-    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeLessThan(RECONNECT_TOTAL_MS / 4);
+  test("the deadline leaves a slow-but-healthy daemon its time, and keeps the banner moving", () => {
+    // A handshake under heavy load can take a few hundred ms: abandoning one too
+    // eagerly would tear down good connections and start again. Too long a deadline
+    // and the banner stops moving, which is the defect the deadline exists for.
+    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeGreaterThanOrEqual(1_000);
+    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeLessThanOrEqual(5_000);
   });
 
   test("an attempt that settles in time resolves with its own value; the deadline never fires", async () => {
