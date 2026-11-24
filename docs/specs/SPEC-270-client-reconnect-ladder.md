@@ -28,6 +28,18 @@ named follow-ups, out of v1 scope per the issue.)
   protocol/version mismatch (typed `PROTOCOL_MISMATCH`; banner names it; no retry loop).
 - **Passenger semantics**: during reconnecting, input other than q/Esc
   is banner-swallowed — nothing queues (no lost-input illusion).
+- **A loss during startup is a loss too.** The handshake and the three
+  startup events complete BEFORE the poll loop and the key loop exist.
+  A socket that drops inside that window used to end the client ("Fatal
+  error", exit 1). It is survived: the client falls through to its loop
+  — with no state yet, so the screen is blank except for the banner —
+  and the ladder brings the first state. Only a daemon that was never
+  reached is fatal (and so is any failure that leaves the socket alive).
+- **While the ladder runs, it owns the screen.** The re-attach re-opens
+  the socket before it has re-synced; no frame is drawn without the
+  banner until it has. The poll is suspended for the ladder's duration
+  and a terminal resize keeps the banner. Keys are passenger input for
+  exactly as long as the banner is up.
 
 ## Completion criteria
 
@@ -42,9 +54,26 @@ named follow-ups, out of v1 scope per the issue.)
 - [x] The re-attached frame is told its terminal size and becomes ready
       (live test: 48 rows served for a 50-row terminal, the `frames` row
       ready with the size; the same re-attach without a size is unchanged)
+- [x] Driven through the REAL client: `test/unit/reconnect-tui.test.ts`
+      launches the TUI in a pseudo-terminal against a live daemon and
+      takes the socket away (every connection destroyed, the socket's
+      name gone for two seconds). The banner shows over the stale frame,
+      a key typed under it never reaches the buffer, the client
+      re-attaches as a new frame that is sized and ready, and input works
+      again
+- [x] Daemon gone for good, through the real client: `q` during the
+      ladder cancels it and shows the disconnected banner; `q` again
+      quits with status 0
+- [x] A loss inside the client's startup window, through the real
+      client: the client is frozen before its last startup event lands,
+      the socket is cut, and it still reaches its loop, shows the banner
+      and re-attaches
 
 Named follow-ups (v1 scope per the issue + gate polish notes):
 daemon-restart recovery; in-flight turn continuation; a client-side
 messages note on permanent failure; banner-at-t=0 (a sub-750ms recovery
 reconnects bannerless) and exhaustion firing up to one 2s backoff past
-the 30s mark.
+the 30s mark. Keystrokes typed in the first milliseconds after the first
+frame is drawn are dropped: the client draws before it switches the
+terminal to raw mode and attaches its key listener. That predates this
+issue and is unchanged here.

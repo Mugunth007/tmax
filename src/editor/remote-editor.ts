@@ -18,6 +18,9 @@ export class RemoteEditor {
   private requestId = 0;
   private pending = new Map<number, PendingRequest>();
   private responseBuffer = "";
+  /** The last state received from the daemon. UNSET until the first render-state reply
+   *  arrives (#301): the socket can be lost mid-handshake, before any state exists. Ask
+   *  `hasState` first; the TUI shows a blank screen with a banner until there is one. */
   private cachedState!: EditorState;
   /** Last `bufferRevision` seen from the daemon (issue #46). The TUI's 200ms
    *  poll diffs this instead of `JSON.stringify`-ing the whole state — O(1). */
@@ -34,6 +37,11 @@ export class RemoteEditor {
   constructor(socketPath?: string, workspaceId?: string) {
     this.socketPath = socketPath || defaultSocketPath();
     this.workspaceId = workspaceId;
+  }
+
+  /** Has the daemon sent a state yet? False until the handshake's render-state reply. */
+  get hasState(): boolean {
+    return this.cachedState !== undefined;
   }
 
   /** The most recent daemon-side buffer revision (issue #46). O(1) change

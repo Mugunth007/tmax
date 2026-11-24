@@ -165,16 +165,18 @@ function render(state: EditorState) {
   }
 }
 
-/** Render the last cached state with a RECONNECTING banner (stale view,
- * clearly bannered — #301). */
-function renderReconnecting(state: EditorState, elapsedSeconds: number, totalSeconds: number): void {
-  render({ ...state, statusMessage: `reconnecting… (${elapsedSeconds}s/${totalSeconds}s)` });
-}
+const DISCONNECTED_STATUS = "daemon disconnected — press q or Esc to quit";
 
-/** Render the last cached state with a disconnect banner — NO daemon round-trip
- *  (the socket is gone). Used when the daemon drops (BUG-36 / #54). */
-function renderDisconnected(state: EditorState): void {
-  render({ ...state, statusMessage: "daemon disconnected — press q or Esc to quit" });
+/** Draw STATE with STATUS in its status row. Before the daemon has sent any state — the
+ *  socket can be lost mid-handshake (#301) — there is no frame to draw a banner over, so
+ *  the screen is blank except for that row. */
+function showState(state: EditorState | undefined, status?: string): void {
+  if (!state) {
+    clearScreen();
+    writeAt(0, 0, (status ?? "") + "\x1b[K");
+    return;
+  }
+  render(status === undefined ? state : ({ ...state, statusMessage: status } as EditorState));
 }
 
 // #250: exported so main.ts can route the launcher's internal --tui-client
@@ -212,14 +214,40 @@ Requires a running tmax daemon. Start one with:
 
   const remote = new RemoteEditor(socketPath, workspaceId);
 
-  try {
-    await remote.start();
-    await remote.sendEvent("tui-started", { terminalSize: getDims() });
-  } catch (error) {
+  const cannotConnect = (error: unknown): never => {
     console.error("Error: Cannot connect to tmax daemon.");
     console.error("Start one with: tmax --daemon");
     console.error(`Details: ${error instanceof Error ? error.message : error}`);
     process.exit(1);
+  };
+
+  try {
+    await remote.start();
+  } catch (error) {
+    // A daemon that was never reached is fatal. So is any failure that leaves the socket
+    // alive. But a handshake that completed once (there is a frame) and then lost its
+    // socket is the transient loss this feature exists for: fall through to the loop, whose
+    // poll notices the dead socket and starts the ladder. The client has an empty state to
+    // show until the re-attach brings the real one.
+    if (remote.frameId === null || remote.isConnected) cannotConnect(error);
+  }
+
+  // #301: a socket that drops DURING STARTUP is a transient loss like any other — the live
+  // incident was same-second connect/disconnect pairs. These events are awaited before the
+  // poll loop and the key loop exist, so a rejection used to escape main() and END the
+  // client instead of starting the ladder. Only a DEAD socket is survivable here; any other
+  // failure is still fatal. The re-attach repeats this lifecycle for the new frame.
+  const startupEvent = async (event: string): Promise<void> => {
+    try {
+      await remote.sendEvent(event, { terminalSize: getDims() });
+    } catch (error) {
+      if (remote.isConnected) throw error;
+    }
+  };
+  try {
+    await startupEvent("tui-started");
+  } catch (error) {
+    cannotConnect(error);
   }
 
   enterAltScreen();
@@ -240,18 +268,18 @@ Requires a running tmax daemon. Start one with:
   process.on("SIGTERM", () => { cleanup(); process.exit(0); });
   process.on("exit", cleanup);
 
-  // Initial render
-  let lastState = remote.getEditorState();
+  // The last state the daemon sent. UNDEFINED until one arrives: the socket can be lost
+  // mid-handshake (#301), and the ladder must be able to run before there is a frame.
+  let lastState: EditorState | undefined = remote.hasState ? remote.getEditorState() : undefined;
   let disconnected = false;  // set when the daemon socket drops (BUG-36 / #54)
   // #301: the reconnect ladder — a transient socket loss retries (backoff
-  // 250ms→2s, 30s total) instead of giving up; q/Esc cancels; the user is a
+  // 250ms→2s, 30s, total) instead of giving up; q/Esc cancels; the user is a
   // passenger during reconnect (input banner-swallowed, nothing queued).
   let reconnectLadder: LadderHandle | undefined;
-  const renderDisconnectedNow = () => renderDisconnected(lastState);
   const startReconnect = (): void => {
     if (reconnecting() || disconnected) return;
     reconnectLadder = runReconnectLadder({
-      onTick: (elapsed, total) => renderReconnecting(lastState, elapsed, total),
+      onTick: (elapsed, total) => showState(lastState, `reconnecting… (${elapsed}s/${total}s)`),
       // The terminal size rides along: the re-attached client is a NEW frame,
       // and the daemon sizes and readies a frame only from lifecycle events.
       attempt: () => remote.reconnect({ terminalSize: getDims() }).then((state) => { lastState = state; }).catch((e: unknown) => {
@@ -262,22 +290,22 @@ Requires a running tmax daemon. Start one with:
           reconnectLadder?.cancel();
           reconnectLadder = undefined;
           disconnected = true;
-          render({ ...lastState, statusMessage: `daemon ${(e as Error).message}` } as EditorState);
+          showState(lastState, `daemon ${(e as Error).message}`);
         }
         throw e;
       }),
-      onSuccess: () => { reconnectLadder = undefined; render(lastState); },
+      onSuccess: () => { reconnectLadder = undefined; showState(lastState); },
       onExhausted: () => {
         reconnectLadder = undefined;
         disconnected = true;
-        renderDisconnectedNow();
+        showState(lastState, DISCONNECTED_STATUS);
       },
     });
   };
   const reconnecting = (): boolean => (reconnectLadder?.running ?? false);
   try {
-    render(lastState);
-    await remote.sendEvent("first-render", { terminalSize: getDims() });
+    showState(lastState);
+    await startupEvent("first-render");
 
     if (typeof process.stdin.setRawMode !== "function") {
       throw new Error("stdin raw mode is unavailable");
@@ -286,7 +314,7 @@ Requires a running tmax daemon. Start one with:
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.setEncoding("utf8");
-    await remote.sendEvent("raw-mode-ready", { terminalSize: getDims() });
+    await startupEvent("raw-mode-ready");
   } catch (error) {
     await remote.sendEvent("error", { message: String(error), phase: "startup" }).catch(() => undefined);
     throw error;
@@ -298,12 +326,22 @@ Requires a running tmax daemon. Start one with:
   // state. #318 (codex r2): the decision lives in the PURE shouldRepaint —
   // pinned by unit tests (a transient-only change renders while the buffer
   // revision stays fixed; an unchanged pair does not).
-  let lastSnap = repaintSnapshot(lastState, -1, -1); // -1 forces a first render
+  let lastSnap = lastState ? repaintSnapshot(lastState, -1, -1) : undefined; // -1 forces a first render
   pollInterval = setInterval(async () => {
     try {
+      if (!lastState) {
+        // No state yet (the socket was lost mid-handshake): nothing to poll. The
+        // ladder below brings the first one.
+        if (!remote.isConnected && !disconnected && !reconnecting()) startReconnect();
+        return;
+      }
+      // While the ladder runs it owns the screen. Its re-attach re-opens the socket BEFORE
+      // it has re-synced, and a poll landing in that gap used to paint a normal, un-bannered
+      // frame while keys were still being swallowed (found by the real-TUI test).
+      if (reconnecting()) return;
       const current = await remote.refreshState();
       const snap = repaintSnapshot(current, remote.lastBufferRevision, remote.lastTransientRevision);
-      if (shouldRepaint(lastSnap, snap)) {
+      if (!lastSnap || shouldRepaint(lastSnap, snap)) {
         lastSnap = snap;
         lastState = current;
         render(current);
@@ -343,9 +381,9 @@ Requires a running tmax daemon. Start one with:
             reconnectLadder?.cancel();
             reconnectLadder = undefined;
             disconnected = true;
-            renderDisconnected(lastState);
+            showState(lastState, DISCONNECTED_STATUS);
           } else {
-            render({ ...lastState, statusMessage: "reconnecting…" } as EditorState);
+            showState(lastState, "reconnecting…");
           }
           continue;
         }
@@ -371,9 +409,10 @@ Requires a running tmax daemon. Start one with:
     }
   });
 
-  // Handle terminal resize
+  // Handle terminal resize. During an outage the redraw keeps the banner (every frame
+  // while the ladder runs is bannered).
   process.stdout.on("resize", () => {
-    render(remote.getEditorState());
+    showState(lastState, reconnecting() ? "reconnecting…" : undefined);
     void remote.sendEvent("resize", { terminalSize: getDims() }).catch(() => undefined);
   });
 }

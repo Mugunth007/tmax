@@ -41,6 +41,21 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   not-ready. `RemoteEditor.reconnect` therefore repeats the two
   size-bearing startup events when it is given a terminal size, before it
   fetches the state; the TUI passes its own dimensions.
+- **A loss during startup is a loss too.** The handshake and the three
+  startup events complete before the poll loop and the key loop exist.
+  A rejection there used to escape `main()` and end the client. Now only
+  a daemon that was never reached is fatal (and a failure that leaves the
+  socket alive): a handshake that completed once and then lost its socket
+  falls through to the loop, and the ladder takes over. The live incident
+  was same-second connect/disconnect pairs, which is this window.
+- **"No state yet" is a client state.** `RemoteEditor` has no state until
+  the handshake's `render-state` reply. The TUI draws through one
+  function (`showState`): a state with a status row, or a blank screen
+  carrying only that row.
+- **While the ladder runs, it owns the screen.** The re-attach re-opens
+  the socket before it has re-synced, and a poll landing in that gap
+  painted a normal frame while keys were still being swallowed. The poll
+  is suspended for the ladder's duration; a resize keeps the banner.
 
 ## Lessons (2026-11-24, replay onto main)
 
@@ -52,3 +67,26 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   own view (`frames`, raw `render-state`), not from the client's.
 - `private` is a typecheck-only boundary in Bun: a test that calls a
   private method runs green. Typecheck caught what the suite could not.
+- **The real client had never been driven.** Every test covered the pure
+  ladder or `RemoteEditor`; nothing launched the client. One test in a
+  pseudo-terminal (`test/unit/reconnect-tui.test.ts`, the repo's own
+  zero-dependency PTY on Bun's terminal API) found three defects in the
+  wiring in an afternoon: the startup-window loss, the un-bannered frame,
+  and — by measurement just before — the unsized re-attached frame.
+- **An intermittent failure is a finding until proven otherwise.** The
+  test failed 4 times in 9 runs. Each failure was one of two things: the
+  test typing inside the startup window (a real limitation, now named as
+  a follow-up), or typing after an un-bannered frame that the poll had
+  painted during the ladder (a real defect, now fixed). Adding a sleep
+  would have hidden the second.
+- **Only shared state is a witness.** A second client attached to the
+  same daemon cannot use the cursor to observe the first one's keys:
+  frame-scoped state is not a reliable witness between clients. Buffer
+  text is.
+- **A render counter is not a signal either.** An idle client repaints
+  on every poll, because the wire's `bufferRevision` is `Date.now()` per
+  response (#347). Prove that a key was processed by something only a key
+  can change.
+- **Total in type only.** `jsonToEditorState({})` satisfies the
+  `EditorState` type and has `undefined` for `mode`, `cursorPosition` and
+  `config`. A state object is not a usable state because it typechecks.
