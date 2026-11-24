@@ -90,3 +90,28 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
 - **Total in type only.** `jsonToEditorState({})` satisfies the
   `EditorState` type and has `undefined` for `mode`, `cursorPosition` and
   `config`. A state object is not a usable state because it typechecks.
+- **A scenario that catches its mutation only sometimes is not a test.**
+  The first startup scenario froze the client "somewhere in its startup
+  window" with SIGSTOP. It caught the fatal-handshake mutation in one run
+  and not in the next: the window has two halves and the freeze landed in
+  either. A stand-in daemon now withholds a chosen reply, so each half has
+  its own scenario and each mutation fails every time.
+- **Assert on the one frame that matters.** "The last frame carries the
+  banner" passed with the resize handler broken whenever the passenger
+  key's frame happened to be drawn after the resize's. The assertion now
+  targets the first frame drawn after the resize.
+- **The probe quit the client, and the probe was blamed.** A debug run
+  typed `ihello<Esc>` while the banner was still up — its "recovered"
+  check had matched the frame the client draws right after a cut — and
+  concluded that the client had given up two seconds in. Esc under the
+  banner cancels the ladder, by design. Before reading a failure as the
+  product's, check what the test typed and when.
+- **A stand-in answers as the real thing does.** Answering a keypress
+  with `{ok: true}` handed the client a state with no cursor: its renderer
+  threw and the process ended, with exit status 0. The stand-in replays
+  the real daemon's state for keypresses and refuses with the daemon's own
+  validator rather than a hand-written error.
+- **One guard rests on reasoning, not on a test.** Removing the poll's
+  suspension during the ladder is not caught: the un-bannered frame it
+  allows is a race. It is recorded here so that no one assumes every line
+  has a test behind it.

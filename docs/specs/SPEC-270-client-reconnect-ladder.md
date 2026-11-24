@@ -54,20 +54,31 @@ named follow-ups, out of v1 scope per the issue.)
 - [x] The re-attached frame is told its terminal size and becomes ready
       (live test: 48 rows served for a 50-row terminal, the `frames` row
       ready with the size; the same re-attach without a size is unchanged)
-- [x] Driven through the REAL client: `test/unit/reconnect-tui.test.ts`
-      launches the TUI in a pseudo-terminal against a live daemon and
-      takes the socket away (every connection destroyed, the socket's
-      name gone for two seconds). The banner shows over the stale frame,
-      a key typed under it never reaches the buffer, the client
-      re-attaches as a new frame that is sized and ready, and input works
-      again
+- [x] Driven through the REAL client. `test/unit/reconnect-tui.test.ts` launches
+      the TUI in a pseudo-terminal against a live daemon and takes the
+      socket away (every connection destroyed, the socket's name gone for
+      two seconds). The banner shows over the stale frame; a key typed
+      under it never reaches the buffer; a terminal resize during the
+      outage redraws with the banner still on; the client re-attaches as
+      a new frame that is sized to the NEW terminal size and ready;
+      input works again; and a change made by another client appears on
+      the screen (the poll is alive again)
 - [x] Daemon gone for good, through the real client: `q` during the
       ladder cancels it and shows the disconnected banner; `q` again
-      quits with status 0
-- [x] A loss inside the client's startup window, through the real
-      client: the client is frozen before its last startup event lands,
-      the socket is cut, and it still reaches its loop, shows the banner
-      and re-attaches
+      quits with status 0. Left alone, the ladder runs its full 30
+      seconds before that banner shows — no sooner
+- [x] A loss in EITHER half of the client's startup, through the real
+      client: while it is inside its handshake, and while it is inside
+      its first startup event. A stand-in daemon (one that replays what
+      the real daemon answered) withholds the chosen reply, so the
+      client is placed in that moment instead of racing for it; the
+      socket is then cut and the daemon "restarts". The client reaches
+      its loop, shows the banner, re-attaches exactly once, and forwards
+      input again
+- [x] A daemon that refuses the re-attach with a protocol mismatch is
+      permanent at once, through the real client: the refusal is the
+      daemon's own (its validator builds it); no ladder tick is shown;
+      exactly one re-attach is attempted; the banner names it; `q` quits
 
 Named follow-ups (v1 scope per the issue + gate polish notes):
 daemon-restart recovery; in-flight turn continuation; a client-side
@@ -77,3 +88,7 @@ the 30s mark. Keystrokes typed in the first milliseconds after the first
 frame is drawn are dropped: the client draws before it switches the
 terminal to raw mode and attaches its key listener. That predates this
 issue and is unchanged here.
+An exception that escapes the client's key handler ends the process
+with exit status 0 (seen when a stand-in answered a keypress with
+something that was not a state). A real daemon never does, and the
+behaviour predates this issue; it is unchanged here too.
