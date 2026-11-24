@@ -251,6 +251,7 @@ describe("#301 the real TUI client across a socket outage", () => {
    * re-attach is not held up too) — which is how a test puts the client in a
    * CHOSEN moment of its startup instead of racing for it. `refusing` makes the stand-in
    * behave like a daemon that is restarting: connections are dropped, nothing answers.
+   * `silent` is a daemon that is WEDGED: it accepts every connection and answers nothing.
    */
   type StandIn = {
     held: Promise<void>;
@@ -259,8 +260,14 @@ describe("#301 the real TUI client across a socket outage", () => {
     connectFrames: number;
     refusing: boolean;
     refuseWithMismatch: boolean;
+    /** Wedged: every connection is accepted and nothing is answered. */
+    silent: boolean;
+    /** Connections accepted while wedged — one per reconnect attempt. */
+    acceptedWhileSilent: number;
     /** Every live connection dies; the listener stays. */
     cut: () => void;
+    /** Connections currently open to the stand-in. */
+    openConnections: () => number;
   };
 
   const startStandIn = async (hold?: string): Promise<StandIn> => {
@@ -279,12 +286,16 @@ describe("#301 the real TUI client across a socket outage", () => {
       connectFrames: 0,
       refusing: false,
       refuseWithMismatch: false,
+      silent: false,
+      acceptedWhileSilent: 0,
       cut: () => { for (const socket of live) socket.destroy(); },
+      openConnections: () => live.size,
     };
     standInServer = createServer((socket) => {
       if (standIn.refusing) { socket.destroy(); return; } // a daemon that is restarting
       live.add(socket);
       socket.on("close", () => live.delete(socket));
+      if (standIn.silent) { standIn.acceptedWhileSilent++; return; } // wedged: accepts, never answers
       let buffer = "";
       socket.on("data", (chunk: Buffer) => {
         buffer += chunk.toString("utf8");
@@ -348,6 +359,33 @@ describe("#301 the real TUI client across a socket outage", () => {
       expect(exitCode).toBeUndefined();
     }, 60_000);
   }
+
+  test("a daemon that accepts the connection and never answers: no single attempt eats the ladder's budget — the banner shows, retries continue, the client is not given up, and it recovers when the daemon answers again", async () => {
+    const standIn = await startStandIn();
+    launch();
+    await waitFor(() => text().includes(MODE_LINE), "the first frame", 20_000);
+    // The daemon wedges: from now on it accepts every connection and answers nothing, and
+    // the live connection dies. The first attempt then hangs inside its handshake.
+    standIn.silent = true;
+    standIn.cut();
+    // Without a deadline on an attempt this hang lasted the ladder's whole 30 seconds (one
+    // request timeout): no banner, no retry, then "daemon disconnected".
+    await waitFor(() => text().includes(RECONNECTING), "the reconnecting banner", 12_000);
+    await sleep(5_000);
+    expect(standIn.acceptedWhileSilent).toBeGreaterThanOrEqual(2); // it kept trying
+    // …and each abandoned attempt took its socket with it: only the attempt in flight
+    // is open, not one lingering connection (and half-made frame) per retry.
+    expect(standIn.openConnections()).toBeLessThanOrEqual(1);
+    expect(text()).not.toContain(DISCONNECTED); // and is not given up yet
+    expect(exitCode).toBeUndefined();
+    // The daemon unwedges.
+    standIn.silent = false;
+    await waitFor(() => !lastFrameStatus(text()).includes("reconnecting"), "a frame without a banner", 20_000);
+    const attempts = standIn.acceptedWhileSilent;
+    await sleep(1_000);
+    expect(standIn.acceptedWhileSilent).toBe(attempts); // recovery ends the trying
+    expect(exitCode).toBeUndefined();
+  }, 60_000);
 
   test("a daemon that refuses the re-attach with a protocol mismatch is PERMANENT at once: no retry, the banner names it, q quits", async () => {
     const standIn = await startStandIn();

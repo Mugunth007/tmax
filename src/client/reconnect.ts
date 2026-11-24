@@ -5,7 +5,8 @@
  * 2s) for 30 seconds total; each second updates a one-line banner
  * `reconnecting… (Ns/30)`; q/Esc cancels immediately. ECONNREFUSED is
  * NEVER an immediate failure — a restarting daemon briefly has no
- * listener, so a refused connect simply takes the next ladder step.
+ * listener, so a refused connect simply takes the next ladder step. Nor is
+ * a hang: an attempt that does not settle within its deadline is abandoned.
  *
  * Pure scheduling core (injectable timers) so the ladder is
  * deterministically testable; the TUI supplies the attempt callback.
@@ -89,4 +90,37 @@ export function runReconnectLadder(
     cancel: stop,
     get running() { return active; },
   };
+}
+
+/**
+ * No single attempt may eat the ladder's budget. A daemon that accepts the
+ * connection and never answers is "in doubt": every request waits up to its
+ * own 30s timeout, so one such attempt used to hold the whole ladder — no
+ * banner, no retry, then "daemon disconnected". Past this deadline the
+ * attempt is abandoned (ONDEADLINE tears down its socket) and the ladder
+ * takes its next step. A healthy daemon answers a handshake in milliseconds.
+ */
+export const RECONNECT_ATTEMPT_DEADLINE_MS = 2_000;
+
+/**
+ * Run ATTEMPT under a deadline. Resolves with the attempt's own value, or
+ * rejects with its own error, when it settles in time. When it does not:
+ * ONDEADLINE runs exactly once, and the promise rejects with an error whose
+ * `code` is `ATTEMPT_DEADLINE`. A settle after that changes nothing.
+ */
+export function withAttemptDeadline<T>(
+  attempt: () => Promise<T>,
+  onDeadline: () => void,
+  ms: number = RECONNECT_ATTEMPT_DEADLINE_MS,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      onDeadline();
+      reject(Object.assign(new Error(`reconnect attempt exceeded ${ms}ms`), { code: "ATTEMPT_DEADLINE" }));
+    }, ms);
+    attempt().then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error: unknown) => { clearTimeout(timer); reject(error); },
+    );
+  });
 }

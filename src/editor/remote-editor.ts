@@ -130,6 +130,15 @@ export class RemoteEditor {
     return this.socket !== null;
   }
 
+  /** #301: tear down the current connection. Used when a reconnect attempt
+   *  exceeds its deadline — a daemon that accepted the connection and never
+   *  answered must not keep the socket (and a half-made frame on the daemon
+   *  side) once the attempt is abandoned. Every pending request then rejects
+   *  through the normal lost-socket path. */
+  abort(): void {
+    this.socket?.destroy();
+  }
+
   async sendEvent(event: string, params: Record<string, unknown> = {}): Promise<void> {
     await this.sendRequest("client-event", {
       event,

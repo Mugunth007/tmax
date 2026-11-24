@@ -40,6 +40,13 @@ named follow-ups, out of v1 scope per the issue.)
   banner until it has. The poll is suspended for the ladder's duration
   and a terminal resize keeps the banner. Keys are passenger input for
   exactly as long as the banner is up.
+- **No single attempt may eat the ladder's budget.** Every attempt has
+  a deadline (2s). A daemon that accepts the connection and never
+  answers is "in doubt": the attempt is abandoned at its deadline — its
+  socket is closed, so the daemon drops the half-made frame — and the
+  ladder takes its next step. Before, one such attempt held the whole 30
+  seconds (one request timeout): no banner, no retry, then "daemon
+  disconnected". A healthy daemon answers a handshake in milliseconds.
 
 ## Completion criteria
 
@@ -79,6 +86,12 @@ named follow-ups, out of v1 scope per the issue.)
       permanent at once, through the real client: the refusal is the
       daemon's own (its validator builds it); no ladder tick is shown;
       exactly one re-attach is attempted; the banner names it; `q` quits
+- [x] A daemon that accepts the connection and never answers, through
+      the real client: the banner shows, retries continue (several
+      attempts inside the ladder's budget), every abandoned attempt has
+      closed its socket, the client is not given up, and it recovers
+      when the daemon answers again. The deadline itself is pinned by
+      unit tests (`withAttemptDeadline`)
 
 Named follow-ups (v1 scope per the issue + gate polish notes):
 daemon-restart recovery; in-flight turn continuation; a client-side
@@ -92,3 +105,7 @@ An exception that escapes the client's key handler ends the process
 with exit status 0 (seen when a stand-in answered a keypress with
 something that was not a state). A real daemon never does, and the
 behaviour predates this issue; it is unchanged here too.
+The attempt deadline belongs to the ladder, which exists only after a first
+handshake. At FIRST contact a daemon that accepts the connection and never
+answers still costs one request timeout (30s) before "Cannot connect". That
+is the startup path, it predates this issue, and it is unchanged here.

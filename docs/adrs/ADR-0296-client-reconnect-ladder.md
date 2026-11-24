@@ -56,6 +56,15 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   the socket before it has re-synced, and a poll landing in that gap
   painted a normal frame while keys were still being swallowed. The poll
   is suspended for the ladder's duration; a resize keeps the banner.
+- **No single attempt may eat the ladder's budget.** An attempt has a
+  deadline (2s). A daemon that accepts the connection and never answers
+  is "in doubt", which the issue already resolves one way: the client
+  retries. At the deadline the attempt is abandoned and its socket closed
+  (`RemoteEditor.abort`), so the daemon drops the half-made frame and
+  nothing arrives late into a ladder that has moved on.
+  The deadline belongs to the ladder, so it covers re-attach attempts only:
+  at first contact a daemon that accepts and never answers still costs one
+  request timeout before "Cannot connect" (the startup path, unchanged).
 
 ## Lessons (2026-11-24, replay onto main)
 
@@ -115,3 +124,10 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   suspension during the ladder is not caught: the un-bannered frame it
   allows is a race. It is recorded here so that no one assumes every line
   has a test behind it.
+- **A stand-in can create the input; the product has to survive it.** The
+  stand-in daemon was built to place the client in its startup window. Its
+  hold mode is also a daemon that accepts a connection and never answers —
+  and against the real client that froze the screen for thirty seconds with
+  no banner and one attempt. Nothing had tried it, because no real daemon
+  misbehaves that way on purpose. When a test double can produce a shape,
+  ask what the product does with it before the reviewer does.

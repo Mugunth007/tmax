@@ -22,7 +22,7 @@ import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
 import type { HighlightSpan } from "../core/contracts/editor.ts";
 import { Either } from "../utils/task-either.ts";
 import { repaintSnapshot, shouldRepaint, spinnerRowReserved } from "./repaint-decision.ts";
-import { runReconnectLadder, type LadderHandle } from "./reconnect.ts";
+import { runReconnectLadder, withAttemptDeadline, type LadderHandle } from "./reconnect.ts";
 
 function enterAltScreen() {
   process.stdout.write("\x1b[?1049h");
@@ -282,7 +282,13 @@ Requires a running tmax daemon. Start one with:
       onTick: (elapsed, total) => showState(lastState, `reconnecting… (${elapsed}s/${total}s)`),
       // The terminal size rides along: the re-attached client is a NEW frame,
       // and the daemon sizes and readies a frame only from lifecycle events.
-      attempt: () => remote.reconnect({ terminalSize: getDims() }).then((state) => { lastState = state; }).catch((e: unknown) => {
+      // No single attempt may eat the ladder's budget: past its deadline it is
+      // abandoned and its socket goes, so the daemon drops the half-made frame
+      // and nothing arrives late into a ladder that has moved on.
+      attempt: () => withAttemptDeadline(
+        () => remote.reconnect({ terminalSize: getDims() }).then((state) => { lastState = state; }),
+        () => remote.abort(),
+      ).catch((e: unknown) => {
         // A successful connect yielding a version mismatch is PERMANENT —
         // banner names it, no retry loop (the ladder is cancelled; the
         // reject handler's active-guard prevents further steps).

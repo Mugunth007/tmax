@@ -11,7 +11,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runReconnectLadder, reconnectDelayMs, RECONNECT_TOTAL_MS } from "../../src/client/reconnect.ts";
+import { runReconnectLadder, reconnectDelayMs, RECONNECT_TOTAL_MS, RECONNECT_ATTEMPT_DEADLINE_MS, withAttemptDeadline } from "../../src/client/reconnect.ts";
 import { RemoteEditor } from "../../src/editor/remote-editor.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
@@ -120,6 +120,46 @@ describe("#301 ladder scheduling (injected timers)", () => {
     expect(calls).toBe(1); // no further attempts after cancel
     expect(fired).toEqual([]); // cancelled ≠ exhausted
     expect(h.running).toBe(false);
+  });
+});
+
+describe("#301 attempt deadline (a daemon that accepts and never answers)", () => {
+  test("the deadline is well inside the ladder's budget", () => {
+    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeGreaterThan(250);
+    expect(RECONNECT_ATTEMPT_DEADLINE_MS).toBeLessThan(RECONNECT_TOTAL_MS / 4);
+  });
+
+  test("an attempt that settles in time resolves with its own value; the deadline never fires", async () => {
+    let torn = 0;
+    const value = await withAttemptDeadline(async () => "re-attached", () => { torn++; }, 20);
+    expect(value).toBe("re-attached");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(torn).toBe(0);
+  });
+
+  test("an attempt that fails in time rejects with ITS error, not the deadline's", async () => {
+    let torn = 0;
+    const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    await expect(withAttemptDeadline(async () => { throw refused; }, () => { torn++; }, 20)).rejects.toBe(refused);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(torn).toBe(0);
+  });
+
+  test("an attempt that hangs is abandoned at the deadline: its socket is torn down once, the error is typed, and a late success is ignored", async () => {
+    let torn = 0;
+    let settle!: (v: string) => void;
+    const hang = new Promise<string>((resolve) => { settle = resolve; });
+    const started = Date.now();
+    const error = await withAttemptDeadline(() => hang, () => { torn++; }, 20).then(
+      () => { throw new Error("a hanging attempt must not resolve"); },
+      (e: unknown) => e as Error & { code?: string },
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(15);
+    expect(error.code).toBe("ATTEMPT_DEADLINE");
+    expect(torn).toBe(1);
+    settle("too late");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(torn).toBe(1); // nothing else happens afterwards
   });
 });
 
