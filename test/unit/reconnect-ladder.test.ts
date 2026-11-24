@@ -182,6 +182,49 @@ describe("#301 RemoteEditor.reconnect (live daemon)", () => {
     expect(again).toBeDefined();
   });
 
+  test("the re-attached frame is told its terminal size and becomes READY — the startup lifecycle, repeated", async () => {
+    const size = { width: 120, height: 50 };
+    const remote = new RemoteEditor(sockPath);
+    await remote.start();
+    // What the TUI sends once at startup.
+    await remote.sendEvent("first-render", { terminalSize: size });
+    await remote.sendEvent("raw-mode-ready", { terminalSize: size });
+    type FrameRow = { id: string; ready: boolean; rawModeReady: boolean; terminalSize: { width: number; height: number } | null };
+    // The raw RPCs (private on the class — the same cast the other tests use
+    // for its private fields).
+    const rpc = remote as unknown as { sendRequest: (method: string, params: Record<string, unknown>) => Promise<unknown> };
+    const frameRow = async (): Promise<FrameRow> => {
+      const rows = (await rpc.sendRequest("frames", {})) as FrameRow[];
+      const row = rows.find((r) => r.id === remote.frameId);
+      if (!row) throw new Error(`no frame row for ${remote.frameId}`);
+      return row;
+    };
+    // How many rows the daemon serves THIS frame: height − status line −
+    // minibuffer when it knows the terminal, else the 22-row default.
+    const servedRows = async (): Promise<number> => {
+      const raw = (await rpc.sendRequest("render-state", { frameId: remote.frameId })) as { visibleLines: string[] };
+      return raw.visibleLines.length;
+    };
+    expect(await servedRows()).toBe(48);
+    expect((await frameRow()).ready).toBe(true);
+
+    const anyServer = server as unknown as { clients: Map<string, { socket: Socket }> };
+    for (const c of anyServer.clients.values()) c.socket.destroy();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(remote.isConnected).toBe(false);
+
+    await remote.reconnect({ terminalSize: size });
+
+    // The new frame is sized and ready like the one it replaces. It used to
+    // be served the 22-row default and to stay not-ready: nothing on the
+    // success path repeated the startup lifecycle for the new frame.
+    expect(await servedRows()).toBe(48);
+    const row = await frameRow();
+    expect(row.ready).toBe(true);
+    expect(row.rawModeReady).toBe(true);
+    expect(row.terminalSize).toEqual(size);
+  }, 30_000);
+
   test("version mismatch on a successful connect is PERMANENT (typed throw, no retry fuel)", async () => {
     // A stub daemon that completes the handshake with a mismatched version.
     const stubDir = mkdtempSync(join(tmpdir(), "i301-stub-"));

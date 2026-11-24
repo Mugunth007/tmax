@@ -17,7 +17,12 @@ named follow-ups, out of v1 scope per the issue.)
 - **Re-attach** (`RemoteEditor.reconnect`): a NEW frame (the server
   deletes frames on disconnect — existing contract); the view is rebuilt
   from the daemon's CURRENT state (full fetch, no delta assumptions);
-  streaming resumes on the new socket.
+  streaming resumes on the new socket. The new frame knows nothing about
+  the terminal, so the re-attach also repeats the two size-bearing
+  startup events (`first-render`, `raw-mode-ready`) with the TUI's size:
+  the frame is sized and `ready` like the one it replaces. Without them
+  the daemon serves it the 22-row default until the next keypress, and it
+  stays not-ready.
 - **Permanent = exactly two causes**: ladder exhaustion (30s; banner —
   a client-side messages note is a named follow-up below, not v1) and a
   protocol/version mismatch (typed `PROTOCOL_MISMATCH`; banner names it; no retry loop).
@@ -34,6 +39,9 @@ named follow-ups, out of v1 scope per the issue.)
       immediate permanent (typed-throw test against a stub daemon)
 - [x] Cancel via q/Esc mid-ladder (cancel test: no further attempts, no
       exhaustion event)
+- [x] The re-attached frame is told its terminal size and becomes ready
+      (live test: 48 rows served for a 50-row terminal, the `frames` row
+      ready with the size; the same re-attach without a size is unchanged)
 
 Named follow-ups (v1 scope per the issue + gate polish notes):
 daemon-restart recovery; in-flight turn continuation; a client-side

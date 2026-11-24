@@ -252,7 +252,9 @@ Requires a running tmax daemon. Start one with:
     if (reconnecting() || disconnected) return;
     reconnectLadder = runReconnectLadder({
       onTick: (elapsed, total) => renderReconnecting(lastState, elapsed, total),
-      attempt: () => remote.reconnect().then((state) => { lastState = state; }).catch((e: unknown) => {
+      // The terminal size rides along: the re-attached client is a NEW frame,
+      // and the daemon sizes and readies a frame only from lifecycle events.
+      attempt: () => remote.reconnect({ terminalSize: getDims() }).then((state) => { lastState = state; }).catch((e: unknown) => {
         // A successful connect yielding a version mismatch is PERMANENT —
         // banner names it, no retry loop (the ladder is cancelled; the
         // reject handler's active-guard prevents further steps).

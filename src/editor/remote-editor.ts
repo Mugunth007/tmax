@@ -71,10 +71,14 @@ export class RemoteEditor {
    * The client becomes a NEW frame (the server deletes client frames on
    * disconnect — the existing contract) and the view is reconstructed from
    * the daemon's CURRENT state (full fetch — no delta assumptions).
+   * The new frame knows nothing about the terminal: it is served the
+   * 22-row default and stays "not-ready" until the startup lifecycle is
+   * repeated for it. TERMINAL_SIZE (the TUI's) triggers exactly that — the
+   * two size-bearing startup events — before the state is fetched.
    * Throws `PROTOCOL_MISMATCH` when a successful connect yields a version
    * mismatch (permanent per the spec — no retry loop).
    */
-  async reconnect(): Promise<EditorState> {
+  async reconnect(opts: { terminalSize?: { width: number; height: number } } = {}): Promise<EditorState> {
     if (this.socket) return this.cachedState; // already connected
     await this.connect();
     const frameResult = await this.sendRequest("connect-frame", {
@@ -92,6 +96,12 @@ export class RemoteEditor {
     }
     this._clientId = frameResult.clientId ?? null;
     this._frameId = frameResult.frameId;
+    if (opts.terminalSize) {
+      // The daemon only folds these into the new frame's record: its
+      // terminal size, and ready = first-render seen + raw mode ready.
+      await this.sendEvent("first-render", { terminalSize: opts.terminalSize });
+      await this.sendEvent("raw-mode-ready", { terminalSize: opts.terminalSize });
+    }
     const stateJson = await this.sendRequest("render-state", { frameId: this._frameId });
     this.applyStateJson(stateJson as Record<string, unknown>);
     return this.cachedState;
