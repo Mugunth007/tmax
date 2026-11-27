@@ -820,6 +820,10 @@ export class TmaxServer {
   private deleteFrame(id: string): void {
     this.frames.delete(id);
     this.frameObservability.delete(id);
+    // RFC-043, Phase 1: the report of the owner and its buffer go away with
+    // the frame.
+    this.editor.getInterpreter().getDebugState().forgetOwner(id);
+    this.editor.killBuffer(`*Backtrace:${id}*`);
     if (this.activeFrameId === id) {
       // Pick the most recent remaining frame
       let latest: Frame | null = null;

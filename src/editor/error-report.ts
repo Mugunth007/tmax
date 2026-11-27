@@ -60,7 +60,7 @@ export class ErrorReporter {
     const identity = reportIdentity(snapshot);
     // The same error in a row counts up. Another error starts a new report.
     const count = debugState.countOfOwnerReport(scope.owner, identity) + 1;
-    debugState.recordOwnerReport(scope.owner, identity, reportToTlisp(snapshot, scope.owner, count));
+    debugState.recordOwnerReport(scope.owner, identity, reportToTlisp(snapshot, scope.owner, count, (revision) => debugState.handleOfRevision(revision)));
     this.deps.callDebuggerHook(debugState.getLastOwnerReport(scope.owner) as TLispValue);
   }
 }

@@ -174,6 +174,9 @@ export class DebugState {
   private lastSnapshot: FailureSnapshot | null = null;
   /** The latest report of each owner, with the identity of its error and its count. */
   private readonly ownerReports = new Map<string, { identity: string; count: number; report: TLispValue }>();
+  /** The handle of each revision that a report refers to, and the revision of each handle. */
+  private readonly revisionHandles = new Map<SourceRevision, string>();
+  private readonly revisions = new Map<string, SourceRevision>();
 
   /**
    * Start a new evaluation with its own stack.
@@ -379,6 +382,40 @@ export class DebugState {
       });
     }
     return { ...error, snapshot };
+  }
+
+  /**
+   * The handle of a retained revision (RFC-043, Phase 1, item 11): T-Lisp
+   * uses it to open the text that was loaded. The same revision always has
+   * the same handle.
+   * @param revision - The revision
+   * @returns The handle
+   */
+  handleOfRevision(revision: SourceRevision): string {
+    const known = this.revisionHandles.get(revision);
+    if (known) return known;
+    const handle = `r${this.revisionHandles.size + 1}`;
+    this.revisionHandles.set(revision, handle);
+    this.revisions.set(handle, revision);
+    return handle;
+  }
+
+  /**
+   * The exact text of a retained revision.
+   * @param handle - The handle of the revision
+   * @returns The text, or null when no revision has that handle
+   */
+  textOfRevision(handle: string): string | null {
+    return this.revisions.get(handle)?.text ?? null;
+  }
+
+  /**
+   * Forget the report of an owner. It is called when the frame of the owner
+   * goes away, with its report and its buffer.
+   * @param owner - The ID of the frame
+   */
+  forgetOwner(owner: string): void {
+    this.ownerReports.delete(owner);
   }
 
   /**

@@ -1,0 +1,92 @@
+import { describe, test, expect } from "bun:test";
+import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
+import type { Editor } from "../../src/editor/editor.ts";
+import type { EvalError } from "../../src/error/types.ts";
+import type { TLispValue } from "../../src/tlisp/types.ts";
+import { runInScope } from "../../src/tlisp/evaluation-scope.ts";
+
+/**
+ * RFC-043, Phase 1, items 11 and 12: what T-Lisp needs to open a location
+ * at the revision that was retained, and what happens to the report of an
+ * owner when its frame goes away.
+ */
+
+type Hashmap = { type: "hashmap"; value: Map<string, TLispValue> };
+type List = { type: "list"; value: TLispValue[] };
+
+const map = (value: TLispValue | undefined): Map<string, TLispValue> => (value as Hashmap).value;
+const text = (value: TLispValue | undefined): string => (value as { value: string }).value;
+const numberOf = (value: TLispValue | undefined): number => (value as { value: number }).value;
+
+/** Run a failing command for an owner. */
+const fail = (editor: Editor, owner: string): Promise<void> =>
+  runInScope({ origin: "command", owner }, () => editor.executeCommandAsync("(car 1)")).catch(() => undefined) as Promise<void>;
+
+describe("RFC-043 phase 1: a location names the revision that was retained", () => {
+  test("every location of a report has a handle, and the handle gives the exact text that was loaded", async () => {
+    const editor = await createStartedEditor();
+    const source = "(defun fails (x)\n  (+ 0 (car x)))\n(fails 1)";
+    await runInScope({ origin: "command", owner: "frame-1" }, () =>
+      editor.executeCommandAsync(source)).catch(() => undefined);
+
+    const report = executeTlisp(editor, '(debugger-last-report "frame-1")');
+    const failure = map(map(report).get("failure"));
+    expect(text(failure.get("module"))).toBe("<string>");
+    const handle = text(failure.get("revision"));
+    expect(handle).not.toBe("");
+    expect(executeTlisp(editor, `(debugger-revision-text "${handle}")`).value).toBe(source);
+
+    // The frames carry the handle of their call location too.
+    const frames = (map(report).get("frames") as List).value;
+    for (const frame of frames) {
+      const call = map(map(frame).get("call"));
+      expect(text(call.get("revision"))).toBe(handle);
+    }
+  });
+
+  test("the failure location names the source of the function, and the call location the source of the call", async () => {
+    const editor = await createStartedEditor();
+    const definition = "(defun module-fn (x) (+ 0 (car x)))";
+    executeTlisp(editor, definition);
+    await runInScope({ origin: "command", owner: "frame-1" }, () =>
+      editor.executeCommandAsync("(module-fn 1)")).catch(() => undefined);
+
+    const report = executeTlisp(editor, '(debugger-last-report "frame-1")');
+    const failureHandle = text(map(map(report).get("failure")).get("revision"));
+    expect(executeTlisp(editor, `(debugger-revision-text "${failureHandle}")`).value).toBe(definition);
+
+    const frames = (map(report).get("frames") as List).value;
+    const callee = frames.find((frame) => text(map(frame).get("name")) === "module-fn")!;
+    const callHandle = text(map(map(callee).get("call")).get("revision"));
+    expect(callHandle).not.toBe(failureHandle);
+    expect(executeTlisp(editor, `(debugger-revision-text "${callHandle}")`).value).toBe("(module-fn 1)");
+  });
+
+  test("a handle that does not exist gives nil", async () => {
+    const editor = await createStartedEditor();
+    expect(executeTlisp(editor, '(debugger-revision-text "r-nothing")').type).toBe("nil");
+  });
+});
+
+describe("RFC-043 phase 1: an owner that goes away", () => {
+  test("its report is forgotten with its frame", async () => {
+    const editor = await createStartedEditor();
+    await fail(editor, "frame-going");
+    expect(executeTlisp(editor, '(debugger-last-report "frame-going")').type).toBe("hashmap");
+
+    editor.getInterpreter().getDebugState().forgetOwner("frame-going");
+
+    expect(executeTlisp(editor, '(debugger-last-report "frame-going")').type).toBe("nil");
+  });
+
+  test("the same error under an owner that stayed keeps its count", async () => {
+    const editor = await createStartedEditor();
+    await fail(editor, "frame-a");
+    await fail(editor, "frame-b");
+    editor.getInterpreter().getDebugState().forgetOwner("frame-a");
+    await fail(editor, "frame-b");
+
+    const report = executeTlisp(editor, '(debugger-last-report "frame-b")');
+    expect(numberOf(map(report).get("count"))).toBe(2);
+  });
+});

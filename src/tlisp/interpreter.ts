@@ -118,6 +118,17 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right(debugState.getLastOwnerReport(owner.value as string) ?? createNil());
     });
 
+    // RFC-043, Phase 1, item 11: the exact text of a revision that a report
+    // refers to, so that a location opens at the revision that was retained.
+    this.defineBuiltin("debugger-revision-text", (args) => {
+      const handle = args[0];
+      if (!handle || handle.type !== "string") {
+        return Either.left({ type: 'EvalError', variant: 'TypeError', message: 'debugger-revision-text requires the handle of a revision' });
+      }
+      const text = debugState.textOfRevision(handle.value as string);
+      return Either.right(text === null ? createNil() : { type: 'string', value: text });
+    });
+
     // RFC-043, Phase 1, item 10: the stack of the latest error, read from its
     // snapshot. The evaluation of this builtin has its own stack, and that
     // one is empty.
