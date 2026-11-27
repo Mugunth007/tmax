@@ -159,7 +159,7 @@ compare and `check` says so.
 | `heavy-commands` (B2) | At most 5% slower | median wall time per row |
 | `startup` (B4) | At most 5% slower | median wall time of one `startEditor` |
 | `tail-loop` (B6) | Retained memory does not grow with the number of steps | per evaluator: median `retained_bytes` at 1,000,000 steps minus at 1,000 steps, at most 1 MiB |
-| `suite-time` (M6) | At most 10% slower | median wall time of a run |
+| `suite-time` (M6) | At most 10% slower | median wall time of a run; only records of the same suite (same number of tests) are compared |
 | all others | none in RFC-044 §7 | the change is printed, verdict `NO LIMIT` |
 
 The 1 MiB of the tail-loop limit turns "does not grow" into a check: over a
@@ -179,7 +179,7 @@ missing, and the exit code of `bench check` says which kind it was:
 | `PASS`, `FAIL` | The limit is met or broken | 0 / 1 |
 | `NOT RUN` | The row's workload did not run, or the row is missing, in the newest result | 1 |
 | `NO BASELINE` | The baseline has no number for the row | 2 |
-| `TOO FEW SAMPLES` | A side has fewer than 5 samples, so the limit is not judged | 2 |
+| `TOO FEW SAMPLES` | A side has fewer than 3 warm-up runs or fewer than 5 samples, so the limit is not judged | 2 |
 | `NOT COMPARABLE` | Same commit, another machine or Bun, another amount of work, incomplete or non-finite samples | 2 |
 | `NO LIMIT` | §7 sets no limit for the benchmark; the change is shown only | 0 |
 
@@ -188,11 +188,23 @@ The baseline suite-time file has one sample, by the order, so `bench check`
 reports `TOO FEW SAMPLES` for it: one observation cannot carry a 10% limit.
 Rows that the baseline has and the newest result lacks are printed too.
 
+**Load is recorded, and it is not nothing.** When either record of a
+comparison says `loadAbove2: true`, `bench check` prints how many comparisons
+that is. Those timing differences are not a controlled comparison: §6 asks
+for nothing else running. Every baseline file in `bench/results/` was taken
+with a load average above 2 (6 to 16, from other work on the machine). The
+baselines are therefore provisional: the shapes (which mode is slowest, the
+sync-against-async ratios, the memory readings) hold, and the absolute times
+are those of a loaded machine. Re-record both sides on a quiet machine before
+a PASS or FAIL on them is relied on.
+
 ### The rule for the numbers (RFC-044 §6)
 
 - **Warm-up, then samples.** `record` calls each workload 3 times without
   recording, then 5 times. The raw samples, the median and the 95th percentile
   (nearest rank, so with 5 samples the largest) are in the result file.
+  `bench check` judges a limit only when both records have at least 3 warm-up
+  runs and at least 5 samples.
 - **The environment is in every file**: commit, date, machine (platform, CPU
   model, CPU count, memory), Bun version, and the load average at the start and
   at the end. When either load average is above 2, the file says
@@ -204,11 +216,18 @@ Rows that the baseline has and the newest result lacks are printed too.
   write when `src/`, `bench/`, `scripts/`, `tmax-use/` or `package.json` have
   uncommitted changes, so the commit in the name is the code that was measured,
   and it never overwrites a result file.
-- **`suite-time` is one sample.** A run takes many minutes; the baseline order
-  says to take it once. Its file says `warmupRuns: 0` and `measuredRuns: 1`.
-  It is one observation, not a sample set under §6. The row has run when the
-  wrapper printed its summary line, also when tests fail: the pass and fail
-  counts are in the row's notes.
+- **`suite-time` runs once by default.** A run takes about 13 minutes, and the
+  baseline order says to take it once, so `bench record suite-time` makes one
+  run: its file says `warmupRuns: 0` and `measuredRuns: 1`. It is one
+  observation, not a sample set under §6, and `bench check` reports `TOO FEW
+  SAMPLES` for it. A suite-time record that can be judged needs
+  `--warmup=3 --runs=5` on both commits (eight runs, about 100 minutes each
+  time). Every measured run must reach its summary line and must be the same
+  work (same number of tests and files, same pass, fail and exit counts);
+  otherwise the row says which run differed and has no samples. The row has
+  run also when tests fail: the pass and fail counts are in its notes, and
+  `ops` is the number of tests, so records of two different suites are NOT
+  COMPARABLE.
 
 ### What the new benchmarks measure
 

@@ -24,7 +24,7 @@ import { runHeavyBench } from "./micro-heavy.ts";
 import { runKeymodesBench } from "./micro-keymodes.ts";
 import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
 import { runSyncAsyncBench } from "./micro-syncasync.ts";
-import { runSuiteTimeBench, type SuiteTimeOptions } from "./suite-time.ts";
+import { runSuiteOnce, sampleSuite } from "./suite-time.ts";
 import type { BenchResult, BenchSize } from "./output.ts";
 import { loadavg } from "os";
 import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, LOAD_LIMIT, beginRecord, listResultFiles, readRecord, resolveRecords, sample, writeRecord, type BenchRow, type SampleOptions } from "./results.ts";
@@ -39,7 +39,14 @@ export interface Recorded {
   readonly output?: string;
 }
 
-export type RecordRun = (opts: SampleOptions & { suite: SuiteTimeOptions }) => Promise<Recorded>;
+/** `suite` says how many times the suite runs (warm-up, then measured). Every other benchmark takes `warmup` and `runs`. */
+export interface SuiteCounts {
+  readonly timeoutMs?: number;
+  readonly warmup: number;
+  readonly runs: number;
+}
+
+export type RecordRun = (opts: SampleOptions & { suite: SuiteCounts }) => Promise<Recorded>;
 
 const SIZES: readonly BenchSize[] = ["small", "medium", "large"];
 
@@ -93,10 +100,8 @@ export const RECORDABLE: readonly { readonly name: string; readonly run: RecordR
   { name: "keynorm", run: sized(runKeynormBench) },
   {
     name: "suite-time",
-    run: async (opts) => {
-      const { rows, output } = await runSuiteTimeBench(opts.suite);
-      return { rows, output, warmupRuns: 0, measuredRuns: 1 };
-    },
+    // One run by default (the order for the baseline says "take it once"); explicit --warmup and --runs are honored.
+    run: async (opts) => sampleSuite({ warmup: opts.suite.warmup, runs: opts.suite.runs }, (o) => runSuiteOnce(o)),
   },
 ];
 
@@ -136,7 +141,7 @@ export function isRecordable(name: string): boolean {
   return RECORDABLE.some((r) => r.name === name);
 }
 
-export interface RecordOptions extends SampleOptions, SuiteTimeOptions {
+export interface RecordOptions extends SampleOptions, Omit<SuiteCounts, "warmup" | "runs"> {
   readonly baseline: boolean;
 }
 
@@ -150,7 +155,7 @@ export async function measureOne(
   name: string,
   warmup: number,
   runs: number,
-  suite: SuiteTimeOptions = {},
+  suite: SuiteCounts = { warmup: 0, runs: 1 },
 ): Promise<{ recorded: Recorded; lines: readonly string[] }> {
   const entry = RECORDABLE.find((r) => r.name === name);
   if (!entry) throw new Error(`bench: unknown benchmark "${name}"`);
@@ -171,7 +176,7 @@ export async function recordOne(name: string, opts: RecordOptions): Promise<stri
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
   const open = beginRecord();
-  const { recorded } = await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs });
+  const { recorded } = await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs, warmup: opts.warmup ?? 0, runs: opts.runs ?? 1 });
   const { record, path } = writeRecord(open, name, recorded.rows, {
     warmupRuns: recorded.warmupRuns,
     measuredRuns: recorded.measuredRuns,
@@ -204,6 +209,8 @@ export function checkAll(): CheckOutcome {
   const rows: CheckRow[] = [];
   const lines: string[] = [];
   let unjudged = 0;
+  let compared = 0;
+  let loaded = 0;
   for (const entry of listResultFiles()) {
     const { newest, baseline } = resolveRecords(entry);
     if (!newest) {
@@ -216,9 +223,20 @@ export function checkAll(): CheckOutcome {
       unjudged += 1;
       continue;
     }
-    rows.push(...compareRecords(readRecord(newest), readRecord(baseline)));
+    const newestRecord = readRecord(newest);
+    const baselineRecord = readRecord(baseline);
+    compared += 1;
+    if (newestRecord.loadAbove2 || baselineRecord.loadAbove2) loaded += 1;
+    rows.push(...compareRecords(newestRecord, baselineRecord));
   }
   if (rows.length > 0) lines.push(formatCheck(rows));
+  if (loaded > 0) {
+    lines.push(
+      `\n${loaded} of ${compared} comparison(s) use a record taken with a load average above 2 (the file says loadAbove2: true): `
+      + "RFC-044 §6 asks for nothing else running. Their timing differences are not a controlled comparison; "
+      + "re-record both sides on a quiet machine before a verdict on them is relied on.",
+    );
+  }
   const counts = countVerdicts(rows);
   const failed = rows.filter((r) => isFailure(r.verdict)).length;
   unjudged += rows.filter((r) => isUnjudged(r.verdict)).length;

@@ -38,7 +38,16 @@ import { runRenderBench } from "./micro-render.ts";
 import { runStartupBench } from "./micro-startup.ts";
 import { runKeynormBench } from "./micro-keynorm.ts";
 import { formatResults, summarize, type BenchResult, type BenchSize } from "./output.ts";
-import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE, recordOne, type RecordOptions } from "./record.ts";
+import {
+  checkAll,
+  isRecordable,
+  measureOne,
+  parseRunArgs,
+  RECORDABLE,
+  recordOne,
+  type RecordOptions,
+  type SuiteCounts,
+} from "./record.ts";
 import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS } from "./results.ts";
 
 const ALL_SIZES: readonly BenchSize[] = ["small", "medium", "large"];
@@ -106,15 +115,19 @@ async function run(argv: readonly string[], baseline: boolean): Promise<number> 
   const opts: RecordOptions = { baseline, ...counts };
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
+  // The suite runs once unless counts are given: one run takes about 13 minutes, and the order for the baseline says "take it once".
+  const suite: SuiteCounts = counts.warmup === undefined && counts.runs === undefined
+    ? { warmup: 0, runs: 1 }
+    : { warmup, runs };
   const wanted = names.length > 0 ? RECORDABLE.filter((r) => names.includes(r.name)) : RECORDABLE;
   process.stdout.write(
     `bench ${baseline ? "record" : "measure"}: ${wanted.length} benchmark(s), ${warmup} warm-up run(s) and `
-    + `${runs} measured run(s) each,${baseline ? " written as baseline" : " nothing is written"}\n`,
+    + `${runs} measured run(s) each (suite-time: ${suite.warmup} and ${suite.runs}),${baseline ? " written as baseline" : " nothing is written"}\n`,
   );
   for (const { name } of wanted) {
     const lines = baseline
       ? await recordOne(name, opts)
-      : (await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs })).lines;
+      : (await measureOne(name, warmup, runs, { ...suite, timeoutMs: opts.timeoutMs })).lines;
     for (const line of lines) process.stdout.write(line + "\n");
   }
   return 0;

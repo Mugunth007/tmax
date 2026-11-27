@@ -44,7 +44,7 @@ import {
 } from "../../bench/micro-syncasync.ts";
 import { requirePrivateSocket } from "../../bench/private-env.ts";
 import { isRecordable, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
-import { parseSuiteResult } from "../../bench/suite-time.ts";
+import { parseSuiteResult, runSuiteOnce, sampleSuite, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
   countVerdicts,
@@ -52,6 +52,7 @@ import {
   isFailure,
   isUnjudged,
   LIMITS,
+  sampleProblems,
   TAIL_LOOP_GROWTH_LIMIT_BYTES,
   type CheckRow,
   type Verdict,
@@ -179,7 +180,10 @@ const MACHINE: MachineInfo = { platform: "test", arch: "test", cpu: "test", logi
 function record(
   benchmark: string,
   medians: Record<string, number>,
-  opts: { commit?: string; ran?: Record<string, boolean>; measuredRuns?: number; ops?: Record<string, number>; machine?: Partial<MachineInfo>; bun?: string } = {},
+  opts: {
+    commit?: string; ran?: Record<string, boolean>; measuredRuns?: number; warmups?: number;
+    ops?: Record<string, number>; machine?: Partial<MachineInfo>; bun?: string;
+  } = {},
 ): BenchRecord {
   const samples = Array.from({ length: opts.measuredRuns ?? DEFAULT_MEASURED_RUNS }, () => 1);
   return {
@@ -193,7 +197,7 @@ function record(
     loadAverageAtStart: [0, 0, 0],
     loadAbove2: false,
     debugger: "off",
-    warmupRuns: 3,
+    warmupRuns: opts.warmups ?? DEFAULT_WARMUP_RUNS,
     measuredRuns: opts.measuredRuns ?? DEFAULT_MEASURED_RUNS,
     rows: Object.entries(medians).map(([name, value]) => ({
       name,
@@ -240,12 +244,26 @@ describe("RFC-044 §7 — the limits", () => {
   });
 
   test("a record of one run is TOO FEW SAMPLES: the 10% limit is not judged on one observation", () => {
-    const one = { measuredRuns: 1 };
+    const one = { measuredRuns: 1, warmups: 0 };
     const base = timeRecord("suite-time", { "unit-suite": 100 }, BASE, one);
     const newer = timeRecord("suite-time", { "unit-suite": 130 }, NEW, one);
     const rows = compareRecords(newer, base);
     expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
-    expect(rows[0]!.reason).toContain("at least 5 measured runs");
+    expect(rows[0]!.reason).toContain("at least 3 warm-up runs and 5 measured runs: the newest has 0 and 1, the baseline 0 and 1");
+  });
+
+  test("a side with fewer than 3 warm-up runs is TOO FEW SAMPLES, even with 5 samples", () => {
+    const base = timeRecord("startup", { "start-editor": 100 }, BASE);
+    expect(verdicts(timeRecord("startup", { "start-editor": 100 }, NEW), base)).toEqual({ "start-editor": "PASS" });
+    for (const warmupRuns of [0, 2]) {
+      const newest = { ...timeRecord("startup", { "start-editor": 100 }, NEW), warmupRuns };
+      const rows = compareRecords(newest, base);
+      expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
+      expect(rows[0]!.reason).toBe(`RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has ${warmupRuns} and 5, the baseline 3 and 5`);
+      const baseSide = { ...timeRecord("startup", { "start-editor": 100 }, BASE), warmupRuns };
+      expect(compareRecords(timeRecord("startup", { "start-editor": 100 }, NEW), baseSide)[0]!.reason)
+        .toBe(`RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline ${warmupRuns} and 5`);
+    }
   });
 
   test("a benchmark without a limit in §7 shows the change and gets NO LIMIT", () => {
@@ -286,12 +304,15 @@ describe("RFC-044 §6 — what must hold before a limit is judged", () => {
     expect(verdicts(timeRecord("keys-modes", { normal: 100 }, NEW, { ops: { normal: 500 } }), base)).toEqual({ normal: "NOT COMPARABLE" });
   });
 
-  test("samples that are fewer than the record says, or not finite, are NOT COMPARABLE", () => {
+  test("a sample that is missing is TOO FEW SAMPLES; a sample that is not finite is NOT COMPARABLE", () => {
     const base = timeRecord("keys-modes", { normal: 100 }, BASE);
     const full = timeRecord("keys-modes", { normal: 100 }, NEW).rows[0]!.metrics[0]!;
     const short = withRowMetrics(timeRecord("keys-modes", { normal: 100 }, NEW), 0, [{ ...full, samples: full.samples.slice(0, -1) }]);
-    expect(verdicts(short, base)).toEqual({ normal: "NOT COMPARABLE" });
-    expect(compareRecords(short, base)[0]!.reason).toContain("4 samples");
+    // Four samples are fewer than §6 asks: not judged, and the reason says how many there are.
+    expect(verdicts(short, base)).toEqual({ normal: "TOO FEW SAMPLES" });
+    expect(compareRecords(short, base)[0]!.reason).toBe("RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 4, the baseline 3 and 5");
+    // The record says 5 measured runs and has 4 samples: that too is reported, once the count is enough to look.
+    expect(sampleProblems(short, short.rows[0]!)[0]).toContain("4 samples, the record says 5 measured runs");
 
     const samples = full.samples.map((v, i) => (i === 2 ? Number.POSITIVE_INFINITY : v));
     const broken = withRowMetrics(timeRecord("keys-modes", { normal: 100 }, NEW), 0, [{ ...full, samples }]);
@@ -343,7 +364,7 @@ describe("RFC-044 §6 — what must hold before a limit is judged", () => {
     expect(text).toContain("at most 5% slower");
     const unjudged = compareRecords(timeRecord("suite-time", { "unit-suite": 100 }, NEW, { measuredRuns: 1 }), timeRecord("suite-time", { "unit-suite": 100 }, BASE, { measuredRuns: 1 }));
     expect(formatCheck(unjudged)).toContain("TOO FEW SAMPLES");
-    expect(formatCheck(unjudged)).toContain("at least 5 measured runs");
+    expect(formatCheck(unjudged)).toContain("at least 3 warm-up runs and 5 measured runs");
   });
 
   test("result files are grouped per benchmark; the newest non-baseline result and the newest baseline are found by date", () => {
@@ -499,6 +520,86 @@ describe("RFC-044 M6 — reading one run of the suite", () => {
 
   test("a signal code that Bun left undefined means: not stopped", () => {
     expect(parseSuiteResult(tail, 1, undefined, "/s").ran).toBe(true);
+  });
+
+  /** A suite runner for tests: every call answers with the given milliseconds and the same completed run. */
+  function fakeSuite(answer: (call: number) => SuiteRun): { calls: number[]; run: () => Promise<SuiteRun> } {
+    const calls: number[] = [];
+    let call = 0;
+    return {
+      calls,
+      run: async () => {
+        call += 1;
+        calls.push(call);
+        return answer(call);
+      },
+    };
+  }
+
+  const outputOf = (tests: number) => `run-unit-tests: batch 1/1\n${tests - 21} pass\n21 fail\nRan ${tests} tests across 346 files. [700.00s]\n`;
+
+  function suiteRun(ms: number, output = outputOf(4665), exitCode: number | null = 1, signal: unknown = null): SuiteRun {
+    return { ms, output, result: parseSuiteResult(output, exitCode, signal, "/private/s") };
+  }
+
+  test("the suite follows the sampling rule: 3 warm-ups, then 5 measured runs, and only their times are the samples", async () => {
+    const fake = fakeSuite((call) => suiteRun(call * 1000));
+    const recorded = await sampleSuite({ warmup: 3, runs: 5 }, () => fake.run());
+    expect(fake.calls).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(recorded.warmupRuns).toBe(3);
+    expect(recorded.measuredRuns).toBe(5);
+    const row = recorded.rows[0]!;
+    expect(row.ran).toBe(true);
+    expect(row.metrics[0]!.samples).toEqual([4000, 5000, 6000, 7000, 8000]);
+    expect(row.ops).toBe(4665);
+    expect(recorded.output.split("Ran 4665 tests").length - 1).toBe(8);
+    expect(row.notes?.fail).toBe(21);
+    expect(String(row.notes?.note)).toContain("as RFC-044 §6 asks");
+  });
+
+  test("one run is one observation, and the row says so", async () => {
+    const fake = fakeSuite(() => suiteRun(700_000));
+    const recorded = await sampleSuite({ warmup: 0, runs: 1 }, () => fake.run());
+    expect(fake.calls).toEqual([1]);
+    expect(recorded.rows[0]!.metrics[0]!.samples).toEqual([700_000]);
+    expect(String(recorded.rows[0]!.notes?.note)).toContain("Fewer runs than RFC-044 §6 asks");
+  });
+
+  test("a measured run that did not run makes the row one that did not run, with the run and the reason", async () => {
+    const fake = fakeSuite((call) => (call === 5 ? suiteRun(9000, "run-unit-tests: batch 1/1\n....", null, "SIGTERM") : suiteRun(call * 1000)));
+    const recorded = await sampleSuite({ warmup: 3, runs: 5 }, () => fake.run());
+    const row = recorded.rows[0]!;
+    expect(row.ran).toBe(false);
+    expect(row.metrics).toEqual([]);
+    expect(row.error).toContain("run 2 did not run");
+    expect(row.error).toContain("SIGTERM");
+  });
+
+  test("a measured run that is not the same work (another number of tests) is not a sample", async () => {
+    const fake = fakeSuite((call) => suiteRun(call * 1000, call === 6 ? outputOf(4660) : outputOf(4665)));
+    const recorded = await sampleSuite({ warmup: 3, runs: 5 }, () => fake.run());
+    const row = recorded.rows[0]!;
+    expect(row.ran).toBe(false);
+    expect(row.error).toContain("run 3 is not the same work as run 1");
+  });
+
+  test("sampleSuite rejects counts that cannot make a sample", async () => {
+    const fake = fakeSuite(() => suiteRun(1));
+    await expect(sampleSuite({ warmup: -1, runs: 1 }, () => fake.run())).rejects.toThrow();
+    await expect(sampleSuite({ warmup: 0, runs: 0 }, () => fake.run())).rejects.toThrow();
+  });
+});
+
+describe("RFC-044 M6 — the suite runner refuses a socket that is not private", () => {
+  test("without TMAX_SOCKET nothing is started", async () => {
+    const saved = process.env.TMAX_SOCKET;
+    delete process.env.TMAX_SOCKET;
+    try {
+      await expect(runSuiteOnce({ timeoutMs: 1000 })).rejects.toThrow("TMAX_SOCKET is not set");
+    } finally {
+      if (saved === undefined) delete process.env.TMAX_SOCKET;
+      else process.env.TMAX_SOCKET = saved;
+    }
   });
 });
 

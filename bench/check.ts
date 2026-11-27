@@ -10,7 +10,7 @@
  * NOT RUN) instead of passing. Nothing is judged on no evidence.
  */
 
-import { DEFAULT_MEASURED_RUNS, metricOf, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
+import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
 
 /**
  * A limit of RFC-044 §7.
@@ -176,15 +176,7 @@ function eligibility(
       reason: `${newestRows.length < expectedRows ? `the newest result has ${newestRows.length} of ${expectedRows} rows` : "not run in the newest result"}: ${[...new Set([name, ...missing])].join(", ")}`,
     };
   }
-  const problems = [
-    ...recordLevel,
-    ...newestRows.filter((r) => r.ran && !metricOf(r, metric)).map((r) => `row "${r.name}" of the newest result has no ${metric} metric`),
-    ...baselineRows.filter((r) => r.ran && !metricOf(r, metric)).map((r) => `row "${r.name}" of the baseline has no ${metric} metric`),
-    ...newestRows.flatMap((r) => sampleProblems(newest, r)),
-    ...baselineRows.flatMap((r) => sampleProblems(baseline, r)),
-    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric))),
-  ];
-  if (problems.length > 0) return { verdict: "NOT COMPARABLE", reason: problems.join("; ") };
+  if (recordLevel.length > 0) return { verdict: "NOT COMPARABLE", reason: recordLevel.join("; ") };
   if (baselineRows.length !== expectedRows || baselineRows.some((r) => !r.ran)) {
     const missing = baselineRows.filter((r) => !r.ran).map((r) => r.name);
     return {
@@ -192,13 +184,29 @@ function eligibility(
       reason: `the baseline has ${baselineRows.length < expectedRows ? `${baselineRows.length} of ${expectedRows} rows` : "no number"} for ${[...new Set([name, ...missing])].join(", ")}`,
     };
   }
-  const fewest = (record: BenchRecord, rows: readonly BenchRow[]) =>
-    Math.min(record.measuredRuns, ...rows.map((r) => metricOf(r, metric)?.samples.length ?? 0));
-  const a = fewest(newest, newestRows);
-  const b = fewest(baseline, baselineRows);
-  if (a < DEFAULT_MEASURED_RUNS || b < DEFAULT_MEASURED_RUNS) {
-    return { verdict: "TOO FEW SAMPLES", reason: `RFC-044 §6 asks for at least ${DEFAULT_MEASURED_RUNS} measured runs: the newest has ${a}, the baseline ${b}` };
+  const withoutMetric = [...newestRows, ...baselineRows].filter((r) => !metricOf(r, metric));
+  if (withoutMetric.length > 0) {
+    return { verdict: "NOT COMPARABLE", reason: withoutMetric.map((r) => `row "${r.name}" has no ${metric} metric`).join("; ") };
   }
+  const fewestSamples = (record: BenchRecord, rows: readonly BenchRow[]) =>
+    Math.min(record.measuredRuns, ...rows.map((r) => metricOf(r, metric)?.samples.length ?? 0));
+  const a = fewestSamples(newest, newestRows);
+  const b = fewestSamples(baseline, baselineRows);
+  const tooFew = newest.warmupRuns < DEFAULT_WARMUP_RUNS || baseline.warmupRuns < DEFAULT_WARMUP_RUNS
+    || a < DEFAULT_MEASURED_RUNS || b < DEFAULT_MEASURED_RUNS;
+  if (tooFew) {
+    return {
+      verdict: "TOO FEW SAMPLES",
+      reason: `RFC-044 §6 asks for at least ${DEFAULT_WARMUP_RUNS} warm-up runs and ${DEFAULT_MEASURED_RUNS} measured runs: `
+        + `the newest has ${newest.warmupRuns} and ${a}, the baseline ${baseline.warmupRuns} and ${b}`,
+    };
+  }
+  const problems = [
+    ...newestRows.flatMap((r) => sampleProblems(newest, r)),
+    ...baselineRows.flatMap((r) => sampleProblems(baseline, r)),
+    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric))),
+  ];
+  if (problems.length > 0) return { verdict: "NOT COMPARABLE", reason: problems.join("; ") };
   return undefined;
 }
 
