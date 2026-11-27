@@ -38,7 +38,7 @@ import { runRenderBench } from "./micro-render.ts";
 import { runStartupBench } from "./micro-startup.ts";
 import { runKeynormBench } from "./micro-keynorm.ts";
 import { formatResults, summarize, type BenchResult, type BenchSize } from "./output.ts";
-import { checkAll, isRecordable, measureOne, RECORDABLE, recordOne, type RecordOptions } from "./record.ts";
+import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE, recordOne, type RecordOptions } from "./record.ts";
 import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS } from "./results.ts";
 
 const ALL_SIZES: readonly BenchSize[] = ["small", "medium", "large"];
@@ -95,53 +95,44 @@ async function dispatch(name: BenchName, size: BenchSize | undefined): Promise<B
   return results;
 }
 
-/** The arguments that `record` and `measure` share: benchmark names, and counts that may be raised but not lowered. */
-function parseRunArgs(argv: readonly string[]): { names: string[]; counts: { warmup?: number; runs?: number } } | string {
-  const counts: { warmup?: number; runs?: number } = {};
-  for (const arg of argv) {
-    const m = /^--(warmup|runs)=(\d+)$/.exec(arg);
-    if (!m) continue;
-    const value = Number(m[2]);
-    const least = m[1] === "warmup" ? DEFAULT_WARMUP_RUNS : DEFAULT_MEASURED_RUNS;
-    if (value < least) return `${m[1] === "warmup" ? "--warmup" : "--runs"} must be at least ${least} (RFC-044 §6)`;
-    counts[m[1] as "warmup" | "runs"] = value;
-  }
-  const names = argv.filter((a) => !a.startsWith("--"));
-  for (const name of names) {
-    if (!isRecordable(name)) return `unknown benchmark "${name}"\n\n${usage()}`;
-  }
-  return { names, counts };
-}
-
 /** `bench record` and `bench measure`. Returns the exit code. */
 async function run(argv: readonly string[], baseline: boolean): Promise<number> {
-  const parsed = parseRunArgs(argv);
+  const parsed = parseRunArgs(argv, baseline, usage());
   if (typeof parsed === "string") {
     process.stderr.write(`bench: ${parsed}\n`);
     return 2;
   }
   const { names, counts } = parsed;
   const opts: RecordOptions = { baseline, ...counts };
+  const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
+  const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
   const wanted = names.length > 0 ? RECORDABLE.filter((r) => names.includes(r.name)) : RECORDABLE;
   process.stdout.write(
-    `bench ${baseline ? "record" : "measure"}: ${wanted.length} benchmark(s), ${opts.warmup ?? DEFAULT_WARMUP_RUNS} warm-up run(s) and `
-    + `${opts.runs ?? DEFAULT_MEASURED_RUNS} measured run(s) each,${baseline ? " as baseline" : " nothing is written"}\n`,
+    `bench ${baseline ? "record" : "measure"}: ${wanted.length} benchmark(s), ${warmup} warm-up run(s) and `
+    + `${runs} measured run(s) each,${baseline ? " written as baseline" : " nothing is written"}\n`,
   );
   for (const { name } of wanted) {
-    for (const line of baseline
+    const lines = baseline
       ? await recordOne(name, opts)
-      : (await measureOne(name, opts.warmup ?? DEFAULT_WARMUP_RUNS, opts.runs ?? DEFAULT_MEASURED_RUNS, { timeoutMs: opts.timeoutMs })).lines) {
-      process.stdout.write(line + "\n");
-    }
+      : (await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs })).lines;
+    for (const line of lines) process.stdout.write(line + "\n");
   }
   return 0;
 }
 
-/** `bench check`. Returns 1 when a row breaks a limit. */
+/** `bench check`. 0: every limited row passes. 1: a limit is broken or a limited workload does not run. 2: something cannot be judged. */
 function check(): number {
-  const { lines, failed } = checkAll();
+  const { lines, failed, unjudged } = checkAll();
   for (const line of lines) process.stdout.write(line + "\n");
-  return failed > 0 ? 1 : 0;
+  if (failed > 0) {
+    process.stdout.write(`\nbench check: ${failed} row(s) fail a limit of RFC-044 §7 or did not run.\n`);
+    return 1;
+  }
+  if (unjudged > 0) {
+    process.stdout.write(`\nbench check: ${unjudged} row(s) or benchmark(s) cannot be judged (no result after the baseline, no baseline, too few samples, or not comparable).\n`);
+    return 2;
+  }
+  return 0;
 }
 
 async function main(): Promise<number> {

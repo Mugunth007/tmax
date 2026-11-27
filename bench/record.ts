@@ -27,23 +27,8 @@ import { runSyncAsyncBench } from "./micro-syncasync.ts";
 import { runSuiteTimeBench, type SuiteTimeOptions } from "./suite-time.ts";
 import type { BenchResult, BenchSize } from "./output.ts";
 import { loadavg } from "os";
-import {
-  DEFAULT_MEASURED_RUNS,
-  DEFAULT_WARMUP_RUNS,
-  LOAD_LIMIT,
-  beginRecord,
-  compareRecords,
-  countVerdicts,
-  formatCheck,
-  listResultFiles,
-  readRecord,
-  resolveRecords,
-  sample,
-  writeRecord,
-  type BenchRow,
-  type CheckRow,
-  type SampleOptions,
-} from "./results.ts";
+import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, LOAD_LIMIT, beginRecord, listResultFiles, readRecord, resolveRecords, sample, writeRecord, type BenchRow, type SampleOptions } from "./results.ts";
+import { compareRecords, countVerdicts, formatCheck, isFailure, isUnjudged, type CheckRow } from "./check.ts";
 
 /** What one benchmark returns to `record`. */
 export interface Recorded {
@@ -115,6 +100,38 @@ export const RECORDABLE: readonly { readonly name: string; readonly run: RecordR
   },
 ];
 
+/**
+ * The arguments that `record` and `measure` share: benchmark names, and
+ * counts that may be raised but not lowered (RFC-044 §6). `--baseline` is
+ * for `record` only. Returns the reason when the arguments are not allowed.
+ */
+export function parseRunArgs(
+  argv: readonly string[],
+  baseline: boolean,
+  usage: string,
+): { names: string[]; counts: { warmup?: number; runs?: number } } | string {
+  const counts: { warmup?: number; runs?: number } = {};
+  for (const arg of argv) {
+    const m = /^--(warmup|runs)=(\d+)$/.exec(arg);
+    if (m) {
+      const value = Number(m[2]);
+      const isWarmup = m[1] === "warmup";
+      const least = isWarmup ? DEFAULT_WARMUP_RUNS : DEFAULT_MEASURED_RUNS;
+      if (value < least) return `${isWarmup ? "--warmup" : "--runs"} must be at least ${least} (RFC-044 §6)`;
+      counts[isWarmup ? "warmup" : "runs"] = value;
+    } else if (arg === "--baseline") {
+      if (!baseline) return "--baseline is an option of `bench record`; `bench measure` writes nothing";
+    } else if (arg.startsWith("--")) {
+      return `unknown option "${arg}" (known: --baseline for record, --warmup=N, --runs=N)`;
+    }
+  }
+  const names = argv.filter((a) => !a.startsWith("--"));
+  for (const name of names) {
+    if (!isRecordable(name)) return `unknown benchmark "${name}"\n\n${usage}`;
+  }
+  return { names, counts };
+}
+
 export function isRecordable(name: string): boolean {
   return RECORDABLE.some((r) => r.name === name);
 }
@@ -172,28 +189,47 @@ function rowLine(row: BenchRow): string {
 
 export interface CheckOutcome {
   readonly lines: readonly string[];
-  /** Rows that break a limit of §7. */
+  /** Rows that break a limit of §7, or whose limited workload did not run. Exit code 1. */
   readonly failed: number;
+  /** Rows and benchmarks that cannot be judged (no baseline, too few samples, not comparable, no result after the baseline). Exit code 2. */
+  readonly unjudged: number;
 }
 
-/** `bench check`: the newest result of each benchmark against its baseline, with the limits of §7. */
+/**
+ * `bench check`: the newest result of each benchmark against its baseline,
+ * with the limits of §7. A benchmark with only a baseline has nothing to
+ * compare yet; that is said and counts as not judged, it is not a pass.
+ */
 export function checkAll(): CheckOutcome {
   const rows: CheckRow[] = [];
   const lines: string[] = [];
+  let unjudged = 0;
   for (const entry of listResultFiles()) {
     const { newest, baseline } = resolveRecords(entry);
-    if (!newest) continue;
+    if (!newest) {
+      lines.push(`${entry.benchmark}: only a baseline result (${baselineName(baseline)}); there is no result after it to compare with`);
+      unjudged += 1;
+      continue;
+    }
     if (!baseline) {
-      lines.push(`${entry.benchmark}: no baseline result under bench/results/`);
+      lines.push(`${entry.benchmark}: results, but no baseline result under bench/results/`);
+      unjudged += 1;
       continue;
     }
     rows.push(...compareRecords(readRecord(newest), readRecord(baseline)));
   }
   if (rows.length > 0) lines.push(formatCheck(rows));
   const counts = countVerdicts(rows);
+  const failed = rows.filter((r) => isFailure(r.verdict)).length;
+  unjudged += rows.filter((r) => isUnjudged(r.verdict)).length;
   lines.push(
     `\n${rows.length} rows: ${counts.PASS} PASS, ${counts.FAIL} FAIL, ${counts["NOT RUN"]} NOT RUN, `
-    + `${counts["NO BASELINE"]} NO BASELINE, ${counts["NO LIMIT"]} without a limit in RFC-044 §7`,
+    + `${counts["NO BASELINE"]} NO BASELINE, ${counts["TOO FEW SAMPLES"]} TOO FEW SAMPLES, `
+    + `${counts["NOT COMPARABLE"]} NOT COMPARABLE, ${counts["NO LIMIT"]} without a limit in RFC-044 §7`,
   );
-  return { lines, failed: counts.FAIL };
+  return { lines, failed, unjudged };
+}
+
+function baselineName(path: string | undefined): string {
+  return path ? path.split("/").pop() ?? path : "none";
 }

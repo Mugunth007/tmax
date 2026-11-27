@@ -111,8 +111,21 @@ async function resetToNormal(editor: Editor): Promise<void> {
   if (editor.getMode() !== "normal") await editor.handleKey("Escape");
 }
 
-/** One sample: N times (type "x", Enter) in a Markdown list item. Returns the summed ms of the Enters. */
-async function enterHook(editor: Editor, ops: number): Promise<number> {
+/** The line the cursor is on, and the column of the cursor. */
+function currentLine(editor: Editor): string {
+  const model = editor.getModel();
+  const line = model.currentBuffer?.getLine(model.cursorPosition.line);
+  return line && line._tag === "Right" ? line.right : "";
+}
+
+/**
+ * One sample: N times (type "x", Enter) in a Markdown list item. Returns the
+ * summed ms of the Enters. Each Enter is checked untimed: the hook has
+ * opened a new line below, that line starts with the list bullet "- ", and
+ * the cursor stands right after the bullet. An Enter without that (a hook
+ * that does not run) fails the sample instead of being timed.
+ */
+export async function enterHook(editor: Editor, ops: number): Promise<number> {
   await resetToNormal(editor);
   editor.createBuffer(MARKDOWN_BUFFER, MARKDOWN_TEXT);
   editor.activateMajorModeForFile(MARKDOWN_BUFFER);
@@ -123,13 +136,18 @@ async function enterHook(editor: Editor, ops: number): Promise<number> {
 
   let totalNs = 0;
   for (let i = 0; i < ops; i++) {
+    const lineBefore = editor.getModel().cursorPosition.line;
     await editor.handleKey("x");
-    const linesBefore = lineCount(editor);
     const start = Bun.nanoseconds();
     await editor.handleKey("Enter");
     totalNs += Bun.nanoseconds() - start;
+    const cursor = editor.getModel().cursorPosition;
     if (editor.getMode() !== "insert") throw new Error(`Enter ${i} left insert mode (mode is ${editor.getMode()})`);
-    if (lineCount(editor) !== linesBefore + 1) throw new Error(`Enter ${i} did not open a new line`);
+    if (cursor.line !== lineBefore + 1 || cursor.column !== 2) {
+      throw new Error(`Enter ${i}: the cursor is at line ${cursor.line} column ${cursor.column}, expected line ${lineBefore + 1} column 2 (after the bullet)`);
+    }
+    const line = currentLine(editor);
+    if (line !== "- ") throw new Error(`Enter ${i}: the new line is ${JSON.stringify(line)}, expected "- " (the list was not continued)`);
   }
   await editor.handleKey("Escape");
   return totalNs / 1e6;
@@ -138,7 +156,7 @@ async function enterHook(editor: Editor, ops: number): Promise<number> {
 // ── tab-snippet ───────────────────────────────────────────────────────────
 
 /** Write one snippet for the `fundamental` major mode into the (private) HOME. */
-function installSnippet(): void {
+export function installSnippet(): void {
   const dir = join(process.env.HOME ?? "", ".config", "tmax", "snippets", "fundamental");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, SNIPPET_KEY), `# key: ${SNIPPET_KEY}\n# name: ${SNIPPET_KEY}\n# --\n${SNIPPET_BODY}`, "utf8");
@@ -192,7 +210,7 @@ async function tabSnippet(editor: Editor, ops: number): Promise<number> {
  * and carries no samples: timing a Tab that fell through to `insert-tab`
  * would not be "Tab with a snippet".
  */
-async function tabSnippetRow(editor: Editor, ops: number, opts: HeavyOptions): Promise<BenchRow> {
+export async function tabSnippetRow(editor: Editor, ops: number, opts: HeavyOptions): Promise<BenchRow> {
   await enterSnippetBuffer(editor);
   await typeSnippetKey(editor);
   await editor.handleKey("Tab");
@@ -223,43 +241,75 @@ async function tabSnippetRow(editor: Editor, ops: number, opts: HeavyOptions): P
 
 // ── completion-build ──────────────────────────────────────────────────────
 
-/** One sample: N uncached completion builds. The candidates are checked once per sample. */
+/** A command that the completion table must list: `find-file` is an interactive command of the core. */
+const KNOWN_CANDIDATE = "find-file";
+
+/** The names ("value" fields) of the candidates a completion build returned. Throws when the result is not a list of hashmaps. */
+export function candidateNames(result: unknown): string[] {
+  const list = result as { type?: string; value?: unknown } | null | undefined;
+  if (!list || list.type !== "list" || !Array.isArray(list.value)) {
+    throw new Error(`the completion build did not return a list, it returned ${JSON.stringify(result)}`);
+  }
+  return list.value.map((item) => {
+    // A T-Lisp hashmap value is a Map from string keys to T-Lisp values; a candidate is (hashmap "value" name ...).
+    const map = (item as { type?: string; value?: unknown } | null)?.value;
+    const value = map instanceof Map ? map.get("value") : undefined;
+    if (!item || (item as { type?: string }).type !== "hashmap" || !value || typeof value !== "object"
+      || (value as { type?: string }).type !== "string" || typeof (value as { value?: unknown }).value !== "string") {
+      throw new Error(`a completion candidate is not a hashmap with a string "value": ${JSON.stringify(item)}`);
+    }
+    return (value as { value: string }).value;
+  });
+}
+
+/**
+ * One sample: N uncached completion builds. Every build is checked untimed:
+ * it returns candidates and `find-file` is one of them.
+ */
 async function completionBuild(editor: Editor, ops: number): Promise<number> {
   let totalNs = 0;
-  let candidates = -1;
   for (let i = 0; i < ops; i++) {
     const start = Bun.nanoseconds();
     const r = evalTlisp(editor, COMPLETION_BUILD);
     totalNs += Bun.nanoseconds() - start;
     if (r._tag === "Left") throw new Error(`the completion build failed: ${describe(r)}`);
-    if (candidates < 0) {
-      const list = r.right as { type?: string; value?: unknown[] };
-      if (list.type !== "list") throw new Error("the completion build did not return a list");
-      candidates = list.value?.length ?? -1;
+    const names = candidateNames(r.right);
+    if (!names.includes(KNOWN_CANDIDATE)) {
+      throw new Error(`the completion build returned ${names.length} candidates and "${KNOWN_CANDIDATE}" is not among them`);
     }
   }
-  if (candidates <= 0) throw new Error(`the completion build returned ${candidates} candidates`);
   return totalNs / 1e6;
 }
 
 // ── open-file ─────────────────────────────────────────────────────────────
 
-/** One sample: N times `(find-file-open path)`. The buffer is checked once per sample. */
-async function openFile(editor: Editor, path: string, ops: number): Promise<number> {
+/** The first line of the fixture file, read once. */
+async function firstLineOf(path: string): Promise<string> {
+  const first = (await Bun.file(path).text()).split("\n")[0] ?? "";
+  if (!first) throw new Error(`the fixture ${path} has no first line`);
+  return first;
+}
+
+/**
+ * One sample: N times `(find-file-open path)`. Every open is checked
+ * untimed: the current buffer is `path` and its first line is the first line
+ * of the file, so an open that did not load the file fails the sample.
+ */
+async function openFile(editor: Editor, path: string, firstLine: string, ops: number): Promise<number> {
   let totalNs = 0;
-  let lines = -1;
   for (let i = 0; i < ops; i++) {
     const start = Bun.nanoseconds();
     const r = evalTlisp(editor, `(find-file-open "${path}")`);
     totalNs += Bun.nanoseconds() - start;
-    if (r._tag === "Left") throw new Error(`find-file-open failed: ${describe(r)}`);
-    if (lines < 0) {
-      const count = lineCount(editor);
-      const current = evalTlisp(editor, "(buffer-current)");
-      if (current._tag === "Left" || (current.right as { value?: string }).value !== path) {
-        throw new Error(`find-file-open did not switch to ${path}: ${describe(current)}`);
-      }
-      lines = count;
+    if (r._tag === "Left") throw new Error(`find-file-open ${i} failed: ${describe(r)}`);
+    const current = evalTlisp(editor, "(buffer-current)");
+    if (current._tag === "Left" || (current.right as { value?: string }).value !== path) {
+      throw new Error(`find-file-open ${i} did not switch to ${path}: ${describe(current)}`);
+    }
+    const buffer = editor.getModel().currentBuffer;
+    const line = buffer?.getLine(0);
+    if (!line || line._tag !== "Right" || line.right !== firstLine) {
+      throw new Error(`find-file-open ${i}: the first line of the buffer is ${line && line._tag === "Right" ? JSON.stringify(line.right) : "missing"}, expected the first line of the file`);
     }
   }
   return totalNs / 1e6;
@@ -295,7 +345,7 @@ export async function runHeavyBench(opts: HeavyOptions = {}): Promise<BenchRow[]
           ? () => completionBuild(editor, ops)
           : async () => {
               const path = await fixturePath("medium");
-              return openFile(editor, path, ops);
+              return openFile(editor, path, await firstLineOf(path), ops);
             };
       const notes: Record<string, NoteValue> = name === "completion-build"
         ? { expression: COMPLETION_BUILD }

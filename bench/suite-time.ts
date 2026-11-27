@@ -100,7 +100,11 @@ export async function runSuiteTimeBench(opts: SuiteTimeOptions = {}): Promise<Su
       ran: result.ran,
       error: result.error,
       metrics: [summarize("wall_ms", "ms", [ms])],
-      notes: result.notes,
+      notes: {
+        ...result.notes,
+        note: "One run, as the baseline order says. RFC-044 §6 asks for at least 5 measured runs: "
+          + "this file is one observation, not a sample set, and bench check does not judge the 10% limit on it.",
+      },
     }],
   };
 }

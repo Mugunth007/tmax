@@ -1,0 +1,348 @@
+/**
+ * @file check.ts
+ * @description `bench check` — the limit check of RFC-044 §7.
+ *
+ * It compares the newest result of each benchmark with its baseline. A limit
+ * is computed only when the comparison is allowed to say anything: two
+ * different commits, the same machine and Bun, the same work (rows, operation
+ * counts), and complete, finite samples. When one of these is missing the
+ * row says what is missing (NOT COMPARABLE, NO BASELINE, TOO FEW SAMPLES,
+ * NOT RUN) instead of passing. Nothing is judged on no evidence.
+ */
+
+import { DEFAULT_MEASURED_RUNS, metricOf, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
+
+/**
+ * A limit of RFC-044 §7.
+ * - `ratio`: the newest median wall time may be at most `max` times the
+ *   baseline median wall time, row by row.
+ * - `growth`: a quantity must not grow with the work size. Per group, the
+ *   median at the largest size minus the median at the smallest size may be
+ *   at most `maxBytes`, in the newest record.
+ * - `none`: §7 sets no limit for this benchmark. The change is shown, no
+ *   verdict.
+ */
+export type LimitRule =
+  | { readonly kind: "ratio"; readonly max: number; readonly text: string }
+  | {
+      readonly kind: "growth";
+      readonly maxBytes: number;
+      readonly metric: string;
+      /** The groups (here: the evaluators), each with rows named `<group>-<size>`. */
+      readonly groups: readonly string[];
+      /** The smallest and the largest size that both records must have. */
+      readonly sizes: readonly [number, number];
+      readonly text: string;
+    }
+  | { readonly kind: "none"; readonly text: string };
+
+/**
+ * "Does not grow with the number of steps" (§7, B6) needs a number to be
+ * checkable. 1 MiB over a thousandfold increase of the steps is about one
+ * byte per step; a real per-step leak (one promise or closure kept) costs
+ * tens of bytes per step, that is tens of MiB.
+ */
+export const TAIL_LOOP_GROWTH_LIMIT_BYTES = 1024 * 1024;
+
+/** The step counts of the tail loop between which the retained memory is compared. */
+export const TAIL_LOOP_SIZES: readonly [number, number] = [1_000, 1_000_000];
+
+/** The limits of RFC-044 §7, by benchmark. A benchmark that is not listed has no limit. */
+export const LIMITS: Readonly<Record<string, LimitRule>> = {
+  "keys-modes": { kind: "ratio", max: 1.05, text: "at most 5% slower (B1, key latency in any mode)" },
+  "heavy-commands": { kind: "ratio", max: 1.05, text: "at most 5% slower (B2, heavy commands)" },
+  startup: { kind: "ratio", max: 1.05, text: "at most 5% slower (B4, startup)" },
+  "tail-loop": {
+    kind: "growth",
+    maxBytes: TAIL_LOOP_GROWTH_LIMIT_BYTES,
+    metric: "retained_bytes",
+    groups: ["sync", "async"],
+    sizes: TAIL_LOOP_SIZES,
+    text: "retained memory does not grow with the number of steps (B6)",
+  },
+  "suite-time": { kind: "ratio", max: 1.10, text: "at most 10% slower (M6, full suite time)" },
+};
+
+/**
+ * The verdict of a row.
+ * - PASS / FAIL: a limit of §7 is met or broken.
+ * - NOT RUN: the workload of the row did not run, or is missing, in the newest result.
+ * - NO BASELINE: the baseline has no number for the row.
+ * - TOO FEW SAMPLES: a side has fewer than 5 samples (RFC-044 §6), so the limit is not judged.
+ * - NOT COMPARABLE: the two records are not two commits on one machine with the same work, or a row's samples are incomplete.
+ * - NO LIMIT: §7 sets no limit for the benchmark. The change is shown only.
+ */
+export type Verdict = "PASS" | "FAIL" | "NOT RUN" | "NO BASELINE" | "TOO FEW SAMPLES" | "NOT COMPARABLE" | "NO LIMIT";
+
+export interface CheckRow {
+  readonly benchmark: string;
+  readonly row: string;
+  readonly metric: string;
+  readonly baseline: string;
+  readonly newest: string;
+  /** (newest / baseline - 1) * 100 when both have a median wall time; empty otherwise. */
+  readonly changePct: string;
+  readonly limit: string;
+  readonly verdict: Verdict;
+  /** Why the verdict is not PASS or FAIL. */
+  readonly reason?: string;
+}
+
+// ── Eligibility: what must hold before a limit says anything ──────────────
+
+/** Why these two records are not "two commits, one machine" (RFC-044 §6). */
+export function recordProblems(newest: BenchRecord, baseline: BenchRecord): string[] {
+  const problems: string[] = [];
+  if (newest.commit === baseline.commit) {
+    problems.push(`both records are commit ${newest.commit}; RFC-044 §6 compares two commits`);
+  }
+  if (newest.benchmark !== baseline.benchmark) problems.push(`different benchmarks: ${newest.benchmark} and ${baseline.benchmark}`);
+  for (const key of ["platform", "arch", "cpu", "logicalCpus", "memoryBytes"] as const) {
+    if (newest.machine[key] !== baseline.machine[key]) {
+      problems.push(`the machine differs (${key}: ${baseline.machine[key]} in the baseline, ${newest.machine[key]} in the newest)`);
+    }
+  }
+  if (newest.bunVersion !== baseline.bunVersion) {
+    problems.push(`Bun differs (${baseline.bunVersion} in the baseline, ${newest.bunVersion} in the newest)`);
+  }
+  return problems;
+}
+
+/** What is wrong with the samples of a row that ran. Empty when the row is complete. */
+export function sampleProblems(record: BenchRecord, row: BenchRow): string[] {
+  if (!row.ran) return [];
+  const problems: string[] = [];
+  if (row.metrics.length === 0) problems.push(`row "${row.name}" ran with no metrics`);
+  for (const m of row.metrics) {
+    if (m.samples.length !== record.measuredRuns) {
+      problems.push(`row "${row.name}", ${m.metric}: ${m.samples.length} samples, the record says ${record.measuredRuns} measured runs`);
+    }
+    if (m.samples.some((s) => typeof s !== "number" || !Number.isFinite(s))) {
+      problems.push(`row "${row.name}", ${m.metric}: a sample is not a finite number`);
+    }
+  }
+  return problems;
+}
+
+/** Why the work of two rows is not the same work. */
+export function workProblems(newest: BenchRow, baseline: BenchRow, metric: string): string[] {
+  const problems: string[] = [];
+  if (newest.ops !== baseline.ops) problems.push(`row "${newest.name}": ${newest.ops} operations in the newest, ${baseline.ops} in the baseline`);
+  const a = metricOf(newest, metric);
+  const b = metricOf(baseline, metric);
+  if (a && b && a.unit !== b.unit) problems.push(`row "${newest.name}": ${a.unit} in the newest, ${b.unit} in the baseline`);
+  return problems;
+}
+
+/** True when a row has at least the RFC-044 minimum of samples for its metric. */
+function enoughSamples(record: BenchRecord, row: BenchRow, metric: string): boolean {
+  const m = metricOf(row, metric);
+  return m !== undefined && m.samples.length >= DEFAULT_MEASURED_RUNS && record.measuredRuns >= DEFAULT_MEASURED_RUNS;
+}
+
+function fmtMetric(m: Metric): string {
+  const digits = Math.abs(m.median) >= 1000 ? 0 : Math.abs(m.median) >= 10 ? 1 : 3;
+  return `${m.median.toFixed(digits)} ${m.unit} (p95 ${m.p95.toFixed(digits)})`;
+}
+
+function show(row: BenchRow | undefined): string {
+  if (!row) return "no such row";
+  if (!row.ran) return `did not run${row.error ? `: ${row.error}` : ""}`;
+  const wall = metricOf(row, "wall_ms");
+  return wall ? fmtMetric(wall) : row.metrics.map(fmtMetric).join(" | ");
+}
+
+function changePct(newest: Metric | undefined, baseline: Metric | undefined): string {
+  if (!newest || !baseline || baseline.median === 0) return "";
+  return `${((newest.median / baseline.median - 1) * 100).toFixed(1)}%`;
+}
+
+/** What must hold before a limit is computed for one row of a limited benchmark. */
+function eligibility(
+  rule: LimitRule,
+  recordLevel: readonly string[],
+  newest: BenchRecord,
+  baseline: BenchRecord,
+  metric: string,
+  expectedRows: number,
+  newestRows: readonly BenchRow[],
+  baselineRows: readonly BenchRow[],
+  name: string,
+): { verdict: Verdict; reason: string } | undefined {
+  if (newestRows.length !== expectedRows || newestRows.some((r) => !r.ran)) {
+    const missing = newestRows.filter((r) => !r.ran).map((r) => r.name);
+    return {
+      verdict: "NOT RUN",
+      reason: `${newestRows.length < expectedRows ? `the newest result has ${newestRows.length} of ${expectedRows} rows` : "not run in the newest result"}: ${[...new Set([name, ...missing])].join(", ")}`,
+    };
+  }
+  const problems = [
+    ...recordLevel,
+    ...newestRows.filter((r) => r.ran && !metricOf(r, metric)).map((r) => `row "${r.name}" of the newest result has no ${metric} metric`),
+    ...baselineRows.filter((r) => r.ran && !metricOf(r, metric)).map((r) => `row "${r.name}" of the baseline has no ${metric} metric`),
+    ...newestRows.flatMap((r) => sampleProblems(newest, r)),
+    ...baselineRows.flatMap((r) => sampleProblems(baseline, r)),
+    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric))),
+  ];
+  if (problems.length > 0) return { verdict: "NOT COMPARABLE", reason: problems.join("; ") };
+  if (baselineRows.length !== expectedRows || baselineRows.some((r) => !r.ran)) {
+    const missing = baselineRows.filter((r) => !r.ran).map((r) => r.name);
+    return {
+      verdict: "NO BASELINE",
+      reason: `the baseline has ${baselineRows.length < expectedRows ? `${baselineRows.length} of ${expectedRows} rows` : "no number"} for ${[...new Set([name, ...missing])].join(", ")}`,
+    };
+  }
+  const fewest = (record: BenchRecord, rows: readonly BenchRow[]) =>
+    Math.min(record.measuredRuns, ...rows.map((r) => metricOf(r, metric)?.samples.length ?? 0));
+  const a = fewest(newest, newestRows);
+  const b = fewest(baseline, baselineRows);
+  if (a < DEFAULT_MEASURED_RUNS || b < DEFAULT_MEASURED_RUNS) {
+    return { verdict: "TOO FEW SAMPLES", reason: `RFC-044 §6 asks for at least ${DEFAULT_MEASURED_RUNS} measured runs: the newest has ${a}, the baseline ${b}` };
+  }
+  return undefined;
+}
+
+function rowMap(record: BenchRecord): Map<string, BenchRow> {
+  return new Map<string, BenchRow>(record.rows.map((r): [string, BenchRow] => [r.name, r]));
+}
+
+/** The rows the two records have: the newest first, then those only the baseline has. */
+function allRows(newest: BenchRecord, baseline: BenchRecord): { name: string; newest: BenchRow | undefined; baseline: BenchRow | undefined }[] {
+  const baseRows = rowMap(baseline);
+  const out: { name: string; newest: BenchRow | undefined; baseline: BenchRow | undefined }[] =
+    newest.rows.map((row) => ({ name: row.name, newest: row, baseline: baseRows.get(row.name) }));
+  const newestNames = new Set(newest.rows.map((r) => r.name));
+  for (const row of baseline.rows) {
+    if (!newestNames.has(row.name)) out.push({ name: row.name, newest: undefined, baseline: row });
+  }
+  return out;
+}
+
+/**
+ * Compare a newest record with its baseline, row by row, under the limit of
+ * §7. A verdict is computed only when the comparison is allowed to say
+ * something; see the file description.
+ */
+export function compareRecords(newest: BenchRecord, baseline: BenchRecord): CheckRow[] {
+  const rule = LIMITS[newest.benchmark] ?? { kind: "none", text: "no limit in RFC-044 §7" };
+  const recordLevel = recordProblems(newest, baseline);
+  const out: CheckRow[] = [];
+
+  if (rule.kind === "growth") {
+    const growthOf = (rows: readonly BenchRow[]): number => {
+      const small = metricOf(rows[0]!, rule.metric);
+      const large = metricOf(rows[rows.length - 1]!, rule.metric);
+      return small && large ? large.median - small.median : 0;
+    };
+    for (const group of rule.groups) {
+      const pick = (record: BenchRecord) =>
+        ([...rule.sizes] as number[]).map((size) => rowMap(record).get(`${group}-${size}`)).filter((r): r is BenchRow => r !== undefined);
+      const newestRows = pick(newest);
+      const baselineRows = pick(baseline);
+      const base = { benchmark: newest.benchmark, row: group, metric: rule.metric, changePct: "", limit: rule.text };
+      const blocked = eligibility(rule, recordLevel, newest, baseline, rule.metric, rule.sizes.length, newestRows, baselineRows, group);
+      if (blocked) {
+        out.push({ ...base, baseline: "", newest: "", verdict: blocked.verdict, reason: blocked.reason });
+        continue;
+      }
+      const newestGrowth = growthOf(newestRows);
+      const baseGrowth = growthOf(baselineRows);
+      out.push({
+        ...base,
+        baseline: `${(baseGrowth / 1024).toFixed(0)} KiB growth`,
+        newest: `${(newestGrowth / 1024).toFixed(0)} KiB growth`,
+        verdict: newestGrowth <= rule.maxBytes ? "PASS" : "FAIL",
+      });
+    }
+    return out;
+  }
+
+  for (const { name, newest: newestRow, baseline: baselineRow } of allRows(newest, baseline)) {
+    const base = { benchmark: newest.benchmark, row: name, metric: "wall_ms", limit: rule.text };
+    if (rule.kind === "none") {
+      // Shown for information only, also when a side is missing or did not run.
+      const problems = [
+        ...recordLevel,
+        ...(newestRow ? sampleProblems(newest, newestRow) : []),
+        ...(baselineRow ? sampleProblems(baseline, baselineRow) : []),
+      ];
+      const wallA = newestRow?.ran ? metricOf(newestRow, "wall_ms") : undefined;
+      const wallB = baselineRow?.ran ? metricOf(baselineRow, "wall_ms") : undefined;
+      out.push({
+        ...base,
+        baseline: show(baselineRow),
+        newest: show(newestRow),
+        changePct: changePct(wallA, wallB),
+        verdict: problems.length > 0 ? "NOT COMPARABLE" : "NO LIMIT",
+        ...(problems.length > 0 ? { reason: problems[0] } : {}),
+      });
+      continue;
+    }
+    const newestRows = newestRow ? [newestRow] : [];
+    const baselineRows = baselineRow ? [baselineRow] : [];
+    const blocked = eligibility(rule, recordLevel, newest, baseline, "wall_ms", 1, newestRows, baselineRows, name);
+    if (blocked) {
+      out.push({ ...base, baseline: "", newest: "", changePct: "", verdict: blocked.verdict, reason: blocked.reason });
+      continue;
+    }
+    const a = metricOf(newestRow!, "wall_ms")!;
+    const b = metricOf(baselineRow!, "wall_ms")!;
+    out.push({
+      ...base,
+      baseline: fmtMetric(b),
+      newest: fmtMetric(a),
+      changePct: changePct(a, b),
+      verdict: a.median <= rule.max * b.median ? "PASS" : "FAIL",
+    });
+  }
+  return out;
+}
+
+// ── The table ─────────────────────────────────────────────────────────────
+
+function pad(s: string, width: number): string {
+  return s.length >= width ? s : s + " ".repeat(width - s.length);
+}
+
+/** The table of `bench check`: one line per row: the two numbers, the change, the verdict and its reason, the limit. */
+export function formatCheck(rows: readonly CheckRow[]): string {
+  const cols = [
+    { label: "benchmark", width: 15 },
+    { label: "row", width: 22 },
+    { label: "baseline", width: 44 },
+    { label: "newest", width: 44 },
+    { label: "change", width: 9 },
+    { label: "verdict", width: 15 },
+  ];
+  const line = (cells: string[], tail: string) => cells.map((c, i) => pad(c, cols[i]!.width)).join(" | ") + "  " + tail;
+  const head = line(cols.map((c) => c.label), "limit (RFC-044 §7) / why not judged");
+  const body = rows.map((r) =>
+    line([r.benchmark, r.row, r.baseline, r.newest, r.changePct, r.verdict], r.verdict === "PASS" || r.verdict === "FAIL" || r.verdict === "NO LIMIT" ? r.limit : `${r.limit} — ${r.reason ?? ""}`),
+  );
+  const width = Math.max(head.length, ...body.map((b) => b.length));
+  return [head, "-".repeat(width), ...body].join("\n");
+}
+
+const VERDICTS: readonly Verdict[] = ["PASS", "FAIL", "NOT RUN", "NO BASELINE", "TOO FEW SAMPLES", "NOT COMPARABLE", "NO LIMIT"];
+
+export function emptyVerdictCounts(): Record<Verdict, number> {
+  const counts = {} as Record<Verdict, number>;
+  for (const v of VERDICTS) counts[v] = 0;
+  return counts;
+}
+
+export function countVerdicts(rows: readonly CheckRow[]): Record<Verdict, number> {
+  const counts = emptyVerdictCounts();
+  for (const r of rows) counts[r.verdict] += 1;
+  return counts;
+}
+
+/** True when a verdict means "a limit is broken or a limited workload does not run". */
+export function isFailure(v: Verdict): boolean {
+  return v === "FAIL" || v === "NOT RUN";
+}
+
+/** True when a verdict means "this row cannot be judged". */
+export function isUnjudged(v: Verdict): boolean {
+  return v === "NO BASELINE" || v === "TOO FEW SAMPLES" || v === "NOT COMPARABLE";
+}

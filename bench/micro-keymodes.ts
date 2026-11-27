@@ -9,8 +9,9 @@
  * The editor fixture is the one `micro-keynorm.ts` uses (`makeStartedEditor`,
  * the small fixture). The keys that enter a mode are pressed before the
  * timer starts. The mode is read after every key: a key that leaves the mode
- * fails the benchmark instead of being counted. Every key mix returns the
- * cursor to where it started, so the buffer does not change size and the
+ * fails the benchmark instead of being counted. Every key cycle of four keys
+ * gives the editor state back (cursor, line, number of lines, command line),
+ * and that is checked after every cycle, so the buffer does not grow and the
  * thousandth key costs what the first cost.
  */
 
@@ -28,7 +29,7 @@ import {
   type SampleOptions,
 } from "./results.ts";
 
-/** Keys per sample (RFC-044 §5.1 B1). */
+/** Keys per sample (RFC-044 §5.1 B1): 250 cycles of four keys. */
 export const KEYS_PER_RUN = 1_000;
 const BUFFER = "bench";
 /** A line in the middle of the small fixture, with room on both sides. */
@@ -36,7 +37,7 @@ const START = { line: 10, column: 5 };
 
 export type KeyedMode = "normal" | "insert" | "replace" | "visual" | "command";
 
-interface ModeCase {
+export interface ModeCase {
   readonly mode: KeyedMode;
   /** Keys pressed in normal mode to enter `mode`. Not timed. */
   readonly enter: readonly string[];
@@ -45,18 +46,22 @@ interface ModeCase {
 }
 
 /**
- * The key mixes. Each one is a fixed cycle, so the run is deterministic.
+ * The key mixes. Each one is a cycle of four keys, so 1,000 keys are 250
+ * complete cycles and the run is deterministic. Each cycle brings the cursor
+ * back to where it started:
  * - normal and visual: the `micro-keynorm.ts` keys (j k l h).
- * - insert: letters, a space, and a Backspace that removes one of them.
- * - replace: three letters that overwrite, three Backspaces that step back
- *   (Backspace does not delete in replace mode).
- * - command: "wa" typed into the command line, then erased. Enter is left out
- *   on purpose: it runs the command and leaves the mode.
+ * - insert: two letters, two Backspaces.
+ * - replace: a letter that overwrites, a Backspace that steps back (it does
+ *   not delete in replace mode), a second letter, a Backspace. The same two
+ *   characters are overwritten by every cycle, so the line is steady after
+ *   the first cycle.
+ * - command: `wa` typed into the command line, then erased. Enter is left
+ * out on purpose: it runs the command and leaves the mode.
  */
 const CASES: readonly ModeCase[] = [
   { mode: "normal", enter: [], keys: ["j", "k", "l", "h"] },
-  { mode: "insert", enter: ["i"], keys: ["a", "s", "d", "f", " ", "Backspace"] },
-  { mode: "replace", enter: ["R"], keys: ["a", "s", "d", "Backspace", "Backspace", "Backspace"] },
+  { mode: "insert", enter: ["i"], keys: ["a", "s", "Backspace", "Backspace"] },
+  { mode: "replace", enter: ["R"], keys: ["a", "Backspace", "s", "Backspace"] },
   { mode: "visual", enter: ["v"], keys: ["j", "k", "l", "h"] },
   { mode: "command", enter: [":"], keys: ["w", "a", "Backspace", "Backspace"] },
 ];
@@ -71,6 +76,19 @@ function setCursor(editor: Editor, line: number, column: number): void {
   if (Either.isLeft(r)) throw new Error(`cursor-move failed: ${JSON.stringify(r.left)}`);
 }
 
+/** The state a key cycle must give back: the cursor, the line under it, the number of lines, the command line. */
+function stateOf(editor: Editor): string {
+  const model = editor.getModel();
+  const line = model.currentBuffer?.getLine(START.line);
+  const count = model.currentBuffer?.getLineCount();
+  return JSON.stringify([
+    model.cursorPosition,
+    line && line._tag === "Right" ? line.right : null,
+    count && count._tag === "Right" ? count.right : null,
+    model.commandLine,
+  ]);
+}
+
 /** Put the editor back into a known state: normal mode, a fresh buffer, the cursor at START. */
 async function reset(editor: Editor, text: string): Promise<void> {
   await editor.handleKey("Escape");
@@ -79,22 +97,41 @@ async function reset(editor: Editor, text: string): Promise<void> {
   if (editor.getMode() !== "normal") throw new Error(`reset did not reach normal mode (mode is ${editor.getMode()})`);
 }
 
-/** One sample: enter the mode, press `keys` keys, leave it. Returns the ms of the timed keys. */
-async function pressKeys(editor: Editor, text: string, c: ModeCase, keys: number): Promise<number> {
+/**
+ * One sample: enter the mode, press `keys` keys, leave it. Returns the ms of
+ * the timed keys. The mode is read after every key. After every complete key
+ * cycle from the second on, the editor state must equal the state after the
+ * first cycle: a cycle that loses or gains text, or moves the cursor, fails
+ * the sample instead of being timed.
+ */
+export async function pressKeys(editor: Editor, text: string, c: ModeCase, keys: number): Promise<number> {
   await reset(editor, text);
+  const before = stateOf(editor);
   for (const key of c.enter) await editor.handleKey(key);
   if (editor.getMode() !== c.mode) {
     throw new Error(`key ${JSON.stringify(c.enter)} did not enter ${c.mode} mode (mode is ${editor.getMode()})`);
   }
 
+  let steady: string | undefined;
   const start = Bun.nanoseconds();
   for (let i = 0; i < keys; i++) {
     await editor.handleKey(c.keys[i % c.keys.length]!);
     if (editor.getMode() !== c.mode) {
       throw new Error(`key ${i} (${JSON.stringify(c.keys[i % c.keys.length])}) left ${c.mode} mode (mode is ${editor.getMode()})`);
     }
+    if ((i + 1) % c.keys.length === 0) {
+      const now = stateOf(editor);
+      if (steady === undefined) steady = now;
+      else if (now !== steady) {
+        throw new Error(`cycle ${(i + 1) / c.keys.length} in ${c.mode} mode changed the editor state: ${now} (was ${steady})`);
+      }
+    }
   }
   const ms = (Bun.nanoseconds() - start) / 1e6;
+  // Except in replace mode (two characters are overwritten), the cycles must give the start state back.
+  if (c.mode !== "replace" && steady !== before) {
+    throw new Error(`a ${c.mode} cycle changed the editor state: ${steady} (was ${before})`);
+  }
 
   await editor.handleKey("Escape");
   return ms;
