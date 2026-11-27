@@ -21,7 +21,7 @@ import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 // so N is kept modest to keep routine `bench` runs under a few seconds per size.
 export const N = 300;
 const WARMUP = 30;
-const KEYS = ["j", "k", "l", "h"] as const;
+export const KEYS = ["j", "k", "l", "h"] as const;
 
 /**
  * Per-size regression floor in milliseconds (total budget for N=300 keys).

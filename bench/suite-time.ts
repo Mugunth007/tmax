@@ -23,7 +23,9 @@
  * refused, see `private-env.ts`.
  */
 
-import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, summarize, type BenchRow, type NoteValue } from "./results.ts";
+import { readFileSync, readdirSync } from "fs";
+import { join } from "path";
+import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, summarize, workloadId, type BenchRow, type NoteValue } from "./results.ts";
 import { requirePrivateSocket } from "./private-env.ts";
 
 /** The suite takes about 13 minutes on the development machine. This leaves room for a slow machine. */
@@ -37,6 +39,26 @@ export interface SuiteTimeOptions {
 
 /** One run of the suite, as a function that can be replaced in a test. */
 export type SuiteRunner = (opts: SuiteTimeOptions) => Promise<SuiteRun>;
+
+/**
+ * The identity of the suite the wrapper runs: a digest of the paths and the
+ * contents of the test files (`test/unit/*.test.ts`, without the adw-* files,
+ * as `scripts/run-unit-tests.ts` selects them). Two suite-time records are
+ * the same work only when this is equal: a count of tests does not say which
+ * tests ran.
+ */
+export function suiteIdentity(): string {
+  const dir = join(REPO_ROOT, "test", "unit");
+  const names = readdirSync(dir).filter((f) => f.endsWith(".test.ts") && !f.startsWith("adw-")).sort();
+  if (names.length === 0) throw new Error(`no test files under ${dir}`);
+  const hasher = new Bun.CryptoHasher("sha256");
+  for (const name of names) {
+    hasher.update(name + "\0");
+    hasher.update(readFileSync(join(dir, name)));
+    hasher.update("\0");
+  }
+  return hasher.digest("hex").slice(0, 12);
+}
 
 /** What one run of the suite says about itself, read from the wrapper's output. */
 export interface SuiteResult {
@@ -171,6 +193,7 @@ export async function sampleSuite(
     pass: first?.notes.pass ?? null,
     fail: first?.notes.fail ?? null,
     exitCode: first?.notes.exitCode ?? null,
+    suite: suiteIdentity(),
     note: opts.warmup >= DEFAULT_WARMUP_RUNS && opts.runs >= DEFAULT_MEASURED_RUNS
       ? `${opts.warmup} warm-up run(s) and ${opts.runs} measured run(s), as RFC-044 §6 asks.`
       : `Fewer runs than RFC-044 §6 asks (3 warm-ups, 5 measured): this file has ${opts.warmup} warm-up run(s) `
@@ -182,6 +205,7 @@ export async function sampleSuite(
     measuredRuns: opts.runs,
     rows: [{
       name: "unit-suite",
+      workload: workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests: suiteIdentity() }),
       ops: typeof first?.notes.tests === "number" ? first.notes.tests : 1,
       ran: failure === undefined,
       error: failure,

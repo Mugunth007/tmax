@@ -55,7 +55,8 @@ export const LIMITS: Readonly<Record<string, LimitRule>> = {
   "tail-loop": {
     kind: "growth",
     maxBytes: TAIL_LOOP_GROWTH_LIMIT_BYTES,
-    metric: "retained_bytes",
+    // The run's retained memory minus its paired zero-step control's.
+    metric: "retained_adjusted_bytes",
     groups: ["sync", "async"],
     sizes: TAIL_LOOP_SIZES,
     text: "retained memory does not grow with the number of steps (B6)",
@@ -130,9 +131,16 @@ export function sampleProblems(record: BenchRecord, row: BenchRow): string[] {
   return problems;
 }
 
+/** Why two rows are not the same work by identity: one has none (a record from before identities existed), or they differ. */
+export function identityProblems(newest: BenchRow, baseline: BenchRow): string[] {
+  if (!baseline.workload) return [`row "${newest.name}": the baseline has no workload identity (recorded before identities existed)`];
+  if (!newest.workload) return [`row "${newest.name}": the newest result has no workload identity`];
+  return newest.workload === baseline.workload ? [] : [`row "${newest.name}": the work differs (${newest.workload} against ${baseline.workload})`];
+}
+
 /** Why the work of two rows is not the same work. */
 export function workProblems(newest: BenchRow, baseline: BenchRow, metric: string, sameNotes: readonly string[] = []): string[] {
-  const problems: string[] = [];
+  const problems: string[] = [...identityProblems(newest, baseline)];
   if (newest.ops !== baseline.ops) {
     const count = (n: number | undefined) => (n === undefined ? "no operation count" : `${n} operations`);
     problems.push(`row "${newest.name}": ${count(newest.ops)} in the newest, ${count(baseline.ops)} in the baseline`);
@@ -203,6 +211,25 @@ function eligibility(
   if (withoutMetric.length > 0) {
     return { verdict: "NOT COMPARABLE", reason: withoutMetric.map((r) => `row "${r.name}" has no ${metric} metric`).join("; ") };
   }
+  if (rule.kind === "growth") {
+    // The memory limit is read through a control: without control readings there is nothing to adjust by.
+    const withoutControl = [...newestRows, ...baselineRows].filter((r) => !metricOf(r, "control_retained_bytes"));
+    if (withoutControl.length > 0) {
+      return { verdict: "NOT COMPARABLE", reason: withoutControl.map((r) => `row "${r.name}" has no control_retained_bytes metric`).join("; ") };
+    }
+    // And when the control readings of a row spread as much as the limit, the reading cannot carry the limit.
+    const spreadOf = (r: BenchRow) => {
+      const control = metricOf(r, "control_retained_bytes")!.samples;
+      return Math.max(...control) - Math.min(...control);
+    };
+    const wide = [...newestRows, ...baselineRows].map((r) => ({ r, spread: spreadOf(r) })).find((x) => !(x.spread < rule.maxBytes));
+    if (wide) {
+      return {
+        verdict: "NOT COMPARABLE",
+        reason: `the control readings of row "${wide.r.name}" spread ${(wide.spread / 1024).toFixed(0)} KiB, as much as the ${rule.maxBytes / 1024} KiB limit: the heap moved for reasons other than the loop`,
+      };
+    }
+  }
   const fewestSamples = (record: BenchRecord, rows: readonly BenchRow[]) =>
     Math.min(record.measuredRuns, ...rows.map((r) => metricOf(r, metric)?.samples.length ?? 0));
   const a = fewestSamples(newest, newestRows);
@@ -216,10 +243,19 @@ function eligibility(
         + `the newest has ${newest.warmupRuns} and ${a}, the baseline ${baseline.warmupRuns} and ${b}`,
     };
   }
+  const bySize = (rows: readonly BenchRow[], sizes: readonly [number, number]) => sizes.map((size) => rows.find((r) => r.name.endsWith(`-${size}`)));
+  const paired: [BenchRow, BenchRow][] = [];
+  if (rule.kind === "growth") {
+    const a = bySize(newestRows, rule.sizes);
+    const b = bySize(baselineRows, rule.sizes);
+    a.forEach((n, i) => { if (n && b[i]) paired.push([n, b[i]]); });
+  } else if (newestRows[0] && baselineRows[0]) {
+    paired.push([newestRows[0], baselineRows[0]]);
+  }
   const problems = [
     ...newestRows.flatMap((r) => sampleProblems(newest, r)),
     ...baselineRows.flatMap((r) => sampleProblems(baseline, r)),
-    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric, rule.kind === "ratio" ? rule.sameNotes ?? [] : []))),
+    ...paired.flatMap(([n, b]) => workProblems(n, b, metric, rule.kind === "ratio" ? rule.sameNotes ?? [] : [])),
   ];
   if (problems.length > 0) return { verdict: "NOT COMPARABLE", reason: problems.join("; ") };
   return undefined;
@@ -286,6 +322,7 @@ export function compareRecords(newest: BenchRecord, baseline: BenchRecord): Chec
       // Shown for information only, also when a side is missing or did not run.
       const problems = [
         ...recordLevel,
+        ...(newestRow && baselineRow ? identityProblems(newestRow, baselineRow) : []),
         ...(newestRow ? sampleProblems(newest, newestRow) : []),
         ...(baselineRow ? sampleProblems(baseline, baselineRow) : []),
       ];
@@ -295,7 +332,8 @@ export function compareRecords(newest: BenchRecord, baseline: BenchRecord): Chec
         ...base,
         baseline: show(baselineRow),
         newest: show(newestRow),
-        changePct: changePct(wallA, wallB),
+        // No change is shown for work that is not the same work.
+        changePct: problems.length > 0 ? "" : changePct(wallA, wallB),
         verdict: problems.length > 0 ? "NOT COMPARABLE" : "NO LIMIT",
         ...(problems.length > 0 ? { reason: problems[0] } : {}),
       });

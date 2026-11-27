@@ -55,9 +55,25 @@ export interface Metric {
 
 export type NoteValue = string | number | boolean | null;
 
+/**
+ * The identity of the work a row does: the benchmark's name, a version, and
+ * a digest of what is really run (the keys, the program, the evaluator, the
+ * observation points). Two rows are the same work only when their identities
+ * are equal, and `bench check` compares only rows that are. The digest is
+ * made from the same strings the benchmark runs, so it cannot drift from the
+ * code; `version` is raised by hand when a workload changes in a way the
+ * strings do not show.
+ */
+export function workloadId(name: string, version: number, parts: unknown): string {
+  const digest = new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
+  return `${name}:v${version}:${digest}`;
+}
+
 /** One row of a benchmark. `ran` is false when the workload could not run at all. */
 export interface BenchRow {
   readonly name: string;
+  /** What the row runs, from `workloadId`. Two records are compared only where it is equal. */
+  readonly workload: string;
   /** Number of operations (keys, commands, steps) in one sample. */
   readonly ops?: number;
   readonly ran: boolean;

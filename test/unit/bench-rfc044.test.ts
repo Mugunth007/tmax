@@ -34,7 +34,7 @@ import {
   tabSnippetRow,
 } from "../../bench/micro-heavy.ts";
 import { pressKeys, runKeymodesBench, type ModeCase } from "../../bench/micro-keymodes.ts";
-import { MEMORY_METRICS, readings, runDeepRecursionBench, runTailLoopBench, sumTo } from "../../bench/micro-memory.ts";
+import { CONTROL_SPREAD_LIMIT_BYTES, DEEP_METRICS, TAIL_METRICS, readings, runDeepRecursionBench, runTailLoopBench, spread, sumTo } from "../../bench/micro-memory.ts";
 import {
   expectedResult,
   numbersEqual,
@@ -45,9 +45,10 @@ import {
 import { runE2EBench, N as E2E_N } from "../../bench/micro-e2e.ts";
 import { checkFrame } from "../../bench/micro-render.ts";
 import { checkStartedEditor } from "../../bench/micro-startup.ts";
+import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "../../bench/completion-helpers.ts";
 import { liveSocketFolders, requirePrivateSocket, socketProblem } from "../../bench/private-env.ts";
 import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
-import { parseSuiteResult, runSuiteOnce, sampleSuite, type SuiteRun } from "../../bench/suite-time.ts";
+import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
   countVerdicts,
@@ -74,6 +75,7 @@ import {
   resultFileName,
   sample,
   summarize,
+  workloadId,
   type BenchRecord,
   type BenchRow,
   type MachineInfo,
@@ -230,6 +232,8 @@ function record(
   opts: {
     commit?: string; ran?: Record<string, boolean>; measuredRuns?: number; warmups?: number;
     ops?: Record<string, number>; machine?: Partial<MachineInfo>; bun?: string;
+    /** The workload identity per row. Default: one identity per benchmark and row, the same in every record. */
+    workloads?: Record<string, string | undefined>;
   } = {},
 ): BenchRecord {
   const samples = Array.from({ length: opts.measuredRuns ?? DEFAULT_MEASURED_RUNS }, () => 1);
@@ -248,6 +252,7 @@ function record(
     measuredRuns: opts.measuredRuns ?? DEFAULT_MEASURED_RUNS,
     rows: Object.entries(medians).map(([name, value]) => ({
       name,
+      workload: (opts.workloads && name in opts.workloads ? opts.workloads[name] : `${benchmark}:${name}:v1`) as string,
       ran: opts.ran?.[name] ?? true,
       ops: opts.ops?.[name] ?? 1000,
       metrics: [summarize("wall_ms", "ms", samples.map(() => value))],
@@ -332,7 +337,7 @@ describe("RFC-044 §7 — the limits", () => {
   });
 
   test("a row that ran without a wall time is NO LIMIT when §7 sets no limit, and all its metrics are shown", () => {
-    const row = { name: "arithmetic", ran: true, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1]), summarize("async_ms", "ms", [7, 7, 7, 7, 7])] };
+    const row = { name: "arithmetic", workload: "sync-vs-async:arithmetic:v1", ran: true, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1]), summarize("async_ms", "ms", [7, 7, 7, 7, 7])] };
     const base = { ...timeRecord("sync-vs-async", {}, BASE), rows: [{ ...row, ops: 10_000 }] };
     const newer = { ...timeRecord("sync-vs-async", {}, NEW), rows: [{ ...row, ops: 10_000 }] };
     const rows = compareRecords(newer, base);
@@ -394,7 +399,7 @@ describe("RFC-044 §6 — what must hold before a limit is judged", () => {
   });
 
   test("a limited row without the metric of its limit is NOT COMPARABLE, not a pass", () => {
-    const limited = { ...timeRecord("keys-modes", {}, NEW), rows: [{ name: "normal", ran: true, ops: 1000, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1])] }] };
+    const limited = { ...timeRecord("keys-modes", {}, NEW), rows: [{ name: "normal", workload: "keys-modes:normal:v1", ran: true, ops: 1000, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1])] }] };
     const rows = compareRecords(limited, timeRecord("keys-modes", { normal: 100 }, BASE));
     expect(rows[0]!.verdict).toBe("NOT COMPARABLE");
     expect(rows[0]!.reason).toContain("wall_ms");
@@ -452,24 +457,73 @@ describe("RFC-044 §6 — what must hold before a limit is judged", () => {
 });
 
 describe("RFC-044 B6 — the tail loop limit uses the two ends, 1,000 and 1,000,000 steps", () => {
-  function memory(kept: Record<string, number>, opts: Parameters<typeof record>[2] & { ran?: Record<string, boolean> } = {}): BenchRecord {
+  /**
+   * A tail-loop record. `kept` is the retained memory of each row's runs;
+   * `controls` the retained memory of the paired zero-step controls (default:
+   * a steady 0). The adjusted value of a sample is its run minus its control.
+   */
+  function memory(
+    kept: Record<string, number>,
+    opts: Parameters<typeof record>[2] & { controls?: Record<string, number[]> } = {},
+  ): BenchRecord {
     const r = record("tail-loop", {}, opts);
     return {
       ...r,
-      rows: Object.entries(kept).map(([name, bytes]) => ({
-        name,
-        ran: opts.ran?.[name] ?? true,
-        ops: Number(name.split("-")[1]),
-        metrics: [summarize("retained_bytes", "bytes", Array.from({ length: r.measuredRuns }, () => bytes))],
-      })),
+      rows: Object.entries(kept).map(([name, bytes]) => {
+        const controls = opts.controls?.[name] ?? Array.from({ length: r.measuredRuns }, () => 0);
+        const runs = Array.from({ length: r.measuredRuns }, () => bytes);
+        return {
+          name,
+          workload: `tail-loop:${name}:v1`,
+          ran: opts.ran?.[name] ?? true,
+          ops: Number(name.split("-")[1]),
+          metrics: [
+            summarize("retained_bytes", "bytes", runs),
+            summarize("control_retained_bytes", "bytes", controls),
+            summarize("retained_adjusted_bytes", "bytes", runs.map((run, i) => run - controls[i]!)),
+          ],
+        };
+      }),
     };
   }
-  const flat = { "sync-1000": 0, "sync-1000000": 4096, "async-1000": -2048, "async-1000000": 8192 };
+    const flat = { "sync-1000": 0, "sync-1000000": 4096, "async-1000": -2048, "async-1000000": 8192 };
+  const LIMIT = TAIL_LOOP_GROWTH_LIMIT_BYTES;
 
   test("flat retained memory passes on both evaluators, on the exact end points", () => {
     const rows = compareRecords(memory(flat, { commit: NEW }), memory(flat, { commit: BASE }));
     expect(Object.fromEntries(rows.map((r) => [r.row, r.verdict]))).toEqual({ sync: "PASS", async: "PASS" });
     expect(rows[0]!.newest).toContain("4 KiB growth");
+  });
+
+  test("a retained leak above the limit fails; the adjustment removes a drift that the control shows", () => {
+    const base = memory(flat, { commit: BASE });
+    const five = (value: number) => [value, value, value, value, value];
+    // The loop keeps 2 MiB more at a million steps than at a thousand: a leak, FAIL.
+    expect(verdicts(memory({ ...flat, "sync-1000": 0, "sync-1000000": 2 * LIMIT }, { commit: NEW }), base).sync).toBe("FAIL");
+    // A constant offset at both ends is not growth.
+    expect(verdicts(memory({ ...flat, "sync-1000": 5 * LIMIT, "sync-1000000": 5 * LIMIT + 4096 }, { commit: NEW }), base).sync).toBe("PASS");
+    // The heap grew by 2 MiB between the two readings for another reason: the zero-step controls grew the same way. Adjusted, the loop kept nothing.
+    const drift = { ...flat, "sync-1000": 5 * LIMIT, "sync-1000000": 5 * LIMIT + 2 * LIMIT };
+    const controls = { "sync-1000": five(0), "sync-1000000": five(2 * LIMIT) };
+    expect(verdicts(memory(drift, { commit: NEW }), base).sync).toBe("FAIL");
+    expect(verdicts(memory(drift, { commit: NEW, controls }), base).sync).toBe("PASS");
+  });
+
+  test("controls that spread as much as the limit give NOT COMPARABLE, with the spread", () => {
+    const base = memory(flat, { commit: BASE });
+    const noisy = memory({ ...flat, "sync-1000000": 4096 }, { commit: NEW, controls: { "sync-1000000": [0, 0, 0, 0, CONTROL_SPREAD_LIMIT_BYTES] } });
+    const rows = compareRecords(noisy, base);
+    expect(rows.find((r) => r.row === "sync")!.verdict).toBe("NOT COMPARABLE");
+    expect(rows.find((r) => r.row === "sync")!.reason).toContain("control readings of row \"sync-1000000\" spread 1024 KiB");
+    expect(rows.find((r) => r.row === "async")!.verdict).toBe("PASS");
+    expect(spread([3, 9, 5])).toBe(6);
+    expect(spread([])).toBe(0);
+    // A row without control readings cannot be judged either.
+    const withControls = memory(flat, { commit: NEW });
+    const noControl = withRowMetrics(withControls, 1, withControls.rows[1]!.metrics.filter((m) => m.metric !== "control_retained_bytes"));
+    const unjudged = compareRecords(noControl, base).find((r) => r.row === "sync")!;
+    expect(unjudged.verdict).toBe("NOT COMPARABLE");
+    expect(unjudged.reason).toContain('row "sync-1000000" has no control_retained_bytes metric');
   });
 
   test("the tolerance is inclusive at the limit and fails one byte above it", () => {
@@ -503,7 +557,7 @@ describe("RFC-044 B6 — the tail loop limit uses the two ends, 1,000 and 1,000,
     const noMetric = withRowMetrics(memory(flat, { commit: NEW }), 1, [summarize("wall_ms", "ms", [1, 1, 1, 1, 1])]);
     const noMetricRows = compareRecords(noMetric, base);
     expect(noMetricRows.find((r) => r.row === "sync")!.verdict).toBe("NOT COMPARABLE");
-    expect(noMetricRows.find((r) => r.row === "sync")!.reason).toContain("has no retained_bytes metric");
+    expect(noMetricRows.find((r) => r.row === "sync")!.reason).toContain('row "sync-1000000" has no retained_adjusted_bytes metric');
   });
 
   test("an incomplete baseline group is NO BASELINE", () => {
@@ -521,6 +575,91 @@ describe("RFC-044 B6 — the tail loop limit uses the two ends, 1,000 and 1,000,
     expect(counts.FAIL).toBe(1);
     expect(counts["NOT RUN"] + counts["NO BASELINE"] + counts["TOO FEW SAMPLES"] + counts["NOT COMPARABLE"] + counts["NO LIMIT"]).toBe(0);
   });
+});
+
+describe("the workload identity: the same row name and count is not the same work", () => {
+  test("keys-modes: another key mix with the same count is NOT COMPARABLE; a missing identity is too", () => {
+    const mix = (keys: readonly string[]) => workloadId("keys-modes", 1, { mode: "insert", enter: ["i"], keys, fixture: "small" });
+    expect(mix(["a", "s", "Backspace", "Backspace"])).not.toBe(mix(["a", "s", "d", "Backspace"]));
+    const base = timeRecord("keys-modes", { insert: 100 }, BASE, { workloads: { insert: mix(["a", "s", "Backspace", "Backspace"]) } });
+    const same = timeRecord("keys-modes", { insert: 105 }, NEW, { workloads: { insert: mix(["a", "s", "Backspace", "Backspace"]) } });
+    expect(verdicts(same, base)).toEqual({ insert: "PASS" });
+    const other = timeRecord("keys-modes", { insert: 105 }, NEW, { workloads: { insert: mix(["a", "s", "d", "Backspace"]) } });
+    expect(verdicts(other, base)).toEqual({ insert: "NOT COMPARABLE" });
+    expect(compareRecords(other, base)[0]!.reason).toContain("the work differs");
+    const none = timeRecord("keys-modes", { insert: 105 }, NEW, { workloads: { insert: undefined } });
+    expect(compareRecords(none, base)[0]!.reason).toContain("the newest result has no workload identity");
+    const old = { ...base, rows: [{ ...base.rows[0]!, workload: "" }] };
+    expect(compareRecords(same, old)[0]!.reason).toContain("recorded before identities existed");
+  });
+
+  test("heavy-commands: another input with the same count is NOT COMPARABLE", () => {
+    const id = (typed: string) => workloadId("heavy-commands", 1, { row: "enter-hook", buffer: "# Bench\n\n- item a\n", typed, key: "Enter" });
+    const base = timeRecord("heavy-commands", { "enter-hook": 30 }, BASE, { workloads: { "enter-hook": id("x") } });
+    expect(verdicts(timeRecord("heavy-commands", { "enter-hook": 30 }, NEW, { workloads: { "enter-hook": id("y") } }), base))
+      .toEqual({ "enter-hook": "NOT COMPARABLE" });
+  });
+
+  test("tail-loop: another program at the same sizes is NOT COMPARABLE, for one end point or both", () => {
+    // Two flat end points, with the given identities.
+    const flatRecord = (commit: string, idOf: (size: number) => string): BenchRecord => {
+      const rec = timeRecord("tail-loop", {}, commit);
+      const zero = summarize("retained_adjusted_bytes", "bytes", [0, 0, 0, 0, 0]);
+      const control = summarize("control_retained_bytes", "bytes", [0, 0, 0, 0, 0]);
+      return { ...rec, rows: [1000, 1_000_000].map((size) => ({ name: `sync-${size}`, workload: idOf(size), ran: true, ops: size, metrics: [zero, control] })) };
+    };
+    const base = flatRecord(BASE, () => "tail-loop:defun-a");
+    const same = flatRecord(NEW, () => "tail-loop:defun-a");
+    expect(verdicts(same, base)).toEqual({ sync: "PASS", async: "NOT RUN" });
+    const changed = flatRecord(NEW, (size) => (size === 1000 ? "tail-loop:defun-b" : "tail-loop:defun-a"));
+    const rows = compareRecords(changed, base);
+    expect(rows.map((r) => [r.row, r.verdict])).toEqual([["sync", "NOT COMPARABLE"], ["async", "NOT RUN"]]);
+    expect(rows[0]!.reason).toContain("the work differs");
+  });
+
+  test("suite-time: the same counts with another suite (another digest) is NOT COMPARABLE", () => {
+    const id = (tests: string) => workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
+    const base = { ...suiteRecord(700_000, BASE), rows: [{ ...suiteRecord(700_000, BASE).rows[0]!, workload: id("aaaa") }] };
+    const newer = { ...suiteRecord(750_000, NEW), rows: [{ ...suiteRecord(750_000, NEW).rows[0]!, workload: id("bbbb") }] };
+    expect(verdicts(newer, base)).toEqual({ "unit-suite": "NOT COMPARABLE" });
+    expect(compareRecords(newer, base)[0]!.reason).toContain("the work differs");
+    // The identity of the suite is a digest of the test files: twelve hex characters, stable over two calls.
+    expect(suiteIdentity()).toMatch(/^[0-9a-f]{12}$/);
+    expect(suiteIdentity()).toBe(suiteIdentity());
+  });
+
+  test("a benchmark without a limit shows NOT COMPARABLE, not a change, when the work differs", () => {
+    const base = timeRecord("buffer", { small: 100 }, BASE, { workloads: { small: "buffer:edits=1000" } });
+    const rows = compareRecords(timeRecord("buffer", { small: 50 }, NEW, { workloads: { small: "buffer:edits=500" } }), base);
+    expect(rows[0]!.verdict).toBe("NOT COMPARABLE");
+    expect(rows[0]!.changePct).toBe("");
+  });
+});
+
+describe("RFC-044 B2 — the completion helpers reach the cache of the completion module", () => {
+  test("invalidate, refresh through the editor's command path, and the table is rebuilt with find-file in it", async () => {
+    const { editor, server } = await makeStartedEditor();
+    try {
+      const interp = editor.getInterpreter();
+      defineCompletionHelpers(interp);
+      const registry = () => (interp.execute("(module-registry-generation)") as { right?: { value?: number } }).right?.value;
+      const refresh = async () => {
+        const r = await editor.executeCommandAsync("(command-completion-refresh)") as { _tag?: string } | undefined;
+        expect(r?._tag).toBe("Right");
+      };
+      await refresh(); // primes the cache
+      expect(completionCacheGeneration(interp)).toBe(registry()!);
+      interp.execute("(bench-completion-invalidate)");
+      expect(completionCacheGeneration(interp)).toBe(-1);
+      await refresh();
+      expect(completionCacheGeneration(interp)).toBe(registry()!);
+      const names = candidateNames(completionCandidates(interp));
+      expect(names.includes("find-file")).toBe(true);
+      expect(names.length).toBeGreaterThan(100);
+    } finally {
+      try { await server.shutdown(); } catch { /* best-effort */ }
+    }
+  }, 60_000);
 });
 
 describe("RFC-044 §9 — a daemon needs a private socket", () => {
@@ -624,19 +763,22 @@ describe("RFC-044 M6 — two suite records are the same work only with the same 
   });
 
   test("the baseline of the order (one run, 4,665 tests) is TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
-    const baselineFile = join(RESULTS_DIR, "suite-time-baseline-a449bb8b.json");
-    if (!existsSync(baselineFile)) return;
+    const entry = listResultFiles(RESULTS_DIR).find((e) => e.benchmark === "suite-time");
+    const baselineFile = entry && resolveRecords(entry).baseline;
+    if (!baselineFile) return; // no suite-time baseline in this checkout
     const baseline = readRecord(baselineFile);
     const row = baseline.rows[0]!;
     expect(baseline.warmupRuns).toBe(0);
     expect(baseline.measuredRuns).toBe(1);
     expect(row.metrics[0]!.samples).toHaveLength(1);
-    expect(row.ops).toBe(4665);
+    expect(row.ops).toBe(Number(row.notes?.tests));
+    expect(row.workload).toBe(workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests: suiteIdentity() }));
     // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
     const newest = {
       ...suiteRecord(750_000, NEW),
       machine: baseline.machine,
       bunVersion: baseline.bunVersion,
+      rows: [{ ...suiteRecord(750_000, NEW).rows[0]!, workload: row.workload, notes: { ...row.notes } }],
     };
     const rows = compareRecords(newest, baseline);
     expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
@@ -802,6 +944,7 @@ describe("RFC-044 B1 — keys in every mode", () => {
     expectSamples(rows, ["wall_ms", "ms_per_key"], 2);
     for (const r of rows) {
       expect(r.ops).toBe(20);
+      expect(r.workload).toMatch(new RegExp(`^keys-modes:v1:[0-9a-f]{12}$`));
       const perKey = metricOf(r, "ms_per_key")!;
       expect(perKey.samples).toEqual(wall(r).samples.map((ms) => ms / 20));
     }
@@ -843,6 +986,7 @@ describe("RFC-044 B2 — heavy commands", () => {
     });
     expect(rows.map((r) => r.name)).toEqual(["enter-hook", "tab-snippet", "completion-build", "open-file"]);
     for (const r of rows) {
+      expect(r.workload).toMatch(/^heavy-commands:v1:[0-9a-f]{12}$/);
       if (r.ran) expectSamples([r], ["wall_ms", "ms_per_op"], 2);
       else {
         expect(r.metrics).toEqual([]);
@@ -913,6 +1057,10 @@ describe("RFC-044 B3 — the same program on both evaluators", () => {
     const rows = await runSyncAsyncBench({ steps: 50, warmup: 1, runs: 2 });
     expect(rows.map((r) => r.name)).toEqual(["arithmetic", "tail-loop", "mapcar", "filter", "small-calls"]);
     expectSamples(rows, ["sync_ms", "async_ms", "async_over_sync"], 2);
+    for (const r of rows) expect(r.workload).toMatch(/^sync-vs-async:v1:[0-9a-f]{12}$/);
+    // The identity follows the program: another step count is another work.
+    const small = await runSyncAsyncBench({ steps: 49, warmup: 1, runs: 1 });
+    expect(small[0]!.workload).not.toBe(rows[0]!.workload);
     for (const r of rows) {
       expect(r.ops).toBe(50);
       const [sync, async, ratio] = r.metrics as [Metric, Metric, Metric];
@@ -973,18 +1121,33 @@ describe("RFC-044 B6 and B7 — memory", () => {
     expect(unwind.highWater).toBe(1300);
   });
 
-  test("the tail loop gives one row per evaluator and size", async () => {
+  test("the tail loop gives one row per evaluator and size, each sample paired with a zero-step control", async () => {
     const rows = await runTailLoopBench({ steps: [100, 200], warmup: 1, runs: 2 });
     expect(rows.map((r) => r.name)).toEqual(["sync-100", "sync-200", "async-100", "async-200"]);
-    expectSamples(rows, MEMORY_METRICS, 2);
-    for (const r of rows) expect(r.ops).toBe(Number(r.name.split("-")[1]));
+    expectSamples(rows, TAIL_METRICS, 2);
+    for (const r of rows) {
+      expect(r.ops).toBe(Number(r.name.split("-")[1]));
+      expect(r.workload).toMatch(/^tail-loop:v1:[0-9a-f]{12}$/);
+      const run = metricOf(r, "retained_bytes")!.samples;
+      const control = metricOf(r, "control_retained_bytes")!.samples;
+      const adjusted = metricOf(r, "retained_adjusted_bytes")!.samples;
+      // The adjusted value of a sample is its run minus its control.
+      expect(adjusted).toEqual(run.map((v, i) => v - control[i]!));
+      expect(r.notes?.controlSpreadBytes).toBe(Math.max(...control) - Math.min(...control));
+    }
+    // The identities differ between evaluators and sizes: they are not the same work.
+    expect(new Set(rows.map((r) => r.workload)).size).toBe(4);
   }, 60_000);
 
   test("deep recursion gives one row per evaluator and reports the depth reached", async () => {
     const rows = await runDeepRecursionBench({ depth: 100, warmup: 1, runs: 2 });
     expect(rows.map((r) => r.name)).toEqual(["sync", "async"]);
-    expectSamples(rows, MEMORY_METRICS, 2);
-    for (const r of rows) expect(r.notes?.depthReached).toBe(100);
+    expectSamples(rows, DEEP_METRICS, 2);
+    for (const r of rows) {
+      expect(r.notes?.depthReached).toBe(100);
+      expect(r.workload).toMatch(/^deep-recursion:v1:[0-9a-f]{12}$/);
+    }
+    expect(new Set(rows.map((r) => r.workload)).size).toBe(2);
     expect(sumTo(100)).toBe(5050);
   }, 60_000);
 });

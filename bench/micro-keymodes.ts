@@ -20,6 +20,7 @@ import type { Editor } from "../src/editor/editor.ts";
 import { Either } from "../src/utils/task-either.ts";
 import { makeStartedEditor } from "./editor-harness.ts";
 import { fixturePath } from "./fixtures/generate.ts";
+import { workloadId } from "./results.ts";
 import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
@@ -147,6 +148,7 @@ export async function runKeymodesBench(opts: KeymodesOptions = {}): Promise<Benc
       const wall = await sample(() => pressKeys(editor, text, c, keys), opts);
       rows.push({
         name: c.mode,
+        workload: workloadId("keys-modes", 1, { mode: c.mode, enter: c.enter, keys: c.keys, fixture: "small", start: START }),
         ops: keys,
         ran: true,
         metrics: [wall, summarize("ms_per_key", "ms", wall.samples.map((ms) => ms / keys))],

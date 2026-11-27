@@ -24,6 +24,8 @@ import { join } from "path";
 import type { Editor } from "../src/editor/editor.ts";
 import { isolateHome, makeStartedEditor } from "./editor-harness.ts";
 import { fixturePath } from "./fixtures/generate.ts";
+import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "./completion-helpers.ts";
+import { workloadId } from "./results.ts";
 import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
@@ -55,9 +57,8 @@ const SNIPPET_TEXT = "abc \n";
 const SNIPPET_KEY = "bench";
 const SNIPPET_BODY = "hello ${1:world} and ${2:more} $0\n";
 
-/** The build that `command-completion-refresh` caches: enumerate, filter, mapcar. */
-const COMPLETION_BUILD =
-  '(mapcar "command-detail-candidate" (filter "command-detail-interactive-p" (callable-command-details t)))';
+/** The command that builds the M-x candidate table and caches it (the build is enumerate, filter, mapcar). */
+const COMPLETION_REFRESH = "(command-completion-refresh)";
 
 export interface HeavyOptions extends SampleOptions {
   /** Operations per sample for one row. The unit test uses the smallest size: one operation. */
@@ -223,6 +224,7 @@ export async function tabSnippetRow(editor: Editor, ops: number, opts: HeavyOpti
     const lookup = evalTlisp(editor, `(snippet-lookup "${SNIPPET_KEY}" (major-mode-get))`);
     return {
       name: "tab-snippet",
+      workload: workloadOf("tab-snippet"),
       ops,
       ran: false,
       error: `Tab did not expand the snippet on this commit: the Tab falls through to insert-tab. `
@@ -232,6 +234,7 @@ export async function tabSnippetRow(editor: Editor, ops: number, opts: HeavyOpti
   }
   return {
     name: "tab-snippet",
+    workload: workloadOf("tab-snippet"),
     ops,
     ran: true,
     metrics: [await sample(() => tabSnippet(editor, ops), opts)],
@@ -263,17 +266,29 @@ export function candidateNames(result: unknown): string[] {
 }
 
 /**
- * One sample: N uncached completion builds. Every build is checked untimed:
- * it returns candidates and `find-file` is one of them.
+ * One sample: N times the real uncached completion build. Before each
+ * operation, untimed, the cache is invalidated (the cached generation is set
+ * to -1 in the module). The operation is the editor's own command path,
+ * `executeCommandAsync`: the async evaluator, as M-x runs it. After each
+ * operation, untimed: it answered, the table was rebuilt (the cached
+ * generation is the registry's again), and `find-file` is among the
+ * candidates.
  */
 async function completionBuild(editor: Editor, ops: number): Promise<number> {
+  const interp = editor.getInterpreter();
   let totalNs = 0;
   for (let i = 0; i < ops; i++) {
+    evalTlisp(editor, "(bench-completion-invalidate)");
+    const generation = evalTlisp(editor, "(module-registry-generation)");
     const start = Bun.nanoseconds();
-    const r = evalTlisp(editor, COMPLETION_BUILD);
+    const r = await editor.executeCommandAsync(COMPLETION_REFRESH) as EvalResult | undefined;
     totalNs += Bun.nanoseconds() - start;
-    if (r._tag === "Left") throw new Error(`the completion build failed: ${describe(r)}`);
-    const names = candidateNames(r.right);
+    if (!r || r._tag !== "Right") throw new Error(`the completion refresh ${i} failed: ${r ? describe(r) : "no result"}`);
+    const cached = completionCacheGeneration(interp);
+    if (generation._tag !== "Right" || cached !== (generation.right as { value: number }).value) {
+      throw new Error(`the completion refresh ${i} left the cache at generation ${cached}, not at the registry's: the table was not rebuilt`);
+    }
+    const names = candidateNames(completionCandidates(interp));
     if (!names.includes(KNOWN_CANDIDATE)) {
       throw new Error(`the completion build returned ${names.length} candidates and "${KNOWN_CANDIDATE}" is not among them`);
     }
@@ -291,17 +306,18 @@ async function firstLineOf(path: string): Promise<string> {
 }
 
 /**
- * One sample: N times `(find-file-open path)`. Every open is checked
- * untimed: the current buffer is `path` and its first line is the first line
- * of the file, so an open that did not load the file fails the sample.
+ * One sample: N times `(find-file-open path)` on the editor's own command
+ * path, `executeCommandAsync` (the async evaluator), as `:e` and SPC f f run
+ * it. Every open is checked untimed: it answered, the current buffer is
+ * `path`, and its first line is the first line of the file.
  */
 async function openFile(editor: Editor, path: string, firstLine: string, ops: number): Promise<number> {
   let totalNs = 0;
   for (let i = 0; i < ops; i++) {
     const start = Bun.nanoseconds();
-    const r = evalTlisp(editor, `(find-file-open "${path}")`);
+    const r = await editor.executeCommandAsync(`(find-file-open "${path}")`) as EvalResult | undefined;
     totalNs += Bun.nanoseconds() - start;
-    if (r._tag === "Left") throw new Error(`find-file-open ${i} failed: ${describe(r)}`);
+    if (!r || r._tag !== "Right") throw new Error(`find-file-open ${i} failed: ${r ? describe(r) : "no result"}`);
     const current = evalTlisp(editor, "(buffer-current)");
     if (current._tag === "Left" || (current.right as { value?: string }).value !== path) {
       throw new Error(`find-file-open ${i} did not switch to ${path}: ${describe(current)}`);
@@ -321,6 +337,28 @@ function perOpMs(wallMs: readonly number[], ops: number): number[] {
   return wallMs.map((ms) => ms / ops);
 }
 
+/** The workload identity of each row, from what the row really runs. */
+function workloadOf(name: HeavyRowName): string {
+  switch (name) {
+    case "enter-hook":
+      return workloadId("heavy-commands", 1, { row: name, buffer: MARKDOWN_TEXT, mode: "markdown", typed: "x", key: "Enter" });
+    case "tab-snippet":
+      return workloadId("heavy-commands", 1, { row: name, buffer: SNIPPET_TEXT, mode: "fundamental", typed: SNIPPET_KEY, snippet: SNIPPET_BODY, key: "Tab" });
+    case "completion-build":
+      return workloadId("heavy-commands", 1, { row: name, path: "executeCommandAsync", command: COMPLETION_REFRESH, cache: "invalidated before each call" });
+    case "open-file":
+      return workloadId("heavy-commands", 1, { row: name, path: "executeCommandAsync", command: "find-file-open", fixture: "bench/fixtures/medium.txt" });
+  }
+}
+
+/** What each row is, for the reader of a result file. */
+const WORK_NOTE: Record<HeavyRowName, string> = {
+  "enter-hook": "Enter in insert mode in a Markdown list item, with its hook (handleKey)",
+  "tab-snippet": "Tab in insert mode on a snippet key (handleKey)",
+  "completion-build": "(command-completion-refresh) with the cache invalidated before each call, through executeCommandAsync",
+  "open-file": "(find-file-open <medium fixture>) through executeCommandAsync",
+};
+
 export async function runHeavyBench(opts: HeavyOptions = {}): Promise<BenchRow[]> {
   const wanted = opts.rows ?? (Object.keys(OPS) as HeavyRowName[]);
   // The snippet must be in the private HOME before the editor starts: the
@@ -331,6 +369,7 @@ export async function runHeavyBench(opts: HeavyOptions = {}): Promise<BenchRow[]
   }
   const { editor, server } = await makeStartedEditor();
   try {
+    defineCompletionHelpers(editor.getInterpreter());
     const rows: BenchRow[] = [];
     for (const name of wanted) {
       const ops = opts.ops?.[name] ?? OPS[name];
@@ -347,18 +386,14 @@ export async function runHeavyBench(opts: HeavyOptions = {}): Promise<BenchRow[]
               const path = await fixturePath("medium");
               return openFile(editor, path, await firstLineOf(path), ops);
             };
-      const notes: Record<string, NoteValue> = name === "completion-build"
-        ? { expression: COMPLETION_BUILD }
-        : name === "open-file"
-          ? { command: "find-file-open", path: "bench/fixtures/medium.txt" }
-          : { buffer: MARKDOWN_BUFFER, content: JSON.stringify(MARKDOWN_TEXT) };
       const wall = await sample(workload, opts);
       rows.push({
         name,
+        workload: workloadOf(name),
         ops,
         ran: true,
         metrics: [wall, summarize("ms_per_op", "ms", perOpMs(wall.samples, ops))],
-        notes,
+        notes: { workload: WORK_NOTE[name] },
       });
     }
     return rows;

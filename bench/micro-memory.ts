@@ -46,7 +46,9 @@ import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
   summarize,
+  workloadId,
   type BenchRow,
+  type Metric,
   type NoteValue,
   type SampleOptions,
 } from "./results.ts";
@@ -73,15 +75,30 @@ const DEEP_DEFUNS = [
   "(defun bench-deep-add (n rest) (progn (bench-heap-mark) (+ n rest)))",
 ];
 
-/** The names of the memory metrics, in the order every row carries them. */
-export const MEMORY_METRICS = [
-  "heap_before_bytes",
-  "heap_after_bytes",
-  "retained_bytes",
-  "deepest_point_bytes",
-  "high_water_bytes",
-  "wall_ms",
+/** The metrics of a deep-recursion row, in the order the row carries them. */
+export const DEEP_METRICS = [
+  "heap_before_bytes", "heap_after_bytes", "retained_bytes", "deepest_point_bytes", "high_water_bytes", "wall_ms",
 ] as const;
+
+/**
+ * The metrics of a tail-loop row, in the order the row carries them. Every
+ * sample is a pair: the run, and a control (the same evaluator, a fresh
+ * interpreter, the same reading, a zero-step call). `retained_adjusted_bytes`
+ * is the run's `retained_bytes` minus its control's: the control shows how
+ * much the heap moved for reasons other than the loop (the setup of a fresh
+ * interpreter, the reading itself), and subtracting it removes that much.
+ * It does not isolate everything that moves a heap; the control's own spread
+ * says how much is left, and the limit check refuses a verdict when the
+ * spread is as large as the limit.
+ */
+export const TAIL_METRICS = [
+  "heap_before_bytes", "heap_after_bytes", "retained_bytes",
+  "control_retained_bytes", "retained_adjusted_bytes",
+  "deepest_point_bytes", "high_water_bytes", "wall_ms",
+] as const;
+
+/** The limit of the spread of the control readings (the largest minus the smallest of a row) above which the growth limit is not judged. */
+export const CONTROL_SPREAD_LIMIT_BYTES = 1024 * 1024;
 
 /** `warmup` and `runs` come from `SampleOptions` (3 and 5 by default). */
 export type MemoryOptions = SampleOptions;
@@ -212,33 +229,27 @@ async function memorySample(
   return { ms, heapBefore, heapAfter, retained: heapAfterGc - heapBefore, deepest, highWater };
 }
 
-function row(name: string, ops: number, samples: readonly MemorySample[], notes: Record<string, NoteValue>): BenchRow {
-  const bytes = (read: (s: MemorySample) => number, metric: string) =>
-    summarize(metric, "bytes", samples.map((s) => read(s)));
-  return {
-    name,
-    ops,
-    ran: true,
-    metrics: [
-      bytes((s) => s.heapBefore, "heap_before_bytes"),
-      bytes((s) => s.heapAfter, "heap_after_bytes"),
-      bytes((s) => s.retained, "retained_bytes"),
-      bytes((s) => s.deepest, "deepest_point_bytes"),
-      bytes((s) => s.highWater, "high_water_bytes"),
-      summarize("wall_ms", "ms", samples.map((s) => s.ms)),
-    ],
-    notes,
-  };
+interface TailSample {
+  readonly work: MemorySample;
+  /** The paired control: the same evaluator, a fresh interpreter, a zero-step call. */
+  readonly control: MemorySample;
 }
 
+/** One row of a benchmark. `metrics` are made by the caller, so that the two benchmarks keep their own lists. */
+function row(name: string, workload: string, ops: number, metrics: readonly Metric[], notes: Record<string, NoteValue>): BenchRow {
+  return { name, workload, ops, ran: true, metrics: [...metrics], notes };
+}
+
+const bytes = (values: readonly number[], metric: string) => summarize(metric, "bytes", values);
+
 /** Call `fn` `warmup` times unmeasured, then `runs` times, and return the measured samples. */
-async function collect(fn: () => Promise<MemorySample>, opts: MemoryOptions): Promise<MemorySample[]> {
+async function collect<T>(fn: (index: number) => Promise<T>, opts: MemoryOptions): Promise<T[]> {
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
   if (warmup < 0 || runs < 1) throw new Error(`memory samples need warmup >= 0 and runs >= 1 (got ${warmup}, ${runs})`);
-  for (let i = 0; i < warmup; i++) await fn();
-  const out: MemorySample[] = [];
-  for (let i = 0; i < runs; i++) out.push(await fn());
+  for (let i = 0; i < warmup; i++) await fn(i);
+  const out: T[] = [];
+  for (let i = 0; i < runs; i++) out.push(await fn(i));
   return out;
 }
 
@@ -247,21 +258,47 @@ export function sumTo(n: number): number {
   return (n * (n + 1)) / 2;
 }
 
+/**
+ * One tail-loop sample: the run and its control. The two take turns going
+ * first from one sample to the next, so that "ran second" is not always the
+ * same one.
+ */
+export async function tailPair(evaluator: Evaluator, steps: number, pair: number): Promise<TailSample> {
+  const work = () => memorySample(evaluator, [TAIL_DEFUN], `(bench-tail ${steps} 0)`, { value: steps, marks: 1, deepestMark: 0 });
+  const control = () => memorySample(evaluator, [TAIL_DEFUN], "(bench-tail 0 0)", { value: 0, marks: 1, deepestMark: 0 });
+  return pair % 2 === 0
+    ? { work: await work(), control: await control() }
+    : { control: await control(), work: await work() };
+}
+
+/** The spread of a list of numbers: the largest minus the smallest. */
+export function spread(values: readonly number[]): number {
+  return values.length === 0 ? 0 : Math.max(...values) - Math.min(...values);
+}
+
 export async function runTailLoopBench(opts: TailLoopOptions = {}): Promise<BenchRow[]> {
   const steps = opts.steps ?? TAIL_STEPS;
   const rows: BenchRow[] = [];
   for (const evaluator of EVALUATORS) {
     for (const n of steps) {
-      // One observation, on the last step; the loop counts its steps and returns n.
-      const samples = await collect(
-        () => memorySample(evaluator, [TAIL_DEFUN], `(bench-tail ${n} 0)`, { value: n, marks: 1, deepestMark: 0 }),
-        opts,
-      );
-      rows.push(row(`${evaluator}-${n}`, n, samples, {
+      // One observation per run, on the last step; the loop counts its steps and returns n.
+      const samples = await collect((index) => tailPair(evaluator, n, index), opts);
+      rows.push(row(`${evaluator}-${n}`, workloadId("tail-loop", 1, { evaluator, steps: n, defun: TAIL_DEFUN, observations: 1, control: "zero-step call, paired" }), n, [
+        bytes(samples.map((s) => s.work.heapBefore), "heap_before_bytes"),
+        bytes(samples.map((s) => s.work.heapAfter), "heap_after_bytes"),
+        bytes(samples.map((s) => s.work.retained), "retained_bytes"),
+        bytes(samples.map((s) => s.control.retained), "control_retained_bytes"),
+        bytes(samples.map((s) => s.work.retained - s.control.retained), "retained_adjusted_bytes"),
+        bytes(samples.map((s) => s.work.deepest), "deepest_point_bytes"),
+        bytes(samples.map((s) => s.work.highWater), "high_water_bytes"),
+        summarize("wall_ms", "ms", samples.map((s) => s.work.ms)),
+      ], {
         evaluator,
         steps: n,
         program: "(bench-tail n 0), a tail-recursive loop; returns n",
         observationPoints: "bench-heap-mark runs once, on the last step",
+        control: "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first",
+        controlSpreadBytes: spread(samples.map((s) => s.control.retained)),
       }));
     }
   }
@@ -279,7 +316,14 @@ export async function runDeepRecursionBench(opts: DeepRecursionOptions = {}): Pr
       () => memorySample(evaluator, DEEP_DEFUNS, `(bench-deep ${depth})`, { value: sumTo(depth), marks: observations, deepestMark: depth }),
       opts,
     );
-    rows.push(row(evaluator, depth, samples, {
+    rows.push(row(evaluator, workloadId("deep-recursion", 1, { evaluator, depth, defuns: DEEP_DEFUNS, observations }), depth, [
+      bytes(samples.map((s) => s.heapBefore), "heap_before_bytes"),
+      bytes(samples.map((s) => s.heapAfter), "heap_after_bytes"),
+      bytes(samples.map((s) => s.retained), "retained_bytes"),
+      bytes(samples.map((s) => s.deepest), "deepest_point_bytes"),
+      bytes(samples.map((s) => s.highWater), "high_water_bytes"),
+      summarize("wall_ms", "ms", samples.map((s) => s.ms)),
+    ], {
       evaluator,
       depthReached: depth,
       program: "(bench-deep depth), a non-tail recursion to a fixed depth; returns depth*(depth+1)/2",

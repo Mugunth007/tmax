@@ -16,12 +16,12 @@
 import { loadavg } from "os";
 import type { BenchResult, BenchSize } from "./output.ts";
 import { runBufferBench, N as BUFFER_N } from "./micro-buffer.ts";
-import { runE2EBench, N as E2E_N } from "./micro-e2e.ts";
-import { runKeynormBench, N as KEYNORM_N } from "./micro-keynorm.ts";
-import { measureMinibufferOnce, N as MINIBUFFER_N } from "./micro-minibuffer.ts";
-import { runRenderBench, N as RENDER_N } from "./micro-render.ts";
+import { buildKeystrokes, runE2EBench, N as E2E_N } from "./micro-e2e.ts";
+import { KEYS, runKeynormBench, N as KEYNORM_N } from "./micro-keynorm.ts";
+import { EXPR, measureMinibufferOnce, N as MINIBUFFER_N } from "./micro-minibuffer.ts";
+import { runRenderBench, N as RENDER_N, WIDTH, HEIGHT } from "./micro-render.ts";
 import { measureStartupOnce, N as STARTUP_N } from "./micro-startup.ts";
-import { runTLispBench, N as TLISP_N } from "./micro-tlisp.ts";
+import { COMMAND, runTLispBench, N as TLISP_N } from "./micro-tlisp.ts";
 import { runHeavyBench } from "./micro-heavy.ts";
 import { runKeymodesBench } from "./micro-keymodes.ts";
 import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
@@ -36,6 +36,7 @@ import {
   readRecord,
   resolveRecords,
   sample,
+  workloadId,
   writeRecord,
   RESULTS_DIR,
   type BenchRow,
@@ -63,34 +64,62 @@ export type RecordRun = (opts: SampleOptions & { suite: SuiteCounts }) => Promis
 
 const SIZES: readonly BenchSize[] = ["small", "medium", "large"];
 
-/** The work of one row of an older microbenchmark: how many operations a sample times, and what they are. */
+/**
+ * The work of one row of an older microbenchmark: how many operations a
+ * sample times, what they are (for the reader), and `parts`: what the
+ * workload identity is made from (the keys, the command, the size), so that
+ * it is bound to what the benchmark really runs. `version` is raised by hand
+ * when a workload changes in a way `parts` does not show.
+ */
 export interface Workload {
   readonly ops: number;
   readonly note: string;
+  readonly version: number;
+  readonly parts: Record<string, unknown>;
 }
 
-/** An older microbenchmark with three sizes: one row per size, each with its operation count. */
+/** An older microbenchmark with three sizes: one row per size, each with its operation count and identity. */
 function sized(
+  benchmark: string,
   run: (size: BenchSize) => Promise<BenchResult> | BenchResult,
-  work: (size: BenchSize) => Workload,
+  work: (size: BenchSize) => Omit<Workload, "parts"> & { parts: (size: BenchSize) => Record<string, unknown> },
 ): RecordRun {
   return async (opts) => {
     const rows: BenchRow[] = [];
     for (const size of SIZES) {
       const wall = await sample(async () => (await run(size)).wallMs, opts);
       const w = work(size);
-      rows.push({ name: size, ops: w.ops, ran: true, metrics: [wall], notes: { workload: w.note } });
+      rows.push({
+        name: size,
+        workload: workloadId(benchmark, w.version, { size, ...w.parts(size) }),
+        ops: w.ops,
+        ran: true,
+        metrics: [wall],
+        notes: { workload: w.note },
+      });
     }
     return { rows, warmupRuns: opts.warmup!, measuredRuns: opts.runs! };
   };
 }
 
-/** An older microbenchmark whose workload does not depend on a size: one row, with its operation count. */
-function unsized(row: string, run: () => Promise<BenchResult> | BenchResult, work: Workload): RecordRun {
+/** An older microbenchmark whose workload does not depend on a size: one row, with its operation count and identity. */
+function unsized(
+  benchmark: string,
+  row: string,
+  run: () => Promise<BenchResult> | BenchResult,
+  work: Workload,
+): RecordRun {
   return async (opts) => {
     const wall = await sample(async () => (await run()).wallMs, opts);
     return {
-      rows: [{ name: row, ops: work.ops, ran: true, metrics: [wall], notes: { workload: work.note } }],
+      rows: [{
+        name: row,
+        workload: workloadId(benchmark, work.version, work.parts),
+        ops: work.ops,
+        ran: true,
+        metrics: [wall],
+        notes: { workload: work.note },
+      }],
       warmupRuns: opts.warmup!,
       measuredRuns: opts.runs!,
     };
@@ -114,13 +143,13 @@ export const RECORDABLE: readonly { readonly name: string; readonly run: RecordR
   { name: "sync-vs-async", run: sampled((o) => runSyncAsyncBench(o)) },
   { name: "tail-loop", run: sampled((o) => runTailLoopBench(o)) },
   { name: "deep-recursion", run: sampled((o) => runDeepRecursionBench(o)) },
-  { name: "buffer", run: sized(runBufferBench, (size) => ({ ops: BUFFER_N, note: `${BUFFER_N} insert/delete pairs on bench/fixtures/${size}.txt` })) },
-  { name: "tlisp", run: unsized("execute", () => runTLispBench("small"), { ops: TLISP_N, note: `${TLISP_N} evaluations of (progn (defvar x 0) (setq x (+ 1 1)) x)` }) },
-  { name: "e2e", run: sized(runE2EBench, (size) => ({ ops: E2E_N, note: `${E2E_N} keys through a daemon over the socket, bench/fixtures/${size}.txt` })) },
-  { name: "minibuffer", run: unsized("cached-refresh", measureMinibufferOnce, { ops: MINIBUFFER_N, note: `${MINIBUFFER_N} cached (command-completion-refresh) calls` }) },
-  { name: "render", run: sized(runRenderBench, (size) => ({ ops: RENDER_N, note: `${RENDER_N} captureFrame calls, 80x24, bench/fixtures/${size}.txt` })) },
-  { name: "startup", run: unsized("start-editor", measureStartupOnce, { ops: STARTUP_N, note: `${STARTUP_N} startEditor cycles; the row is their average` }) },
-  { name: "keynorm", run: sized(runKeynormBench, (size) => ({ ops: KEYNORM_N, note: `${KEYNORM_N} keys (j k l h) in normal mode, bench/fixtures/${size}.txt` })) },
+  { name: "buffer", run: sized("buffer", runBufferBench, () => ({ ops: BUFFER_N, version: 1, parts: () => ({ edits: BUFFER_N }), note: `${BUFFER_N} insert/delete pairs` })) },
+  { name: "tlisp", run: unsized("tlisp", "execute", () => runTLispBench("small"), { ops: TLISP_N, version: 1, parts: { evaluations: TLISP_N, command: COMMAND }, note: `${TLISP_N} evaluations of ${COMMAND}` }) },
+  { name: "e2e", run: sized("e2e", runE2EBench, () => ({ ops: E2E_N, version: 1, parts: () => ({ keys: buildKeystrokes(E2E_N) }), note: `${E2E_N} keys through a daemon over the socket` })) },
+  { name: "minibuffer", run: unsized("minibuffer", "cached-refresh", measureMinibufferOnce, { ops: MINIBUFFER_N, version: 1, parts: { calls: MINIBUFFER_N, path: "executeCommandAsync", command: EXPR, cache: "warm" }, note: `${MINIBUFFER_N} cached ${EXPR} calls through executeCommandAsync` }) },
+  { name: "render", run: sized("render", runRenderBench, () => ({ ops: RENDER_N, version: 1, parts: () => ({ frames: RENDER_N, width: WIDTH, height: HEIGHT }), note: `${RENDER_N} captureFrame calls, ${WIDTH}x${HEIGHT}` })) },
+  { name: "startup", run: unsized("startup", "start-editor", measureStartupOnce, { ops: STARTUP_N, version: 1, parts: { cycles: STARTUP_N }, note: `${STARTUP_N} startEditor cycles; the row is their average` }) },
+  { name: "keynorm", run: sized("keynorm", runKeynormBench, () => ({ ops: KEYNORM_N, version: 1, parts: () => ({ keys: [KEYS, KEYNORM_N] }), note: `${KEYNORM_N} keys (${KEYS.join(" ")}) in normal mode` })) },
   {
     name: "suite-time",
     // One run by default (the order for the baseline says "take it once"); explicit --warmup and --runs are honored.

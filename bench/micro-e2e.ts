@@ -37,7 +37,7 @@ const FLOORS_MS: Record<BenchSize, number> = {
 };
 
 /** Build a representative keystroke sequence: mostly cursor moves, occasional insert+escape cycles. */
-function buildKeystrokes(n: number): readonly string[] {
+export function buildKeystrokes(n: number): readonly string[] {
   const out: string[] = new Array(n);
   const moves = ["j", "l", "h", "k"];
   let i = 0;

@@ -20,8 +20,8 @@ import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
 export const N = 500;
 const WARMUP = 20;
-const WIDTH = 80;
-const HEIGHT = 24;
+export const WIDTH = 80;
+export const HEIGHT = 24;
 
 /**
  * Per-size regression floor in milliseconds (total budget for N=500 frames).

@@ -30,6 +30,7 @@
 
 import { TLispInterpreterImpl } from "../src/tlisp/interpreter.ts";
 import { Either } from "../src/utils/task-either.ts";
+import { workloadId } from "./results.ts";
 import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
@@ -240,6 +241,7 @@ async function sampleProgram(program: Program, steps: number, opts: SyncAsyncOpt
   if (!first.ok) {
     return {
       name: program.name,
+      workload: workloadId("sync-vs-async", 1, { program: program.name, steps, setup: program.setup.map((s) => fill(s, steps)), body: source }),
       ops: steps,
       ran: false,
       error: `the async evaluator cannot run this program: ${first.error}`,
@@ -282,6 +284,7 @@ async function sampleProgram(program: Program, steps: number, opts: SyncAsyncOpt
   }
   return {
     name: program.name,
+    workload: workloadId("sync-vs-async", 1, { program: program.name, steps, setup: program.setup.map((s) => fill(s, steps)), body: source }),
     ops: steps,
     ran: true,
     metrics: [
@@ -290,7 +293,7 @@ async function sampleProgram(program: Program, steps: number, opts: SyncAsyncOpt
       // Per sample, so that a slow sample on a loaded machine counts against both evaluators alike.
       summarize("async_over_sync", "ratio", asyncMs.map((ms, i) => ms / syncMs[i]!)),
     ],
-    notes: { steps },
+    notes: { steps, evaluators: "execute (sync) and executeAsync (async), taking turns going first" },
   };
 }
 export async function runSyncAsyncBench(opts: SyncAsyncOptions = {}): Promise<BenchRow[]> {

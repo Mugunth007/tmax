@@ -167,7 +167,7 @@ compare and `check` says so.
 | `keys-modes` (B1) | At most 5% slower | median wall time of 1,000 keys, per mode |
 | `heavy-commands` (B2) | At most 5% slower | median wall time per row |
 | `startup` (B4) | At most 5% slower | median wall time of one `startEditor` |
-| `tail-loop` (B6) | Retained memory does not grow with the number of steps | per evaluator: median `retained_bytes` at 1,000,000 steps minus at 1,000 steps, at most 1 MiB |
+| `tail-loop` (B6) | Retained memory does not grow with the number of steps | per evaluator: median `retained_adjusted_bytes` at 1,000,000 steps minus at 1,000 steps, at most 1 MiB; judged only when the control readings of every row spread less than that |
 | `suite-time` (M6) | At most 10% slower | median wall time of a run; only records of the same suite (same number of tests) are compared |
 | all others | none in RFC-044 §7 | the change is printed, verdict `NO LIMIT` |
 
@@ -179,9 +179,13 @@ Both end points (1,000 and 1,000,000 steps) must be in both records.
 **A limit is judged only on evidence that can carry it.** RFC-044 §6 compares
 two commits on one machine. So a row gets PASS or FAIL only when the two
 records come from different commits, the same machine and Bun version, and
-the same work (the row, its operation count, the unit of its metric), and
-when every sample is there and finite. Otherwise the verdict says what is
-missing, and the exit code of `bench check` says which kind it was:
+the same work, and when every sample is there and finite. "The same work" is
+read from the workload identity of the row (`workload`): the benchmark's
+name, a version, and a digest of what the row really runs (the keys, the
+program, the evaluator, the observation points, the command). A record
+without an identity, or with another one, is NOT COMPARABLE, in benchmarks
+without a limit too. Otherwise the verdict says what is missing, and the
+exit code of `bench check` says which kind it was:
 
 | Verdict | Meaning | Exit code |
 |---|---|---|
@@ -189,7 +193,7 @@ missing, and the exit code of `bench check` says which kind it was:
 | `NOT RUN` | The row's workload did not run, or the row is missing, in the newest result | 1 |
 | `NO BASELINE` | The baseline has no number for the row | 2 |
 | `TOO FEW SAMPLES` | A side has fewer than 3 warm-up runs or fewer than 5 samples, so the limit is not judged | 2 |
-| `NOT COMPARABLE` | Same commit, another machine or Bun, another amount of work, incomplete or non-finite samples | 2 |
+| `NOT COMPARABLE` | Same commit, another machine or Bun, another work (identity, operation count, or suite facts), incomplete or non-finite samples, control readings that spread as much as the limit | 2 |
 | `NO LIMIT` | §7 sets no limit for the benchmark; the change is shown only | 0 |
 
 Exit code 0 means every limited row passed and nothing was left unjudged.
@@ -204,8 +208,15 @@ for nothing else running. Every baseline file in `bench/results/` was taken
 with a load average above 2 (6 to 16, from other work on the machine). The
 baselines are therefore provisional: the shapes (which mode is slowest, the
 sync-against-async ratios, the memory readings) hold, and the absolute times
-are those of a loaded machine. Re-record both sides on a quiet machine before
-a PASS or FAIL on them is relied on.
+are those of a loaded machine.
+
+Before a PASS or FAIL on a timing limit is relied on, do this: take both
+sides (the baseline and the record after the change) on the same quiet
+machine, with the same harness and the debugger off, each with its load
+average at the start and at the end; keep every raw sample; and do not use a
+run taken under load for the decision. A difference between a run taken
+under load and the baseline is not evidence of a regression or of a bad
+baseline: it is not a comparison.
 
 ### The rule for the numbers (RFC-044 §6)
 
@@ -235,33 +246,28 @@ a PASS or FAIL on them is relied on.
   work (same number of tests and files, same pass, fail and exit counts);
   otherwise the row says which run differed and has no samples. The row has
   run also when tests fail: the pass and fail counts are in its notes, and
-  `ops` is the number of tests, so records of two different suites are NOT
-  COMPARABLE.
+  `ops` is the number of tests. Two suite-time records are the same work only
+  when the tests, files, pass, fail and exit counts are equal and the suite
+  identity is equal: a digest of the paths and the contents of the test files
+  the wrapper runs. A change that adds or edits a unit test makes the suite
+  another suite, and the time is then NOT COMPARABLE, not slower or faster.
 
 ### What the older seven record, and how they are checked
 
-Each row of the seven older benchmarks carries `ops` (the operations one
-sample times) and `notes.workload` (what they are): `buffer` 1,000
-insert/delete pairs, `tlisp` 10,000 evaluations, `e2e` 200 keys, `minibuffer`
-50 cached refreshes, `render` 500 frames, `startup` 5 `startEditor` cycles
-(the row is their average), `keynorm` 300 keys. The limit check compares the
-operation counts before it compares times.
+Each row of every benchmark carries `ops` (the operations one sample
+times), `workload` (its identity, see above) and `notes.workload` (what the
+work is, in words). The older seven: `buffer` 1,000 insert/delete pairs,
+`tlisp` 10,000 evaluations, `e2e` 200 keys, `minibuffer` 50 cached refreshes,
+`render` 500 frames, `startup` 5 `startEditor` cycles (the row is their
+average), `keynorm` 300 keys.
 
 After the timed part, each one checks untimed that the work was done, and a
 failed check is an error of the benchmark, not a slow sample:
 
-| Benchmark | Check after the timed part |
-|---|---|
-| `buffer`, `tlisp`, `minibuffer` | every operation answers without an error (already in the benchmark) |
-| `e2e` | the buffer of the daemon is longer than the file by exactly the typed characters |
-| `keynorm` | the cursor is where it was: j k l h cancel out |
-| `render` | the frame is a screen of lines and shows the first line of the buffer |
-| `startup` | the started editor lists the core command `find-file` and is in normal mode |
-
-The baseline files of these seven (`<benchmark>-baseline-291862b8.json`) and
-the suite-time baseline were recorded before `ops` existed. Their `ops` and
-`notes.workload` were added afterwards by hand, from the operation counts the
-benchmarks ran with then and run with now. No sample in them was changed.
+`minibuffer` runs its cached refresh on the editor's own command path
+(`executeCommandAsync`, the async evaluator), as M-x does, and reads the
+cache afterwards: it must be at the registry's generation and list
+`find-file`.
 
 ### What the new benchmarks measure
 
@@ -298,13 +304,18 @@ benchmarks ran with then and run with now. No sample in them was changed.
     with a snippet". The unit test runs the row with a stand-in for
     `word-before-cursor` defined on the interpreter, so the measuring path is
     known to work; the row starts to measure as soon as the expansion works.
-  - `completion-build`: 50 times the build that `command-completion-refresh`
-    caches — `mapcar`, `filter`, `callable-command-details` — on the sync
-    evaluator. Every build must return candidates, with `find-file` among
-    them. (`minibuffer` times the cached path.)
+  - `completion-build`: 50 times the real uncached build. Before each call,
+    untimed, the cache is invalidated (the cached generation is set to -1 in
+    the completion module, through a builtin the benchmark defines). The call
+    is `(command-completion-refresh)` on the editor's own command path
+    (`executeCommandAsync`, the async evaluator), as M-x runs it. After each
+    call, untimed: it answered, the table was rebuilt (the cached generation
+    is the registry's again), and `find-file` is among the candidates.
+    (`minibuffer` times the cached path.)
   - `open-file`: 20 times `(find-file-open path)` on the medium fixture, the
-    command behind `:e` and `SPC f f`. After every open the current buffer is
-    `path` and its first line is the first line of the file.
+    command behind `:e` and `SPC f f`, on the editor's own command path
+    (`executeCommandAsync`). After every open the current buffer is `path`
+    and its first line is the first line of the file.
 - **`sync-vs-async`** (B3). Five rows on one interpreter, 10,000 steps each:
   `arithmetic` (a `while` loop), `tail-loop`, `mapcar` and `filter` over a
   10,000-element list, and `small-calls` (a tail-recursive loop that calls
@@ -321,10 +332,21 @@ benchmarks ran with then and run with now. No sample in them was changed.
   `async_over_sync`, the ratio of each sample pair.
 - **`tail-loop`** (B6). `(bench-tail n 0)` at 1,000, 10,000, 100,000 and
   1,000,000 steps, on each evaluator, each sample on a fresh interpreter. It
-  must return `n`. `retained_bytes` is the heap kept at the end: `heapUsed`
-  after the run and a full garbage collection, minus `heapUsed` before.
-  `heap_after_bytes` (minus `heap_before_bytes`) is the garbage the loop left
-  on the heap when it ended.
+  must return `n`. Every sample is a pair: the run, and a control — the same
+  evaluator, a fresh interpreter, the same reading, a zero-step call
+  (`bench-tail 0 0`). The two take turns going first. The readings:
+  - `retained_bytes`: the heap kept at the end of the run. `heapUsed` after
+    the run and a full garbage collection, minus `heapUsed` before.
+  - `control_retained_bytes`: the same reading for the paired control. It
+    shows how much the heap moved for reasons other than the loop (the setup
+    of a fresh interpreter, the reading itself).
+  - `retained_adjusted_bytes`: the run's `retained_bytes` minus its control's.
+    The growth limit is judged on this. The adjustment does not isolate
+    everything that moves a heap: when the control readings of a row spread
+    as much as the limit (1 MiB), `bench check` reports NOT COMPARABLE with
+    the spread instead of a verdict.
+  - `heap_after_bytes` (minus `heap_before_bytes`) is the garbage the loop
+    left on the heap when it ended.
 - **`deep-recursion`** (B7). `(bench-deep 5000)`, a non-tail recursion to the
   fixed depth 5,000, on each evaluator. It must return 5,000 × 5,001 / 2. Two
   readings stand for the peak, and neither is an exact continuous peak:
@@ -424,6 +446,7 @@ bench/
 ├── results.ts                 # sampling rule, result files
 ├── check.ts                   # the limits of RFC-044 §7 and what must hold before one is judged
 ├── private-env.ts             # the private-socket guard
+├── completion-helpers.ts      # two builtins that reach the completion cache (benchmarks only)
 ├── results/                   # RFC-044 result files, one per benchmark and commit
 └── fixtures/
     ├── generate.ts            # idempotent fixture generator

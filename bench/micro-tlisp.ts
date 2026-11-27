@@ -40,7 +40,7 @@ const FLOOR_MS = 1_400;
  * `progn` returns the second form (`x`) so the result is well-defined and
  * cheap to check.
  */
-const COMMAND = '(progn (defvar x 0) (setq x (+ 1 1)) x)';
+export const COMMAND = '(progn (defvar x 0) (setq x (+ 1 1)) x)';
 
 /** Estimated serialized size of the command, in bytes (input cost per op). */
 const BYTES_PER_OP = COMMAND.length;
