@@ -2103,3 +2103,22 @@ The grade of the regrade round 6 commit was 6/10. The changes:
 - Phase 1, check 14, and the tracker: `Enter` opens the revision of the source that was retained, for each origin.
 - 4.1.1: the scope of R1 and of R8 at acceptance, with a check of phase 1 for R1.
 - Not done: to replace the main table in 7.4 and the paragraph on the ten requirements, as the coach asked for the fourth time. They are the text of the lead. The order of the lead does not allow a change of their facts. The current summary was added below them instead.
+
+### Regrade round 8, the last
+
+The grade of the regrade round 7 commit (`6f4ab7ce`) is 7/10. The cap of the regrade is eight rounds, so the review stops here. No coach was run for this round, and the design was not changed, apart from this record.
+
+The grades of the eight rounds of the regrade were 6, 6, 6, 6, 6, 6, 6 and 7.
+
+**Still open for the user** (section 7.9, and 5.15):
+1. The base of the runtime: A, C1 or E. Codex recommends A.
+2. Tail calls on the converted path.
+3. The loading of a module: a documented exception, or suspendable.
+4. The order of work.
+5. Whether phase 1 waits. The user decided that it waits.
+6. The revisions of R4 and R9, proposed in section 4.1.1.
+7. The proposed exception for promise values of section 5.13, which is a change of the language.
+
+**Not changed in this review, by the order of the lead:** the text of 5.1, 5.2 and the list R1 to R10, and the text of section 7 as the lead wrote it. Additions to section 7 are marked with the round that added them.
+
+**The tracker.** The local copy `ISSUE-367.md` matches the RFC and is not committed. The GitHub issue #367 is not changed.
