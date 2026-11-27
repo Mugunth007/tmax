@@ -1125,6 +1125,7 @@ Codex grades the RFC from 1 to 10. Then codex writes a coach document for the ro
 | 7 | 6/10 | `docs(rfc): RFC-043 — review round 7` |
 | 8 | 6/10 | `docs(rfc): RFC-043 — review round 8` |
 | 9 | 6/10 | `docs(rfc): RFC-043 — review round 9` |
+| 10 | 7/10, of the round 9 commit | no change. The cap of the review was reached |
 
 ### Round 1
 
@@ -1265,3 +1266,14 @@ The coach named one gap: the ownership of an execution and the transitions of th
 - A row navigates to the call location that was captured, whatever the kind of the called function. "No source for this frame" means that the row has no captured call location. Reason: coach item 4. `traceEnter` reads the position from the expression of the call (`function-calls.ts:115-116`, `:127`).
 - Phase 2: the checks of the entry points are split into error pauses, explicit stops and a failure that is consumed. Reason: coach item 5.
 - Not changed: sections 5.1, 5.2 and 6.
+
+### Round 10
+
+The grade of the round 9 commit (`82c45726`) is 7/10. The review stops here, because the cap of the lead is ten rounds. No coach was run for this round and the RFC was not changed, apart from this record.
+
+The grader writes that a grade from 7 to 9 means: buildable, with gaps that a careful reader would fix before the implementation. A grade below 7 means: a claim that is false about the codebase, a central decision that cannot work as written, or a requirement without a phase. Rounds 4 to 9 stayed at 6, and round 10 reached 7.
+
+**Still open.**
+- Section 8, question 6 waits for the user: one evaluator on the key path. The design takes that way. The user said they will read it first. Nothing of it is confirmed.
+- The checks with tabs of one client (section 7.5) need the layout tab of RFC-042. It is decided there and not built.
+- The tracker: the local copy `ISSUE-367.md` matches the RFC. The GitHub issue #367 is not changed.
