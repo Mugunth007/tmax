@@ -118,6 +118,13 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right(debugState.getLastOwnerReport(owner.value as string) ?? createNil());
     });
 
+    // RFC-043, Phase 1, item 12: the frame that runs the command, for
+    // `debugger-last-error`, which opens the report of its own frame.
+    this.defineBuiltin("debugger-frame-id", () => {
+      const owner = currentScope()?.owner;
+      return Either.right(owner ? { type: 'string', value: owner } : createNil());
+    });
+
     // RFC-043, Phase 1, item 11: the exact text of a revision that a report
     // refers to, so that a location opens at the revision that was retained.
     this.defineBuiltin("debugger-revision-text", (args) => {

@@ -90,3 +90,15 @@ describe("RFC-043 phase 1: an owner that goes away", () => {
     expect(numberOf(map(report).get("count"))).toBe(2);
   });
 });
+
+describe("RFC-043 phase 1: the frame that runs a command", () => {
+  test("debugger-frame-id is the frame of the scope inside a command, and nil outside any scope", async () => {
+    // M-x debugger-last-error uses it to open the report of its own frame.
+    const editor = await createStartedEditor();
+    const inFrame = await runInScope({ origin: "command", owner: "frame-7" }, async () =>
+      (await editor.getInterpreter().executeAsync("(debugger-frame-id)")) as { right: { value: string } });
+    expect(inFrame.right.value).toBe("frame-7");
+    expect(executeTlisp(editor, "(debugger-frame-id)").type).toBe("nil");
+  });
+});
+

@@ -1,0 +1,608 @@
+(defmodule editor/commands/debugger
+  (export debugger-on-error debugger-last-error debugger-short-value
+          backtrace-next backtrace-prev backtrace-enter backtrace-toggle backtrace-quit)
+
+;; debugger.tlisp --- RFC-043, Phase 1, items 11 and 12: the report buffer.
+;;
+;; TypeScript owns the facts: it takes the snapshot of a failure, counts the
+;; repeats of an error for each owner, keeps the revisions of the sources, and
+;; calls the hook `debugger-on-error` with one report when a command of a
+;; frame fails with an error T-Lisp did not handle (debug-report.ts,
+;; error-report.ts). This module owns the rule of section 5.8 and what the
+;; user sees:
+;;
+;; - the buffer *Backtrace:<owner-id>*: one for each owner, made at its first
+;;   report and used again, read-only, in backtrace-mode;
+;; - when it opens, what a repeat does, and what q puts back;
+;; - the rows, the frame nearest the error first, and their folding;
+;; - the short form of a value (R1);
+;; - opening a location at the revision that was retained.
+;;
+;; The report is a hashmap with string keys: message, code, phase, owner,
+;; count, failure (a location or nil), frames (nearest first), omitted,
+;; limits, minimal. A location: module, origin, file, line, column, revision
+;; (a handle, or nil). A frame: name, native, args, call, definition,
+;; bindings, unavailable. A value the capture replaced is a marker: a hashmap
+;; with "type" truncated, back-reference or opaque.
+
+(defvar debugger-last-owner nil
+  "The owner of the last report the hook received. M-x debugger-last-error
+opens the report of the frame that runs it (`debugger-frame-id`); this is
+used only when no frame is known, as in a test.")
+
+(defvar debugger-owners (hashmap)
+  "The state of each owner that has a report: owner ID -> hashmap. It holds
+the identity of the last report, the report, the lines of the buffer, the
+buffer and the point to put back on q, and the windows the report uses.")
+
+(defvar debugger-value-width 80
+  "The most characters of the short form of a value (R1).")
+(defvar debugger-value-depth 2
+  "The levels of structure the short form of a value shows (R1).")
+(defvar debugger-value-elements 10
+  "The most elements of a list or of a hashmap the short form shows (R1).")
+
+;; ── the state of an owner ────────────────────────────────────────────
+
+(defvar debugger-buffer-prefix "*Backtrace:"
+  "The report buffer of an owner is named PREFIX + owner ID + *.")
+
+(defun debugger-buffer-name (owner)
+  (concat debugger-buffer-prefix owner "*"))
+
+(defun debugger-state (owner)
+  (hashmap-get debugger-owners owner))
+
+(defun debugger-get (owner key)
+  (let ((state (debugger-state owner)))
+    (if state (hashmap-get state key) nil)))
+
+(defun debugger-put (owner key value)
+  "Set KEY of the state of OWNER to VALUE."
+  (setq debugger-owners
+    (hashmap-set debugger-owners owner
+      (hashmap-set (or (debugger-state owner) (hashmap)) key value))))
+
+;; ── windows ──────────────────────────────────────────────────────────
+;; A window of the window list is (window id buffer line column height width).
+
+(defun debugger-window-index (id windows)
+  "The index of the window ID in WINDOWS, or nil."
+  (if (or (null id) (null windows)) nil
+    (if (string= (nth 1 (car windows)) id) 0
+      (let ((rest (debugger-window-index id (cdr windows))))
+        (if rest (+ rest 1) nil)))))
+
+(defun debugger-window-showing (name windows)
+  "The index of the first window of WINDOWS that shows the buffer NAME, or nil."
+  (if (null windows) nil
+    (if (string= (nth 2 (car windows)) name) 0
+      (let ((rest (debugger-window-showing name (cdr windows))))
+        (if rest (+ rest 1) nil)))))
+
+(defun debugger-current-window-id ()
+  (nth (window-current) (mapcar (lambda (window) (nth 1 window)) (window-list))))
+
+(defun debugger-goto-window (index)
+  "Make the window at INDEX of the window list the current one."
+  (unless (= (window-current) index)
+    (window-next)
+    (debugger-goto-window index)))
+
+(defun debugger-report-shown-p (owner)
+  "The index of a window that shows the report of OWNER, or nil."
+  (debugger-window-showing (debugger-buffer-name owner) (window-list)))
+
+(defun debugger-focus-report (owner)
+  "Make the window of the report of OWNER current: the one it opened in, or
+any window that shows it."
+  (let ((index (or (debugger-window-index (debugger-get owner "report-window") (window-list))
+                   (debugger-report-shown-p owner))))
+    (when index
+      (debugger-goto-window index))))
+
+;; ── the short form of a value (R1) ───────────────────────────────────
+
+(defun debugger-marker-kind (value)
+  "The kind of a marker of the snapshot (truncated, back-reference or
+opaque), or nil for any other value."
+  (if (and (hashmapp value) (hashmap-has-key? value "type"))
+    (let ((kind (hashmap-get value "type")))
+      (if (member kind (list "truncated" "back-reference" "opaque")) kind nil))
+    nil))
+
+(defun debugger-scalar (value)
+  "The short form of a value that has no structure."
+  (cond ((null value) "nil")
+        ((eq value t) "t")
+        ((numberp value) (number-to-string value))
+        ;; #151: a .tlisp file strips one level of backslash escapes, so the
+        ;; two characters \\ and n of a shown newline need four backslashes.
+        ((stringp value) (concat "\"" (string-replace value "\n" "\\\\n") "\""))
+        ((symbolp value) (symbol-name value))
+        (t (format "%s" value))))
+
+(defun debugger-take (items n)
+  "The first N of ITEMS."
+  (if (or (null items) (<= n 0)) (list)
+    (cons (car items) (debugger-take (cdr items) (- n 1)))))
+
+(defun debugger-short-list (items depth)
+  (let ((shown (debugger-take items debugger-value-elements))
+        (cut (> (length items) debugger-value-elements)))
+    (concat "("
+      (string-join " " (mapcar (lambda (item) (debugger-short-value item (+ depth 1))) shown))
+      (if cut (concat (if (null shown) "" " ") "…") "")
+      ")")))
+
+(defun debugger-short-hashmap (value depth)
+  (let* ((keys (hashmap-keys value))
+         (shown (debugger-take keys debugger-value-elements))
+         (cut (> (length keys) debugger-value-elements)))
+    (concat "{"
+      (string-join " "
+        (mapcar (lambda (key)
+                  ;; The keys are strings: they are shown without quotes.
+                  (concat (if (stringp key) key (debugger-scalar key)) " "
+                          (debugger-short-value (hashmap-get value key) (+ depth 1))))
+          shown))
+      (if cut " …" "")
+      "}")))
+
+(defun debugger-short-value (value depth)
+  "The short form of VALUE at DEPTH (R1): one line of at most 80 characters,
+two levels of structure, ten elements of a list. A marker of the snapshot
+shows …, <cycle>, or its description. DEPTH counts from 0; one less shows
+one more level."
+  (let ((marker (debugger-marker-kind value))
+        (text ""))
+    ;; An empty list is null in T-Lisp, so a list is known before nil is.
+    (setq text
+      (cond ((and marker (string= marker "truncated")) "…")
+            ((and marker (string= marker "back-reference")) "<cycle>")
+            (marker (hashmap-get value "description"))
+            ((listp value)
+              (if (>= depth debugger-value-depth) "(…)" (debugger-short-list value depth)))
+            ((hashmapp value)
+              (if (>= depth debugger-value-depth) "{…}" (debugger-short-hashmap value depth)))
+            ((null value) "nil")
+            (t (debugger-scalar value))))
+    (if (> (length text) debugger-value-width)
+      (concat (substring text 0 (- debugger-value-width 1)) "…")
+      text)))
+
+;; ── the rows and their text ──────────────────────────────────────────
+
+(defun debugger-classify (frame)
+  "user, editor, builtin or unknown (RFC-043, item 11). A function defined in
+an embedded module or on a core path is an editor frame, one defined under a
+user root is a user frame, a native builtin is a builtin frame, and a function
+with no definition or one defined in a string is an unknown frame. An
+anonymous function is classed by the module it was written in."
+  (if (hashmap-get frame "native") "builtin"
+    (let ((definition (hashmap-get frame "definition")))
+      (if (null definition) "unknown"
+        (let ((origin (hashmap-get definition "origin")))
+          (cond ((string= origin "user") "user")
+                ((or (string= origin "embedded") (string= origin "core")) "editor")
+                (t "unknown")))))))
+
+(defun debugger-folded-p (frame)
+  (member (debugger-classify frame) (list "editor" "builtin")))
+
+;; An empty list is truthy in T-Lisp: the end of a list is found with null.
+(defun debugger-take-folded (frames)
+  "The run of editor and builtin frames at the start of FRAMES."
+  (if (and (not (null frames)) (debugger-folded-p (car frames)))
+    (cons (car frames) (debugger-take-folded (cdr frames)))
+    (list)))
+
+(defun debugger-drop-folded (frames)
+  "FRAMES without the run of editor and builtin frames at its start."
+  (if (and (not (null frames)) (debugger-folded-p (car frames)))
+    (debugger-drop-folded (cdr frames))
+    frames))
+
+(defun debugger-rows (frames index)
+  "The rows of FRAMES, the frame nearest the error first: (frame INDEX FRAME)
+for a user or an unknown frame, (fold INDEX FRAMES) for a run of editor and
+builtin frames. INDEX is the position of the first frame of the row."
+  (if (null frames) (list)
+    (if (debugger-folded-p (car frames))
+      (let ((run (debugger-take-folded frames)))
+        (cons (list "fold" index run)
+              (debugger-rows (debugger-drop-folded frames) (+ index (length run)))))
+      (cons (list "frame" index (car frames))
+            (debugger-rows (cdr frames) (+ index 1))))))
+
+(defun debugger-location-text (location)
+  (if (null location) "no source"
+    (concat (hashmap-get location "file") ":" (number-to-string (hashmap-get location "line")))))
+
+(defun debugger-frame-text (frame)
+  (concat (hashmap-get frame "name") "  "
+          (debugger-location-text (hashmap-get frame "call")) "  "
+          (debugger-short-value (hashmap-get frame "args") 0)))
+
+(defun debugger-fold-text (frames)
+  (let ((count (length frames)))
+    (concat "… " (number-to-string count) " editor frame" (if (= count 1) "" "s") " …")))
+
+(defun debugger-count-text (count)
+  (concat "seen " (number-to-string count) (if (= count 1) " time" " times")))
+
+(defun debugger-error-text (report)
+  (let ((code (hashmap-get report "code")))
+    (concat (if code (concat "[" code "] ") "") (hashmap-get report "message"))))
+
+(defun debugger-first-line (report)
+  "The error, its phase, the failure location or no source, and the count."
+  (concat (debugger-error-text report) " — " (hashmap-get report "phase") " — "
+          (debugger-location-text (hashmap-get report "failure")) " — "
+          (debugger-count-text (hashmap-get report "count"))))
+
+(defun debugger-status-text (report)
+  "The error and its count, for the status line."
+  (concat (debugger-error-text report) " (" (debugger-count-text (hashmap-get report "count")) ")"))
+
+;; ── the lines of the buffer ──────────────────────────────────────────
+;; Each line is an entry (kind key text data): kind is header, frame, fold,
+;; folded (an editor frame under an unfolded fold), detail or trailer. The
+;; index of an entry in the list is its line in the buffer.
+
+(defun debugger-arg-lines (args n)
+  (if (null args) (list)
+    (cons (concat "      arg " (number-to-string n) ": " (debugger-short-value (car args) -1))
+          (debugger-arg-lines (cdr args) (+ n 1)))))
+
+(defun debugger-binding-lines (bindings)
+  (mapcar (lambda (binding)
+            (concat "      local " (nth 0 binding) ": " (debugger-short-value (nth 1 binding) -1)))
+    bindings))
+
+(defun debugger-unavailable-lines (sentences)
+  (mapcar (lambda (sentence) (concat "      not captured: " sentence)) sentences))
+
+(defun debugger-detail-lines (frame)
+  "The arguments of FRAME one per line, its local variables of the snapshot,
+and what was not captured. One more level than the row."
+  (append (debugger-arg-lines (hashmap-get frame "args") 1)
+          (debugger-binding-lines (hashmap-get frame "bindings"))
+          (debugger-unavailable-lines (hashmap-get frame "unavailable"))))
+
+(defun debugger-folded-entries (frames n)
+  (if (null frames) (list)
+    (cons (list "folded" nil
+                (concat "      " (number-to-string n) "  " (debugger-frame-text (car frames)))
+                (car frames))
+          (debugger-folded-entries (cdr frames) (+ n 1)))))
+
+(defun debugger-row-entries (rows number expanded)
+  "The entries of ROWS in order. NUMBER is the number of the next frame row.
+A row whose key is in EXPANDED shows its lines under it."
+  (if (null rows) (list)
+    (let* ((row (car rows))
+           (kind (nth 0 row))
+           (key (nth 1 row))
+           (data (nth 2 row))
+           (open (member key expanded)))
+      (append
+        (if (string= kind "frame")
+          (cons (list "frame" key (concat (number-to-string number) "  " (debugger-frame-text data)) data)
+                (if open
+                  (mapcar (lambda (line) (list "detail" key line nil)) (debugger-detail-lines data))
+                  (list)))
+          (cons (list "fold" key (debugger-fold-text data) data)
+                (if open (debugger-folded-entries data 1) (list))))
+        (debugger-row-entries (cdr rows)
+          (if (string= kind "frame") (+ number 1) number)
+          expanded)))))
+
+(defun debugger-trailer-entries (report)
+  "What the limits left out, with the limit (R4): frames, nodes, text, depth;
+  and a capture that failed."
+  (let ((omitted (hashmap-get report "omitted"))
+        (limits (hashmap-get report "limits")))
+    (append
+      (if (and omitted (> omitted 0))
+        (list (list "trailer" nil
+                    (concat "… " (number-to-string omitted) " older frames were not captured")
+                    nil))
+        (list))
+      (if (and limits (> (length limits) 0))
+        (list (list "trailer" nil (concat "Limits reached: " (string-join ", " limits)) nil))
+        (list))
+      (if (hashmap-get report "minimal")
+        (list (list "trailer" nil "The capture of the stack failed: only the error could be kept." nil))
+        (list)))))
+
+(defun debugger-layout (report expanded)
+  "Every line of the report as an entry, the first line first."
+  (cons (list "header" nil (debugger-first-line report) nil)
+        (append (debugger-row-entries (debugger-rows (hashmap-get report "frames") 0) 1 expanded)
+                (debugger-trailer-entries report))))
+
+(defun debugger-clear-buffer ()
+  "Empty the current buffer. A delete on an empty line is out of bounds, so
+the first line is cleared only when it has text."
+  (let ((lines (buffer-line-count)))
+    (if (> lines 1)
+      (buffer-delete-range 0 0 (- lines 1) 100000)
+      (when (> (length (buffer-line 0)) 0)
+        (buffer-delete-range 0 0 0 (length (buffer-line 0)))))))
+
+(defun debugger-write (owner entries)
+  "Replace the content of the report buffer of OWNER with the entries. The
+buffer is current and read-only after, with the cursor on the first line."
+  (let ((name (debugger-buffer-name owner)))
+    (buffer-switch name)
+    (buffer-set-read-only nil name)
+    (debugger-clear-buffer)
+    (buffer-insert-at-position 0 0
+      (string-join "\n" (mapcar (lambda (entry) (nth 2 entry)) entries)))
+    (buffer-set-read-only t name)
+    (cursor-move 0 0)))
+
+(defun debugger-render (owner report)
+  (let ((entries (debugger-layout report (debugger-get owner "expanded"))))
+    (debugger-put owner "entries" entries)
+    (debugger-write owner entries)))
+
+;; ── the mode and its keys ────────────────────────────────────────────
+
+(major-mode-register "backtrace" '() nil)
+(major-mode-doc "backtrace"
+  "Error report — j/k move, RET opens the location in a second window, TAB shows arguments and locals, q closes")
+
+(defun debugger-ensure-keymap (name)
+  "The buffer-local keymap of backtrace-mode for the buffer NAME. It is the
+innermost tier of the keymap chain, so j, k, q, Enter and Tab win over the
+normal-mode bindings of the same keys."
+  (unless (editor/keymaps/buffer-keymap name)
+    (let ((kmap (editor/keymaps/keymap-init "backtrace")))
+      (editor/keymaps/keymap-set-key kmap "j" "(editor/commands/debugger/backtrace-next)")
+      (editor/keymaps/keymap-set-key kmap "k" "(editor/commands/debugger/backtrace-prev)")
+      (editor/keymaps/keymap-set-key kmap "Enter" "(editor/commands/debugger/backtrace-enter)")
+      (editor/keymaps/keymap-set-key kmap "Tab" "(editor/commands/debugger/backtrace-toggle)")
+      (editor/keymaps/keymap-set-key kmap "q" "(editor/commands/debugger/backtrace-quit)")
+      (editor/keymaps/buffer-set-keymap name kmap))))
+
+(defun debugger-current-owner ()
+  "The owner of the report buffer that is current, or nil."
+  (let ((name (buffer-current)))
+    (if (string-prefix-p debugger-buffer-prefix name)
+      (substring name (length debugger-buffer-prefix) (- (length name) 1))
+      nil)))
+
+(defun debugger-current-entry (owner)
+  "The entry of the line under the cursor, or nil."
+  (nth (cursor-line) (debugger-get owner "entries")))
+
+(defun debugger-remove (item items)
+  (if (null items) (list)
+    (if (equal item (car items)) (debugger-remove item (cdr items))
+      (cons (car items) (debugger-remove item (cdr items))))))
+
+(defun debugger-index-of-key (key entries index)
+  "The line of the first entry whose key is KEY, or the first line."
+  (if (null entries) 0
+    (if (equal (nth 1 (car entries)) key) index
+      (debugger-index-of-key key (cdr entries) (+ index 1)))))
+
+(defun backtrace-next ()
+  "Move to the next line of the error report. Bound to j in backtrace-mode."
+  (interactive)
+  (cursor-move (+ (cursor-line) 1) 0))
+
+(defun backtrace-prev ()
+  "Move to the previous line of the error report. Bound to k in backtrace-mode."
+  (interactive)
+  (cursor-move (- (cursor-line) 1) 0))
+
+(defun backtrace-enter ()
+  "Open the location under the cursor in the error report: the failure on the
+first line, the call location of a frame row. Bound to Enter."
+  (interactive)
+  (let ((owner (debugger-current-owner)))
+    (when owner
+      (let* ((line (cursor-line))
+             (entry (debugger-current-entry owner)))
+        (cond
+          ((= line 0)
+            (debugger-show-location owner (hashmap-get (debugger-get owner "report") "failure")))
+          ((null entry)
+            (editor-set-status "No frame on this line"))
+          (t
+            (let ((kind (nth 0 entry)) (data (nth 3 entry)))
+              (cond ((string= kind "frame") (debugger-show-location owner (hashmap-get data "call")))
+                    ;; On a folded row, the frame nearest the error of the run.
+                    ((string= kind "fold") (debugger-show-location owner (hashmap-get (car data) "call")))
+                    ((string= kind "folded") (debugger-show-location owner (hashmap-get data "call")))
+                    (t (editor-set-status "No frame on this line"))))))))))
+
+(defun backtrace-toggle ()
+  "On a frame row, show its arguments one per line, its local variables of
+the snapshot and one more level of a short value; on a folded row, show the
+editor frames. Tab again folds them. Bound to Tab."
+  (interactive)
+  (let ((owner (debugger-current-owner)))
+    (when owner
+      (let* ((entry (debugger-current-entry owner))
+             (key (nth 1 entry)))
+        (when (and entry (member (nth 0 entry) (list "frame" "fold")))
+          (let ((expanded (debugger-get owner "expanded")))
+            (debugger-put owner "expanded"
+              (if (member key expanded) (debugger-remove key expanded) (cons key expanded)))
+            ;; The cursor is on the row again after the lines under it moved.
+            (debugger-render owner (debugger-get owner "report"))
+            (cursor-move (debugger-index-of-key key (debugger-get owner "entries") 0) 0)))))))
+
+(defun backtrace-quit ()
+  "Close the error report and the source window it opened, and put back the
+buffer and the point its window had. The report and the buffer stay, for
+debugger-last-error. Bound to q."
+  (interactive)
+  (let ((owner (debugger-current-owner)))
+    (when owner
+      (let ((source-index (debugger-window-index (debugger-get owner "source-window") (window-list)))
+            (name (debugger-buffer-name owner)))
+        (when source-index
+          (debugger-goto-window source-index)
+          (window-close))
+        (debugger-focus-report owner)
+        (when (string= (buffer-current) name)
+          (let ((previous (debugger-get owner "prev-buffer")))
+            (buffer-switch
+              (if (and previous (not (string= previous name)) (member previous (buffer-list)))
+                previous
+                "*scratch*"))
+            (cursor-move (debugger-get owner "prev-line") (debugger-get owner "prev-column"))))
+        (debugger-put owner "source-window" nil)
+        (editor-set-status (debugger-status-text (debugger-get owner "report")))))))
+
+;; ── opening the report ───────────────────────────────────────────────
+
+(defun debugger-open (owner)
+  "Show the report buffer of OWNER in the current window, the way *Help* is
+shown (describe-to-help). The buffer and the point of that window are kept
+for q. Windows belong to the workspace today, so the report opens in the
+window that is current when the error is reported: a window of the frame that
+ran the command waits on the per-frame windows of RFC-043 section 5.12."
+  (let ((name (debugger-buffer-name owner)))
+    (debugger-put owner "prev-buffer" (buffer-current))
+    (debugger-put owner "prev-line" (cursor-line))
+    (debugger-put owner "prev-column" (cursor-column))
+    (buffer-switch name)
+    (major-mode-set "backtrace")
+    (debugger-ensure-keymap name)
+    (editor-set-mode "normal")
+    (cursor-move 0 0)
+    (debugger-put owner "report-window" (debugger-current-window-id))))
+
+(defun debugger-show (owner report)
+  "Put REPORT in the buffer of OWNER and open the window."
+  (let ((name (debugger-buffer-name owner)))
+    (unless (member name (buffer-list))
+      (buffer-create name))
+    (debugger-put owner "report" report)
+    (debugger-put owner "expanded" (list))
+    (debugger-open owner)
+    (debugger-render owner report)
+    (editor-set-status (debugger-status-text report))))
+
+(defun debugger-count-repeat (owner report)
+  "The same error while the report is shown: the first line counts. The rest
+of the buffer stays as it is, and no cursor moves. A report in another window
+is edited there; the buffer being edited is not touched."
+  (let* ((name (debugger-buffer-name owner))
+         (target (debugger-report-shown-p owner))
+         (from (window-current))
+         (line (cursor-line))
+         (column (cursor-column)))
+    (debugger-put owner "report" report)
+    (when (not (= target from))
+      ;; The report is in another window: go there to count.
+      (debugger-goto-window target)
+      (setq line (cursor-line))
+      (setq column (cursor-column)))
+    (buffer-set-read-only nil name)
+    (buffer-delete-range 0 0 0 (length (buffer-line 0)))
+    (buffer-insert-at-position 0 0 (debugger-first-line report))
+    (buffer-set-read-only t name)
+    (cursor-move line column)
+    (when (not (= target from))
+      (debugger-goto-window from))))
+
+(defun debugger-location-identity (location)
+  (if (null location) "no position"
+    (list (hashmap-get location "module")
+          (hashmap-get location "file")
+          (hashmap-get location "line")
+          (hashmap-get location "column"))))
+
+(defun debugger-identity (report)
+  "What makes a report the same error as another: the code, the message and
+the failure location (RFC-043 section 5.8)."
+  (list (hashmap-get report "code")
+        (hashmap-get report "message")
+        (debugger-location-identity (hashmap-get report "failure"))))
+
+(defun debugger-on-error (report)
+  "The hook of the error report (RFC-043 section 5.8). TypeScript calls it
+with the report of an error T-Lisp did not handle, for the owner that ran the
+command. A new error opens the report buffer. The same error counts on the
+first line while the report is shown, and only sets the status line after q."
+  (let* ((owner (hashmap-get report "owner"))
+         (same (equal (debugger-identity report) (debugger-get owner "identity"))))
+    (setq debugger-last-owner owner)
+    (debugger-put owner "identity" (debugger-identity report))
+    (cond
+      ((not same) (debugger-show owner report))
+      ((debugger-report-shown-p owner) (debugger-count-repeat owner report))
+      (t (editor-set-status (debugger-status-text report))))))
+
+(defun debugger-last-error ()
+  "Open the latest error report in its backtrace buffer: the report of the
+frame that runs this command, or the one of the frame that reported last
+when no frame is known. q had closed its window."
+  (interactive)
+  (let* ((owner (or (debugger-frame-id) debugger-last-owner))
+         (report (if owner (debugger-last-report owner) nil)))
+    (if (null report)
+      (editor-set-status "No error was reported yet")
+      (debugger-show owner report))))
+
+;; ── opening a location ───────────────────────────────────────────────
+
+(defun debugger-revision-name (revision)
+  "The handle of a revision as it is shown: itself when it is a string."
+  (if (stringp revision) revision (debugger-scalar revision)))
+
+(defun debugger-source-label (location)
+  (concat ";; " (hashmap-get location "module") " — " (hashmap-get location "origin")
+          " — revision " (debugger-revision-name (hashmap-get location "revision")) ", as loaded"))
+
+(defun debugger-source-window (owner)
+  "Make the source window of OWNER current: the one an Enter opened before,
+or a new second window next to the report."
+  (let ((index (debugger-window-index (debugger-get owner "source-window") (window-list))))
+    (if index
+      (debugger-goto-window index)
+      (progn
+        (split-window "vertical")
+        ;; The new window comes right after the current one, with the same buffer.
+        (window-next)
+        (debugger-put owner "source-window" (debugger-current-window-id))))))
+
+(defun debugger-show-location (owner location)
+  "Open LOCATION at the revision that was retained, in a read-only buffer
+labelled with the module, its origin and the revision, at the captured line,
+in a second window. The report stays open. A location that is not there says
+so; a revision that is not available any more names its module."
+  (if (null location)
+    (editor-set-status "No source for this frame")
+    (let* ((module (hashmap-get location "module"))
+           (revision (hashmap-get location "revision"))
+           (text (if (stringp revision) (debugger-revision-text revision) nil)))
+      (if (null text)
+        (editor-set-status (concat "Source of " module " is not available (revision "
+                                   (debugger-revision-name revision) ")"))
+        (let ((name (concat "*Source:" module ":" revision "*")))
+          (unless (member name (buffer-list))
+            (buffer-create name))
+          (debugger-source-window owner)
+          (buffer-switch name)
+          (buffer-set-read-only nil name)
+          (debugger-clear-buffer)
+          (buffer-insert-at-position 0 0 (concat (debugger-source-label location) "\n" text))
+          (buffer-set-read-only t name)
+          ;; The label is one line: the captured line is one line lower here.
+          (cursor-move (hashmap-get location "line") (- (hashmap-get location "column") 1))
+          (debugger-focus-report owner))))))
+
+;; TypeScript looks the hook up in the global environment (editor.ts,
+;; callDebuggerHook), and a defmodule binds in the environment of the module.
+;; Evaluating a string at the top level is the T-Lisp way to define a global.
+(editor-eval-tlisp
+  "(defun debugger-on-error (report) (editor/commands/debugger/debugger-on-error report))")
+)
