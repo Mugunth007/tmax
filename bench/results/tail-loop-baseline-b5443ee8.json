@@ -1,0 +1,758 @@
+{
+  "schema": 1,
+  "benchmark": "tail-loop",
+  "commit": "b5443ee8",
+  "date": "2026-11-27T17:15:30.903Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    16.34033203125,
+    13.244140625,
+    12.71923828125
+  ],
+  "loadAverageAtStart": [
+    9.92724609375,
+    12.03466796875,
+    12.32080078125
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "sync-1000",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            8910531,
+            8910627,
+            8910787,
+            8910851,
+            8910915
+          ],
+          "median": 8910787,
+          "p95": 8910915
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            8910531,
+            8910627,
+            8910787,
+            8910851,
+            8910915
+          ],
+          "median": 8910787,
+          "p95": 8910915
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -36832,
+            -36992,
+            -36768,
+            -36768,
+            -36768
+          ],
+          "median": -36768,
+          "p95": -36768
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "median": 0,
+          "p95": 0
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "median": 0,
+          "p95": 0
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            2.239079,
+            2.408698,
+            2.229474,
+            2.195241,
+            2.137351
+          ],
+          "median": 2.229474,
+          "p95": 2.408698
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 1000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "sync-10000",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            8930552,
+            8931480,
+            8930089,
+            8929929,
+            8930009
+          ],
+          "median": 8930089,
+          "p95": 8931480
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            8934983,
+            8935911,
+            8934520,
+            8934360,
+            8934440
+          ],
+          "median": 8934520,
+          "p95": 8935911
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -36096,
+            -38224,
+            -36768,
+            -36768,
+            -40576
+          ],
+          "median": -36768,
+          "p95": -36096
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            4431,
+            4431,
+            4431,
+            4431,
+            4431
+          ],
+          "median": 4431,
+          "p95": 4431
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            4431,
+            4431,
+            4431,
+            4431,
+            4431
+          ],
+          "median": 4431,
+          "p95": 4431
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            19.312381,
+            19.383257,
+            19.400853,
+            19.731427,
+            20.262804
+          ],
+          "median": 19.400853,
+          "p95": 20.262804
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 10000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "sync-100000",
+      "ops": 100000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            8944028,
+            8944028,
+            8942967,
+            8981004,
+            8981740
+          ],
+          "median": 8944028,
+          "p95": 8981740
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            8971885,
+            8971885,
+            8970824,
+            9010941,
+            9008973
+          ],
+          "median": 8971885,
+          "p95": 9010941
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -36767,
+            -46820,
+            -36703,
+            -4665,
+            -38749
+          ],
+          "median": -36767,
+          "p95": -4665
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            27857,
+            27857,
+            27857,
+            29937,
+            27233
+          ],
+          "median": 27857,
+          "p95": 29937
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            27857,
+            27857,
+            27857,
+            29937,
+            27233
+          ],
+          "median": 27857,
+          "p95": 29937
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            220.754003,
+            194.593454,
+            189.873219,
+            184.277284,
+            186.662058
+          ],
+          "median": 189.873219,
+          "p95": 220.754003
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 100000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "sync-1000000",
+      "ops": 1000000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            7009965,
+            6826042,
+            6778794,
+            6703581,
+            6702372
+          ],
+          "median": 6778794,
+          "p95": 7009965
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            7346256,
+            7185645,
+            7146749,
+            7073296,
+            7067847
+          ],
+          "median": 7146749,
+          "p95": 7346256
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -221715,
+            -91117,
+            -119468,
+            -38998,
+            -38061
+          ],
+          "median": -91117,
+          "p95": -38061
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            336291,
+            359603,
+            367955,
+            369715,
+            365475
+          ],
+          "median": 365475,
+          "p95": 369715
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            336291,
+            359603,
+            367955,
+            369715,
+            365475
+          ],
+          "median": 365475,
+          "p95": 369715
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            2339.700565,
+            2817.776077,
+            3006.779365,
+            2744.763515,
+            2792.76413
+          ],
+          "median": 2792.76413,
+          "p95": 3006.779365
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 1000000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "async-1000",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            6749696,
+            6785220,
+            6753892,
+            6753956,
+            6786627
+          ],
+          "median": 6753956,
+          "p95": 6786627
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            8003645,
+            8501813,
+            8417537,
+            8151873,
+            8045840
+          ],
+          "median": 8151873,
+          "p95": 8501813
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -570,
+            -32666,
+            -1178,
+            -3294,
+            -36670
+          ],
+          "median": -3294,
+          "p95": -570
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            1253949,
+            1716593,
+            1663645,
+            1397917,
+            1259213
+          ],
+          "median": 1397917,
+          "p95": 1716593
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            1253949,
+            1716593,
+            1663645,
+            1397917,
+            1259213
+          ],
+          "median": 1397917,
+          "p95": 1716593
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            16.462396,
+            30.11849,
+            16.981213,
+            14.800988,
+            20.134432
+          ],
+          "median": 16.981213,
+          "p95": 30.11849
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 1000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "async-10000",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            6753585,
+            6753585,
+            6752228,
+            6752292,
+            6787784
+          ],
+          "median": 6753585,
+          "p95": 6787784
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            25105554,
+            24788645,
+            23400821,
+            26026643,
+            25707859
+          ],
+          "median": 25105554,
+          "p95": 26026643
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -1304,
+            -2661,
+            -1240,
+            -568,
+            -35996
+          ],
+          "median": -1304,
+          "p95": -568
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            16405551,
+            18035060,
+            16648593,
+            16529696,
+            18920075
+          ],
+          "median": 16648593,
+          "p95": 18920075
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            18351969,
+            18035060,
+            16648593,
+            19274351,
+            18920075
+          ],
+          "median": 18351969,
+          "p95": 19274351
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            310.298115,
+            253.449504,
+            238.832118,
+            235.470231,
+            272.342321
+          ],
+          "median": 253.449504,
+          "p95": 310.298115
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 10000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "async-100000",
+      "ops": 100000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            6254223,
+            6236356,
+            5897048,
+            5822504,
+            5766140
+          ],
+          "median": 5897048,
+          "p95": 6254223
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            177886100,
+            183142217,
+            170658969,
+            196790147,
+            170364524
+          ],
+          "median": 177886100,
+          "p95": 196790147
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -19202,
+            -340643,
+            -81036,
+            -97765,
+            -357845
+          ],
+          "median": -97765,
+          "p95": -19202
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            166443477,
+            176905861,
+            164464257,
+            190967643,
+            164424256
+          ],
+          "median": 166443477,
+          "p95": 190967643
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            171631877,
+            176905861,
+            164761921,
+            190967643,
+            164598384
+          ],
+          "median": 171631877,
+          "p95": 190967643
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            3687.569182,
+            2690.291856,
+            2482.513552,
+            2810.629204,
+            2605.75348
+          ],
+          "median": 2690.291856,
+          "p95": 3687.569182
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 100000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    },
+    {
+      "name": "async-1000000",
+      "ops": 1000000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            4783653,
+            4790361,
+            4783065,
+            4783429,
+            4785673
+          ],
+          "median": 4783653,
+          "p95": 4790361
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            1805797543,
+            1802692051,
+            1906645123,
+            1759070399,
+            1921707685
+          ],
+          "median": 1805797543,
+          "p95": 1921707685
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -2147,
+            -14031,
+            -5051,
+            -4603,
+            -4987
+          ],
+          "median": -4987,
+          "p95": -2147
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            1801013890,
+            1797901690,
+            1683451802,
+            1754286970,
+            1672658172
+          ],
+          "median": 1754286970,
+          "p95": 1801013890
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            1801013890,
+            1797901690,
+            1901862058,
+            1754286970,
+            1916922012
+          ],
+          "median": 1801013890,
+          "p95": 1916922012
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            24601.463265,
+            20461.525088,
+            18551.61005,
+            21723.409037,
+            22802.446099
+          ],
+          "median": 21723.409037,
+          "p95": 24601.463265
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 1000000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observationPoints": "bench-heap-mark runs once, on the last step"
+      }
+    }
+  ]
+}

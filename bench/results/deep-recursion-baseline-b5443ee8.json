@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "benchmark": "deep-recursion",
+  "commit": "b5443ee8",
+  "date": "2026-11-27T17:15:36.051Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    15.83251953125,
+    13.18994140625,
+    12.703125
+  ],
+  "loadAverageAtStart": [
+    16.34033203125,
+    13.244140625,
+    12.71923828125
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "sync",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            4913646,
+            4925210,
+            4926670,
+            4926734,
+            4926298
+          ],
+          "median": 4926298,
+          "p95": 4926734
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            7352712,
+            7369380,
+            7367256,
+            7366456,
+            7430628
+          ],
+          "median": 7367256,
+          "p95": 7430628
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            61773,
+            51643,
+            50619,
+            50619,
+            50619
+          ],
+          "median": 50619,
+          "p95": 61773
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            2213978,
+            2216650,
+            2215674,
+            2215034,
+            2262410
+          ],
+          "median": 2215674,
+          "p95": 2262410
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            2439066,
+            2444170,
+            2440586,
+            2439722,
+            2504330
+          ],
+          "median": 2440586,
+          "p95": 2504330
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            196.866481,
+            503.672858,
+            164.384979,
+            166.249605,
+            183.738956
+          ],
+          "median": 183.738956,
+          "p95": 503.672858
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth; returns depth*(depth+1)/2",
+        "observationPoints": "bench-heap-mark runs when a frame is entered and after it returns",
+        "observations": 10001
+      }
+    },
+    {
+      "name": "async",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            5085600,
+            5086171,
+            5086235,
+            4957233,
+            5086363
+          ],
+          "median": 5086171,
+          "p95": 5086363
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            22153221,
+            22091483,
+            21857211,
+            19725274,
+            21861035
+          ],
+          "median": 21861035,
+          "p95": 22153221
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -39832,
+            -40339,
+            -40979,
+            88727,
+            -40211
+          ],
+          "median": -40211,
+          "p95": 88727
+        },
+        {
+          "metric": "deepest_point_bytes",
+          "unit": "bytes",
+          "samples": [
+            11880117,
+            16238464,
+            16057648,
+            13892617,
+            12415616
+          ],
+          "median": 13892617,
+          "p95": 16238464
+        },
+        {
+          "metric": "high_water_bytes",
+          "unit": "bytes",
+          "samples": [
+            17067621,
+            17005312,
+            16770976,
+            14768041,
+            16774672
+          ],
+          "median": 16774672,
+          "p95": 17067621
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            302.402479,
+            326.796406,
+            354.991734,
+            350.094621,
+            324.223433
+          ],
+          "median": 326.796406,
+          "p95": 354.991734
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth; returns depth*(depth+1)/2",
+        "observationPoints": "bench-heap-mark runs when a frame is entered and after it returns",
+        "observations": 10001
+      }
+    }
+  ]
+}
