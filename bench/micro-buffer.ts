@@ -19,7 +19,7 @@ import { Either } from "../src/utils/task-either.ts";
 import { fixturePath } from "./fixtures/generate.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
-const N = 1000;
+export const N = 1000;
 const WARMUP = 50;
 
 /**

@@ -21,7 +21,7 @@ import { fixturePath } from "./fixtures/generate.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 import { requirePrivateSocket } from "./private-env.ts";
 
-const N = 200;
+export const N = 200;
 
 /**
  * Per-size regression floor in milliseconds. End-to-end throughput is
@@ -110,6 +110,14 @@ export async function runE2EBench(size: BenchSize): Promise<BenchResult> {
     const wallMs = wallNs / 1e6;
     const opsPerSec = N / (wallNs / 1e9);
     const bytesPerOp = estimateBytesPerKeystroke();
+
+    // Untimed check that the keys did what the row says: every "x" of the key sequence is in the buffer of the daemon.
+    const typed = keys.filter((k) => k === "x").length;
+    const before = (await Bun.file(fixture).text()).length;
+    const answered = String(await unwrap(client.eval("(length (buffer-text))"), "client.eval"));
+    if (Number(answered) !== before + typed) {
+      throw new Error(`e2e: the buffer of the daemon has length ${answered}, expected ${before + typed} (the fixture and ${typed} typed characters)`);
+    }
 
     return assertFloor({
       name: "e2e",

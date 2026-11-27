@@ -18,7 +18,7 @@ import { readFileSync } from "fs";
 import { fixturePath } from "./fixtures/generate.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
-const N = 500;
+export const N = 500;
 const WARMUP = 20;
 const WIDTH = 80;
 const HEIGHT = 24;
@@ -33,6 +33,20 @@ const FLOORS_MS: Record<BenchSize, number> = {
   medium: 200,
   large: 350,
 };
+
+/**
+ * A frame is a screen of `height` lines of text, and it shows the first line
+ * of the buffer. Throws when it is not: a frame of nothing is not a render.
+ */
+export function checkFrame(frame: readonly string[], width: number, height: number, firstLine: string): void {
+  if (!Array.isArray(frame) || frame.length !== height) {
+    throw new Error(`render: the frame has ${Array.isArray(frame) ? frame.length : "no"} lines, expected ${height}`);
+  }
+  if (frame.some((l) => typeof l !== "string")) throw new Error("render: a line of the frame is not a string");
+  if (!frame.some((l) => l.includes(firstLine.trimEnd().slice(0, Math.min(width, 10))))) {
+    throw new Error(`render: no line of the frame shows the first line of the buffer (${JSON.stringify(firstLine.slice(0, 20))})`);
+  }
+}
 
 export async function runRenderBench(size: BenchSize): Promise<BenchResult> {
   const { editor, server } = await makeStartedEditor();
@@ -56,6 +70,8 @@ export async function runRenderBench(size: BenchSize): Promise<BenchResult> {
     const wallNs = end - start;
     const wallMs = wallNs / 1e6;
     const opsPerSec = N / (wallNs / 1e9);
+    // Untimed check that the frames hold what the row says: the first line of the buffer, on a full screen of lines.
+    checkFrame(captureFrame(state, WIDTH, HEIGHT), WIDTH, HEIGHT, text.split("\n")[0] ?? "");
 
     return assertFloor({
       name: "render",

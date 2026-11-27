@@ -23,7 +23,7 @@ import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, type BenchRecord,
  *   verdict.
  */
 export type LimitRule =
-  | { readonly kind: "ratio"; readonly max: number; readonly text: string }
+  | { readonly kind: "ratio"; readonly max: number; readonly text: string; readonly sameNotes?: readonly string[] }
   | {
       readonly kind: "growth";
       readonly maxBytes: number;
@@ -60,7 +60,13 @@ export const LIMITS: Readonly<Record<string, LimitRule>> = {
     sizes: TAIL_LOOP_SIZES,
     text: "retained memory does not grow with the number of steps (B6)",
   },
-  "suite-time": { kind: "ratio", max: 1.10, text: "at most 10% slower (M6, full suite time)" },
+  "suite-time": {
+    kind: "ratio",
+    max: 1.10,
+    // Two runs are the same suite only when they ran the same tests with the same outcome (a failing test can wait for a timeout).
+    sameNotes: ["tests", "files", "pass", "fail", "exitCode"],
+    text: "at most 10% slower (M6, full suite time)",
+  },
 };
 
 /**
@@ -125,9 +131,18 @@ export function sampleProblems(record: BenchRecord, row: BenchRow): string[] {
 }
 
 /** Why the work of two rows is not the same work. */
-export function workProblems(newest: BenchRow, baseline: BenchRow, metric: string): string[] {
+export function workProblems(newest: BenchRow, baseline: BenchRow, metric: string, sameNotes: readonly string[] = []): string[] {
   const problems: string[] = [];
-  if (newest.ops !== baseline.ops) problems.push(`row "${newest.name}": ${newest.ops} operations in the newest, ${baseline.ops} in the baseline`);
+  if (newest.ops !== baseline.ops) {
+    const count = (n: number | undefined) => (n === undefined ? "no operation count" : `${n} operations`);
+    problems.push(`row "${newest.name}": ${count(newest.ops)} in the newest, ${count(baseline.ops)} in the baseline`);
+  }
+  for (const key of sameNotes) {
+    const a = newest.notes?.[key];
+    const b = baseline.notes?.[key];
+    if (a === undefined || b === undefined) problems.push(`row "${newest.name}": the fact "${key}" is missing in the ${a === undefined ? "newest" : "baseline"} result`);
+    else if (a !== b) problems.push(`row "${newest.name}": ${key} is ${JSON.stringify(a)} in the newest, ${JSON.stringify(b)} in the baseline`);
+  }
   const a = metricOf(newest, metric);
   const b = metricOf(baseline, metric);
   if (a && b && a.unit !== b.unit) problems.push(`row "${newest.name}": ${a.unit} in the newest, ${b.unit} in the baseline`);
@@ -204,7 +219,7 @@ function eligibility(
   const problems = [
     ...newestRows.flatMap((r) => sampleProblems(newest, r)),
     ...baselineRows.flatMap((r) => sampleProblems(baseline, r)),
-    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric))),
+    ...newestRows.flatMap((n) => baselineRows.filter((b) => b.name === n.name).flatMap((b) => workProblems(n, b, metric, rule.kind === "ratio" ? rule.sameNotes ?? [] : []))),
   ];
   if (problems.length > 0) return { verdict: "NOT COMPARABLE", reason: problems.join("; ") };
   return undefined;

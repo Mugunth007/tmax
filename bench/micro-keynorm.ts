@@ -19,7 +19,7 @@ import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
 // Each handleKey is ~10–20ms (the per-key cost this bench exists to surface),
 // so N is kept modest to keep routine `bench` runs under a few seconds per size.
-const N = 300;
+export const N = 300;
 const WARMUP = 30;
 const KEYS = ["j", "k", "l", "h"] as const;
 
@@ -47,11 +47,17 @@ export async function runKeynormBench(size: BenchSize): Promise<BenchResult> {
       await editor.handleKey(KEYS[i % KEYS.length]!);
     }
 
+    const startCursor = editor.getModel().cursorPosition;
     const start = Bun.nanoseconds();
     for (let i = 0; i < N; i++) {
       await editor.handleKey(KEYS[i % KEYS.length]!);
     }
     const end = Bun.nanoseconds();
+    // Untimed check that the keys did what the row says: N keys of j k l h cancel out, so the cursor is where it was.
+    const endCursor = editor.getModel().cursorPosition;
+    if (endCursor.line !== startCursor.line || endCursor.column !== startCursor.column) {
+      throw new Error(`keynorm: ${N} keys moved the cursor from line ${startCursor.line} column ${startCursor.column} to line ${endCursor.line} column ${endCursor.column}`);
+    }
 
     const wallNs = end - start;
     const wallMs = wallNs / 1e6;

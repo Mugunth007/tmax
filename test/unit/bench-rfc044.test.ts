@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Editor } from "../../src/editor/editor.ts";
@@ -42,8 +42,11 @@ import {
   runSyncAsyncBench,
   tlispEqual,
 } from "../../bench/micro-syncasync.ts";
-import { requirePrivateSocket } from "../../bench/private-env.ts";
-import { isRecordable, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
+import { runE2EBench, N as E2E_N } from "../../bench/micro-e2e.ts";
+import { checkFrame } from "../../bench/micro-render.ts";
+import { checkStartedEditor } from "../../bench/micro-startup.ts";
+import { liveSocketFolders, requirePrivateSocket, socketProblem } from "../../bench/private-env.ts";
+import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
 import { parseSuiteResult, runSuiteOnce, sampleSuite, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
@@ -60,9 +63,11 @@ import {
 import {
   assertNewFile,
   DEFAULT_MEASURED_RUNS,
+  RESULTS_DIR,
   DEFAULT_WARMUP_RUNS,
   listResultFiles,
   median,
+  readRecord,
   metricOf,
   percentile95,
   resolveRecords,
@@ -157,18 +162,60 @@ describe("RFC-044 §6 — the sampling rule", () => {
 describe("the arguments of record and measure", () => {
   const usage = "USAGE";
 
-  test("record takes names and --baseline; measure refuses --baseline", () => {
-    expect(parseRunArgs(["--baseline", "tlisp", "e2e"], true, usage)).toEqual({ names: ["tlisp", "e2e"], counts: {} });
-    expect(parseRunArgs([], true, usage)).toEqual({ names: [], counts: {} });
-    expect(parseRunArgs(["--baseline"], false, usage)).toContain("--baseline is an option of `bench record`");
+  test("record without --baseline writes an ordinary result; with it, a baseline; measure refuses it", () => {
+    // An ordinary record is the file a later `bench check` compares with the baseline.
+    expect(parseRunArgs(["buffer"], "record", usage)).toEqual({ names: ["buffer"], counts: {}, baseline: false });
+    expect(parseRunArgs([], "record", usage)).toEqual({ names: [], counts: {}, baseline: false });
+    expect(parseRunArgs(["--baseline", "buffer"], "record", usage)).toEqual({ names: ["buffer"], counts: {}, baseline: true });
+    expect(parseRunArgs(["tlisp"], "measure", usage)).toEqual({ names: ["tlisp"], counts: {}, baseline: false });
+    expect(parseRunArgs(["--baseline"], "measure", usage)).toContain("--baseline is an option of `bench record`");
   });
 
   test("counts may be raised and not lowered; unknown options and names are refused", () => {
-    expect(parseRunArgs(["--warmup=5", "--runs=10", "tlisp"], true, usage)).toEqual({ names: ["tlisp"], counts: { warmup: 5, runs: 10 } });
-    expect(parseRunArgs(["--warmup=2"], true, usage)).toContain("at least 3");
-    expect(parseRunArgs(["--runs=4"], true, usage)).toContain("at least 5");
-    expect(parseRunArgs(["--nope"], true, usage)).toContain("unknown option");
-    expect(parseRunArgs(["nope"], true, usage)).toContain(`unknown benchmark "nope"`);
+    expect(parseRunArgs(["--warmup=5", "--runs=10", "tlisp"], "record", usage)).toEqual({ names: ["tlisp"], counts: { warmup: 5, runs: 10 }, baseline: false });
+    expect(parseRunArgs(["--warmup=2"], "record", usage)).toContain("at least 3");
+    expect(parseRunArgs(["--runs=4"], "record", usage)).toContain("at least 5");
+    expect(parseRunArgs(["--nope"], "record", usage)).toContain("unknown option");
+    expect(parseRunArgs(["nope"], "record", usage)).toContain(`unknown benchmark "nope"`);
+  });
+
+  test("measure writes nothing under bench/results/", async () => {
+    const count = () => (existsSync(RESULTS_DIR) ? readdirSync(RESULTS_DIR).sort() : []);
+    const before = count();
+    const { lines } = await measureOne("tlisp", 1, 1);
+    expect(lines[0]).toContain("measured, not written");
+    expect(lines.some((l) => l.includes("execute"))).toBe(true);
+    expect(count()).toEqual(before);
+  });
+});
+
+describe("an ordinary record is compared with the baseline, in an isolated results folder", () => {
+  function write(dir: string, name: string, commit: string, median: number): void {
+    const rec = { ...record("startup", { "start-editor": median }), commit };
+    writeFileSync(join(dir, name), JSON.stringify(rec));
+  }
+
+  test("a baseline alone is not compared with itself; an ordinary record after it is", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-test-"));
+    try {
+      write(dir, resultFileName("startup", "1111111", true), "1111111", 100);
+      const only = checkAll(dir);
+      expect(only.failed).toBe(0);
+      expect(only.unjudged).toBe(1);
+      expect(only.lines.join("\n")).toContain("only a baseline result");
+      // No table row: nothing was compared.
+      expect(only.lines.some((l) => l.includes(" | "))).toBe(false);
+
+      write(dir, resultFileName("startup", "2222222", false), "2222222", 108);
+      const compared = checkAll(dir);
+      expect(compared.failed).toBe(1);
+      expect(compared.unjudged).toBe(0);
+      const table = compared.lines.find((l) => l.startsWith("benchmark"));
+      expect(table).toBeDefined();
+      expect(table).toMatch(/^startup\s+\| start-editor\s+\| 100\.0 ms[^|]*\| 108\.0 ms[^|]*\| 8\.0%\s+\| FAIL\s+at most 5% slower/m);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -224,6 +271,17 @@ function timeRecord(benchmark: string, medians: Record<string, number>, commit: 
   return record(benchmark, medians, { ...opts, commit });
 }
 
+/** The facts of a suite run, as `sampleSuite` writes them into the row's notes. */
+function suiteFacts(tests: number, fail: number, files = 346): Record<string, number> {
+  return { tests, files, pass: tests - fail, fail, exitCode: 1 };
+}
+
+/** A suite-time record of the given median, with its facts. */
+function suiteRecord(median: number, commit: string, notes: Record<string, number> = suiteFacts(4665, 21)): BenchRecord {
+  const rec = timeRecord("suite-time", { "unit-suite": median }, commit);
+  return { ...rec, rows: [{ ...rec.rows[0]!, ops: notes.tests ?? 1, notes }] };
+}
+
 describe("RFC-044 §7 — the limits", () => {
   test("a key latency at most 5% slower passes, above it fails", () => {
     const base = timeRecord("keys-modes", { normal: 100, insert: 100 }, BASE);
@@ -238,18 +296,18 @@ describe("RFC-044 §7 — the limits", () => {
   });
 
   test("the full suite time has the 10% limit when there are enough samples", () => {
-    const base = timeRecord("suite-time", { "unit-suite": 100 }, BASE);
-    expect(verdicts(timeRecord("suite-time", { "unit-suite": 110 }, NEW), base)).toEqual({ "unit-suite": "PASS" });
-    expect(verdicts(timeRecord("suite-time", { "unit-suite": 111 }, NEW), base)).toEqual({ "unit-suite": "FAIL" });
+    const base = suiteRecord(700_000, BASE);
+    expect(verdicts(suiteRecord(770_000, NEW), base)).toEqual({ "unit-suite": "PASS" });
+    expect(verdicts(suiteRecord(771_000, NEW), base)).toEqual({ "unit-suite": "FAIL" });
   });
 
   test("a record of one run is TOO FEW SAMPLES: the 10% limit is not judged on one observation", () => {
-    const one = { measuredRuns: 1, warmups: 0 };
-    const base = timeRecord("suite-time", { "unit-suite": 100 }, BASE, one);
-    const newer = timeRecord("suite-time", { "unit-suite": 130 }, NEW, one);
+    const one = { measuredRuns: 1, warmupRuns: 0 };
+    const base = withRowMetrics({ ...suiteRecord(700_000, BASE), ...one }, 0, [{ ...suiteRecord(700_000, BASE).rows[0]!.metrics[0]!, samples: [700_000] }]);
+    const newer = withRowMetrics({ ...suiteRecord(910_000, NEW), ...one }, 0, [{ ...suiteRecord(910_000, NEW).rows[0]!.metrics[0]!, samples: [910_000] }]);
     const rows = compareRecords(newer, base);
     expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
-    expect(rows[0]!.reason).toContain("at least 3 warm-up runs and 5 measured runs: the newest has 0 and 1, the baseline 0 and 1");
+    expect(rows[0]!.reason).toBe("RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 0 and 1, the baseline 0 and 1");
   });
 
   test("a side with fewer than 3 warm-up runs is TOO FEW SAMPLES, even with 5 samples", () => {
@@ -468,27 +526,148 @@ describe("RFC-044 B6 — the tail loop limit uses the two ends, 1,000 and 1,000,
 describe("RFC-044 §9 — a daemon needs a private socket", () => {
   const saved = process.env.TMAX_SOCKET;
 
+  function restore(): void {
+    if (saved === undefined) delete process.env.TMAX_SOCKET;
+    else process.env.TMAX_SOCKET = saved;
+  }
+
   test("no TMAX_SOCKET is refused", () => {
     delete process.env.TMAX_SOCKET;
     expect(() => requirePrivateSocket()).toThrow("TMAX_SOCKET is not set");
+    restore();
   });
 
-  test("a socket inside a live editor's folder is refused", () => {
-    process.env.TMAX_SOCKET = "/tmp/tmax-demo/server";
-    expect(() => requirePrivateSocket()).toThrow("live editor");
+  test("the live editor folders are the protected roots", () => {
     const uid = process.getuid?.();
-    if (uid !== undefined) {
-      process.env.TMAX_SOCKET = `/tmp/tmax-${uid}/bench/server`;
-      expect(() => requirePrivateSocket()).toThrow("live editor");
+    expect(liveSocketFolders()).toEqual(uid === undefined ? ["/tmp/tmax-demo"] : ["/tmp/tmax-demo", `/tmp/tmax-${uid}`]);
+  });
+
+  test("a socket under a protected root is refused, also through .. and through a link; another private folder is not", () => {
+    const root = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-live-"));
+    const own = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-own-"));
+    try {
+      const live = join(root, "live");
+      const other = join(root, "other");
+      const link = join(own, "link");
+      mkdirSync(live);
+      mkdirSync(other);
+      symlinkSync(live, link);
+      const protectedRoots = [live];
+      // The folder itself, and a child of it.
+      expect(socketProblem(join(live, "server"), protectedRoots)).toContain("socket folder of a live editor");
+      // The real path is what the comparison runs on (on macOS /var is a link to /private/var).
+      expect(socketProblem(join(live, "server"), protectedRoots)).toContain(`real path ${realpathSync(live)}`);
+      mkdirSync(join(live, "bench"));
+      expect(socketProblem(join(live, "bench", "server"), protectedRoots)).toContain("socket folder of a live editor");
+      // Through a link that points into it, and through `..` out of a sibling.
+      expect(socketProblem(join(link, "server"), protectedRoots)).toContain("socket folder of a live editor");
+      expect(socketProblem(join(other, "..", "live", "server"), protectedRoots)).toContain("socket folder of a live editor");
+      // A folder of our own is fine; a socket path that is already taken is not; a folder that does not exist is not (nothing is assumed about it).
+      expect(socketProblem(join(own, "s"), protectedRoots)).toBeUndefined();
+      expect(socketProblem(join(other, "..", "own-somewhere", "s"), protectedRoots)).toContain("cannot be resolved");
+      writeFileSync(join(own, "taken"), "");
+      expect(socketProblem(join(own, "taken"), protectedRoots)).toContain("already exists");
+      expect(socketProblem(join(own, "missing", "s"), protectedRoots)).toContain("cannot be resolved");
+      expect(socketProblem("", protectedRoots)).toContain("empty");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(own, { recursive: true, force: true });
     }
   });
 
-  test("a private socket is returned", () => {
-    process.env.TMAX_SOCKET = "/private/tmp/tmax-bench-abc/s";
-    expect(requirePrivateSocket()).toBe("/private/tmp/tmax-bench-abc/s");
-    if (saved === undefined) delete process.env.TMAX_SOCKET;
-    else process.env.TMAX_SOCKET = saved;
+  test("TMAX_SOCKET is refused when its real folder is a protected one, and returned in its real form otherwise", () => {
+    const root = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-live-"));
+    const own = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-own-"));
+    const realLive = liveSocketFolders();
+    try {
+      const link = join(own, "link");
+      symlinkSync(root, link);
+      // The protected root is given by the test here (a folder it owns), through a link: the real folder is what counts.
+      expect(socketProblem(join(link, "s"), [root])).toContain("socket folder of a live editor");
+      expect(socketProblem(join(own, "s"), [root])).toBeUndefined();
+      process.env.TMAX_SOCKET = join(own, "s");
+      const canonical = requirePrivateSocket();
+      expect(canonical.endsWith("/s")).toBe(true);
+      expect(socketProblem(canonical, realLive)).toBeUndefined();
+      // The path as the environment spells it may go through a link; the canonical path does not.
+      expect(requirePrivateSocket()).toBe(canonical);
+    } finally {
+      restore();
+      rmSync(root, { recursive: true, force: true });
+      rmSync(own, { recursive: true, force: true });
+    }
   });
+});
+
+describe("RFC-044 M6 — two suite records are the same work only with the same tests and the same outcome", () => {
+  test("same tests, files, pass, fail and exit: judged; another outcome: NOT COMPARABLE", () => {
+    const base = suiteRecord(700_000, BASE);
+    expect(verdicts(suiteRecord(750_000, NEW), base)).toEqual({ "unit-suite": "PASS" });
+    for (const other of [suiteFacts(4665, 0), suiteFacts(4700, 21), suiteFacts(4665, 21, 350)]) {
+      expect(verdicts(suiteRecord(750_000, NEW, other), base)).toEqual({ "unit-suite": "NOT COMPARABLE" });
+    }
+    // The same number of tests, another outcome: not the same work.
+    expect(compareRecords(suiteRecord(750_000, NEW, suiteFacts(4665, 0)), base)[0]!.reason)
+      .toContain("pass is 4665 in the newest, 4644 in the baseline; row \"unit-suite\": fail is 0 in the newest, 21 in the baseline");
+    expect(compareRecords(suiteRecord(750_000, NEW, suiteFacts(4700, 21)), base)[0]!.reason)
+      .toContain("4700 operations in the newest, 4665 operations in the baseline");
+  });
+
+  test("a missing fact is NOT COMPARABLE; a row without an operation count too", () => {
+    const base = suiteRecord(700_000, BASE);
+    const bare = timeRecord("suite-time", { "unit-suite": 750_000 }, NEW);
+    const newest = { ...bare, rows: [{ ...bare.rows[0]!, ops: 4665 }] };
+    expect(verdicts(newest, base)).toEqual({ "unit-suite": "NOT COMPARABLE" });
+    expect(compareRecords(newest, base)[0]!.reason).toContain('the fact "tests" is missing in the newest result');
+    const { ops: _ops, ...noCount } = newest.rows[0]!;
+    expect(compareRecords({ ...newest, rows: [noCount] }, base)[0]!.reason).toContain("no operation count in the newest");
+  });
+
+  test("the baseline of the order (one run, 4,665 tests) is TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
+    const baselineFile = join(RESULTS_DIR, "suite-time-baseline-a449bb8b.json");
+    if (!existsSync(baselineFile)) return;
+    const baseline = readRecord(baselineFile);
+    const row = baseline.rows[0]!;
+    expect(baseline.warmupRuns).toBe(0);
+    expect(baseline.measuredRuns).toBe(1);
+    expect(row.metrics[0]!.samples).toHaveLength(1);
+    expect(row.ops).toBe(4665);
+    // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
+    const newest = {
+      ...suiteRecord(750_000, NEW),
+      machine: baseline.machine,
+      bunVersion: baseline.bunVersion,
+    };
+    const rows = compareRecords(newest, baseline);
+    expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
+    expect(rows[0]!.reason).toBe("RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1");
+  });
+});
+
+describe("RFC-044 B4 and B5 — a started editor and a rendered frame are checked for what they are", () => {
+  test("a frame is a screen of lines that shows the buffer; anything else fails", () => {
+    const first = "Line 000000 xxxxxxxxxx";
+    expect(() => checkFrame(Array.from({ length: 24 }, (_, i) => (i === 0 ? `\x1b[31m${first}\x1b[0m` : "")), 80, 24, first)).not.toThrow();
+    expect(() => checkFrame([], 80, 24, first)).toThrow("0 lines, expected 24");
+    expect(() => checkFrame(Array.from({ length: 24 }, () => ""), 80, 24, first)).toThrow("shows the first line");
+    expect(() => checkFrame(["only one"], 80, 24, first)).toThrow("1 lines, expected 24");
+  });
+
+  test("an editor that did not start has no commands, and the check says so", async () => {
+    const { Editor } = await import("../../src/editor/editor.ts");
+    const { TerminalIOImpl } = await import("../../src/core/terminal.ts");
+    const { FileSystemImpl } = await import("../../src/core/filesystem.ts");
+    const unstarted = new Editor(new TerminalIOImpl(true), new FileSystemImpl());
+    expect(() => checkStartedEditor(unstarted)).toThrow("startup:");
+    const { editor, server } = await makeStartedEditor();
+    try {
+      expect(() => checkStartedEditor(editor)).not.toThrow();
+    } finally {
+      try { await server.shutdown(); } catch { /* best-effort */ }
+    }
+    expect(typeof runE2EBench).toBe("function");
+    expect(E2E_N).toBe(200);
+  }, 60_000);
 });
 
 describe("RFC-044 M6 — reading one run of the suite", () => {

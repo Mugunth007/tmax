@@ -23,7 +23,7 @@ import { makeStartedEditor } from "./editor-harness.ts";
 import { Either } from "../src/utils/task-either.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
-const N = 50;
+export const N = 50;
 const WARMUP = 3;
 
 /**

@@ -16,7 +16,7 @@ import { TmaxServer } from "../src/server/server.ts";
 import { isolateHome } from "./editor-harness.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
-const N = 5;
+export const N = 5;
 
 /**
  * Regression floor in milliseconds for one startEditor cycle. Sized to the
@@ -27,6 +27,24 @@ const FLOOR_MS = 2500;
 
 /** Cached single measurement (startup is size-independent — measured once). */
 let cached: BenchResult | null = null;
+
+/**
+ * A started editor answers with its commands and sits in normal mode.
+ * Throws when it does not: a start that loaded nothing is not a start.
+ */
+export function checkStartedEditor(editor: Editor): void {
+  const interp = editor.getInterpreter();
+  // `find-file` is a command of a core module: the editor has it only after startEditor loaded the core bindings.
+  const commands = interp.execute('(member "find-file" (mapcar (lambda (d) (hashmap-get d "name")) (callable-command-details t)))');
+  const hasFindFile = commands._tag === "Right" && (commands.right as { type?: string }).type === "list";
+  if (!hasFindFile) {
+    throw new Error(`startup: the started editor does not list the core command find-file: ${JSON.stringify(commands).slice(0, 200)}`);
+  }
+  const mode = interp.execute('(equal (editor-mode) "normal")');
+  const inNormal = mode._tag === "Right" && (mode.right as { type?: string; value?: unknown }).type === "boolean"
+    && (mode.right as { value?: unknown }).value === true;
+  if (!inNormal) throw new Error(`startup: the started editor is not in normal mode: ${JSON.stringify(mode)}`);
+}
 
 /**
  * One uncached measurement (N startEditor cycles). `bench record` (RFC-044)
@@ -43,7 +61,8 @@ export async function measureStartupOnce(): Promise<BenchResult> {
     await server.startEditor();
     const end = Bun.nanoseconds();
     totalNs += end - start;
-    try { await server.shutdown(); } catch { /* best-effort */ }
+    // Untimed check that the cycle did what the row says: the editor started with its commands loaded.
+    try { checkStartedEditor(editor); } finally { try { await server.shutdown(); } catch { /* best-effort */ } }
   }
   const wallNs = totalNs / N;
   const wallMs = wallNs / 1e6;

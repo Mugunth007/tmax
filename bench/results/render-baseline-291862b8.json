@@ -43,7 +43,11 @@
           "median": 6.871992,
           "p95": 21.184938
         }
-      ]
+      ],
+      "ops": 500,
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24, bench/fixtures/small.txt"
+      }
     },
     {
       "name": "medium",
@@ -62,7 +66,11 @@
           "median": 6.060529,
           "p95": 14.18775
         }
-      ]
+      ],
+      "ops": 500,
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24, bench/fixtures/medium.txt"
+      }
     },
     {
       "name": "large",
@@ -81,7 +89,11 @@
           "median": 6.769443,
           "p95": 32.586262
         }
-      ]
+      ],
+      "ops": 500,
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24, bench/fixtures/large.txt"
+      }
     }
   ]
 }

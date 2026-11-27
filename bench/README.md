@@ -76,8 +76,16 @@ TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$(mktemp -d) bun run bench
 
 `e2e` uses that `TMAX_SOCKET` when it is set. Without it, it makes a private
 folder for its socket under the temp folder and removes it afterwards. It never
-uses `/tmp/tmax-<uid>/`, the socket folder of the live editor, and it refuses a
-`TMAX_SOCKET` inside `/tmp/tmax-<uid>/` or `/tmp/tmax-demo/`.
+uses `/tmp/tmax-<uid>/`, the socket folder of the live editor.
+
+A `TMAX_SOCKET` is accepted only when it is private by its real path
+(`bench/private-env.ts`): the folder of the socket must exist and, in its real
+form (`realpathSync`), must not be `/tmp/tmax-<uid>/`, `/tmp/tmax-demo/` or
+anything under them, however the path is spelled (`/private/tmp/...`, a link,
+`..`). And nothing may exist at the socket path: a daemon launcher cleans a
+socket path up when a launch fails, so a path that is already taken could
+belong to another process. The same rule applies to the socket `suite-time`
+hands to the suite.
 
 ## Output format
 
@@ -139,8 +147,9 @@ bun run bench record --baseline sync-vs-async # or only some, by name
 
 # 2. Commit the result files (bench/results/*-baseline-<commit>.json).
 
-# 3. On the commit AFTER the change: record again, without --baseline, commit,
-#    then compare the newest result of each benchmark with its baseline:
+# 3. On the commit AFTER the change: record again, without --baseline (it
+#    writes <benchmark>-<commit>.json), commit, then compare the newest result
+#    of each benchmark with its baseline:
 bun run bench check
 
 # To check a number by hand without writing a result file (same sampling rule):
@@ -229,6 +238,31 @@ a PASS or FAIL on them is relied on.
   `ops` is the number of tests, so records of two different suites are NOT
   COMPARABLE.
 
+### What the older seven record, and how they are checked
+
+Each row of the seven older benchmarks carries `ops` (the operations one
+sample times) and `notes.workload` (what they are): `buffer` 1,000
+insert/delete pairs, `tlisp` 10,000 evaluations, `e2e` 200 keys, `minibuffer`
+50 cached refreshes, `render` 500 frames, `startup` 5 `startEditor` cycles
+(the row is their average), `keynorm` 300 keys. The limit check compares the
+operation counts before it compares times.
+
+After the timed part, each one checks untimed that the work was done, and a
+failed check is an error of the benchmark, not a slow sample:
+
+| Benchmark | Check after the timed part |
+|---|---|
+| `buffer`, `tlisp`, `minibuffer` | every operation answers without an error (already in the benchmark) |
+| `e2e` | the buffer of the daemon is longer than the file by exactly the typed characters |
+| `keynorm` | the cursor is where it was: j k l h cancel out |
+| `render` | the frame is a screen of lines and shows the first line of the buffer |
+| `startup` | the started editor lists the core command `find-file` and is in normal mode |
+
+The baseline files of these seven (`<benchmark>-baseline-291862b8.json`) and
+the suite-time baseline were recorded before `ops` existed. Their `ops` and
+`notes.workload` were added afterwards by hand, from the operation counts the
+benchmarks ran with then and run with now. No sample in them was changed.
+
 ### What the new benchmarks measure
 
 - **`keys-modes`** (B1). One started editor, the small fixture, the cursor on a
@@ -275,7 +309,9 @@ a PASS or FAIL on them is relied on.
   `arithmetic` (a `while` loop), `tail-loop`, `mapcar` and `filter` over a
   10,000-element list, and `small-calls` (a tail-recursive loop that calls
   another function once per step). Each sample runs the program on `execute`
-  and then on `executeAsync`. Both get the same source, so they share one
+  and then on `executeAsync`, taking turns going first from one run to the
+  next, so that "ran second" is not always the same evaluator. Both get the
+  same source, so they share one
   parsed program from the interpreter's parse cache; a run that parses again
   fails the benchmark. Every number stays finite (the arithmetic loop keeps
   its value below a million with `mod`), so "equal" cannot be two Infinities.

@@ -43,7 +43,11 @@
           "median": 122.6586756,
           "p95": 130.6142576
         }
-      ]
+      ],
+      "ops": 5,
+      "notes": {
+        "workload": "5 startEditor cycles; the row is their average"
+      }
     }
   ]
 }

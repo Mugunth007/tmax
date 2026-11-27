@@ -17,7 +17,7 @@ import { TLispInterpreterImpl } from "../src/tlisp/interpreter.ts";
 import { Either } from "../src/utils/task-either.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
 
-const N = 10_000;
+export const N = 10_000;
 const WARMUP = 50;
 
 /**

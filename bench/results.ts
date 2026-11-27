@@ -194,7 +194,7 @@ export function writeRecord(
   open: OpenRecord,
   benchmark: string,
   rows: readonly BenchRow[],
-  opts: { warmupRuns: number; measuredRuns: number; baseline: boolean },
+  opts: { warmupRuns: number; measuredRuns: number; baseline: boolean; dir?: string },
 ): { record: BenchRecord; path: string } {
   const commit = headCommit();
   if (commit === null) throw new Error("results: cannot read the commit (git rev-parse failed)");
@@ -227,9 +227,10 @@ export function writeRecord(
     measuredRuns: opts.measuredRuns,
     rows,
   };
-  const path = join(RESULTS_DIR, resultFileName(benchmark, commit, opts.baseline));
+  const dir = opts.dir ?? RESULTS_DIR;
+  const path = join(dir, resultFileName(benchmark, commit, opts.baseline));
   assertNewFile(path);
-  mkdirSync(RESULTS_DIR, { recursive: true });
+  mkdirSync(dir, { recursive: true });
   writeFileSync(path, JSON.stringify(record, null, 2) + "\n", "utf8");
   return { record, path };
 }

@@ -43,7 +43,11 @@
           "median": 10.265039,
           "p95": 13.933554
         }
-      ]
+      ],
+      "ops": 10000,
+      "notes": {
+        "workload": "10000 evaluations of (progn (defvar x 0) (setq x (+ 1 1)) x)"
+      }
     }
   ]
 }

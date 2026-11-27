@@ -28,7 +28,7 @@
   "rows": [
     {
       "name": "unit-suite",
-      "ops": 1,
+      "ops": 4665,
       "ran": true,
       "metrics": [
         {

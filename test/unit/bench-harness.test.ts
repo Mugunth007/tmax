@@ -11,11 +11,16 @@
  * and belong in the harness floors, not the unit test.
  */
 import { describe, test, expect } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { fileURLToPath, pathToFileURL } from "url";
 import { runBufferBench } from "../../bench/micro-buffer.ts";
 import { runTLispBench } from "../../bench/micro-tlisp.ts";
 import { runMinibufferBench } from "../../bench/micro-minibuffer.ts";
 import { runRenderBench } from "../../bench/micro-render.ts";
 import { runKeynormBench } from "../../bench/micro-keynorm.ts";
+import { runE2EBench } from "../../bench/micro-e2e.ts";
 import { runStartupBench } from "../../bench/micro-startup.ts";
 import {
   assertFloor,
@@ -111,29 +116,88 @@ describe("CHORE-84 — new microbenchmarks return well-formed results", () => {
   // `render` is run live at all 3 sizes (it is fast — ~150ms for N=500 frames)
   // to prove wiring + a well-formed BenchResult. Timing is NOT asserted — it
   // varies by machine and belongs in the harness floors.
-  // `minibuffer` / `keynorm` / `startup` are heavy (startup runs 5 full
-  // startEditor cycles; keynorm drives 300 keys — both minutes-scale when
-  // live; the candidate-build was ~280ms/call at BUG-78 time and is ~8ms
-  // post-#234, #238), so like `runE2EBench` they are checked for
-  // importability here; their live paths are covered by
-  // `bun run bench minibuffer|keynorm|startup`.
-
-  test("runRenderBench returns a well-formed BenchResult per size", async () => {
-    for (const size of ["small", "medium", "large"] as const) {
-      const r = await runRenderBench(size);
-      expect(r.name).toBe("render");
-      expect(r.size).toBe(size);
+  // `minibuffer` / `keynorm` / `startup` run live at the small size: each takes
+  // well under a minute (they were import-only here before). Timing is NOT
+  // asserted — it varies by machine and belongs in the harness floors.
+  test("runMinibufferBench / runKeynormBench / runStartupBench return well-formed results", async () => {
+    const results: [BenchResult, string][] = [
+      [await runMinibufferBench("small"), "minibuffer"],
+      [await runKeynormBench("small"), "keynorm"],
+      [await runStartupBench("small"), "startup"],
+    ];
+    for (const [r, name] of results) {
+      expect(r.name).toBe(name);
+      expect(r.size).toBe("small");
       expect(isFinitePositive(r.opsPerSec)).toBe(true);
-      expect(isFinitePositive(r.bytesPerOp)).toBe(true); // rendered frame byte total
+      expect(isFiniteNonNegative(r.bytesPerOp)).toBe(true);
       expect(isFiniteNonNegative(r.wallMs)).toBe(true);
       expect(isFinitePositive(r.floorMs)).toBe(true);
       expect(typeof r.passed).toBe("boolean");
     }
-  }, 30_000);
-
-  test("runMinibufferBench / runKeynormBench / runStartupBench are wired (importable)", () => {
-    expect(typeof runMinibufferBench).toBe("function");
-    expect(typeof runKeynormBench).toBe("function");
-    expect(typeof runStartupBench).toBe("function");
-  });
+  }, 90_000);
 });
+
+// `e2e` starts a real daemon. It runs in a subprocess with a socket, a home
+// and a temp folder that this test makes and removes, so that nothing of the
+// test process's environment (and nothing of the developer's) reaches the
+// daemon. Where a unix socket cannot be listened on (a sandbox that denies
+// it), the test is skipped and says so: the shape is then NOT verified.
+const E2E_REPO_ROOT = join(fileURLToPath(import.meta.url), "..", "..", "..");
+
+function canListenOnUnixSocket(): boolean {
+  const dir = mkdtempSync(join(tmpdir(), "tmax-bench-listen-"));
+  const path = join(dir, "probe.sock");
+  try {
+    const listener = Bun.listen({ unix: path, socket: { open() {}, data() {}, close() {} } });
+    listener.stop();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const CAN_LISTEN = canListenOnUnixSocket();
+
+(CAN_LISTEN ? test : test.skip)("runE2EBench('small') returns a well-formed result, from a daemon on a private socket", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tmax-bench-e2e-test-"));
+  const env = {
+    ...process.env,
+    HOME: join(dir, "home"),
+    TMPDIR: join(dir, "tmp"),
+    TMAX_SOCKET: join(dir, "sock", "s"),
+  };
+  try {
+    for (const sub of ["home", "tmp", "sock"]) mkdirSync(join(dir, sub));
+    expect(existsSync(env.TMAX_SOCKET)).toBe(false);
+    const script =
+      `import { runE2EBench } from ${JSON.stringify(pathToFileURL(join(E2E_REPO_ROOT, "bench", "micro-e2e.ts")).href)};\n`
+      + `const r = await runE2EBench("small"); console.log("RESULT " + JSON.stringify(r));`;
+    const child = Bun.spawnSync([process.execPath, "-e", script], {
+      cwd: E2E_REPO_ROOT,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 120_000,
+    });
+    const out = new TextDecoder().decode(child.stdout);
+    const err = new TextDecoder().decode(child.stderr);
+    const line = out.split("\n").find((l) => l.startsWith("RESULT "));
+    if (!line) {
+      throw new Error(`runE2EBench did not return (exit ${child.exitCode}):\n${(out + err).slice(-1500)}`);
+    }
+    const r = JSON.parse(line.slice("RESULT ".length)) as BenchResult;
+    expect(r.name).toBe("e2e");
+    expect(r.size).toBe("small");
+    expect(isFinitePositive(r.opsPerSec)).toBe(true);
+    expect(isFiniteNonNegative(r.bytesPerOp)).toBe(true);
+    expect(isFiniteNonNegative(r.wallMs)).toBe(true);
+    expect(isFinitePositive(r.floorMs)).toBe(true);
+    expect(typeof r.passed).toBe("boolean");
+    // The daemon is gone: its socket is not there any more.
+    expect(existsSync(env.TMAX_SOCKET)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 150_000);

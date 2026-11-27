@@ -254,8 +254,13 @@ async function sampleProgram(program: Program, steps: number, opts: SyncAsyncOpt
   const asyncMs: number[] = [];
   let parsed: number | undefined;
   for (let i = 0; i < warmup + runs; i++) {
-    const sync = await timed(() => interp.execute(source));
-    const async = await timed(() => interp.executeAsync(source));
+    // The evaluators take turns going first, so that "ran second" (a warmer JIT, a fuller heap) is not always the same one.
+    const second: () => Promise<{ ok: boolean; error: string; value: unknown; ms: number }> = () => timed(() => interp.executeAsync(source));
+    const first: () => Promise<{ ok: boolean; error: string; value: unknown; ms: number }> = () => timed(() => interp.execute(source));
+    const a = await (i % 2 === 0 ? first() : second());
+    const b = await (i % 2 === 0 ? second() : first());
+    const sync = i % 2 === 0 ? a : b;
+    const async = i % 2 === 0 ? b : a;
     if (!sync.ok || !async.ok) {
       throw new Error(`${program.name}, run ${i}: sync ${sync.ok ? "ok" : sync.error}; async ${async.ok ? "ok" : async.error}`);
     }

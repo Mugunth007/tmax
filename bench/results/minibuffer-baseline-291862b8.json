@@ -43,7 +43,11 @@
           "median": 0.542088,
           "p95": 0.604536
         }
-      ]
+      ],
+      "ops": 50,
+      "notes": {
+        "workload": "50 cached (command-completion-refresh) calls"
+      }
     }
   ]
 }

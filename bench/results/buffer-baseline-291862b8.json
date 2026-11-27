@@ -43,7 +43,11 @@
           "median": 4.700042,
           "p95": 7.555096
         }
-      ]
+      ],
+      "ops": 1000,
+      "notes": {
+        "workload": "1000 insert/delete pairs on bench/fixtures/small.txt"
+      }
     },
     {
       "name": "medium",
@@ -62,7 +66,11 @@
           "median": 50.055184,
           "p95": 54.96376
         }
-      ]
+      ],
+      "ops": 1000,
+      "notes": {
+        "workload": "1000 insert/delete pairs on bench/fixtures/medium.txt"
+      }
     },
     {
       "name": "large",
@@ -81,7 +89,11 @@
           "median": 89.270336,
           "p95": 90.857972
         }
-      ]
+      ],
+      "ops": 1000,
+      "notes": {
+        "workload": "1000 insert/delete pairs on bench/fixtures/large.txt"
+      }
     }
   ]
 }

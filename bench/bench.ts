@@ -45,6 +45,7 @@ import {
   parseRunArgs,
   RECORDABLE,
   recordOne,
+  type RecordCommand,
   type RecordOptions,
   type SuiteCounts,
 } from "./record.ts";
@@ -105,13 +106,13 @@ async function dispatch(name: BenchName, size: BenchSize | undefined): Promise<B
 }
 
 /** `bench record` and `bench measure`. Returns the exit code. */
-async function run(argv: readonly string[], baseline: boolean): Promise<number> {
-  const parsed = parseRunArgs(argv, baseline, usage());
+async function run(argv: readonly string[], command: RecordCommand): Promise<number> {
+  const parsed = parseRunArgs(argv, command, usage());
   if (typeof parsed === "string") {
     process.stderr.write(`bench: ${parsed}\n`);
     return 2;
   }
-  const { names, counts } = parsed;
+  const { names, counts, baseline } = parsed;
   const opts: RecordOptions = { baseline, ...counts };
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
@@ -121,8 +122,9 @@ async function run(argv: readonly string[], baseline: boolean): Promise<number> 
     : { warmup, runs };
   const wanted = names.length > 0 ? RECORDABLE.filter((r) => names.includes(r.name)) : RECORDABLE;
   process.stdout.write(
-    `bench ${baseline ? "record" : "measure"}: ${wanted.length} benchmark(s), ${warmup} warm-up run(s) and `
-    + `${runs} measured run(s) each (suite-time: ${suite.warmup} and ${suite.runs}),${baseline ? " written as baseline" : " nothing is written"}\n`,
+    `bench ${command}: ${wanted.length} benchmark(s), ${warmup} warm-up run(s) and `
+    + `${runs} measured run(s) each (suite-time: ${suite.warmup} and ${suite.runs}), `
+    + `${command === "measure" ? "nothing is written" : baseline ? "written as baseline files" : "written as result files to compare with the baseline"}\n`,
   );
   for (const { name } of wanted) {
     const lines = baseline
@@ -153,8 +155,8 @@ async function main(): Promise<number> {
   const nameRaw = argv[0] ?? "all";
   const sizeRaw = argv[1];
 
-  if (nameRaw === "record") return run(argv.slice(1), true);
-  if (nameRaw === "measure") return run(argv.slice(1), false);
+  if (nameRaw === "record") return run(argv.slice(1), "record");
+  if (nameRaw === "measure") return run(argv.slice(1), "measure");
   if (nameRaw === "check") return check();
 
   if (nameRaw === "--help" || nameRaw === "-h") {

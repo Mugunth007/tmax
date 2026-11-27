@@ -13,21 +13,34 @@
  * workload function that returns its wall time, called once per run.
  */
 
-import { runBufferBench } from "./micro-buffer.ts";
-import { runE2EBench } from "./micro-e2e.ts";
-import { runKeynormBench } from "./micro-keynorm.ts";
-import { measureMinibufferOnce } from "./micro-minibuffer.ts";
-import { runRenderBench } from "./micro-render.ts";
-import { measureStartupOnce } from "./micro-startup.ts";
-import { runTLispBench } from "./micro-tlisp.ts";
+import { loadavg } from "os";
+import type { BenchResult, BenchSize } from "./output.ts";
+import { runBufferBench, N as BUFFER_N } from "./micro-buffer.ts";
+import { runE2EBench, N as E2E_N } from "./micro-e2e.ts";
+import { runKeynormBench, N as KEYNORM_N } from "./micro-keynorm.ts";
+import { measureMinibufferOnce, N as MINIBUFFER_N } from "./micro-minibuffer.ts";
+import { runRenderBench, N as RENDER_N } from "./micro-render.ts";
+import { measureStartupOnce, N as STARTUP_N } from "./micro-startup.ts";
+import { runTLispBench, N as TLISP_N } from "./micro-tlisp.ts";
 import { runHeavyBench } from "./micro-heavy.ts";
 import { runKeymodesBench } from "./micro-keymodes.ts";
 import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
 import { runSyncAsyncBench } from "./micro-syncasync.ts";
 import { runSuiteOnce, sampleSuite } from "./suite-time.ts";
-import type { BenchResult, BenchSize } from "./output.ts";
-import { loadavg } from "os";
-import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, LOAD_LIMIT, beginRecord, listResultFiles, readRecord, resolveRecords, sample, writeRecord, type BenchRow, type SampleOptions } from "./results.ts";
+import {
+  DEFAULT_MEASURED_RUNS,
+  DEFAULT_WARMUP_RUNS,
+  LOAD_LIMIT,
+  beginRecord,
+  listResultFiles,
+  readRecord,
+  resolveRecords,
+  sample,
+  writeRecord,
+  RESULTS_DIR,
+  type BenchRow,
+  type SampleOptions,
+} from "./results.ts";
 import { compareRecords, countVerdicts, formatCheck, isFailure, isUnjudged, type CheckRow } from "./check.ts";
 
 /** What one benchmark returns to `record`. */
@@ -50,24 +63,34 @@ export type RecordRun = (opts: SampleOptions & { suite: SuiteCounts }) => Promis
 
 const SIZES: readonly BenchSize[] = ["small", "medium", "large"];
 
-/** An older microbenchmark with three sizes: one row per size. */
-function sized(run: (size: BenchSize) => Promise<BenchResult> | BenchResult): RecordRun {
+/** The work of one row of an older microbenchmark: how many operations a sample times, and what they are. */
+export interface Workload {
+  readonly ops: number;
+  readonly note: string;
+}
+
+/** An older microbenchmark with three sizes: one row per size, each with its operation count. */
+function sized(
+  run: (size: BenchSize) => Promise<BenchResult> | BenchResult,
+  work: (size: BenchSize) => Workload,
+): RecordRun {
   return async (opts) => {
     const rows: BenchRow[] = [];
     for (const size of SIZES) {
       const wall = await sample(async () => (await run(size)).wallMs, opts);
-      rows.push({ name: size, ran: true, metrics: [wall] });
+      const w = work(size);
+      rows.push({ name: size, ops: w.ops, ran: true, metrics: [wall], notes: { workload: w.note } });
     }
     return { rows, warmupRuns: opts.warmup!, measuredRuns: opts.runs! };
   };
 }
 
-/** An older microbenchmark whose workload does not depend on a size: one row. */
-function unsized(row: string, run: () => Promise<BenchResult> | BenchResult): RecordRun {
+/** An older microbenchmark whose workload does not depend on a size: one row, with its operation count. */
+function unsized(row: string, run: () => Promise<BenchResult> | BenchResult, work: Workload): RecordRun {
   return async (opts) => {
     const wall = await sample(async () => (await run()).wallMs, opts);
     return {
-      rows: [{ name: row, ran: true, metrics: [wall] }],
+      rows: [{ name: row, ops: work.ops, ran: true, metrics: [wall], notes: { workload: work.note } }],
       warmupRuns: opts.warmup!,
       measuredRuns: opts.runs!,
     };
@@ -91,13 +114,13 @@ export const RECORDABLE: readonly { readonly name: string; readonly run: RecordR
   { name: "sync-vs-async", run: sampled((o) => runSyncAsyncBench(o)) },
   { name: "tail-loop", run: sampled((o) => runTailLoopBench(o)) },
   { name: "deep-recursion", run: sampled((o) => runDeepRecursionBench(o)) },
-  { name: "buffer", run: sized(runBufferBench) },
-  { name: "tlisp", run: unsized("execute", () => runTLispBench("small")) },
-  { name: "e2e", run: sized(runE2EBench) },
-  { name: "minibuffer", run: unsized("cached-refresh", measureMinibufferOnce) },
-  { name: "render", run: sized(runRenderBench) },
-  { name: "startup", run: unsized("start-editor", measureStartupOnce) },
-  { name: "keynorm", run: sized(runKeynormBench) },
+  { name: "buffer", run: sized(runBufferBench, (size) => ({ ops: BUFFER_N, note: `${BUFFER_N} insert/delete pairs on bench/fixtures/${size}.txt` })) },
+  { name: "tlisp", run: unsized("execute", () => runTLispBench("small"), { ops: TLISP_N, note: `${TLISP_N} evaluations of (progn (defvar x 0) (setq x (+ 1 1)) x)` }) },
+  { name: "e2e", run: sized(runE2EBench, (size) => ({ ops: E2E_N, note: `${E2E_N} keys through a daemon over the socket, bench/fixtures/${size}.txt` })) },
+  { name: "minibuffer", run: unsized("cached-refresh", measureMinibufferOnce, { ops: MINIBUFFER_N, note: `${MINIBUFFER_N} cached (command-completion-refresh) calls` }) },
+  { name: "render", run: sized(runRenderBench, (size) => ({ ops: RENDER_N, note: `${RENDER_N} captureFrame calls, 80x24, bench/fixtures/${size}.txt` })) },
+  { name: "startup", run: unsized("start-editor", measureStartupOnce, { ops: STARTUP_N, note: `${STARTUP_N} startEditor cycles; the row is their average` }) },
+  { name: "keynorm", run: sized(runKeynormBench, (size) => ({ ops: KEYNORM_N, note: `${KEYNORM_N} keys (j k l h) in normal mode, bench/fixtures/${size}.txt` })) },
   {
     name: "suite-time",
     // One run by default (the order for the baseline says "take it once"); explicit --warmup and --runs are honored.
@@ -105,17 +128,25 @@ export const RECORDABLE: readonly { readonly name: string; readonly run: RecordR
   },
 ];
 
+export type RecordCommand = "record" | "measure";
+
+export interface RunArgs {
+  readonly names: string[];
+  readonly counts: { warmup?: number; runs?: number };
+  /** True for `record --baseline`: the files are named as the baseline. Only `record` takes it. */
+  readonly baseline: boolean;
+}
+
 /**
  * The arguments that `record` and `measure` share: benchmark names, and
- * counts that may be raised but not lowered (RFC-044 §6). `--baseline` is
- * for `record` only. Returns the reason when the arguments are not allowed.
+ * counts that may be raised but not lowered (RFC-044 §6). `--baseline` is an
+ * option of `record` only, and it says how the file is named; `measure`
+ * writes nothing and refuses it. Returns the reason when the arguments are
+ * not allowed.
  */
-export function parseRunArgs(
-  argv: readonly string[],
-  baseline: boolean,
-  usage: string,
-): { names: string[]; counts: { warmup?: number; runs?: number } } | string {
+export function parseRunArgs(argv: readonly string[], command: RecordCommand, usage: string): RunArgs | string {
   const counts: { warmup?: number; runs?: number } = {};
+  let baseline = false;
   for (const arg of argv) {
     const m = /^--(warmup|runs)=(\d+)$/.exec(arg);
     if (m) {
@@ -125,7 +156,8 @@ export function parseRunArgs(
       if (value < least) return `${isWarmup ? "--warmup" : "--runs"} must be at least ${least} (RFC-044 §6)`;
       counts[isWarmup ? "warmup" : "runs"] = value;
     } else if (arg === "--baseline") {
-      if (!baseline) return "--baseline is an option of `bench record`; `bench measure` writes nothing";
+      if (command !== "record") return "--baseline is an option of `bench record`; `bench measure` writes nothing";
+      baseline = true;
     } else if (arg.startsWith("--")) {
       return `unknown option "${arg}" (known: --baseline for record, --warmup=N, --runs=N)`;
     }
@@ -134,7 +166,7 @@ export function parseRunArgs(
   for (const name of names) {
     if (!isRecordable(name)) return `unknown benchmark "${name}"\n\n${usage}`;
   }
-  return { names, counts };
+  return { names, counts, baseline };
 }
 
 export function isRecordable(name: string): boolean {
@@ -143,6 +175,8 @@ export function isRecordable(name: string): boolean {
 
 export interface RecordOptions extends SampleOptions, Omit<SuiteCounts, "warmup" | "runs"> {
   readonly baseline: boolean;
+  /** The folder the result files go to. Default: bench/results/. */
+  readonly dir?: string;
 }
 
 function fmt(m: { median: number; p95: number; unit: string }): string {
@@ -181,6 +215,7 @@ export async function recordOne(name: string, opts: RecordOptions): Promise<stri
     warmupRuns: recorded.warmupRuns,
     measuredRuns: recorded.measuredRuns,
     baseline: opts.baseline,
+    dir: opts.dir,
   });
   const first = `\n${name} → ${path}  (load ${record.loadAverage.map((v) => v.toFixed(2)).join(" / ")}${record.loadAbove2 ? ", ABOVE 2" : ""})`;
   return [first, ...record.rows.map(rowLine)];
@@ -205,13 +240,13 @@ export interface CheckOutcome {
  * with the limits of §7. A benchmark with only a baseline has nothing to
  * compare yet; that is said and counts as not judged, it is not a pass.
  */
-export function checkAll(): CheckOutcome {
+export function checkAll(dir: string = RESULTS_DIR): CheckOutcome {
   const rows: CheckRow[] = [];
   const lines: string[] = [];
   let unjudged = 0;
   let compared = 0;
   let loaded = 0;
-  for (const entry of listResultFiles()) {
+  for (const entry of listResultFiles(dir)) {
     const { newest, baseline } = resolveRecords(entry);
     if (!newest) {
       lines.push(`${entry.benchmark}: only a baseline result (${baselineName(baseline)}); there is no result after it to compare with`);

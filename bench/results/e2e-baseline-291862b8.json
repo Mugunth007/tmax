@@ -43,7 +43,11 @@
           "median": 809.689786,
           "p95": 847.488071
         }
-      ]
+      ],
+      "ops": 200,
+      "notes": {
+        "workload": "200 keys through a daemon over the socket, bench/fixtures/small.txt"
+      }
     },
     {
       "name": "medium",
@@ -62,7 +66,11 @@
           "median": 822.440886,
           "p95": 977.327192
         }
-      ]
+      ],
+      "ops": 200,
+      "notes": {
+        "workload": "200 keys through a daemon over the socket, bench/fixtures/medium.txt"
+      }
     },
     {
       "name": "large",
@@ -81,7 +89,11 @@
           "median": 775.408248,
           "p95": 777.030113
         }
-      ]
+      ],
+      "ops": 200,
+      "notes": {
+        "workload": "200 keys through a daemon over the socket, bench/fixtures/large.txt"
+      }
     }
   ]
 }

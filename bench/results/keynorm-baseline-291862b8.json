@@ -43,7 +43,11 @@
           "median": 137.025659,
           "p95": 149.248209
         }
-      ]
+      ],
+      "ops": 300,
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode, bench/fixtures/small.txt"
+      }
     },
     {
       "name": "medium",
@@ -62,7 +66,11 @@
           "median": 147.944109,
           "p95": 174.64239
         }
-      ]
+      ],
+      "ops": 300,
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode, bench/fixtures/medium.txt"
+      }
     },
     {
       "name": "large",
@@ -81,7 +89,11 @@
           "median": 143.934886,
           "p95": 158.508466
         }
-      ]
+      ],
+      "ops": 300,
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode, bench/fixtures/large.txt"
+      }
     }
   ]
 }
