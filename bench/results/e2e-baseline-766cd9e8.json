@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "benchmark": "e2e",
+  "commit": "766cd9e8",
+  "date": "2026-11-27T18:44:35.262Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    8.10400390625,
+    10.87744140625,
+    22.93603515625
+  ],
+  "loadAverageAtStart": [
+    10.46142578125,
+    11.61865234375,
+    23.765625
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "small",
+      "workload": "e2e:v1:c629713966d7",
+      "ops": 200,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            787.934605,
+            835.240914,
+            808.306514,
+            804.32985,
+            813.614205
+          ],
+          "median": 808.306514,
+          "p95": 835.240914
+        }
+      ],
+      "notes": {
+        "workload": "200 keys through a daemon over the socket"
+      }
+    },
+    {
+      "name": "medium",
+      "workload": "e2e:v1:f5e4935dfc37",
+      "ops": 200,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            874.56118,
+            870.512168,
+            792.46361,
+            794.812013,
+            808.879494
+          ],
+          "median": 808.879494,
+          "p95": 874.56118
+        }
+      ],
+      "notes": {
+        "workload": "200 keys through a daemon over the socket"
+      }
+    },
+    {
+      "name": "large",
+      "workload": "e2e:v1:5af4b5ba52bb",
+      "ops": 200,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            791.476316,
+            797.438195,
+            831.18685,
+            797.000727,
+            817.490681
+          ],
+          "median": 797.438195,
+          "p95": 831.18685
+        }
+      ],
+      "notes": {
+        "workload": "200 keys through a daemon over the socket"
+      }
+    }
+  ]
+}

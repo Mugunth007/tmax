@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "benchmark": "minibuffer",
+  "commit": "766cd9e8",
+  "date": "2026-11-27T18:44:36.624Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    8.10400390625,
+    10.87744140625,
+    22.93603515625
+  ],
+  "loadAverageAtStart": [
+    8.10400390625,
+    10.87744140625,
+    22.93603515625
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "cached-refresh",
+      "workload": "minibuffer:v1:f36f9584e45b",
+      "ops": 50,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            1.215215,
+            1.023912,
+            1.020439,
+            1.370741,
+            1.264547
+          ],
+          "median": 1.215215,
+          "p95": 1.370741
+        }
+      ],
+      "notes": {
+        "workload": "50 cached (command-completion-refresh) calls through executeCommandAsync"
+      }
+    }
+  ]
+}

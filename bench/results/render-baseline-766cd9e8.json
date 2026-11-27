@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "benchmark": "render",
+  "commit": "766cd9e8",
+  "date": "2026-11-27T18:44:40.721Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    7.93505859375,
+    10.79638671875,
+    22.83642578125
+  ],
+  "loadAverageAtStart": [
+    8.10400390625,
+    10.87744140625,
+    22.93603515625
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "small",
+      "workload": "render:v1:8186db27ed91",
+      "ops": 500,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            6.719429,
+            25.235606,
+            7.963827,
+            13.803073,
+            5.970645
+          ],
+          "median": 7.963827,
+          "p95": 25.235606
+        }
+      ],
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24"
+      }
+    },
+    {
+      "name": "medium",
+      "workload": "render:v1:1416d041072f",
+      "ops": 500,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            16.545907,
+            6.935712,
+            6.43974,
+            6.595479,
+            5.035196
+          ],
+          "median": 6.595479,
+          "p95": 16.545907
+        }
+      ],
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24"
+      }
+    },
+    {
+      "name": "large",
+      "workload": "render:v1:f9624be21cac",
+      "ops": 500,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            7.647635,
+            6.585715,
+            8.397405,
+            6.378034,
+            7.288636
+          ],
+          "median": 7.288636,
+          "p95": 8.397405
+        }
+      ],
+      "notes": {
+        "workload": "500 captureFrame calls, 80x24"
+      }
+    }
+  ]
+}

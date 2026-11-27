@@ -32,7 +32,7 @@ let cached: BenchResult | null = null;
  * A started editor answers with its commands and sits in normal mode.
  * Throws when it does not: a start that loaded nothing is not a start.
  */
-export function checkStartedEditor(editor: Editor): void {
+export function checkStartedEditor(editor: Pick<Editor, "getInterpreter">): void {
   const interp = editor.getInterpreter();
   // `find-file` is a command of a core module: the editor has it only after startEditor loaded the core bindings.
   const commands = interp.execute('(member "find-file" (mapcar (lambda (d) (hashmap-get d "name")) (callable-command-details t)))');

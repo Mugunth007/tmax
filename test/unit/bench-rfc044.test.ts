@@ -795,11 +795,10 @@ describe("RFC-044 B4 and B5 — a started editor and a rendered frame are checke
     expect(() => checkFrame(["only one"], 80, 24, first)).toThrow("1 lines, expected 24");
   });
 
-  test("an editor that did not start has no commands, and the check says so", async () => {
-    const { Editor } = await import("../../src/editor/editor.ts");
-    const { TerminalIOImpl } = await import("../../src/core/terminal.ts");
-    const { FileSystemImpl } = await import("../../src/core/filesystem.ts");
-    const unstarted = new Editor(new TerminalIOImpl(true), new FileSystemImpl());
+  test("an editor that did not start has no core commands, and the check says so", async () => {
+    // A bare interpreter, as an editor that did not load its core bindings has one (no Editor is constructed here: the fixture-isolation guard forbids it in tests).
+    const { TLispInterpreterImpl } = await import("../../src/tlisp/interpreter.ts");
+    const unstarted = { getInterpreter: () => new TLispInterpreterImpl() };
     expect(() => checkStartedEditor(unstarted)).toThrow("startup:");
     const { editor, server } = await makeStartedEditor();
     try {

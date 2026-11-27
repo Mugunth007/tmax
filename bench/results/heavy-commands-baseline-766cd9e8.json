@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "benchmark": "heavy-commands",
+  "commit": "766cd9e8",
+  "date": "2026-11-27T18:39:40.967Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    8.17724609375,
+    13.44677734375,
+    28.52685546875
+  ],
+  "loadAverageAtStart": [
+    7.931640625,
+    13.48828125,
+    28.63037109375
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "enter-hook",
+      "workload": "heavy-commands:v1:d80996e781c9",
+      "ops": 200,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            49.276205,
+            53.720672,
+            49.859163,
+            43.226262,
+            44.465196
+          ],
+          "median": 49.276205,
+          "p95": 53.720672
+        },
+        {
+          "metric": "ms_per_op",
+          "unit": "ms",
+          "samples": [
+            0.24638102499999998,
+            0.26860336,
+            0.249295815,
+            0.21613131,
+            0.22232598
+          ],
+          "median": 0.24638102499999998,
+          "p95": 0.26860336
+        }
+      ],
+      "notes": {
+        "workload": "Enter in insert mode in a Markdown list item, with its hook (handleKey)"
+      }
+    },
+    {
+      "name": "tab-snippet",
+      "workload": "heavy-commands:v1:4c0506dc2810",
+      "ops": 200,
+      "ran": false,
+      "error": "Tab did not expand the snippet on this commit: the Tab falls through to insert-tab. (snippet-try-expand) UndefinedSymbol: Undefined symbol: word-before-cursor. (snippet-lookup \"bench\" (major-mode-get)) returned {\"type\":\"list\",\"value\":[{\"type\":\"string\",\"value\":\"bench\"},{\"type\":\"string\",\"value\":\"bench\"},{\"type\":\"string\",\"value\":\"hello ${1:world} and ${2:more} $0\\n\"}]}",
+      "metrics": []
+    },
+    {
+      "name": "completion-build",
+      "workload": "heavy-commands:v1:bb8d5d3a3531",
+      "ops": 50,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            641.635737,
+            599.728987,
+            596.421866,
+            568.082973,
+            567.461055
+          ],
+          "median": 596.421866,
+          "p95": 641.635737
+        },
+        {
+          "metric": "ms_per_op",
+          "unit": "ms",
+          "samples": [
+            12.832714739999998,
+            11.994579739999999,
+            11.92843732,
+            11.36165946,
+            11.3492211
+          ],
+          "median": 11.92843732,
+          "p95": 12.832714739999998
+        }
+      ],
+      "notes": {
+        "workload": "(command-completion-refresh) with the cache invalidated before each call, through executeCommandAsync"
+      }
+    },
+    {
+      "name": "open-file",
+      "workload": "heavy-commands:v1:967b679fd027",
+      "ops": 20,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            50.792881,
+            48.143112,
+            49.972855,
+            70.973174,
+            31.568545
+          ],
+          "median": 49.972855,
+          "p95": 70.973174
+        },
+        {
+          "metric": "ms_per_op",
+          "unit": "ms",
+          "samples": [
+            2.53964405,
+            2.4071556000000003,
+            2.49864275,
+            3.5486587,
+            1.57842725
+          ],
+          "median": 2.49864275,
+          "p95": 3.5486587
+        }
+      ],
+      "notes": {
+        "workload": "(find-file-open <medium fixture>) through executeCommandAsync"
+      }
+    }
+  ]
+}
