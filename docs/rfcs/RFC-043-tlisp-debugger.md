@@ -142,6 +142,8 @@ Each promise of the debugger has a scope, a limit that can be seen, and the test
 
 | Guarantee | Scope | The limit that can be seen | The test of the phase | A decision that waits |
 |---|---|---|---|---|
+| Values are shown well (R1) | the first display of a value: one line of at most 80 characters, two levels deep, and ten elements of a list, with a marker for a cycle and a marker for a cut | to unfold shows one more level of the data that the immutable snapshot holds. It never recovers a node or text that the shared budget of the capture left out. The display says what was left out, and which limit was reached | 6.4, check 55 | none |
+| The debugger does not break itself (R8) | the failures that are guarded, as 5.3 lists them: the entry of the debugger and its commands, the typed expressions, the conditions of the breakpoints, the log marks, the handler of a failure, the construction of a report, and its publication | a recovery from a damaged interpreter or from a damaged editor is outside this scope | 6.5, the checks of the failures | none |
 | The report lists the stack | the frames that were retained, in the order of the calls, with file and line where they are known. The functions of the user come first, and the frames of the editor are folded | at most 256 frames for each error, the newest. A frame, a binding or a value that the limits leave out is marked, with the limit that was reached. One budget of text and of nodes for all the frames. A tail call that replaced its caller has no frame of the caller | 6.4, checks 5 and 45 to 47 | a revision of R4 is proposed below |
 | A pause does not stop the other tabs | a paused evaluation does not by itself keep the other tabs from working. The target of one second for a stop holds while the execution is at a boundary of an expression or of a native call that can be suspended | a native operation that blocks the event loop is documented. While it runs, it blocks all the tabs and the input of the debugger, until it returns. The audit of 5.6 names each operation of that kind with its consequence | 6.4, checks 38 and 42. 6.5, the checks of the tabs and of the interrupt | a revision of R9 is proposed below |
 | Tail calls | what a tail call shows follows the evaluator path that runs it | today the trampoline of the sync path removes the frame of the caller before it runs the next call (`evaluator.ts:334`). A call on the async path keeps its caller across the call that is awaited (`:1855`). A key command can reach either path, also through a special form that the async evaluator hands to the sync one (`:781`) | 6.4, check 6 | what a tail call shows on the converted key path, and its test, depend on the decisions of the user on the runtime and on tail calls (7.9, decisions 1 and 2) |
@@ -887,7 +889,7 @@ Checks for Phase 1. Each one is a test.
 11. Two evaluations on one interpreter: the first waits inside a call, the second runs to an error, then the first runs to an error. Each stack holds the frames of its own evaluation only. This is the measurement of item 1 with the opposite result.
 12. Two frames, each with a failing key, and both reports shown at the same time in their windows: each has its own buffer and its own count. `q` in one closes its window only.
 13. Client A starts a command that waits. Client B edits a buffer. A goes on and fails. The report of A is in the buffer of A, and the layout of A is as it was. The buffer, the cursor and the layout of B are as B left them. Neither request overwrites the state of the other later. The same with the other order: B finishes first. The same with a disconnect of A during the wait: nothing of A is left, and B is as it was.
-14. `Enter` on a row of a module from a user root: the file opens at the line. `Enter` on a row of an embedded editor module: the kept text opens in a read-only buffer at the line. `Enter` on a row of an editor module that was loaded from the core path: the file opens at the line.
+14. A module from a user root, a module from a core path, and a module from the embedded text: `Enter` opens the revision of the source that was retained, in a read-only buffer that is labelled, at the captured line. For each origin on disk, the check runs once with the file as it was, and once after a change on disk. Both show the text that was loaded, and not the text that was changed. The report stays open. When the revision that was retained is not available, the status line names the module and says that its source is not available.
 15. A module that contains `(+ 1 "x")`: unfold the row of the builtin and press `Enter`. The module opens at the call of `+`. A module calls a function that was defined through an evaluated string: `Enter` opens the calling module. A row without a captured call location reports "No source for this frame". These outcomes do not depend on whether the called function has a definition location.
 16. A module file is deleted after it was loaded. `Enter` opens the retained revision that gave the reported location, at that location. When that revision was never captured, or is really not available, the status line names the module and says that the revision of its source is not available. The report stays open.
 17. An error in a function that the editor calls (a hook): the editor frames are folded, and `Tab` shows them. Checked with a module from the embedded text and with one from the core path. An anonymous function written in a user module is a user frame.
@@ -928,6 +930,7 @@ Checks for Phase 1. Each one is a test.
 52. A wait and then a new entry (section 5.5). After the wait, the continuation is queued. When it is admitted, it loads the latest state of its owner, and not a copy from before the wait.
 53. An error during the publication (section 5.5). The error is reported, the ownership of the editor is released, and no slice stays stuck with the editor.
 54. Exactly one answer for each request (section 5.5), and no late overwrite of a state after a pause or after the end of the request.
+55. The scope of R1 (section 4.1.1). The first display of a value is one line of at most 80 characters, two levels deep, and ten elements of a list. A long list, a structure that is nested, a cycle, and a value that the budget of the capture has cut: each is checked before and after an unfold. To unfold shows one more level of what the snapshot holds, and it does not recover what the capture left out. The display says what was left out, and which limit was reached.
 
 **What these checks do not show.** The checks 5, 45, 46 and 47 test the proposed revision of R4. The checks 38, 42 and 50 test the proposed revision of R9 (section 4.1.1). To pass them does not show that the approved R4 and R9 are met. That needs the decision of the user.
 
@@ -1099,7 +1102,7 @@ Built, in T-Lisp:
    | over | the next eligible line in the selected call or in a call above it, skipping the calls that are deeper and the visits left on the same line (above) |
    | out | the next eligible expression in a frame above the selected frame. The selected frame and the frames below it are passed |
 
-   When the stopped line is reached again in a new encounter of the body of a loop, it is eligible, although its number is the same. A step that reaches the end of the program ends without a stop. After a tail call the caller is still a frame on the key path (section 8, question 3), so "above" is the caller there too.
+   When the stopped line is reached again in a new encounter of the body of a loop, it is eligible, although its number is the same. A step that reaches the end of the program ends without a stop. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained, or until the end of the evaluation. It does not make the frame that was replaced again (section 8, question 3). This rule is conditional on the decisions on tail calls (section 4.1.1).
 
    For the fixture below: the argument `i` inside `(child i)` is skipped, and the second entry into the body of the loop is the next stop of `over`. From `child`, `out` skips the rest of the encounter of line 5 in the caller.
 
@@ -1156,12 +1159,20 @@ Checks for Phase 3. Each one is a test.
 19. The stop key of the TUI client runs `debugger-interrupt`. The interrupt checks of Phase 2 pass again with the key.
 20. Arguments on the same line as their call, two calls that are siblings on one line, an argument of several lines, and a recursive function: the stops are the lines listed in the test. Call IDs tell the recursive calls apart.
 21. A condition of a breakpoint that computes for a long time, and an expression of a log mark that computes for a long time: while each one runs, a key of another client is answered within one second. Each one yields at each budget, keeps its state across the yield, and ends with its result. No debugger opens.
+22. A step out with a caller that was retained: it stops on the next eligible expression of that caller. Conditional on the decisions on tail calls (section 4.1.1).
+23. A step out with a caller that a tail call replaced: the step goes on until the control reaches the nearest caller that was retained, or until the end of the evaluation. It does not stop in the frame that was replaced. Conditional on the decisions on tail calls (section 4.1.1).
 
 ### 6.7 Phase 4, later: go back
 
 Run an earlier frame again. The work that the program has done is not undone. R9 holds for every phase and is tested with two tabs.
 
 A restart observes the environments as they are at that moment, with their changes. It does not undo side effects, unless a later design supplies snapshots of them and puts them back (section 7.4, the four capabilities of a frame).
+
+**The lifetime of a restart (a proposal).** To use an earlier frame again can call its continuations out of their order of allocation: the last one allocated is no longer the first one called. So a continuation cannot be assumed to live as long as an ordinary frame of a stack (`REVIEW/interpreter-suspension-research.md`, section 1). That report calls its own analysis a design that was not tested, so what follows is a proposal and not a property of tmax that was measured.
+- A design of the restart keeps the entry continuation that was selected and its arguments until the pause ends, or until the frame can no longer be restarted.
+- It says whether the entry can be used once or again. The recommendation is one use for each attempt of a restart, and a new entry record for an attempt that follows. That makes the owner and the cleanup testable.
+- The entry is released when the program is resumed, when it is abandoned, and when the client disconnects.
+- Each restart runs its cleanup exactly once, and says how the environments that can change and the side effects already made are observed. To use a frame again does not undo the side effects.
 
 ## 7. The base of the debugger: findings and directions (2026-11-27)
 
@@ -1260,7 +1271,7 @@ The experience of the debugger is approved: 5.1, 5.2, the requirements, and the 
 - **Sections 5.3 to 5.15 describe candidate A.** They are written as a proposal under design A, the async evaluator. They are not a decision. The base of the runtime is open (7.9, decision 1).
 - **What needs an approval.** Three kinds of text in this document are proposals and not decisions: the exception for promise values of section 5.13, which is a change of the language; the revisions of R4 and R9 of section 4.1.1; and any other change of a rule of the language. Each one is marked where it stands. Section 5.15 lists them.
 - **The columns of the comparison.** A capability is "automatic" when the design gives it from what it holds. It is "possible with more machinery" when a mechanism that is not part of the design can give it. The tables say which of the two they mean. For a restart of a frame, no design is automatic.
-- **The current contracts.** The tables in 7.3.1, in the blocks that were added below 7.4, and the sections 5.3 to 5.15 are the contracts that hold now. Claims that they superseded are recorded in section 11. The main table in 7.4 and the bullets in 7.5 are the text as the lead wrote it. They are not edited in this review. Where they differ from the current statements, the current statements hold: for the inspection with C2, for a worker, for the coverage of A and of C1, and for a restart of a frame. The number for SqueakJS is open.
+- **The current contracts.** The tables in 7.3.1, the summary and the matrix that were added below 7.4, and the sections 5.3 to 5.15 are the contracts that hold now. The main table in 7.4 and the bullets in 7.5 are the text as the lead wrote it, and they are not edited in this review. What they say that is no longer current is named in the record of the regrade in section 11: the inspection with C2, a worker, the coverage of A and of C1, and a restart of a frame. The number for SqueakJS is open. Section 7.3.3 says where each kind of statement has its authority.
 - **One sequence for a publication and for a promise that rejects.** The three parts (the evaluator, the scheduler and the two frontends) each hold their inventory in sections 3 and 5. Here they are one sequence.
   1. A promise of T-Lisp is made. The expression that made it, its location in the source, its active lexical environment and the ID of the evaluation are retained.
   2. The opening of the promise releases the slice while it waits.
@@ -1268,6 +1279,18 @@ The experience of the debugger is approved: 5.1, 5.2, the requirements, and the 
   4. On a rejection, the location of the expression is attached to the error, and its active bindings are captured before the unwinding. A location of the failure that is more specific is kept. The policy for a caught error and for a pause is applied there. The original rejection is kept.
   5. A complete view is built: the owner is loaded, and the view of the debugger is made.
   6. The view is published as one transaction. The notifications are held while it is built. One notification is sent for the owner that is meant to be visible. A draw reads the last state that was published. On an error, the guard is released, and the restored state is published.
+
+#### 7.3.3 Decision and acceptance authority (added in the regrade, round 7)
+
+| Kind of statement | Where it has its authority |
+|---|---|
+| The requirements as the user approved them | 4.1. The text is not changed |
+| The limits of what a requirement can mean, and the revisions that wait for an approval | 4.1.1 |
+| The experience of the debugger as it is designed, under candidate A | sections 5.3 to 5.15 |
+| The tests that can be seen | section 6, and the tracker copy, which summarizes the same tests |
+| The comparison of the candidates | the summary and the matrix that were added below 7.4, with the details in 7.3.1 |
+| The decisions that wait for the user | 7.9, with 5.15 |
+| What a statement said before it was superseded | section 11 |
 
 ### 7.4 The designs compared
 
@@ -1310,8 +1333,47 @@ Five designs can make the sync path pausable. "Frame" here means a record of wor
 
 - The records of the Lisp stack are apart from the frames of the host (`src/tlisp/debug-state.ts:23`, `src/tlisp/evaluator/function-calls.ts:110`).
 - A restart needs an entry continuation with its arguments, a behavior for the handlers of errors and for the cleanup, and a policy for the environments that can change and for the side effects. Plain-data frames alone do not give a safe restart. Phase 4 says what a restart observes (section 6.7).
-- For design A, a restart is possible in principle with more machinery. It rests on the design of the targeted unwind of `DebuggerReturn` (section 5.4): the invocation of an async lambda receives its arguments and evaluates its body (`evaluator.ts:1110`, `:1155`). The code of today does not implement a restart.
+- For design A, a restart is possible in principle with more machinery.
+- The lifetime of a restart is a proposal of the design: the entry continuation and its arguments are kept until the pause ends, one use for each attempt, a cleanup exactly once, and no undo of the side effects (section 6.7). To use a frame again can call continuations out of their order of allocation, so a continuation cannot be assumed to live as an ordinary frame of a stack (`REVIEW/interpreter-suspension-research.md`, section 1). Added in the regrade, round 7. It rests on the design of the targeted unwind of `DebuggerReturn` (section 5.4): the invocation of an async lambda receives its arguments and evaluates its body (`evaluator.ts:1110`, `:1155`). The code of today does not implement a restart.
 - To rewrite the execution that is pending, in any way one likes, is apart from a restart of one function that was selected.
+
+**Added in the regrade, round 7: the current summary of the comparison.** The table above is the text as the lead wrote it, and it is not edited in this review. The summary below is the current comparison. It agrees with the tables and the statements that were added: the row of E, the four capabilities of a frame, and 7.3.1.
+
+| Design | Where it can stop | Inspect and change the bindings | Restart of a frame | What it needs |
+|---|---|---|---|---|
+| **A. Every form returns a promise** | only at the boundaries that are made suspendable. The load of a module in sync, and a native call that blocks, are boundaries until they are converted | yes, with live records of the frames and of the environments | not automatic. Possible with more machinery | the scheduler and the yields, the conversion of each escape to the sync path, and a decision on tail calls. Performance in tmax is not measured |
+| **B. Stop only where the code can already wait** | only where the code can wait today. The other regions are blind | partly | not automatic. Not studied | nothing to build. The debugger has large regions where it cannot stop |
+| **C1. One explicit stack machine** | at each step of the machine | yes, with records of the frames and of the environments | not automatic. It needs an entry record, transitions that are validated, a cleanup, and policies for the environments and for the side effects | the scheduler and the yields, and a rewrite of the control flow. Performance in tmax is not measured. The proof of 7.7 is not a measurement of tmax |
+| **C2. Generators** | where a generator can yield | the frames of a JavaScript generator are opaque. Records of the frames and of the environments of the Lisp stack, kept apart, can give inspection and a change of bindings | not automatic. Not established | the scheduler and the yields, and every builtin that calls Lisp must become a generator. Performance in tmax is not measured |
+| **D. Worker thread** | where the worker polls | only what the worker reports | not automatic. Not studied | to move the interpreter that exists into a worker does not need a second interpreter. The primitives of the editor, the callbacks, the owner, the pause and the interrupt need a protocol across threads. Performance in tmax is not measured |
+| **E. One evaluator that returns a value or a suspension** | only at the boundaries that are made suspendable | yes, if the continuations keep live records of the environments | not automatic. Not analyzed | the scheduler and the yields, and a revised contract of execution. Performance in tmax is not measured |
+
+- The option d of the review of codex is a separate interpreter in a worker, and that one contradicts the "no second interpreter" of 5.1. A worker that hosts the one interpreter is the design D of this table, and it needs no second interpreter.
+- No design gives R9 by itself: each one needs the scheduler and the yields.
+- No design gives a restart of a frame automatically.
+
+**Added in the regrade, round 7: the designs against each requirement.** This matrix is the judgement of the grade of codex in the regrade, passed on by its coach. It is a comparison of feasibility. It is not evidence that a design satisfies a requirement today. **M** means: possible with the machinery and the boundaries that are stated below. **P** means: partly, under the design as it is. **U** means: not analyzed.
+
+| Requirement | A | B | C1 | C2 | D | E |
+|---|---|---|---|---|---|---|
+| R1, values | M | M | M | M | M | M |
+| R2, evaluation in a frame | M | P | M | M | M | M |
+| R3, a pause on an error that is alive, with the choices | M | P | M | M | M | M |
+| R4, the frames and their locations | M | P | M | M | M | M |
+| R5, breakpoints | M | P | M | M | M | M |
+| R6, log marks | M | P | M | M | M | M |
+| R7, stepping in the real interpreter | M | P | M | M | M | M |
+| R8, the guards against a debugger that fails | M | M | M | M | M | M |
+| R9, the other tabs keep working | M | P | M | M | M | M |
+| R10, the phase of an error and its location | M | M | M | M | M | M |
+
+- Every design needs the report, the tracking of the source, and the guards of R8.
+- A live inspection needs explicit records of the frames and of the environments of the Lisp stack.
+- A, C1, C2 and E need the scheduler, the yields, and native bridges that can be suspended.
+- D needs its protocol for the worker, and a design of the owner.
+- B has blind regions wherever the execution that exists cannot wait.
+- For R4 and R9, the M is for the proposed revisions of section 4.1.1, which are not approved. It is not for the requirements as they were approved, without their limits.
+- The paragraph above on the ten requirements is the text as the lead wrote it. It names A, C1, B and D. E and C2 were not part of that check.
 
 ### 7.5 What other systems show
 
@@ -1447,9 +1509,9 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
    - Sync path (the CLI, and the forms of section 3.2 until Phase 2, step 1). The frame of the caller is popped before the next call runs (`evaluator.ts:334-336`; `function-calls.ts:143`). The caller is gone. Measured: a tail call of three levels leaves 0 frames. The buffer shows no frame for the caller, because no frame is there.
    - Async path (the bindings of normal mode today; after Phase 2, step 1, the converted key path, if its tail calls are not changed). There is no tail call. Each call has its own frame (`evaluator.ts:1810-1859`). Measured: the same program leaves 4 frames, the top-level call and one for each of the three calls. The buffer shows the caller, because the caller is really on the stack.
    - So R4 holds on both paths. On the sync path a frame was replaced, and the buffer does not show it. On the async path no frame was replaced, and there is nothing to hide. The tracker's test must name the path (section 6.2).
-   - For stepping, on the key path "the frame above" is the caller, also after a tail call (section 6.6).
+   - For stepping. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained. It does not make a frame again, and it does not stop in the frame that was replaced. When no caller is retained, it runs to the boundary of the evaluation. This is a proposed rule of the design: it follows the stack that was really retained, and it does not invent a frame (section 6.6).
    - A key command can reach either path today: a special form that the async evaluator hands to the sync one runs on the sync path (`evaluator.ts:781`). The trampoline leaves the frame of the caller before it runs the next call (`:334`), and the call on the async path keeps its caller across the call that is awaited (`:1855`). On the converted key path, what a tail call shows and its test depend on the decisions of the user on the runtime and on tail calls (section 4.1.1, and 7.9, decisions 1 and 2).
-   - A deep tail recursion on the key path makes one frame for each call. Item 5 of Phase 1 (section 6.4) keeps the frames nearest to the error.
+   - A deep tail recursion keeps its callers on the async path, and it does not keep them on the trampoline of the sync path. Item 5 of Phase 1 (section 6.4) keeps the frames nearest to the error. What the converted key path does stays with the decisions on the runtime and on tail calls (7.9).
 
 4. **How much a value is shortened. Decided** in section 6.4, in the keys of the report buffer: one line of at most 80 characters, two levels deep, and one key for one more level.
 
@@ -2029,3 +2091,15 @@ The grade of the regrade round 5 commit was 6/10. The changes:
 - A restart of a frame: the tables that were added below 7.4 and in 7.3.1 now say for each design whether it is automatic or possible with more machinery. For A it is possible in principle with a signal of a restart. The code of today does not implement it.
 - Superseded, and removed: the row of the table of conflicts in section 8 that presented the count of interpreters of a worker as a decision of the user. It is a matter of fact. The option d of the review is a separate interpreter in a worker, and that one contradicts the "no second interpreter" of 5.1. A worker that hosts the one interpreter needs no second interpreter.
 - Not done: to edit the main table in 7.4 and the bullets in 7.5 in place, as the coach asked for the third time. The order of the lead does not allow a change of their facts.
+
+### Regrade round 7
+
+The grade of the regrade round 6 commit was 6/10. The changes:
+
+- Added below the table in 7.4, and marked: the current summary of the comparison, with the six designs A, B, C1, C2, D and E, and a matrix of the designs against each requirement. The matrix is the judgement of the grade of codex, passed on by its coach. It is a comparison of feasibility and not evidence. For R4 and R9 it holds for the proposed revisions, which are not approved.
+- Added in 7.3.3: "Decision and acceptance authority". One table says where each kind of statement has its authority.
+- Tail calls and the step out (question 3, and 6.6): a step out aims at the nearest caller that was retained. It does not make a frame again that a tail call replaced. Two checks of phase 3 depend on the decisions on tail calls.
+- The lifetime of a restart is a proposal (6.7, and a bullet in 7.3.1): one use for each attempt, a cleanup exactly once, and no undo of the side effects.
+- Phase 1, check 14, and the tracker: `Enter` opens the revision of the source that was retained, for each origin.
+- 4.1.1: the scope of R1 and of R8 at acceptance, with a check of phase 1 for R1.
+- Not done: to replace the main table in 7.4 and the paragraph on the ten requirements, as the coach asked for the fourth time. They are the text of the lead. The order of the lead does not allow a change of their facts. The current summary was added below them instead.
