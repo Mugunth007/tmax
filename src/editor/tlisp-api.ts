@@ -1819,6 +1819,11 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
                 const expr = `(${name} ${pid} (hex-decode "${hex}"))`;
                 filterChain = filterChain
                   .then(() => ctx.evalTlisp!(expr))
+                  // RFC-043, Phase 1: an error of the filter that T-Lisp did
+                  // not handle is a callback error. It goes to `*Messages*`.
+                  .then((filterResult) => {
+                    if (Either.isLeft(filterResult)) ctx.reportCallbackError?.(filterResult.left);
+                  })
                   .catch((e: unknown) => {
                     ctx.logProgram?.('process', {
                       level: 'error',
@@ -1901,7 +1906,8 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
                 outputTail: capTail(tailBuf),
               });
               if (sentinelName && ctx.evalTlisp) {
-                ctx.evalTlisp(`(${sentinelName} ${pid} ${exitCode})`);
+                const sentinelResult = ctx.evalTlisp(`(${sentinelName} ${pid} ${exitCode})`);
+                if (Either.isLeft(sentinelResult)) ctx.reportCallbackError?.(sentinelResult.left);
               }
               processTable.delete(pid);
               await drainPromise;

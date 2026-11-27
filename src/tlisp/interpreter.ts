@@ -14,6 +14,7 @@ import { ModuleRegistry } from "./module-registry.ts";
 import type { CoverageState } from "./coverage-state.ts";
 import { createDiagnostic, diagnosticToJSON } from "./diagnostics.ts";
 import { revisionOf, type SourceRevision } from "./source-identity.ts";
+import { currentScope, type EvaluationScope } from "./evaluation-scope.ts";
 import { renderDiagnostic } from "./diagnostic-renderer.ts";
 
 /**
@@ -105,6 +106,16 @@ export class TLispInterpreterImpl implements TLispInterpreter {
         ],
       }));
       return Either.right({ type: 'list', value: entries });
+    });
+
+    // RFC-043, Phase 1, item 9: the latest report of an owner, for the command
+    // `debugger-last-error`.
+    this.defineBuiltin("debugger-last-report", (args) => {
+      const owner = args[0];
+      if (!owner || owner.type !== "string") {
+        return Either.left({ type: 'EvalError', variant: 'TypeError', message: 'debugger-last-report requires the ID of a frame' });
+      }
+      return Either.right(debugState.getLastOwnerReport(owner.value as string) ?? createNil());
     });
 
     // RFC-043, Phase 1, item 10: the stack of the latest error, read from its
@@ -241,7 +252,7 @@ export class TLispInterpreterImpl implements TLispInterpreter {
    * @param origin - The revision of the source (a module), or the name of the string
    * @returns Either with error or execution result (result of last expression for multiple expressions)
    */
-  execute(source: string, env?: TLispEnvironment, origin?: string | SourceRevision): Either<EvalError, TLispValue> {
+  execute(source: string, env?: TLispEnvironment, origin?: string | SourceRevision, scope?: EvaluationScope): Either<EvalError, TLispValue> {
     const evalEnv = env || this.globalEnv;
     // RFC-043, Phase 1: the evaluation has the revision of its source: the
     // one it is given, or the revision of the string that is evaluated.
@@ -258,8 +269,9 @@ export class TLispInterpreterImpl implements TLispInterpreter {
 
     let lastResult: Either<EvalError, TLispValue> | null = null;
 
-    // RFC-043, Phase 1: each top-level evaluation has its own stack.
-    const evaluation = this.evaluator.getDebugState().beginEvaluation(revision);
+    // RFC-043, Phase 1: each top-level evaluation has its own stack, and the
+    // scope of the code that runs it when no scope was given.
+    const evaluation = this.evaluator.getDebugState().beginEvaluation(revision, scope ?? currentScope());
     try {
       for (const form of forms) {
         const evalResult = this.evaluator.getDebugState().withEvaluation(evaluation, () => this.evaluator.eval(form.value, evalEnv));
@@ -279,7 +291,7 @@ export class TLispInterpreterImpl implements TLispInterpreter {
     return lastResult || Either.right(createNil());
   }
 
-  async executeAsync(source: string, env?: TLispEnvironment, origin?: string | SourceRevision): Promise<Either<EvalError, TLispValue>> {
+  async executeAsync(source: string, env?: TLispEnvironment, origin?: string | SourceRevision, scope?: EvaluationScope): Promise<Either<EvalError, TLispValue>> {
     const evalEnv = env || this.globalEnv;
     // RFC-043, Phase 1: the evaluation has the revision of its source: the
     // one it is given, or the revision of the string that is evaluated.
@@ -294,7 +306,7 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right(createNil());
     }
 
-    const context = createEvalContext({ sourceName: revision.identity.module, source: revision });
+    const context = createEvalContext({ sourceName: revision.identity.module, source: revision, scope: scope ?? currentScope() });
     let lastResult: Either<EvalError, TLispValue> | null = null;
 
     try {

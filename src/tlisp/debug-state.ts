@@ -13,6 +13,7 @@ import { getSourceSpan } from "./source-metadata.ts";
 import type { FailureSnapshot, SnapshotLocation } from "./debug-snapshot.ts";
 import { captureFailureSnapshot } from "./debug-snapshot.ts";
 import type { SourceRevision } from "./source-identity.ts";
+import type { EvaluationScope } from "./evaluation-scope.ts";
 
 const MAX_STACK_DEPTH = 256;
 const MAX_TRACE_HISTORY = 1000;
@@ -126,6 +127,8 @@ export interface EvaluationRecord {
   phase: DebugPhase;
   /** The revision of the source that is evaluated. */
   readonly source: SourceRevision | null;
+  /** Where the evaluation was started from, and the frame that owns it (RFC-043, Phase 1, item 9). */
+  readonly scope?: EvaluationScope;
 }
 
 /** What a boundary knows about an error when it captures the failure. */
@@ -169,13 +172,16 @@ export class DebugState {
   private traceHistory: TraceEntry[] = [];
   private lastDiagnostic: TLispDiagnostic | null = null;
   private lastSnapshot: FailureSnapshot | null = null;
+  /** The latest report of each owner, with the identity of its error and its count. */
+  private readonly ownerReports = new Map<string, { identity: string; count: number; report: TLispValue }>();
 
   /**
    * Start a new evaluation with its own stack.
    * @param source - The revision of the source that is evaluated, when it is known
+   * @param scope - The origin of the evaluation and the frame that owns it, when it is known
    * @returns The record of the new evaluation
    */
-  beginEvaluation(source?: SourceRevision): EvaluationRecord {
+  beginEvaluation(source?: SourceRevision, scope?: EvaluationScope): EvaluationRecord {
     this.evaluationSequence += 1;
     return {
       id: this.evaluationSequence,
@@ -183,6 +189,7 @@ export class DebugState {
       omitted: 0,
       phase: "run",
       source: source ?? null,
+      ...(scope ? { scope } : {}),
     };
   }
 
@@ -342,7 +349,9 @@ export class DebugState {
           // known exactly. Other frames use the scope of their last call.
           activeEnv: index === frames.length - 1 && input.env ? input.env : frame.activeEnv,
         })),
-        { message: error.message, code: error.diagnostic?.code ?? null },
+        // The code of the diagnostic. An error without one gets the code of
+        // its diagnostic below, so a report names the same code both ways.
+        { message: error.message, code: error.diagnostic?.code ?? "TL4001" },
         {
           evaluationId: evaluation.id,
           phase: input.phase ?? evaluation.phase,
@@ -370,6 +379,37 @@ export class DebugState {
       });
     }
     return { ...error, snapshot };
+  }
+
+  /**
+   * How many times an error was reported in a row for an owner. The count
+   * of another error for that owner does not count (RFC-043 section 5.8).
+   * @param owner - The ID of the frame
+   * @param identity - The identity of the error
+   * @returns The number of reports of this error in a row, 0 when there was none
+   */
+  countOfOwnerReport(owner: string, identity: string): number {
+    const report = this.ownerReports.get(owner);
+    return report?.identity === identity ? report.count : 0;
+  }
+
+  /**
+   * Keep the latest report of an owner and its count.
+   * @param owner - The ID of the frame
+   * @param identity - The identity of the error
+   * @param report - The report as T-Lisp data
+   */
+  recordOwnerReport(owner: string, identity: string, report: TLispValue): void {
+    this.ownerReports.set(owner, { identity, count: this.countOfOwnerReport(owner, identity) + 1, report });
+  }
+
+  /**
+   * The latest report of an owner.
+   * @param owner - The ID of the frame
+   * @returns The report as T-Lisp data, or null when the owner has no report
+   */
+  getLastOwnerReport(owner: string): TLispValue | null {
+    return this.ownerReports.get(owner)?.report ?? null;
   }
 
   /**
@@ -465,5 +505,6 @@ export class DebugState {
     this.traceHistory = [];
     this.lastDiagnostic = null;
     this.lastSnapshot = null;
+    this.ownerReports.clear();
   }
 }

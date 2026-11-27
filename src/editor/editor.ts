@@ -62,6 +62,9 @@ const TS_COMMAND_NAMES: ReadonlySet<string> = new Set([
   "yank-pop",
 ]);
 import { renderDiagnostic } from "../tlisp/diagnostic-renderer.ts";
+import { currentScope, type EvaluationScope } from "../tlisp/evaluation-scope.ts";
+import { ErrorReporter } from "./error-report.ts";
+import type { EvalError } from "../error/types.ts";
 import type { TLispDiagnostic } from "../tlisp/diagnostics.ts";
 import { TextBufferImpl } from "../core/buffer.ts";
 import { getVisibleViewportTop } from "../core/viewport.ts";
@@ -155,6 +158,13 @@ import { indentRulesByBuffer } from "./api/indent-ops.ts";
 /**
  * Core editor implementation
  */
+/**
+ * The owner of the commands of an editor that has no frames of clients
+ * (RFC-043, Phase 1): the single-process editor, or a command that was
+ * started without a scope.
+ */
+const SINGLE_OWNER = "editor";
+
 export class Editor {
   private model: EditorModel;
   // #201 (BUG-84): the EditorAPIContext this editor created — getEditorState
@@ -197,6 +207,12 @@ export class Editor {
   private caches: EditorRuntimeCaches = createEditorRuntimeCaches();
   private buffers: Map<string, TextBufferImpl> = new Map();
   private interpreter: TLispInterpreterImpl;
+  /** Reports an error that T-Lisp did not handle (RFC-043, Phase 1, item 9). */
+  private readonly errorReporter = new ErrorReporter({
+    getDebugState: () => this.interpreter.getDebugState(),
+    callDebuggerHook: (report) => this.callDebuggerHook(report),
+    logMessage: (message) => this.logMessage(message, 'error'),
+  });
 
   /** #318 (verify-gate final): the TYPED reach the RPC wire stamp uses.
    *  The old `as unknown as { interpreter }` casts at the handler call
@@ -561,6 +577,9 @@ export class Editor {
         };
       },
       // Mode state callbacks for SPEC-003 buffer-local mode state
+      // RFC-043, Phase 1: a callback keeps the owner of the code that started
+      // it, and has the origin of a callback.
+      reportCallbackError: (error) => editor.reportError(error, { origin: "callback", owner: currentScope()?.owner }),
       evalTlisp: (expr: string) => {
         try {
           return editor.interpreter.execute(expr);
@@ -2453,7 +2472,7 @@ export class Editor {
   executeCommand(command: string): unknown {
     try {
       this.applyUpdate({ type: "SetLastCommand", command });
-      const result = this.interpreter.execute(command);
+      const result = this.interpreter.execute(command, undefined, undefined, this.commandScope());
       if (Either.isRight(result)) {
         return result;
       }
@@ -2463,13 +2482,7 @@ export class Editor {
       if (err.message === 'EDITOR_QUIT_SIGNAL') {
         throw new Error('EDITOR_QUIT_SIGNAL');
       }
-      if (err.diagnostic) {
-        this.applyUpdate({ type: "SetStatusMessage", message: `[${err.diagnostic.code}] ${err.message}` });
-        this.logMessage(renderDiagnostic(err.diagnostic), 'error', this.model.lastCommand);
-      } else {
-        this.applyUpdate({ type: "SetStatusMessage", message: err.message });
-        this.logMessage(err.message, 'error', this.model.lastCommand);
-      }
+      this.reportCommandError(err);
 
       // BUG-83 (#226), sync twin: the module-env retry is BARE-NAME-ONLY
       // here too — re-evaluating a failed parenthesized FORM re-runs its
@@ -2505,7 +2518,7 @@ export class Editor {
   async executeCommandAsync(command: string): Promise<unknown> {
     try {
       this.applyUpdate({ type: "SetLastCommand", command });
-      const result = await this.interpreter.executeAsync!(command);
+      const result = await this.interpreter.executeAsync!(command, undefined, undefined, this.commandScope());
       if (Either.isRight(result)) {
         return result;
       }
@@ -2560,13 +2573,55 @@ export class Editor {
    * in *Messages* (diagnostic-aware). Previously the M-x accept chain could
    * swallow failures entirely.
    */
-  private reportCommandError(err: { message: string; diagnostic?: TLispDiagnostic }): void {
+  private reportCommandError(err: EvalError): void {
     if (err.diagnostic) {
       this.applyUpdate({ type: "SetStatusMessage", message: `[${err.diagnostic.code}] ${err.message}` });
       this.logMessage(renderDiagnostic(err.diagnostic), 'error', this.model.lastCommand);
     } else {
       this.applyUpdate({ type: "SetStatusMessage", message: err.message });
       this.logMessage(err.message, 'error', this.model.lastCommand);
+    }
+    // RFC-043, Phase 1: each place reports an uncaught error once, after its
+    // own handling. For a command with an owner this calls `debugger-on-error`.
+    this.reportError(err);
+  }
+
+  /**
+   * The scope a command runs in (RFC-043, Phase 1, item 9): the scope of the
+   * key press that runs it, or the single owner of the editor when the
+   * command was started without one.
+   * @returns The scope
+   */
+  private commandScope(): EvaluationScope {
+    return currentScope() ?? { origin: "command", owner: SINGLE_OWNER };
+  }
+
+  /**
+   * Report an error that T-Lisp did not handle.
+   * @param error - The error, with its snapshot
+   * @param scope - The scope the evaluation ran in (defaults to the scope of the code that runs now)
+   */
+  reportError(error: EvalError, scope: EvaluationScope = this.commandScope()): void {
+    if (error.message === 'EDITOR_QUIT_SIGNAL') return;
+    this.errorReporter.report(error, scope);
+  }
+
+  /**
+   * Run the hook `debugger-on-error` with a report. The hook is not run as a
+   * command. An error of the hook is written to `*Messages*`, and the hook
+   * is not called again for that error.
+   * @param report - The report as T-Lisp data
+   */
+  private callDebuggerHook(report: TLispValue): void {
+    const hook = this.interpreter.globalEnv.lookup("debugger-on-error");
+    if (!hook || hook.type !== "function") return;
+    try {
+      const result = (hook.value as TLispFunctionImpl)([report]) as Either<{ message: string }, unknown> | undefined;
+      if (result && Either.isLeft(result)) {
+        this.logMessage(`debugger-on-error failed: ${result.left.message}`, 'error');
+      }
+    } catch (error) {
+      this.logMessage(`debugger-on-error failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
     }
   }
 

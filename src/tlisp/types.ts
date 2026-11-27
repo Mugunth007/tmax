@@ -97,6 +97,11 @@ export interface EvalContext {
    * function that is defined gives its definition location this revision.
    */
   source?: import("./source-identity.ts").SourceRevision;
+  /**
+   * Where the evaluation was started from, and the frame that owns it
+   * (RFC-043, Phase 1, item 9).
+   */
+  scope?: import("./evaluation-scope.ts").EvaluationScope;
 }
 
 export type TLispFunctionImpl = (args: TLispValue[], context?: EvalContext) => Either<AppError, TLispValue>;
@@ -241,10 +246,10 @@ export interface TLispInterpreter {
   evalAsync?(expr: TLispValue, env?: TLispEnvironment): Promise<Either<AppError, TLispValue>>;
 
   /** Execute T-Lisp source code */
-  execute(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision): Either<AppError, TLispValue>;
+  execute(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision, scope?: import("./evaluation-scope.ts").EvaluationScope): Either<AppError, TLispValue>;
 
   /** Execute T-Lisp source code asynchronously */
-  executeAsync?(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision): Promise<Either<AppError, TLispValue>>;
+  executeAsync?(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision, scope?: import("./evaluation-scope.ts").EvaluationScope): Promise<Either<AppError, TLispValue>>;
 
   /** Drop all cached parses (#234). Hook for memory-pressure wiring (#243). */
   clearParseCache?(): void;

@@ -292,7 +292,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
    */
   private evaluationOf(context: EvalContext): EvaluationRecord {
     if (!context.debug) {
-      context.debug = this.debugState.beginEvaluation(context.source);
+      context.debug = this.debugState.beginEvaluation(context.source, context.scope);
     }
     return context.debug;
   }

@@ -126,6 +126,11 @@ export interface EditorAPIContext {
   // Typed runtime service callbacks (formerly underscored escape hatches) -----
   /** Evaluate a T-Lisp expression against the editor's interpreter. */
   evalTlisp?: (expr: string) => Either<EvalError, TLispValue>;
+  /**
+   * Report an error of a callback (a process filter, a sentinel) that T-Lisp
+   * did not handle (RFC-043, Phase 1, item 9).
+   */
+  reportCallbackError?: (error: EvalError) => void;
   getCurrentMajorMode?: () => string;
   setCurrentMajorMode?: (mode: string) => void;
   getMinorModeRegistry?: () => MinorModeMap;

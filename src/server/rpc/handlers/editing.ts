@@ -28,6 +28,8 @@ import type {
 } from "../types.ts";
 import { editorStateToJson, renderHeightForTerminalSize, withTransientRevision } from "../../serialize.ts";
 import { Either } from "../../../utils/task-either.ts";
+import { runInScope } from "../../../tlisp/evaluation-scope.ts";
+import type { EvalError } from "../../../error/types.ts";
 /** Build the editing-domain handlers bound to a `ServerContext`. */
 export function createEditingHandlers(ctx: ServerContext): {
   open: (params: OpenParams) => Promise<OpenResult>;
@@ -149,9 +151,12 @@ export function createEditingHandlers(ctx: ServerContext): {
 
       // Execute the T-Lisp code using the interpreter
       const interpreter = ctx.editor.getInterpreter();
+      // RFC-043, Phase 1: the request runs in the scope of an eval request,
+      // with the frame it was made for.
+      const evalScope = { origin: "eval" as const, owner: frame?.id };
       const result = interpreter.executeAsync
-        ? await interpreter.executeAsync(code)
-        : interpreter.execute(code);
+        ? await runInScope(evalScope, () => interpreter.executeAsync!(code))
+        : runInScope(evalScope, () => interpreter.execute(code));
 
       // Handle Either return type - check _tag property
       if (Either.isLeft(result)) {
@@ -164,6 +169,9 @@ export function createEditingHandlers(ctx: ServerContext): {
         }
         const diagnostic = err.diagnostic ? ctx.diagnosticToJSON(err.diagnostic) : undefined;
         ctx.recordError('eval', new Error(err.message), undefined, undefined, diagnostic);
+        // The diagnostic goes back to the caller. The reporting function is
+        // called once here, as at every place that receives an uncaught error.
+        ctx.editor.reportError(err as EvalError, { origin: "eval", owner: frame?.id });
         const e = new Error(err.message || 'T-Lisp evaluation error');
         (e as Error & { diagnostic?: typeof diagnostic }).diagnostic = diagnostic;
         throw e;
@@ -238,7 +246,9 @@ export function createEditingHandlers(ctx: ServerContext): {
           ctx.setActiveFrameId(frameId);
           await ctx.activateFrameWorkspace(frame, params?.workspaceId);
           if (!workspaceOverride) ctx.syncFrameToEditor(frame);
-          await ctx.editor.handleKey(key);
+          // RFC-043, Phase 1: the key press runs in the scope of the frame
+          // that made the request. A command that fails is reported there.
+          await runInScope({ origin: "command", owner: frameId }, () => ctx.editor.handleKey(key));
           ctx.captureActiveWorkspace();
           ctx.scheduleDirtyWorkspaceSave(ctx.getActiveWorkspaceId());
           // Viewport-only wire (issue #46): embed only the rows the frame's
