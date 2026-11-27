@@ -278,9 +278,9 @@ export interface CheckRow {
   readonly verdict: Verdict;
 }
 
-function fmtMetric(m: Metric | undefined): string {
-  if (!m) return "n/a";
-  return `${m.median.toFixed(m.median >= 100 ? 1 : 3)} ${m.unit} (p95 ${m.p95.toFixed(m.p95 >= 100 ? 1 : 3)})`;
+function fmtMetric(m: Metric): string {
+  const digits = Math.abs(m.median) >= 1000 ? 0 : Math.abs(m.median) >= 10 ? 1 : 3;
+  return `${m.median.toFixed(digits)} ${m.unit} (p95 ${m.p95.toFixed(digits)})`;
 }
 
 function rowMap(record: BenchRecord): Map<string, BenchRow> {
@@ -322,21 +322,32 @@ export function compareRecords(newest: BenchRecord, baseline: BenchRecord): Chec
   }
 
   for (const row of newest.rows) {
-    const metricName = "wall_ms";
-    const newestMetric = metricOf(row, metricName);
+    // Every ratio limit of §7 is a time limit: it is checked on wall_ms.
+    const newestMetric = metricOf(row, "wall_ms");
     const baseMetric = baseRows.get(row.name);
-    const baseValue = baseMetric ? metricOf(baseMetric, metricName) : undefined;
+    const baseValue = baseMetric ? metricOf(baseMetric, "wall_ms") : undefined;
     let verdict: Verdict;
-    if (!row.ran || !newestMetric) verdict = "NOT RUN";
+    if (!row.ran) verdict = "NOT RUN";
     else if (rule.kind === "none") verdict = "NO LIMIT";
-    else if (!baseMetric?.ran || !baseValue) verdict = "NO BASELINE";
-    else verdict = newestMetric.median <= rule.max * baseValue.median ? "PASS" : "FAIL";
+    else if (!newestMetric) {
+      throw new Error(`${newest.benchmark} / ${row.name} ran but has no wall_ms, so the limit "${rule.text}" cannot be checked`);
+    } else if (!baseMetric?.ran) verdict = "NO BASELINE";
+    else if (!baseValue) {
+      throw new Error(`${baseline.benchmark} / ${row.name} ran but has no wall_ms, so the limit "${rule.text}" cannot be checked`);
+    } else verdict = newestMetric.median <= rule.max * baseValue.median ? "PASS" : "FAIL";
+    // A row without a wall time (sync-vs-async) shows all its metrics.
+    const show = (r: BenchRow | undefined): string => {
+      if (!r) return "no such row";
+      if (!r.ran) return "did not run";
+      const wall = metricOf(r, "wall_ms");
+      return wall ? fmtMetric(wall) : r.metrics.map(fmtMetric).join(" | ");
+    };
     out.push({
       benchmark: newest.benchmark,
       row: row.name,
-      metric: metricName,
-      baseline: fmtMetric(baseValue),
-      newest: fmtMetric(newestMetric),
+      metric: "wall_ms",
+      baseline: show(baseMetric),
+      newest: show(row),
       changePct: newestMetric && baseValue && baseValue.median !== 0
         ? `${((newestMetric.median / baseValue.median - 1) * 100).toFixed(1)}%`
         : "",
@@ -377,19 +388,19 @@ export function formatCheck(rows: readonly CheckRow[]): string {
   const cols = [
     { label: "benchmark", width: 15 },
     { label: "row", width: 22 },
-    { label: "baseline", width: 26 },
-    { label: "newest", width: 26 },
+    { label: "baseline", width: 44 },
+    { label: "newest", width: 44 },
     { label: "change", width: 9 },
     { label: "verdict", width: 11 },
     { label: "limit (RFC-044 §7)", width: 0 },
   ];
   const line = (cells: string[]) => cells.map((c, i) => pad(c, cols[i]!.width)).join(" | ").trimEnd();
   const head = line(cols.map((c) => c.label));
-  const sep = cols.map((c) => "-".repeat(Math.max(3, c.width))).join("-|-");
   const body = rows.map((r) => line([
     r.benchmark, r.row, r.baseline, r.newest, r.changePct, r.verdict, r.limit,
   ]));
-  return [head, sep, ...body].join("\n");
+  const width = Math.max(head.length, ...body.map((b) => b.length));
+  return [head, "-".repeat(width), ...body].join("\n");
 }
 
 export function countVerdicts(rows: readonly CheckRow[]): Record<Verdict, number> {

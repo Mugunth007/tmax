@@ -150,6 +150,20 @@ describe("RFC-044 §7 — the limit check", () => {
     expect(rows[0]!.limit).toBe("no limit in RFC-044 §7");
   });
 
+  test("a row that ran without a wall time is NO LIMIT when §7 sets no limit, and all its metrics are shown", () => {
+    const row = { name: "arithmetic", ran: true, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1]), summarize("async_ms", "ms", [7, 7, 7, 7, 7])] };
+    const base = { ...record("sync-vs-async", {}), rows: [row] };
+    const rows = compareRecords(base, base);
+    expect(rows[0]!.verdict).toBe("NO LIMIT");
+    expect(rows[0]!.baseline).toContain("1.000 ms");
+    expect(rows[0]!.baseline).toContain("7.000 ms");
+  });
+
+  test("a limited benchmark whose row ran without a wall time is an error, not a pass", () => {
+    const limited = { ...record("keys-modes", {}), rows: [{ name: "normal", ran: true, metrics: [summarize("sync_ms", "ms", [1, 1, 1, 1, 1])] }] };
+    expect(() => compareRecords(limited, record("keys-modes", { normal: 100 }))).toThrow("cannot be checked");
+  });
+
   test("a row that did not run is NOT RUN; a baseline without the row is NO BASELINE", () => {
     const base = record("heavy-commands", { "enter-hook": 100 });
     const newest = record("heavy-commands", { "enter-hook": 100, "tab-snippet": 0 }, { "tab-snippet": false });
