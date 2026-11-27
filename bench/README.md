@@ -20,6 +20,13 @@ and the subsequent Tier 1b/2/3 CHOREs.
 | `startup` | `startEditor()` wall time — loads every core `.tlisp` file + registers primitives | User-visible first-impression latency (measured once; size ignored) |
 | `keynorm` | `editor.handleKey` in-process keys/sec (normalize + dispatch + edit, no socket) | The "dragging on every keystroke" cost, isolated from daemon overhead |
 
+| `keys-modes` | `editor.handleKey` for 1,000 keys in-process in normal, insert, replace, visual and command-line mode (RFC-044 B1) | Key latency in any mode, before and after an interpreter change |
+| `heavy-commands` | Enter with its hook, Tab with a snippet, the command completion build, `find-file-open` (RFC-044 B2) | The commands that run many T-Lisp forms |
+| `sync-vs-async` | The same programs on the sync evaluator (`execute`) and on the async evaluator (`executeAsync`) (RFC-044 B3) | The cost of the promise-returning path against the recursive path |
+| `tail-loop` | Memory of a tail-recursive loop at 1,000 to 1,000,000 steps, on both evaluators (RFC-044 B6) | Do tail calls still run in constant space? |
+| `deep-recursion` | Peak memory of a non-tail recursion to a fixed depth, on both evaluators (RFC-044 B7) | Does deep recursion keep its frames? |
+| `suite-time` | Wall time of one full run of `scripts/run-unit-tests.ts` (RFC-044 M6) | Does a change make the suite slow enough to hit its timeouts? |
+
 The `e2e` microbenchmark is the most RFC-019-sensitive: it exercises the entire
 per-key path and will move the most when Tier 1 buffer fixes land. The
 isolated `buffer` and `tlisp` microbenchmarks exist to **attribute** that
@@ -59,6 +66,18 @@ bun run bench --help           # usage
 The harness reuses `tmax-use/src/instance.ts` for daemon lifecycle (microbenchmark 3).
 No `bin/tmax --stop` calls — the harness uses an isolated socket path and tears
 down the daemon in a `finally` block.
+
+On the development machine, run it with the private environment, because `e2e`
+starts a daemon:
+
+```bash
+TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$(mktemp -d) bun run bench
+```
+
+`e2e` uses that `TMAX_SOCKET` when it is set. Without it, it makes a private
+folder for its socket under the temp folder and removes it afterwards. It never
+uses `/tmp/tmax-<uid>/`, the socket folder of the live editor, and it refuses a
+`TMAX_SOCKET` inside `/tmp/tmax-<uid>/` or `/tmp/tmax-demo/`.
 
 ## Output format
 
@@ -104,6 +123,119 @@ re-baseline:
    `chore(bench): raise floor after RFC-019 Tier 1.2 (offset cache)`.
 5. **Do not** loosen a floor without a corresponding optimization PR — that
    hides real regressions.
+
+## RFC-044: result files and the limit check
+
+The seven microbenchmarks above compare one run with a fixed floor. RFC-044
+needs more: a comparison between two commits on one machine, with raw samples,
+a median and a 95th percentile, and a limit per measurement. That is what
+`record` and `check` do.
+
+```bash
+# 1. On the commit BEFORE a change: take the baseline.
+TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$(mktemp -d) \
+  bun run bench record --baseline            # every benchmark; the suite time runs last
+bun run bench record --baseline sync-vs-async # or only some, by name
+
+# 2. Commit the result files (bench/results/*-baseline-<commit>.json).
+
+# 3. On the commit AFTER the change: record again, without --baseline, commit,
+#    then compare the newest result of each benchmark with its baseline:
+bun run bench check
+```
+
+`check` prints one table row per benchmark row with the baseline median (p95),
+the newest median (p95), the change, the limit of RFC-044 §7 and a verdict. It
+exits non-zero when a row breaks a limit.
+
+| Benchmark | Limit (RFC-044 §7) | What is compared |
+|---|---|---|
+| `keys-modes` (B1) | At most 5% slower | median wall time of 1,000 keys, per mode |
+| `heavy-commands` (B2) | At most 5% slower | median wall time per row |
+| `startup` (B4) | At most 5% slower | median wall time of one `startEditor` |
+| `tail-loop` (B6) | Retained memory does not grow with the number of steps | per evaluator: median `retained_bytes` at the largest size minus at the smallest, at most 1 MiB |
+| `suite-time` (M6) | At most 10% slower | wall time of one run |
+| all others | none in RFC-044 §7 | the change is printed, verdict `NO LIMIT` |
+
+A verdict is `NOT RUN` when the workload of the row did not run in the newest
+result, and `NO BASELINE` when the baseline has no number for the row.
+
+The 1 MiB of the tail-loop limit turns "does not grow" into a check: over a
+thousandfold increase of the steps it is about one byte per step, while one
+promise or closure kept per step costs tens of bytes, that is tens of MiB.
+
+### The rule for the numbers (RFC-044 §6)
+
+- **Warm-up, then samples.** `record` calls each workload 3 times without
+  recording, then 5 times. The raw samples, the median and the 95th percentile
+  (nearest rank, so with 5 samples the largest) are in the result file.
+- **The environment is in every file**: commit, date, machine (platform, CPU
+  model, CPU count, memory), Bun version, and the load average at the start and
+  at the end. When either load average is above 2, the file says
+  `loadAbove2: true`: the machine was busy and the numbers are less exact.
+- **The debugger is off.** It does not exist yet (RFC-043); every file says
+  `debugger: "off"`.
+- **One file per benchmark and commit**: `<benchmark>-<commit>.json`, and
+  `<benchmark>-baseline-<commit>.json` for a baseline. `record` refuses to
+  write when `src/`, `bench/`, `scripts/`, `tmax-use/` or `package.json` have
+  uncommitted changes, so the commit in the name is the code that was measured.
+- **`suite-time` is one sample.** A run takes many minutes; the baseline order
+  says to take it once. Its file says `warmupRuns: 0` and `measuredRuns: 1`.
+
+### What the new benchmarks measure
+
+- **`keys-modes`** (B1). One started editor, the small fixture, the cursor on a
+  line in the middle. The keys that enter a mode are pressed before the timer.
+  Each mode then gets 1,000 keys of a fixed cycle whose net cursor movement is
+  zero: normal and visual `j k l h` (the `keynorm` keys), insert letters, a
+  space and a Backspace, replace three letters and three Backspaces (Backspace
+  steps back in replace mode), command-line `w a` typed and erased (Enter runs
+  the command and leaves the mode, so it is not in the cycle). The mode is read
+  after every key; a key that leaves the mode fails the benchmark.
+- **`heavy-commands`** (B2). Each row is a fixed number of operations per
+  sample, each timed on its own, with the preparation between them untimed.
+  - `enter-hook`: 200 times (type `x`, Enter) in a Markdown list item, so the
+    hook indents the new line and continues the list.
+  - `tab-snippet`: 200 times the Tab that expands a snippet, with one snippet
+    for the `fundamental` mode in the private HOME. Every operation starts
+    from the same state, prepared untimed: a fresh buffer, insert mode and
+    the snippet key typed. Only the Tab is timed, and it is checked that it
+    expanded the snippet. **On this commit it does not**: `snippet-try-expand`
+    calls `word-before-cursor`, which does not exist in `src/`; the insert
+    handler swallows the error and falls through to `insert-tab`. The row is
+    probed once at run time before anything is timed, and then has no samples
+    and says so: timing that Tab would not be "Tab with a snippet". With a
+    stand-in for `word-before-cursor` defined on the interpreter, the row
+    runs (checked once, not committed), so it starts to measure as soon as
+    the expansion works.
+  - `completion-build`: 50 times the build that `command-completion-refresh`
+    caches — `mapcar`, `filter`, `callable-command-details` — on the sync
+    evaluator. (`minibuffer` times the cached path.)
+  - `open-file`: 20 times `(find-file-open path)` on the medium fixture, the
+    command behind `:e` and `SPC f f`.
+- **`sync-vs-async`** (B3). Five rows on one interpreter, 10,000 steps each:
+  `arithmetic` (a `while` loop), `tail-loop`, `mapcar` and `filter` over a
+  10,000-element list, and `small-calls` (a tail-recursive loop that calls
+  another function once per step). Each sample runs the program on `execute`
+  and then on `executeAsync`. Both get the same source, so they share one
+  parsed program from the interpreter's parse cache; a run that parses again
+  fails the benchmark. The two values are compared, and a pair that computed
+  different things fails too. The metrics are `sync_ms`, `async_ms` and
+  `async_over_sync`, the ratio of each sample pair.
+- **`tail-loop`** (B6). `(bench-tail n 0)` at 1,000, 10,000, 100,000 and
+  1,000,000 steps, on each evaluator, each sample on a fresh interpreter.
+  `retained_bytes` is the heap kept at the end: `heapUsed` after the run and a
+  full garbage collection, minus `heapUsed` before. `heap_after_bytes` (minus
+  `heap_before_bytes`) is the garbage the loop left on the heap when it ended.
+- **`deep-recursion`** (B7). `(bench-deep 5000)`, a non-tail recursion to the
+  fixed depth 5,000, on each evaluator. `peak_bytes` is the heap at the
+  deepest point minus the heap before. A builtin defined by the benchmark,
+  `bench-heap-mark`, records `process.memoryUsage().heapUsed` when the
+  recursion reaches its last frame: nothing can be sampled from outside while
+  the program runs. The depth is fixed at 5,000 with a margin: in the probe
+  before the baseline, both evaluators threw a `RangeError` (a stack overflow,
+  not an `Either`) at depth 10,000 and ran at 9,000. The depth of the overflow
+  depends on the free JS stack, so it is an observation, not a limit.
 
 ## Determinism
 
@@ -173,6 +305,15 @@ bench/
 ├── micro-buffer.ts            # Microbenchmark 1: buffer edit throughput
 ├── micro-tlisp.ts             # Microbenchmark 2: T-Lisp eval throughput
 ├── micro-e2e.ts               # Microbenchmark 3: end-to-end daemon keystroke throughput
+├── micro-keymodes.ts          # RFC-044 B1: keys in every mode
+├── micro-heavy.ts             # RFC-044 B2: heavy commands
+├── micro-syncasync.ts         # RFC-044 B3: the same program on the sync and the async evaluator
+├── micro-memory.ts            # RFC-044 B6 and B7: tail loop and deep recursion memory
+├── suite-time.ts              # RFC-044 M6: wall time of one full unit-suite run
+├── record.ts                  # `bench record` and `bench check`
+├── results.ts                 # sampling rule, result files, the limits of RFC-044 §7
+├── private-env.ts             # the private-socket guard
+├── results/                   # RFC-044 result files, one per benchmark and commit
 └── fixtures/
     ├── generate.ts            # idempotent fixture generator
     ├── small.txt              # ~21 KB, 500 lines (generated)

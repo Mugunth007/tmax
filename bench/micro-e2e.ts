@@ -12,11 +12,14 @@
  * `bin/tmax --stop` because we use an isolated socket path.
  */
 
-import { promises as fs, existsSync } from "fs";
+import { promises as fs, existsSync, mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { TmaxInstance } from "../tmax-use/src/instance.ts";
 import { TaskEither, Either } from "../src/utils/task-either.ts";
 import { fixturePath } from "./fixtures/generate.ts";
 import { assertFloor, type BenchResult, type BenchSize } from "./output.ts";
+import { requirePrivateSocket } from "./private-env.ts";
 
 const N = 200;
 
@@ -64,9 +67,17 @@ function estimateBytesPerKeystroke(): number {
   return sample.length;
 }
 
-function isolatedSocketPath(): string {
-  const uid = process.getuid?.() ?? 501;
-  return `/tmp/tmax-${uid}/bench-${process.pid}-${Date.now()}/server`;
+/**
+ * Socket path of the daemon this benchmark spawns. RFC-044 §9: the daemon
+ * must use a private socket, never the default `/tmp/tmax-<uid>/server` of
+ * the developer's live editor. The private environment's `TMAX_SOCKET` is
+ * used when it is set; otherwise a fresh private folder under the temp
+ * folder is made (and returned, so that the teardown can remove it).
+ */
+function isolatedSocketPath(): { socketPath: string; ownDir: string | null } {
+  if (process.env.TMAX_SOCKET) return { socketPath: requirePrivateSocket(), ownDir: null };
+  const dir = mkdtempSync(join(tmpdir(), "tmax-bench-e2e-"));
+  return { socketPath: join(dir, "server"), ownDir: dir };
 }
 
 async function unwrap<T>(task: TaskEither<unknown, T>, label: string): Promise<T> {
@@ -79,7 +90,7 @@ async function unwrap<T>(task: TaskEither<unknown, T>, label: string): Promise<T
 
 export async function runE2EBench(size: BenchSize): Promise<BenchResult> {
   const fixture = await fixturePath(size);
-  const socketPath = isolatedSocketPath();
+  const { socketPath, ownDir } = isolatedSocketPath();
 
   const instance = await unwrap(
     TmaxInstance.launch({ socketPath }),
@@ -116,5 +127,8 @@ export async function runE2EBench(size: BenchSize): Promise<BenchResult> {
     try {
       if (existsSync(socketPath)) await fs.unlink(socketPath);
     } catch { /* fine */ }
+    if (ownDir) {
+      try { rmSync(ownDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    }
   }
 }

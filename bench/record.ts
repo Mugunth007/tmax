@@ -1,0 +1,178 @@
+/**
+ * @file record.ts
+ * @description `bench record` and `bench check` (RFC-044 §6, §7 and §10 piece 6).
+ *
+ * `record` runs benchmarks under the sampling rule (warm-up runs, then
+ * measured runs), writes one result file per benchmark under
+ * `bench/results/`, and with `--baseline` writes the files that later runs
+ * are compared to. `check` compares the newest result of each benchmark with
+ * its baseline and prints the table with the limits of RFC-044 §7.
+ *
+ * The seven older microbenchmarks keep their own entry points and floors
+ * (`bun run bench`, the CI-style regression check). Here each one is a
+ * workload function that returns its wall time, called once per run.
+ */
+
+import { runBufferBench } from "./micro-buffer.ts";
+import { runE2EBench } from "./micro-e2e.ts";
+import { runKeynormBench } from "./micro-keynorm.ts";
+import { measureMinibufferOnce } from "./micro-minibuffer.ts";
+import { runRenderBench } from "./micro-render.ts";
+import { measureStartupOnce } from "./micro-startup.ts";
+import { runTLispBench } from "./micro-tlisp.ts";
+import { runHeavyBench } from "./micro-heavy.ts";
+import { runKeymodesBench } from "./micro-keymodes.ts";
+import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
+import { runSyncAsyncBench } from "./micro-syncasync.ts";
+import { runSuiteTimeBench, type SuiteTimeOptions } from "./suite-time.ts";
+import type { BenchResult, BenchSize } from "./output.ts";
+import {
+  DEFAULT_MEASURED_RUNS,
+  DEFAULT_WARMUP_RUNS,
+  beginRecord,
+  compareRecords,
+  countVerdicts,
+  formatCheck,
+  listResultFiles,
+  readRecord,
+  resolveRecords,
+  sample,
+  writeRecord,
+  type BenchRow,
+  type CheckRow,
+  type SampleOptions,
+} from "./results.ts";
+
+/** What one benchmark returns to `record`. */
+export interface Recorded {
+  readonly rows: readonly BenchRow[];
+  readonly warmupRuns: number;
+  readonly measuredRuns: number;
+  /** The complete output of a child process, when the benchmark ran one. */
+  readonly output?: string;
+}
+
+export type RecordRun = (opts: SampleOptions & { suite: SuiteTimeOptions }) => Promise<Recorded>;
+
+const SIZES: readonly BenchSize[] = ["small", "medium", "large"];
+
+/** An older microbenchmark with three sizes: one row per size. */
+function sized(run: (size: BenchSize) => Promise<BenchResult> | BenchResult): RecordRun {
+  return async (opts) => {
+    const rows: BenchRow[] = [];
+    for (const size of SIZES) {
+      const wall = await sample(async () => (await run(size)).wallMs, opts);
+      rows.push({ name: size, ran: true, metrics: [wall] });
+    }
+    return { rows, warmupRuns: opts.warmup!, measuredRuns: opts.runs! };
+  };
+}
+
+/** An older microbenchmark whose workload does not depend on a size: one row. */
+function unsized(row: string, run: () => Promise<BenchResult> | BenchResult): RecordRun {
+  return async (opts) => {
+    const wall = await sample(async () => (await run()).wallMs, opts);
+    return {
+      rows: [{ name: row, ran: true, metrics: [wall] }],
+      warmupRuns: opts.warmup!,
+      measuredRuns: opts.runs!,
+    };
+  };
+}
+
+function sampled(run: (opts: SampleOptions) => Promise<BenchRow[]>): RecordRun {
+  return async (opts) => ({ rows: await run(opts), warmupRuns: opts.warmup!, measuredRuns: opts.runs! });
+}
+
+/**
+ * Every benchmark that `record` can write a result file for, in the order
+ * they run. The RFC-044 ids are: B1 `keys-modes`, B2 `heavy-commands`,
+ * B3 `sync-vs-async`, B4 `startup`, B5 `e2e`, B6 `tail-loop`, B7
+ * `deep-recursion`, M6 `suite-time`. The suite runs last: it loads the
+ * machine for many minutes and must not sit under the other measurements.
+ */
+export const RECORDABLE: readonly { readonly name: string; readonly run: RecordRun }[] = [
+  { name: "keys-modes", run: sampled((o) => runKeymodesBench(o)) },
+  { name: "heavy-commands", run: sampled((o) => runHeavyBench(o)) },
+  { name: "sync-vs-async", run: sampled((o) => runSyncAsyncBench(o)) },
+  { name: "tail-loop", run: sampled((o) => runTailLoopBench(o)) },
+  { name: "deep-recursion", run: sampled((o) => runDeepRecursionBench(o)) },
+  { name: "buffer", run: sized(runBufferBench) },
+  { name: "tlisp", run: unsized("execute", () => runTLispBench("small")) },
+  { name: "e2e", run: sized(runE2EBench) },
+  { name: "minibuffer", run: unsized("cached-refresh", measureMinibufferOnce) },
+  { name: "render", run: sized(runRenderBench) },
+  { name: "startup", run: unsized("start-editor", measureStartupOnce) },
+  { name: "keynorm", run: sized(runKeynormBench) },
+  {
+    name: "suite-time",
+    run: async (opts) => {
+      const { rows, output } = await runSuiteTimeBench(opts.suite);
+      return { rows, output, warmupRuns: 0, measuredRuns: 1 };
+    },
+  },
+];
+
+export function isRecordable(name: string): boolean {
+  return RECORDABLE.some((r) => r.name === name);
+}
+
+export interface RecordOptions extends SampleOptions, SuiteTimeOptions {
+  readonly baseline: boolean;
+}
+
+function fmt(m: { median: number; p95: number; unit: string }): string {
+  const digits = Math.abs(m.median) >= 1000 ? 0 : Math.abs(m.median) >= 10 ? 1 : 3;
+  return `${m.median.toFixed(digits)} ${m.unit} (p95 ${m.p95.toFixed(digits)})`;
+}
+
+/** Run one benchmark under the sampling rule and write its result file. Returns the lines to print. */
+export async function recordOne(name: string, opts: RecordOptions): Promise<string[]> {
+  const entry = RECORDABLE.find((r) => r.name === name);
+  if (!entry) throw new Error(`record: unknown benchmark "${name}"`);
+  const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
+  const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
+  const open = beginRecord();
+  const recorded = await entry.run({ warmup, runs, suite: { timeoutMs: opts.timeoutMs } });
+  if (recorded.output) process.stdout.write(recorded.output);
+  const { record, path } = writeRecord(open, name, recorded.rows, {
+    warmupRuns: recorded.warmupRuns,
+    measuredRuns: recorded.measuredRuns,
+    baseline: opts.baseline,
+  });
+  const lines = [`\n${name} → ${path}  (load ${record.loadAverage.map((v) => v.toFixed(2)).join(" / ")}${record.loadAbove2 ? ", ABOVE 2" : ""})`];
+  for (const row of record.rows) {
+    lines.push(row.ran
+      ? `  ${row.name.padEnd(20)} ${row.metrics.map(fmt).join(" | ")}`
+      : `  ${row.name.padEnd(20)} NOT RUN: ${row.error}`);
+  }
+  return lines;
+}
+
+export interface CheckOutcome {
+  readonly lines: readonly string[];
+  /** Rows that broke a limit of §7. */
+  readonly failed: number;
+}
+
+/** `bench check`: the newest result of each benchmark against its baseline, with the limits of §7. */
+export function checkAll(): CheckOutcome {
+  const rows: CheckRow[] = [];
+  const lines: string[] = [];
+  for (const entry of listResultFiles()) {
+    const { newest, baseline } = resolveRecords(entry);
+    if (!newest) continue;
+    if (!baseline) {
+      lines.push(`${entry.benchmark}: no baseline result under bench/results/`);
+      continue;
+    }
+    rows.push(...compareRecords(readRecord(newest), readRecord(baseline)));
+  }
+  if (rows.length > 0) lines.push(formatCheck(rows));
+  const counts = countVerdicts(rows);
+  lines.push(
+    `\n${rows.length} rows: ${counts.PASS} PASS, ${counts.FAIL} FAIL, ${counts["NOT RUN"]} NOT RUN, `
+    + `${counts["NO BASELINE"]} NO BASELINE, ${counts["NO LIMIT"]} without a limit in RFC-044 §7`,
+  );
+  return { lines, failed: counts.FAIL };
+}

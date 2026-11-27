@@ -42,7 +42,12 @@ const EXPR = "(command-completion-refresh)";
 /** Cached single measurement (candidate-build is size-independent). */
 let cached: BenchResult | null = null;
 
-async function measureOnce(): Promise<BenchResult> {
+/**
+ * One uncached measurement. `bench record` (RFC-044) calls this once per
+ * sample: through `runMinibufferBench` every call after the first would
+ * return the same cached number.
+ */
+export async function measureMinibufferOnce(): Promise<BenchResult> {
   const { editor, server } = await makeStartedEditor();
   try {
     const interp = editor.getInterpreter();
@@ -77,6 +82,6 @@ async function measureOnce(): Promise<BenchResult> {
 }
 
 export async function runMinibufferBench(size: BenchSize): Promise<BenchResult> {
-  if (!cached) cached = await measureOnce();
+  if (!cached) cached = await measureMinibufferOnce();
   return cached.size === size ? cached : { ...cached, size };
 }

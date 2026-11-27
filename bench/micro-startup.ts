@@ -28,7 +28,12 @@ const FLOOR_MS = 2500;
 /** Cached single measurement (startup is size-independent — measured once). */
 let cached: BenchResult | null = null;
 
-async function measureOnce(): Promise<BenchResult> {
+/**
+ * One uncached measurement (N startEditor cycles). `bench record` (RFC-044)
+ * calls this once per sample: through `runStartupBench` every call after the
+ * first would return the same cached number.
+ */
+export async function measureStartupOnce(): Promise<BenchResult> {
   isolateHome();
   let totalNs = 0;
   for (let i = 0; i < N; i++) {
@@ -55,7 +60,7 @@ async function measureOnce(): Promise<BenchResult> {
 }
 
 export async function runStartupBench(size: BenchSize): Promise<BenchResult> {
-  if (!cached) cached = await measureOnce();
+  if (!cached) cached = await measureStartupOnce();
   // Same measurement, relabeled for the requested size row.
   return cached.size === size ? cached : { ...cached, size };
 }
