@@ -142,6 +142,9 @@ bun run bench record --baseline sync-vs-async # or only some, by name
 # 3. On the commit AFTER the change: record again, without --baseline, commit,
 #    then compare the newest result of each benchmark with its baseline:
 bun run bench check
+
+# To check a number by hand without writing a result file (same sampling rule):
+bun run bench measure sync-vs-async
 ```
 
 `check` prints one table row per benchmark row with the baseline median (p95),
@@ -181,6 +184,8 @@ promise or closure kept per step costs tens of bytes, that is tens of MiB.
   uncommitted changes, so the commit in the name is the code that was measured.
 - **`suite-time` is one sample.** A run takes many minutes; the baseline order
   says to take it once. Its file says `warmupRuns: 0` and `measuredRuns: 1`.
+  The row has run when the wrapper printed its summary line, also when tests
+  fail: the pass and fail counts are in the row's notes.
 
 ### What the new benchmarks measure
 

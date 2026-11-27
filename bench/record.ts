@@ -26,9 +26,11 @@ import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
 import { runSyncAsyncBench } from "./micro-syncasync.ts";
 import { runSuiteTimeBench, type SuiteTimeOptions } from "./suite-time.ts";
 import type { BenchResult, BenchSize } from "./output.ts";
+import { loadavg } from "os";
 import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
+  LOAD_LIMIT,
   beginRecord,
   compareRecords,
   countVerdicts,
@@ -126,32 +128,51 @@ function fmt(m: { median: number; p95: number; unit: string }): string {
   return `${m.median.toFixed(digits)} ${m.unit} (p95 ${m.p95.toFixed(digits)})`;
 }
 
-/** Run one benchmark under the sampling rule and write its result file. Returns the lines to print. */
-export async function recordOne(name: string, opts: RecordOptions): Promise<string[]> {
+/** Run one benchmark under the sampling rule. Returns its rows and the lines that summarize them. Nothing is written. */
+export async function measureOne(
+  name: string,
+  warmup: number,
+  runs: number,
+  suite: SuiteTimeOptions = {},
+): Promise<{ recorded: Recorded; lines: readonly string[] }> {
   const entry = RECORDABLE.find((r) => r.name === name);
-  if (!entry) throw new Error(`record: unknown benchmark "${name}"`);
+  if (!entry) throw new Error(`bench: unknown benchmark "${name}"`);
+  const recorded = await entry.run({ warmup, runs, suite });
+  if (recorded.output) process.stdout.write(recorded.output);
+  const load = loadavg();
+  const above2 = load.some((v) => v > LOAD_LIMIT);
+  const lines = [
+    `${name}  (measured, not written; ${recorded.warmupRuns} warm-up run(s), ${recorded.measuredRuns} measured run(s); `
+      + `load ${load.map((v) => v.toFixed(2)).join(" / ")}${above2 ? ", ABOVE 2" : ""})`,
+    ...recorded.rows.map((row) => rowLine(row)),
+  ];
+  return { recorded, lines };
+}
+
+/** `bench record`: measure, then write the result file. Returns the lines to print. */
+export async function recordOne(name: string, opts: RecordOptions): Promise<string[]> {
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
   const open = beginRecord();
-  const recorded = await entry.run({ warmup, runs, suite: { timeoutMs: opts.timeoutMs } });
-  if (recorded.output) process.stdout.write(recorded.output);
+  const { recorded } = await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs });
   const { record, path } = writeRecord(open, name, recorded.rows, {
     warmupRuns: recorded.warmupRuns,
     measuredRuns: recorded.measuredRuns,
     baseline: opts.baseline,
   });
-  const lines = [`\n${name} → ${path}  (load ${record.loadAverage.map((v) => v.toFixed(2)).join(" / ")}${record.loadAbove2 ? ", ABOVE 2" : ""})`];
-  for (const row of record.rows) {
-    lines.push(row.ran
-      ? `  ${row.name.padEnd(20)} ${row.metrics.map(fmt).join(" | ")}`
-      : `  ${row.name.padEnd(20)} NOT RUN: ${row.error}`);
-  }
-  return lines;
+  const first = `\n${name} → ${path}  (load ${record.loadAverage.map((v) => v.toFixed(2)).join(" / ")}${record.loadAbove2 ? ", ABOVE 2" : ""})`;
+  return [first, ...record.rows.map(rowLine)];
+}
+
+function rowLine(row: BenchRow): string {
+  return row.ran
+    ? `  ${row.name.padEnd(20)} ${row.metrics.map(fmt).join(" | ")}`
+    : `  ${row.name.padEnd(20)} NOT RUN: ${row.error}`;
 }
 
 export interface CheckOutcome {
   readonly lines: readonly string[];
-  /** Rows that broke a limit of §7. */
+  /** Rows that break a limit of §7. */
   readonly failed: number;
 }
 

@@ -19,7 +19,7 @@
  * refused, see `private-env.ts`.
  */
 
-import { summarize, type BenchRow } from "./results.ts";
+import { summarize, type BenchRow, type NoteValue } from "./results.ts";
 import { requirePrivateSocket } from "./private-env.ts";
 
 /** The suite takes about 13 minutes on the development machine. This leaves room for a slow machine. */
@@ -37,6 +37,48 @@ export interface SuiteOutcome {
   readonly output: string;
 }
 
+/** What one run of the suite says about itself, read from the wrapper's output. */
+export interface SuiteResult {
+  /** True when the suite ran to its summary line. A suite with failing tests has run. */
+  readonly ran: boolean;
+  /** Why the suite did not run. Present only when `ran` is false. */
+  readonly error?: string;
+  readonly notes: Record<string, NoteValue>;
+}
+
+/**
+ * Read the outcome of one run from the complete wrapper output. `signal` is
+ * set when the child was stopped (`child.signalCode`), `exitCode` otherwise.
+ */
+export function parseSuiteResult(
+  output: string,
+  exitCode: number | null | undefined,
+  signal: unknown,
+  socket: string,
+): SuiteResult {
+  const summary = /\bRan (\d+) tests? across (\d+) files?\b/.exec(output);
+  const pass = /\b(\d+) pass\b/.exec(output);
+  const fail = /\b(\d+) fail\b/.exec(output);
+  // `child.signalCode`: a signal name when the child was stopped, null otherwise.
+  const stopped = typeof signal === "string" ? signal : null;
+  return {
+    ran: summary !== null && stopped === null,
+    error: stopped
+      ? `the suite was stopped by ${stopped} before it reported a summary`
+      : summary ? undefined : "the suite printed no summary line (Ran N tests across M files)",
+    notes: {
+      command: "bun scripts/run-unit-tests.ts",
+      tests: summary ? Number(summary[1]) : null,
+      files: summary ? Number(summary[2]) : null,
+      pass: pass ? Number(pass[1]) : null,
+      fail: fail ? Number(fail[1]) : null,
+      exitCode: exitCode ?? null,
+      stoppedBy: stopped,
+      socket,
+    },
+  };
+}
+
 export async function runSuiteTimeBench(opts: SuiteTimeOptions = {}): Promise<SuiteOutcome> {
   const socket = requirePrivateSocket();
   const start = Bun.nanoseconds();
@@ -49,33 +91,16 @@ export async function runSuiteTimeBench(opts: SuiteTimeOptions = {}): Promise<Su
   });
   const ms = (Bun.nanoseconds() - start) / 1e6;
   const output = new TextDecoder().decode(child.stdout) + new TextDecoder().decode(child.stderr);
-
-  const summary = /\bRan (\d+) tests? across (\d+) files?\b/.exec(output);
-  const pass = /\b(\d+) pass\b/.exec(output);
-  const fail = /\b(\d+) fail\b/.exec(output);
-  const exitCode = child.exitCode;
-  const killed = child.signalCode;
-  const ran = summary !== null && killed === null;
+  const result = parseSuiteResult(output, child.exitCode, child.signalCode, socket);
   return {
     output,
     rows: [{
       name: "unit-suite",
       ops: 1,
-      ran,
-      error: killed
-        ? `the suite was stopped by ${killed} before it reported a summary`
-        : summary ? undefined : "the suite printed no summary line (Ran N tests across M files)",
+      ran: result.ran,
+      error: result.error,
       metrics: [summarize("wall_ms", "ms", [ms])],
-      notes: {
-        command: "bun scripts/run-unit-tests.ts",
-        tests: summary ? Number(summary[1]) : null,
-        files: summary ? Number(summary[2]) : null,
-        pass: pass ? Number(pass[1]) : null,
-        fail: fail ? Number(fail[1]) : null,
-        exitCode,
-        stoppedBy: killed ?? null,
-        socket,
-      },
+      notes: result.notes,
     }],
   };
 }

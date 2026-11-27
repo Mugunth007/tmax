@@ -18,6 +18,9 @@
  *                             result file per benchmark under bench/results/.
  *                             --baseline names the files as the baseline.
  *                             No name: every benchmark, the suite time last.
+ *   bench measure [name ...]
+ *                          → the same run as `bench record`, printed and
+ *                             NOT written: for checking a result by hand
  *   bench check            → RFC-044 §7: compare the newest result of each
  *                             benchmark with its baseline; print the table
  *                             with the limit and PASS or FAIL per row
@@ -35,7 +38,7 @@ import { runRenderBench } from "./micro-render.ts";
 import { runStartupBench } from "./micro-startup.ts";
 import { runKeynormBench } from "./micro-keynorm.ts";
 import { formatResults, summarize, type BenchResult, type BenchSize } from "./output.ts";
-import { isRecordable, RECORDABLE, recordOne, checkAll, type RecordOptions } from "./record.ts";
+import { checkAll, isRecordable, measureOne, RECORDABLE, recordOne, type RecordOptions } from "./record.ts";
 import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS } from "./results.ts";
 
 const ALL_SIZES: readonly BenchSize[] = ["small", "medium", "large"];
@@ -64,6 +67,7 @@ function usage(): string {
     "                               RFC-044: 3 warm-up runs + 5 measured runs per benchmark,",
     "                               one result file per benchmark under bench/results/",
     "                               (--baseline: the files later runs compare to)",
+    "  bench measure [name ...]     the same run as record, printed and NOT written",
     "  bench check                  RFC-044 §7: newest result vs baseline, limit per row",
     "  names for record: " + RECORDABLE.map((r) => r.name).join(" | "),
     "  bench --help                 print this message and exit 0",
@@ -91,36 +95,44 @@ async function dispatch(name: BenchName, size: BenchSize | undefined): Promise<B
   return results;
 }
 
-/** `bench record`: parse the arguments, run, write, print. Returns the exit code. */
-async function record(argv: readonly string[]): Promise<number> {
-  const names = argv.filter((a) => !a.startsWith("--"));
+/** The arguments that `record` and `measure` share: benchmark names, and counts that may be raised but not lowered. */
+function parseRunArgs(argv: readonly string[]): { names: string[]; counts: { warmup?: number; runs?: number } } | string {
   const counts: { warmup?: number; runs?: number } = {};
   for (const arg of argv) {
     const m = /^--(warmup|runs)=(\d+)$/.exec(arg);
-    if (m) counts[m[1] as "warmup" | "runs"] = Number(m[2]);
+    if (!m) continue;
+    const value = Number(m[2]);
+    const least = m[1] === "warmup" ? DEFAULT_WARMUP_RUNS : DEFAULT_MEASURED_RUNS;
+    if (value < least) return `${m[1] === "warmup" ? "--warmup" : "--runs"} must be at least ${least} (RFC-044 §6)`;
+    counts[m[1] as "warmup" | "runs"] = value;
   }
-  if (counts.warmup !== undefined && counts.warmup < DEFAULT_WARMUP_RUNS) {
-    process.stderr.write(`bench record: --warmup must be at least ${DEFAULT_WARMUP_RUNS} (RFC-044 §6)\n`);
-    return 2;
-  }
-  if (counts.runs !== undefined && counts.runs < DEFAULT_MEASURED_RUNS) {
-    process.stderr.write(`bench record: --runs must be at least ${DEFAULT_MEASURED_RUNS} (RFC-044 §6)\n`);
-    return 2;
-  }
+  const names = argv.filter((a) => !a.startsWith("--"));
   for (const name of names) {
-    if (!isRecordable(name)) {
-      process.stderr.write(`bench record: unknown benchmark "${name}"\n\n${usage()}\n`);
-      return 2;
-    }
+    if (!isRecordable(name)) return `unknown benchmark "${name}"\n\n${usage()}`;
   }
-  const opts: RecordOptions = { baseline: argv.includes("--baseline"), ...counts };
+  return { names, counts };
+}
+
+/** `bench record` and `bench measure`. Returns the exit code. */
+async function run(argv: readonly string[], baseline: boolean): Promise<number> {
+  const parsed = parseRunArgs(argv);
+  if (typeof parsed === "string") {
+    process.stderr.write(`bench: ${parsed}\n`);
+    return 2;
+  }
+  const { names, counts } = parsed;
+  const opts: RecordOptions = { baseline, ...counts };
   const wanted = names.length > 0 ? RECORDABLE.filter((r) => names.includes(r.name)) : RECORDABLE;
   process.stdout.write(
-    `bench record: ${wanted.length} benchmark(s), ${opts.warmup ?? DEFAULT_WARMUP_RUNS} warm-up run(s) and `
-    + `${opts.runs ?? DEFAULT_MEASURED_RUNS} measured run(s) each,${opts.baseline ? " as baseline" : ""}\n`,
+    `bench ${baseline ? "record" : "measure"}: ${wanted.length} benchmark(s), ${opts.warmup ?? DEFAULT_WARMUP_RUNS} warm-up run(s) and `
+    + `${opts.runs ?? DEFAULT_MEASURED_RUNS} measured run(s) each,${baseline ? " as baseline" : " nothing is written"}\n`,
   );
   for (const { name } of wanted) {
-    for (const line of await recordOne(name, opts)) process.stdout.write(line + "\n");
+    for (const line of baseline
+      ? await recordOne(name, opts)
+      : (await measureOne(name, opts.warmup ?? DEFAULT_WARMUP_RUNS, opts.runs ?? DEFAULT_MEASURED_RUNS, { timeoutMs: opts.timeoutMs })).lines) {
+      process.stdout.write(line + "\n");
+    }
   }
   return 0;
 }
@@ -137,7 +149,8 @@ async function main(): Promise<number> {
   const nameRaw = argv[0] ?? "all";
   const sizeRaw = argv[1];
 
-  if (nameRaw === "record") return record(argv.slice(1));
+  if (nameRaw === "record") return run(argv.slice(1), true);
+  if (nameRaw === "measure") return run(argv.slice(1), false);
   if (nameRaw === "check") return check();
 
   if (nameRaw === "--help" || nameRaw === "-h") {

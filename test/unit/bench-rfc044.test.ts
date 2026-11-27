@@ -21,6 +21,7 @@ import { runKeymodesBench } from "../../bench/micro-keymodes.ts";
 import { runDeepRecursionBench, runTailLoopBench } from "../../bench/micro-memory.ts";
 import { runSyncAsyncBench } from "../../bench/micro-syncasync.ts";
 import { requirePrivateSocket } from "../../bench/private-env.ts";
+import { parseSuiteResult } from "../../bench/suite-time.ts";
 import { isRecordable, RECORDABLE } from "../../bench/record.ts";
 import {
   compareRecords,
@@ -236,6 +237,34 @@ describe("RFC-044 §9 — a daemon needs a private socket", () => {
     expect(requirePrivateSocket()).toBe("/private/tmp/tmax-bench-abc/s");
     if (saved === undefined) delete process.env.TMAX_SOCKET;
     else process.env.TMAX_SOCKET = saved;
+  });
+});
+
+describe("RFC-044 M6 — reading one run of the suite", () => {
+  const tail = "4641 pass\n1 todo\n21 fail\n14777 expect() calls\nRan 4663 tests across 346 files. [757.59s]\n";
+
+  test("a run that reached its summary line has run, also when tests fail", () => {
+    const r = parseSuiteResult(`run-unit-tests: batch 1/1\n....\n${tail}`, 1, null, "/private/s");
+    expect(r.ran).toBe(true);
+    expect(r.error).toBeUndefined();
+    expect(r.notes).toEqual({
+      command: "bun scripts/run-unit-tests.ts",
+      tests: 4663, files: 346, pass: 4641, fail: 21,
+      exitCode: 1, stoppedBy: null, socket: "/private/s",
+    });
+  });
+
+  test("a run that was stopped, or that printed no summary, has not run and says why", () => {
+    const stopped = parseSuiteResult(`....\n${tail}`, null, "SIGTERM", "/private/s");
+    expect(stopped.ran).toBe(false);
+    expect(stopped.error).toContain("SIGTERM");
+    expect(stopped.notes.exitCode).toBeNull();
+    expect(stopped.notes.stoppedBy).toBe("SIGTERM");
+
+    const silent = parseSuiteResult("run-unit-tests: batch 1/1\n", 1, null, "/private/s");
+    expect(silent.ran).toBe(false);
+    expect(silent.error).toContain("no summary line");
+    expect(silent.notes.tests).toBeNull();
   });
 });
 
