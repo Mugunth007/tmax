@@ -107,16 +107,20 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right({ type: 'list', value: entries });
     });
 
-    this.defineBuiltin("tlisp-backtrace", (_args, context) => {
-      const stack = debugState.getStack(context?.debug);
-      if (stack.length === 0) return Either.right(createNil());
-      const frames = stack.map((frame, i) => {
-        const loc = frame.callSpan
-          ? `:${frame.callSpan.start.line + 1}:${frame.callSpan.start.column + 1}`
-          : "";
-        const mod = frame.module ? ` at ${frame.module}` : "";
-        return { type: 'string', value: `${i}: ${frame.function}${mod}${loc}` };
-      });
+    // RFC-043, Phase 1, item 10: the stack of the latest error, read from its
+    // snapshot. The evaluation of this builtin has its own stack, and that
+    // one is empty.
+    this.defineBuiltin("tlisp-backtrace", () => {
+      const snapshot = debugState.getLastSnapshot();
+      if (!snapshot) return Either.right(createNil());
+      // The frame nearest the error is the first row.
+      const frames = snapshot.frames.map((frame, index) => {
+        const call = frame.call;
+        const where = call
+          ? ` at ${call.source?.identity.module ?? call.file ?? "<unknown>"}:${call.line + 1}:${call.column + 1}`
+          : " (no source)";
+        return { type: 'string', value: `${snapshot.frames.length - index}: ${frame.name}${where}` };
+      }).reverse();
       return Either.right({ type: 'list', value: frames });
     });
   }
