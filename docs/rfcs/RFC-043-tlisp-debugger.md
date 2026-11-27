@@ -319,15 +319,16 @@ Shared by all tabs: global T-Lisp variables and the buffers of a workspace, whic
 
 **The scheduler.** Today requests overlap. A request changes the active frame, waits, and restores it (`editing.ts:238-255`), and two requests can interleave at their waits. That is not enough. A report must be written under the owner that caused the error, and a resumed program must run under its own owner at every moment.
 The scheduler is a queue of slices. One slice runs at a time. A slice that begins an external wait or reaches a yield point publishes the state of its owner, releases the editor, and goes to the back of the queue. When it runs again, it loads the current state of its owner.
+
 The single-process editor uses the same scheduler with its local owner: every local `handleKey` (`src/steep/assam.ts:122`) enters it as a slice. The scheduler comes in Phase 1 (section 6.4). Phase 2 uses it for the pauses.
 
 **Selected-frame return.** Choice 2 makes one frame return a value before its time. Each live call has an ID inside its evaluation. The command does four things:
 1. It evaluates the value in the active environment of the frame under the cursor.
 2. It refuses the request if that frame is no longer live. Then the pause stays.
 3. It resumes the suspended evaluator by throwing a signal that is not `FunctionReturn`: `DebuggerReturn`. The signal carries the ID of the evaluation, the ID of the selected call and the value. It is a signal of its own, because each function body consumes any `FunctionReturn` it sees (`evaluator.ts:1097`, `:1157`), and the native-call boundaries turn other exceptions into runtime errors (`:1782`, `:1886`).
-4. Every boundary between the pause and the selected frame passes the signal on unchanged. Each frame that it passes gives back its active environment and leaves the stack before the signal goes on. The expressions left in those frames do not run. Only the boundary whose ID matches consumes the signal and returns the value as the result of that call.
+4. Every boundary between the pause and the selected frame passes the signal on unchanged. Each frame that it passes gives back its active environment and leaves the stack in a `finally` before the signal goes on. The expressions left in those frames do not run. Only the boundary whose ID matches consumes the signal and returns the value as the result of that call.
 
-**The windows of a frame.** Each frame owns its window list, its split tree and its current-window index. Today the workspace owns the window list and the split tree (`src/core/contracts/workspace.ts:87`), a frame owns neither (`:178`), and the state that a client gets has one current-window index for all frames (`src/server/server.ts:960-962`). So two frames in one workspace cannot have two layouts. Section 5.12 has the decision.
+**The windows of a frame.** Each frame owns its window list, its split tree and its current-window index. Section 5.12 has the rule, and today's facts (`src/core/contracts/workspace.ts:87`, `:178`, `src/server/server.ts:960-962`): so two frames in one workspace cannot have two layouts.
 
 **Tabs (R9).** A pause is a waiting promise, not a blocked thread. Two owners can be paused at the same time, each with its own stack buffer. The owner of a pause, and what a pause parks, are in section 5.5. Section 5.12 gives the rule for each shared thing. Closing one debugger puts back the layout of its owner only.
 
@@ -360,7 +361,7 @@ The single-process editor uses the same scheduler with its local owner: every lo
 4. Only when the resumed evaluation gets a slice does the scheduler load the current state of its owner and end the wait of the pause with the recorded action. The evaluation runs under its own ID and its own owner. Its later pauses, yields, waits and its end are published by its own slices. They never answer the request of `Continue`, and they never finish it.
 5. When the command of the debugger fails before the change is made, the pause stays open.
 
-**Yield under the inhibition of the debugger.** The count of the yield budget and the check of a cancellation run on every visit of an expression, also while the inhibition is set. The reason: a loop of T-Lisp awaits its expressions (`evaluator.ts:2464`, `:2471`), and those awaits do not give the event loop a turn by themselves. At the limit of the budget, the evaluation yields as section 5.6 says. A yield does not make a pause and closes no pause. Section 5.11 has the two steps of a visit: the scheduling runs always, and only the stops of the debugger wait for the variable of 5.2.
+**Yield under the inhibition of the debugger.** The count of the yield budget and the check of a cancellation run on every visit of an expression, also while the inhibition is set. The reason: a loop of T-Lisp awaits its expressions (`evaluator.ts:2464`, `:2471`), and those awaits do not give the event loop a turn by themselves. Section 5.11 has the two steps of a visit: the scheduling runs always, and only the stops of the debugger wait for the variable of 5.2.
 
 A typed expression runs as work of the debugger, attached to the pause that exists, with a token of cancellation of its own. When it is cancelled, that expression unwinds, and the original program stays paused. The cancellation of a disconnect and the emergency abort work also under the inhibition. An interrupt that aims at the original program does not stop the typed expression. A condition of a breakpoint and an expression of a log mark follow the same rules of yield and cancellation. Their state survives a yield.
 
@@ -386,6 +387,7 @@ This section holds one contract for each way to start an evaluation. The phases 
 
 **The cooperative wait.** The waits are not in one place (section 3.4). The evaluator waits for a native async function directly (`evaluator.ts:1877-1878`). A builtin can wait inside itself (`src/tlisp/stdlib.ts:380-392`, `server.ts:1032-1075`), or return a T-Lisp promise without an `await`. The evaluator opens a promise at its own boundaries (`evaluator.ts:1895`, `:1902`). A gate in one place is not enough.
 The contract: every native operation that starts external work puts the cooperative wait of the evaluation context around that work.
+
 The wait does three things.
 
    - It publishes the state of the owner and releases the editor.
@@ -393,6 +395,7 @@ The wait does three things.
    - It takes a slice and loads the current state of the owner.
 
 Only after that does the implementation go on and change the interpreter, the editor, the frame or the workspace. The same holds when the promise is opened at a boundary of the evaluator: both when the promise is fulfilled and when it is rejected, the evaluation takes its slice again before anything is read or changed.
+
 A rejection keeps the error that the operation has today. A continuation of a promise enters through a scheduled invocation, under the ID of its evaluation. The cooperative wait comes in Phase 1.
 
 **The yield point.** A program without an external wait never gives the event loop a turn. Its awaits are on promises that are already resolved, and those do not let a request of another client in. So the evaluation yields by itself. After each 1,000 evaluated expressions it publishes the state of its owner, releases the editor, and gives the event loop one turn. Then it takes a slice, loads the owner's state, and checks its interrupt flag. The number 1,000 is the first value. It can be changed inside the tests. The time of one key press is measured with it (section 6.6). The yield point comes in Phase 2. Code that runs sync, and the loading of a module, cannot be interrupted until it returns.
@@ -419,7 +422,7 @@ Two rules of today stay as they are. A read that fails returns nil (`file-ops.ts
 
 **The audit of the callbacks.** The callbacks that start on their own do not go through the async evaluator today. A process filter calls the sync `evalTlisp` (`src/editor/tlisp-api.ts:1812`), and so does a sentinel (`:1895`). That binding calls the sync `execute` (`editor.ts:557-559`). Phase 1 gives each of them a scheduled callback entry, as the table says. The functional runtime of the editor is on the list too: it starts T-Lisp in both ways: sync through its `EvalTlisp` command (`src/editor/functional/cmd.ts:68-69`, `editor.ts:3402-3404`) and async through `EvalTlispAsync` (`cmd.ts:75-77`, `editor.ts:3409-3411`). A callback that returns an error and a callback that rejects are each reported once. A callback does not open a buffer and does not pause. The order of the filters is kept: the next filter waits until the one before it has settled.
 
-**The unwinding rule of a selected-frame return.** Section 5.4 has the rule. One sentence belongs here, with the other contracts: the signal `DebuggerReturn` is passed on by every boundary until the call whose ID it carries. Each call that it passes gives back its active environment and leaves the stack in a `finally`. No other boundary consumes it.
+**The unwinding rule of a selected-frame return.** Section 5.4 has the rule. It belongs with the contracts of this section too: the signal `DebuggerReturn` is passed on by every boundary, and only the call whose ID it carries consumes it.
 
 ### 5.7 Execution admission and boundary policy
 
@@ -558,7 +561,9 @@ One visit of one expression has one contract. Sections 5.4, 5.8 and 7 use it and
 
 **Errors that a form consumes.** A `condition-case` registers its matching clauses while its body runs. `assert-error` consumes the error of its operand and returns true. When the operand succeeds, it makes a new error of its own (`evaluator.ts:2256-2268`).
 So the evaluation context holds *active boundaries that consume errors*, not only clauses. While the operand of `assert-error` runs, a boundary is registered that consumes any error of the operand.
+
 Before a pause, the stop point checks the active boundaries in propagation order. It suppresses the pause when one of them will consume the error. A boundary is removed before its handler runs, and before it makes its own error.
+
 So an error from a handler, and the error of an `assert-error` whose operand succeeded, are checked against the boundaries outside them, and can pause. Phase 2 audits every other form that consumes an error on purpose, and registers it (section 6.5, step 1). A boundary that consumes errors does not consume a control outcome.
 
 **The provenance of a macro expansion.** A quote returns the expression itself (`evaluator.ts:822`), and an expansion returns what the macro made (`src/tlisp/evaluator/function-calls.ts:79`). Syntax from the definition of the macro can keep a position in the file of that definition. That position must not become a place where the program stops. So the execution keeps a provenance apart from the source positions:
@@ -579,7 +584,7 @@ So an error from a handler, and the error of an `assert-error` whose operand suc
 
 The report renders only this representation. The eval line of Phase 2 uses the live environment of the paused frame. That is a different thing.
 
-**Read errors are before any visit.** An error of the reader is made before there is an expression to visit. It is a requirement of Phase 1 on its own (section 6.4).
+**Read errors are before any visit.** An error of the reader is made before there is an expression to visit. It is a requirement of Phase 1 on its own (section 6.4, item 8).
 
 ### 5.12 Ownership and execution boundaries
 
@@ -653,7 +658,7 @@ The phases use the contract of sections 5.4, 5.6, 5.7, 5.11 and 5.12 and do not 
 - R4 and R10: a row navigates to the call location that was captured, whatever the kind and the origin of the called function. A builtin, and a function defined in a string, can have a call location that opens. "No source for this frame" means that the row has no captured call location. A captured location whose text is not available reports that the source is not available. The first line makes the same distinction for the failure location. The reason: `traceEnter` reads the position from the expression of the call (`src/tlisp/evaluator/function-calls.ts:115-116`, `:127`) and does not look at the definition of the called function.
 - R3: "continue" at an error gives the expression that failed a value, because an error in T-Lisp is a returned value and not a signal (section 6.5).
 - R8 covers the failures of section 5.3 and no others. It does not promise a recovery from a damaged interpreter.
-- R9: the contract of section 5.4 says what a tab may hold while another tab is paused, waits or runs.
+- R9: the contract of section 5.5 says what a tab may hold while another tab is paused, waits or runs.
 - The tracker asks for "stop" from the TUI client. It means a pause that the user asks for while the program runs (section 5.4, steps 10 to 12). It does not mean the end of the program.
 
 ### 6.2 How this maps to the tracker (#367)
@@ -692,11 +697,11 @@ Built, in TypeScript:
 
    - Today the stack is one array on the evaluator (`evaluator.ts:159`), and an async call keeps its frame on it across a wait (`evaluator.ts:1855-1857`). Measured: while one evaluation waits with two frames on the stack, a second evaluation reports an error with the stack `a-fn, slow-promise, b-fn`. The first two frames belong to the other evaluation.
    - After the change, a push, a pop and the capture of a stack always use the stack of their own evaluation. The async evaluator sets the current evaluation before it hands a form to the sync evaluator (`evaluator.ts:782`) and restores it after. The sync code runs inside that call, so its frames land on the right stack.
-   - A traced higher-order call passes the ID on. A callback that belongs to an evaluation keeps its ID. A callback that starts on its own gets a new ID and a new stack (section 5.4).
+   - A traced higher-order call passes the ID on, and a callback follows the callback identity of section 5.4.
 2. **The scheduler and the cooperative wait** (section 5.6), for every path of a command, of an `eval` request and of a callback that can wait. A slice loads the owner and its workspace, runs alone, publishes its changes, and releases the editor before an external wait.
 
    - Each frame owns its window list, its split tree and its current-window index, with the rule of section 5.12 (today the workspace owns the window list and the split tree, `src/core/contracts/workspace.ts:87`, the frame owns neither, `:178`, and all frames share one current-window index, `src/server/server.ts:960-962`).
-   - The handlers of the RPC methods that change state enter the scheduler too, with the origin `rpc` and their method name (section 5.7). Today `insert` calls the sync `execute` directly (`src/server/rpc/handlers/editing.ts:204`). `open` waits for the file (`:94`), changes the editor (`:106`) and activates a mode (`:125`). `save-file` is at `:42-55`, `kill-buffer` at `:295-305` and `save-buffer` at `:313-320`. The list to cover is the inventory of the router (`src/server/rpc/router.ts:335`).
+   - The handlers of the RPC methods that change state enter the scheduler too, with the origin `rpc` and their method name. Section 5.7 has their contract (today `insert` calls the sync `execute` directly, `src/server/rpc/handlers/editing.ts:204`; `open` waits, changes and activates at `:94`, `:106`, `:125`; the inventory of the router is `src/server/rpc/router.ts:335`). The other handlers of today: `save-file` at `:42-55`, `kill-buffer` at `:295-305` and `save-buffer` at `:313-320`.
    - An evaluation that goes on after a wait takes a slice again and loads the current state of its owner. The reporting of an error runs and publishes inside a slice of its owner. A request that has ended never makes a later copy of a state.
 3. **The failure snapshot.** One rule. At the first boundary that sees a failure, the complete immutable snapshot is taken, before any environment is given back and before a frame leaves the stack.
 
@@ -795,16 +800,16 @@ Built, in TypeScript:
    - **The forms that evaluate an expression of the program** get handlers on the async path, as `if`, `let`, `cond`, `progn` and `while` have them (`evaluator.ts:768-780`): `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq` and `set!`, `defvar`, `return-from`, `assert-type` and `assert-error`. And `unquote` and `unquote-splicing`, which today call the sync one (`evaluator.ts:1439`, `:1507`).
    - **The higher-order builtins.** `funcall`, `apply`, `mapcar`, `filter`, `sort` and `stable-sort` call the function through the traced async call boundary (`stdlib.ts:479-524`). The thunk of `make-promise` and the continuation of `promise-then` do the same, under the ID of their evaluation. Today they call the function directly (`stdlib.ts:419-423`, `:462-467`). `run-hooks` runs each hook function through the same boundary (`src/editor/api/hook-ops.ts:157`).
    - **Macros.** A macro call is expanded on the async path. The macro function gets an async form, as a lambda has one (`createMacro`, `evaluator.ts:1677`). Today the expansion is a sync call on both paths (`src/tlisp/evaluator/function-calls.ts:75`).
-   - **An inline `defmodule`.** A `defmodule` that an async evaluation reaches evaluates its body forms in order through the boundary of an expression visit, in the environment of the module and in the evaluation context that is current. Breakpoints, steps and error pauses work in those forms. The registration of the module, its exports, its failure state and the order are kept. Today its body forms are evaluated with the sync `evalForm` (`src/tlisp/evaluator/module-forms.ts:265`).
-   - **What stays sync.** Two kinds, each with its reason and its test. (a) The entry point `execute` itself, for callers that are not an editor command: the CLI, the tests, and the load of a module through the sync loader, which uses it (`src/tlisp/module-loader.ts:107`). The body of a loaded module can hold any form, and those forms run sync. An error there makes a report of Phase 1. A stop asked for in a top-level form of a loaded module is not taken during the load. (b) A native call into T-Lisp that cannot run the code of the user. The audit of the entry points names each one before step 1 is built. A start of T-Lisp that is not on that list is a defect of step 1.
+   - **An inline `defmodule`.** A `defmodule` that an async evaluation reaches evaluates its body forms in order through the boundary of an expression visit, in the environment of the module and in the evaluation context that is current. What it can do is in the boundary table of section 5.12. The registration of the module, its exports, its failure state and the order are kept. Today its body forms are evaluated with the sync `evalForm` (`src/tlisp/evaluator/module-forms.ts:265`).
+   - **What stays sync.** Two kinds, each with its reason and its test. (a) The entry point `execute` itself, for callers that are not an editor command: the CLI, the tests, and the load of a module through the sync loader, which uses it (`src/tlisp/module-loader.ts:107`). The body of a loaded module can hold any form, and those forms run sync. The outcomes are in the boundary table of section 5.12. (b) A native call into T-Lisp that cannot run the code of the user. The audit of the entry points names each one before step 1 is built. A start of T-Lisp that is not on that list is a defect of step 1.
    - **Quasiquote.** On the async path, `quasiquote` gets an async traversal. Today it returns sync results and evaluates its unquotes sync (`evaluator.ts:1439`, `:1507`). The traversal keeps the nesting depth. It evaluates each active `unquote` and `unquote-splicing` through the boundary of an expression visit, in order. A nested unquote that is not active stays data. The sync path keeps its sync traversal.
-   - **Errors that a form consumes.** Each form that consumes an error on purpose registers a boundary while it runs (section 5.11): `condition-case` with its matching clauses, and `assert-error` with a boundary that consumes any error of its operand. The audit of step 1 finds every other form of that kind, and registers it.
+   - **Errors that a form consumes.** Each form that consumes an error on purpose registers a boundary while it runs, as section 5.11 says. The audit of step 1 finds every other form of that kind, and registers it.
    - The forms that still use the sync list evaluator at run time are the ones that only define: `quote`, `defmacro`, `lambda`, `defun`, `current-module`, `provide`, `featurep`, and the two forms that load, `require` and `require-module`.
 2. **The evaluation context** holds the stack, the variable of 5.2, the open `condition-case` clauses, the origin, the owner and the interrupt flag (section 5.4). The stack and the ID are already there from Phase 1.
 3. **The stop points, the pause function and the pause record** (section 5.3). Each live frame gives the pause record its active environment.
 4. **The yield point and the interrupt flag** (section 5.6). The scheduler and the cooperative wait are already there from Phase 1.
 
-   - **How a request ends, by origin** (section 5.6). A key press answers once, at the first of four moments: the command ends, the program pauses, an external wait begins, or the yield point is reached. An `eval` request stays pending and answers once at the end. The client of `eval` gets a timeout of its own. Each request is started on its own, with one answer for each request ID.
+   - **How a request ends, by origin** (section 5.6): the four moments at which a key press answers, and the one answer of an `eval` request.
 5. **Selected-frame return** (section 5.4): the signal `DebuggerReturn`, with the ID of the evaluation and of the selected call.
 6. **Primitives for the debugger commands:** read the pause record (frames, arguments, local variables, the error); evaluate an expression in the active environment of a frame; continue with a value; return a value from a frame; leave to the top level; send an interrupt request for an evaluation.
 7. **The emergency-abort primitive** (section 5.3).
@@ -838,7 +843,7 @@ Checks for Phase 2, step 1 (one evaluator on the key path). Each one is a test.
 
 Checks for Phase 2, the entry points. Each one is a test.
 8. **Error pauses.** An uncaught error that is eligible for a pause, reached through the insertion of a character, through the newline and its hook, or through the activation of a mode, pauses in the owner that started it. The eval line works there, and choice 1 gives the value of the recovery.
-9. **Explicit stops.** All four paths, with the code evaluated by `editor-eval-tlisp`, support a pause and a resume through a breakpoint, a step and an interrupt, as those features come.
+9. **Explicit stops.** The three paths of check 8, and the code evaluated by `editor-eval-tlisp`, support a pause and a resume through a breakpoint, a step and an interrupt, as those features come.
 10. **A failure that is consumed.** Valid input of `editor-eval-tlisp` whose code fails returns the hashmap of today, with `ok` false and the message (`src/editor/api/eval-ops.ts:121-132`). The latest diagnostic is updated. No report opens and no pause is made. An argument that is not valid fails at the boundary of the primitive, as today (`:78-86`). That is a different failure.
 11. Nested execution keeps the ID and the owner of the evaluation that started it. Results, side effects and reports follow the policy of each boundary (section 5.7).
 
@@ -928,7 +933,7 @@ Built, in TypeScript:
 - A *line encounter* starts at the first eligible expression that is reached on the line of a breakpoint. The expressions nested in that expression on the same line are passed, until the root expression of the encounter returns. A sibling expression on that line, and a later call, start a new encounter.
 - `while` is a special case. The entry of the `while` form and its test do not start an encounter for a breakpoint on the line of the `while`. Each entry into its body starts a new encounter, also when the body is on the same line. The last test, which is false, causes no stop.
 - A resume suppresses the stop event that is being resumed. It does not suppress a later encounter.
-- An expression of a macro expansion is not a place where a line breakpoint or a step stops. The provenance of section 5.11 is the rule: a step stops at the macro call, on its line in the source, and not inside the expansion or in the machinery of the macro. When the expansion calls an ordinary function, a step may stop in the body of that function. A failure inside the expansion keeps its real failure location. The buffer does not show expanded code.
+- An expression of a macro expansion is not a place where a line breakpoint or a step stops. The provenance of section 5.11 is the rule. The buffer does not show expanded code.
 
 Built, in T-Lisp:
 6. **Breakpoints (R5).** Commands to set and to clear a breakpoint on a function name, and on the line under the cursor. A marker in the gutter. An optional condition. Breakpoints last as long as the daemon. They are not saved to a file.
@@ -945,17 +950,25 @@ Built, in T-Lisp:
    | out | the next eligible expression in a frame above the selected frame. The selected frame and the frames below it are passed |
 
    When the stopped line is reached again in a new encounter of the body of a loop, it is eligible, although its number is the same. A step that reaches the end of the program ends without a stop. After a tail call the caller is still a frame on the key path (section 8, question 3), so "above" is the caller there too.
+
    For the fixture below: the argument `i` inside `(child i)` is skipped, and the second entry into the body of the loop is the next stop of `over`. From `child`, `out` skips the rest of the encounter of line 5 in the caller.
 
 **The lines of the tests.** The tests of the line breakpoint and of the steps use this program, with these line numbers in the fixture:
 
    ```lisp
+
    1 (defun child (x)
+
    2   (+ x 1))
+
    3 (defun run ()
+
    4   (let ((i 0))
+
    5     (while (< i 3) (setq i (child i)))
+
    6     i))
+
    ```
 
 - A breakpoint on line 5, and `Continue` after each stop: the stops are on line 5, line 5, line 5, and then the program returns 3. There is no stop at the entry of the `while` and none at the last, false test.
@@ -983,7 +996,7 @@ Checks for Phase 3. Each one is a test.
 
    - The same version of Bun and the same machine. Each revision is warmed up with 20 runs. Then 100 timed runs are collected for each revision, baseline and candidate alternating in batches of 10. The median and the p95 of each revision and the raw samples are reported.
    - The median of the candidate may be at most 5 percent above the median of the baseline. The whole paired run is made twice, and both must pass. When the medians of the baseline differ by more than 3 percent between the two runs, the result is inconclusive and the run is made again when the machine is quieter.
-   - The benchmark command and the fixture are part of the implementation. The time of one key press is reported again with the yield interval of section 5.4, so that the cost of the yield is measured and not guessed.
+   - The benchmark command and the fixture are part of the implementation. The time of one key press is reported again with the yield interval of section 5.6, so that the cost of the yield is measured and not guessed.
 14. A log mark on a line that runs three times: three lines in `*Messages*`, and no stop. A log mark that fails: one line, and the program goes on.
 15. A breakpoint and each step, each time inside `when`, inside `and`, inside `condition-case`, inside `dolist`, and inside a function that `mapcar` calls: the program stops on the line listed in the test, the local variables are shown, and the result and the side effects equal the run without the stop.
 16. A breakpoint on a top-level form of a module that is loaded through the sync loader: not taken while it loads, and the status line says so. The inline `defmodule` check of Phase 2 passes also with a breakpoint.
@@ -1167,16 +1180,16 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
 
 1. **Where the stack buffer lives in the TUI. Answered, and made exact in round 4.** A buffer in a window of the frame that ran the command. It is shown the way `*Help*` is shown today (`describe-to-help`, `src/tlisp/core/commands/describe.tlisp:24`). It is not a window over the code. That would need a new kind of window in the client. A buffer needs nothing new. There is one buffer for each owner frame, named `*Backtrace:<owner-id>*`. The frames of a workspace share its buffers (`src/core/contracts/workspace.ts:84`, `:176`), so one buffer with a fixed name would let two frames write into it.
 
-2. **How a condition is written. Answered.** A T-Lisp expression, evaluated in the environment of the stopped frame with the variable of 5.2 set (section 6.6). A condition that fails does not open a second debugger. The program stops at the breakpoint, and the buffer shows the error.
+2. **How a condition is written. Answered** in section 6.6: a T-Lisp expression, evaluated in the stopped frame with the variable of 5.2 set. A condition that fails does not open a second debugger.
 
 3. **What a tail call shows. Answered from the code.** It depends on the path. The buffer shows the frames that the path keeps. It does not guess.
    - Sync path (the CLI, and the forms of section 3.2 until Phase 2, step 1). The frame of the caller is popped before the next call runs (`evaluator.ts:334-336`; `function-calls.ts:143`). The caller is gone. Measured: a tail call of three levels leaves 0 frames. The buffer shows no frame for the caller, because no frame is there.
    - Async path (the bindings of normal mode today, and every key press after Phase 2, step 1). There is no tail call. Each call has its own frame (`evaluator.ts:1810-1859`). Measured: the same program leaves 4 frames, the top-level call and one for each of the three calls. The buffer shows the caller, because the caller is really on the stack.
    - So R4 holds on both paths. On the sync path a frame was replaced, and the buffer does not show it. On the async path no frame was replaced, and there is nothing to hide. The tracker's test must name the path (section 6.2).
    - For stepping, on the key path "the frame above" is the caller, also after a tail call (section 6.6).
-   - A deep tail recursion on the key path makes one frame for each call. Rule 4 of Phase 1 keeps the frames nearest to the error.
+   - A deep tail recursion on the key path makes one frame for each call. Item 5 of Phase 1 (section 6.4) keeps the frames nearest to the error.
 
-4. **How much a value is shortened. Decided.** One line of at most 80 characters. Two levels deep. At most 10 elements of a list, then "…". A value that contains itself shows `<cycle>`. One key shows one more level, and the same limits hold for what it shows.
+4. **How much a value is shortened. Decided** in section 6.4, in the keys of the report buffer: one line of at most 80 characters, two levels deep, and one key for one more level.
 
 5. **Remote debugging.** Not designed here. The daemon already serves more than one client, so the debugger needs nothing new for a client on another machine. The transport does. A second daemon is not the fallback of R8. The fallback is in section 5.3, and it needs T-Lisp for its rule and TypeScript for its last step.
 
@@ -1265,7 +1278,7 @@ All read or found on 2026-11-27, for later use.
 ### 10.5 Common Lisp
 
 - [Practical Common Lisp, chapter 2](https://gigamonkeys.com/book/lather-rinse-repeat-a-tour-of-the-repl)
-- [SBCL manual](https://www.sbcl.org/manual/index.html) (Debugger chapter, section 5.1)
+- [SBCL manual](https://www.sbcl.org/manual/index.html) (the Debugger chapter, 5.1)
 - [Debugging Lisp, part 4: restarts, malisper.me](https://malisper.me/debugging-lisp-part-4-restarts)
 - [RESTART-CASE, Common Lisp HyperSpec](https://www.lispworks.com/documentation/HyperSpec/Body/m_rst_ca.htm)
 - [INVOKE-DEBUGGER, Common Lisp HyperSpec](https://www.lispworks.com/documentation/HyperSpec/Body/f_invoke.htm)
@@ -1369,9 +1382,10 @@ All read or found on 2026-11-27, for later use.
 ### 10.9 Not readable with the tools available
 
 Reddit, Emacs Stack Exchange, Stack Overflow, Medium, the JetBrains blog and SauceLabs refused automated readers. They were not read.
+
 ### 10.10 Sources for section 7
 
-Section 7 rests on five documents in `REVIEW/` at the root of the worktree, and on the pages that three of them quote. The two codex reviews contain no link.
+Section 7 rests on the documents in `REVIEW/` at the root of the worktree (the list below), and on the pages that three of them quote. The two codex reviews contain no link.
 
 #### 10.10.1 The documents
 
