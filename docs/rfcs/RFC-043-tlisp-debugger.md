@@ -1,20 +1,43 @@
 # RFC-043: A T-Lisp debugger inside tmax
 
-**Status:** Proposed 2026-11-27. The two design decisions in §5 are approved by the user. The requirements list in §6 is approved by the user (2026-11-27). Implementation is tracked in #367. Review record: §11.
+**Status:** Proposed 2026-11-27. The two design decisions in §5.1 and §5.2 are approved by the user. The requirements list in §4.1 is approved by the user (2026-11-27). Implementation is tracked in #367. Findings and directions from a later study: §7. Review record: §11.
 
 **Related:** #367 (the issue), [RFC-042](RFC-042-agent-aware-workspaces.md) (agent-aware workspaces: a pause in one tab must not stop the others), `src/tlisp/evaluator.ts` (`debugState`, the trace hooks), `src/tlisp/interpreter.ts`, `src/tlisp/core/commands/describe.tlisp` (source links), `docs/learnings.md`, `src/tlisp/CLAUDE.md`
 
 ---
 
-## 1. Problem
+## 1. Summary
+
+**What it is.** A debugger for T-Lisp inside tmax: a stack buffer that opens on an error, a pause with the program alive, a line to type code in the frame under the cursor, breakpoints, and stepping. No source code is written for it yet. This document is the design.
+
+**What is approved.** The two decisions of section 5: the pause is a nested command loop (5.1), and a variable switches stops off inside the debugger (5.2). The ten requirements of section 4.1, R1 to R10.
+
+**What each phase builds (section 6).**
+- Phase 1, see the stack: a stack for each evaluation, a report for each owner, navigation to the source.
+- Phase 2, stop and look: one evaluator on the key path, the pause, the eval line, the three choices, the stop that a client asks for.
+- Phase 3, stop where you choose: breakpoints on a function and on a line, conditions, stepping, log marks, the stop key.
+- Phase 4, later: go back and run a frame again.
+
+**What was decided in review.** The user confirmed on 2026-11-27 both readings of 5.1 (section 8, question 7). The first grading loop ended at 7 out of 10 after ten rounds (section 11).
+
+**What is open for the user (section 7.9).** Nothing of phase 2 is built before these are settled, and phase 1 waits:
+1. The base of the debugger: design A (every form returns a promise) or design C1 (one explicit stack machine). Section 7.4 compares them, and section 7.7 holds the trampoline review. Codex recommends A.
+2. Two consequences of A: whether constant-space tail calls must be kept, and whether the loading of a module stays a documented exception.
+3. The order of work, and that phase 1 waits until all of this is decided.
+
+## 2. Problem
+
+This section says why tmax needs a debugger for T-Lisp.
 
 tmax has no way to stop a T-Lisp program and look at it. Most of the editor's own logic is T-Lisp, and the plan is to move development work into tmax, where the loops that run the work will also be T-Lisp. Today, when a T-Lisp function fails, the user gets an error and must find the cause by reading code or by adding print statements.
 
-## 2. What exists today (checked against the source and measured 2026-11-27)
+## 3. What exists today (checked against the source and measured 2026-11-27)
+
+This section holds what the source has today and what is missing, with a file and a line for each claim.
 
 The measurements come from `/Users/mekael/.bun/bin/bun run src/tlisp/cli.ts -e '…'` and from small scripts that call `executeAsync` on a new interpreter.
 
-### 2.1 The interpreter
+### 3.1 The interpreter
 
 | Piece | Where | What is there | What is missing |
 |---|---|---|---|
@@ -25,7 +48,7 @@ The measurements come from `/Users/mekael/.bun/bin/bun run src/tlisp/cli.ts -e '
 | Access | `getDebugState()`, `src/tlisp/interpreter.ts:56`. The T-Lisp functions `trace`, `untrace`, `trace-list`, `tlisp-last-error`, `tlisp-last-error-json` and `tlisp-backtrace` (`interpreter.ts:63-120`). | `tlisp-backtrace` shows the live stack. | After an error the live stack is empty. Only a stack saved in a diagnostic lasts, and most errors have none. |
 | Tail calls | Only the sync evaluator makes them (`createTailCall`, `evaluator.ts:1714`; the trampoline is `:309-346`). The async call does not (`:1810-1859`). | | Measured: three tail calls leave 0 frames on the sync path and 4 on the async path (section 8, question 3). |
 
-### 2.2 The two evaluators on the key path
+### 3.2 The two evaluators on the key path
 
 A key press can start T-Lisp on either evaluator. `handleKey` (`src/editor/editor.ts:2632`) passes the key to a mode handler. Which evaluator runs depends on the handler.
 
@@ -55,17 +78,17 @@ Two reasons for that last measurement. The helper `call` does not go through `tr
 
 Measured also: an async builtin does not work inside the sync forms. Inside `async-let`, `(make-promise (lambda () 7))` returns 7 in the body of `if`, `let`, `progn` and `cond`. Inside `when`, and inside a function that `mapcar` calls, it fails with "make-promise requires async evaluation; use async-let". The sync part runs without the evaluation context.
 
-Counted with a text search in the 156 `.tlisp` files of `src/tlisp/core`: `and` 537, `or` 360, `condition-case` 181, `dolist` 91, `when` 36, `unless` 9. In all 1,214 forms. (corrected in section 12.2)
+Counted with a text search in the 156 `.tlisp` files of `src/tlisp/core`: `and` 537, `or` 360, `condition-case` 181, `dolist` 91, `when` 36, `unless` 9. In all 1,214 forms. (corrected in section 7.2)
 
-Why this matters. The async evaluator can wait for a promise: it waits for the result of an async builtin (`evaluator.ts:1877-1878`). The sync evaluator cannot wait without stopping the event loop of the daemon, and then no key can arrive. So a program can stop only where the async evaluator is. Phase 2 begins by making every start of T-Lisp on a key press async (section 7.5, step 1). How that was decided is in section 8, question 6. (corrected in section 12.2)
+Why this matters. The async evaluator can wait for a promise: it waits for the result of an async builtin (`evaluator.ts:1877-1878`). The sync evaluator cannot wait without stopping the event loop of the daemon, and then no key can arrive. So a program can stop only where the async evaluator is. Phase 2 begins by making every start of T-Lisp on a key press async (section 6.5, step 1). How that was decided is in section 8, question 6. (corrected in section 7.2)
 
-### 2.3 Source positions
+### 3.3 Source positions
 
 - A source position is a line, a column and an offset (`src/tlisp/source.ts:6-10`). A form does not know its file. A module is loaded without a file name (`src/tlisp/module-loader.ts:107`), although the parser takes one (`src/tlisp/parser.ts:84-86`). The module registry keeps the path of each module (`module-loader.ts:110`). An editor module has the path `<embedded:name>` (`:126`).
 - `help-source-location` (`src/editor/editor.ts:1640-1668`) searches every loaded module file for `(def… NAME`. It returns the file, the line and six lines of text, or nil. `describe-function` prints it (`src/tlisp/core/commands/describe.tlisp:50-57`, `:83`).
 - `help-follow` (`describe.tlisp:349-356`) describes the word at point. It does not open a file. Two commands do open a file at a line: `helpgrep-jump` (`describe.tlisp:434`) and `grep-ret` (`src/tlisp/core/commands/grep.tlisp:417`). The debugger must connect its own locations to that navigation.
 
-### 2.4 Daemon and client
+### 3.4 Daemon and client
 
 - The daemon has no single request loop. Each connection has its own handler (`src/server/server.ts:1157`). Each piece of data that arrives starts a new pass of that handler. A request that waits holds only its own pass (the `await` at `server.ts:1252`). Other connections are not held. Two requests that arrive in one piece of data are handled one after the other (the loop at `server.ts:1161`).
 - The TUI client sends each key as one `keypress` request and waits for the answer (`src/editor/remote-editor.ts:95-102`, `src/client/tui-client.ts:298`). It drops a request after 30 s (`remote-editor.ts:7`, `:193-196`) and shows an error line (`tui-client.ts:314-315`).
@@ -78,42 +101,64 @@ Why this matters. The async evaluator can wait for a promise: it waits for the r
 - The client of `eval` has a request timeout of its own: `sendRequest(method, params, timeoutMs)`, 30 s by default (`src/client/rpc-client.ts:87`, `:107-112`).
 - When a client disconnects, the daemon deletes its frame (`server.ts:1285-1293`).
 
-### 2.5 The single-process editor
+### 3.5 The single-process editor
 
 `tmax` without a daemon runs the same `handleKey` with another frontend (`src/main.ts:235-243`). That frontend draws after `handleKey` returns (`src/steep/assam.ts:122-126`). It repaints by itself only in terminal mode (`assam.ts:111-120`). Each key starts a new pass of its key handler (`assam.ts:122`).
 
-### 2.6 Client flags
+### 3.6 Client flags
 
 `--last-error`, `--backtrace` and `--diagnostics` (`src/cli/launcher.ts:239-241`). `--backtrace` starts a later evaluation of `(tlisp-backtrace)`, over the socket (`src/client/cli.ts:591`). That call pushes its own frame before the builtin reads the live stack (`evaluator.ts:1855`, `interpreter.ts:109`). So the flag prints one frame, `tlisp-backtrace`, and it does not recover the stack of the evaluation that failed. Measured: after an error, `(tlisp-backtrace)` returns one frame, `0: tlisp-backtrace:1:1`.
 
-### 2.7 Missing
+### 3.7 Missing
 
 Stepping, breakpoints, a stack buffer and debugger commands. Arguments, local variables and an environment for each frame. A stack for most errors. A file name on a frame.
 
-## 3. How other debuggers work
+## 4. Requirements (approved by the user, 2026-11-27)
+
+This section holds the list that the user approved, and the two studies that the list came from.
+
+### 4.1 The list
+
+Ordered by how often users name them.
+
+| # | Requirement | Source of the requirement |
+|---|---|---|
+| R1 | Show values well: a short form for long lists and large structures, with a key to unfold one level | Rust survey: values hard to read is the top complaint. Emacs: one long line. OCaml: lists unfold one element at a time |
+| R2 | Let the user type code at the pause, in the frame under the cursor. Show this as a visible line in the stack buffer, not as a hidden key | Common Lisp: the feature exists and users cannot find it. Loved in IntelliJ, Smalltalk, Common Lisp |
+| R3 | Open on an error with the program alive, and offer numbered choices: continue, return a value from the frame, go back to the top level | Smalltalk, Common Lisp restarts. Clojure users miss it most |
+| R4 | Name every frame with file and line. Put the user's own functions first. Fold the editor's internal frames. Show no frame for a tail call that replaced its caller | Emacs backtrace, Common Lisp, SBCL manual on tail calls |
+| R5 | Breakpoints on a function name, and later on a line, with a condition | Common Lisp: never had real breakpoints. Loved in IntelliJ, Visual Studio, Chrome |
+| R6 | A mark that prints a value and goes on, without editing the code | Logpoints and tracepoints in IntelliJ, Visual Studio, Chrome DevTools |
+| R7 | Stepping runs the real interpreter with a stop mark. It does not rebuild the stack | Smalltalk issue 20173: stepping that rebuilds the stack changes what the program does |
+| R8 | The debugger must not break itself. The variable in 5.2 is the first guard. A fallback for when the debugger itself fails is the second | Smalltalk: an error in the debugger crashes the system |
+| R9 | A pause in one tab does not stop the other tabs | Clojure: pausing one thread makes others time out. Needed for RFC-042 |
+| R10 | Say which phase failed: reading, expanding a macro, or running, with file and line | Clojure `ex-triage` |
+
+**Later, as a fourth phase:** go back to an earlier frame and run it again (Smalltalk, IntelliJ "drop frame"). It is loved, it is the hardest to do correctly, and no tool undoes side effects.
+### 4.2 How other debuggers work
 
 Read from source on this machine: Emacs 30.1 `debug.el`, `edebug.el`, `backtrace.el`; Clojure 1.12.4 `main.clj`, `stacktrace.clj`.
 
-### 3.1 Emacs: the pause is a nested command loop
+#### 4.2.1 Emacs: the pause is a nested command loop
 
 The interpreter does not stop. On an error or a breakpoint the interpreter calls `debug` (`debug.el`). That function opens the `*Backtrace*` buffer and starts a second command loop inside the first one. The paused program waits on the call stack. `debugger-continue` calls `exit-recursive-edit`, `debug` returns, and the interpreter goes on or unwinds the error. Emacs calls this a recursive edit.
 
-### 3.2 Emacs: stepping by changing the program
+#### 4.2.2 Emacs: stepping by changing the program
 
 edebug reads the function's source again and inserts a call before and after every form. Every marked form goes through one wrapper, `edebug-enter`. The wrapper decides whether to stop. A step is a stop that lasts once. Source positions are kept in a list next to the program tree, not inside it.
 
-### 3.3 Emacs: four small rules
+#### 4.2.3 Emacs: four small rules
 
 - Do not enter the debugger twice for one error (`debugger--duplicate-p`).
 - Do not enter the debugger during a redraw (`inhibit-redisplay` check in `debug`).
 - Do not trace while the debugger's own code runs (`inhibit-trace`, bound in `debug`).
 - The stack is a buffer with its own mode, and some frames can be hidden (`backtrace.el`).
 
-### 3.4 Clojure: no pause
+#### 4.2.4 Clojure: no pause
 
 The REPL catches the error, prints a stack trace from the Java runtime, and asks for the next input (`repl-caught`, `main.clj`). It follows the chain of causes to the root cause (`root-cause`). It reports which phase failed: reading, compiling, expanding a macro, or running (`ex-triage`). Stepping is done by tools outside the language.
 
-### 3.5 Smalltalk and Common Lisp
+#### 4.2.5 Smalltalk and Common Lisp
 
 | | Emacs | Smalltalk | Common Lisp |
 |---|---|---|---|
@@ -125,11 +170,11 @@ The REPL catches the error, prints a stack trace from the Java runtime, and asks
 
 Smalltalk's stack is made of ordinary objects, so the debugger can read it, change it and go back in it.
 
-## 4. What users say about other debuggers
+### 4.3 What users say about other debuggers
 
 Collected 2026-11-27 from web pages. Two limits on the evidence: the tool that reads pages cuts long quotations at about 125 characters, so some quotes are fragments. Reddit and Emacs Stack Exchange refuse automated readers and were not read.
 
-### 4.1 What users love
+#### 4.3.1 What users love
 
 | Feature | Where it is praised |
 |---|---|
@@ -144,7 +189,7 @@ Collected 2026-11-27 from web pages. Two limits on the evidence: the tool that r
 | Move the execution point by hand | Visual Studio |
 | Go back in time (record the run) | Visual Studio Enterprise, OCaml bytecode debugger |
 
-### 4.2 What users dislike
+#### 4.3.2 What users dislike
 
 | Problem | Where |
 |---|---|
@@ -161,7 +206,7 @@ Collected 2026-11-27 from web pages. Two limits on the evidence: the tool that r
 | The debugger breaks itself | Smalltalk (an error in the debugger crashes the system) |
 | Neglected, with no maintainer | OCaml, GDB and LLDB |
 
-### 4.3 Which debugger is called the best
+#### 4.3.3 Which debugger is called the best
 
 - **Most features:** Visual Studio (C# and C++). "Visual Studio's debugger is the undisputed king." IntelliJ for Java is described as equal or close.
 - **Changes how people work:** Smalltalk and Common Lisp. "My best debugging experience is still smalltalk from decades ago."
@@ -169,6 +214,8 @@ Collected 2026-11-27 from web pages. Two limits on the evidence: the tool that r
 No survey that ranks debuggers was found.
 
 ## 5. Design decisions (approved by the user, 2026-11-27)
+
+This section holds the two decisions that the user approved (5.1 and 5.2), and then how they work in tmax (5.3 to 5.12).
 
 **5.1 The pause is a nested command loop.** As in Emacs. On an error or a breakpoint the interpreter calls a function that opens the stack buffer and starts a second command loop. The paused program waits on the call stack. Continue ends the second loop and the interpreter goes on. No special evaluator and no second interpreter.
 
@@ -178,16 +225,16 @@ The two decisions above are not changed by review. Sections 5.3 to 5.12 say what
 
 ### 5.3 How 5.1 works in tmax
 
-**One evaluator on the key path.** Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator, and every form that it reaches runs there (section 7.5, step 1). After that change a stop can be taken anywhere in a program. (corrected in section 12.2)
+**One evaluator on the key path.** Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator, and every form that it reaches runs there (section 6.5, step 1). After that change a stop can be taken anywhere in a program. (corrected in section 7.2)
 
-**The pause is a wait inside the async evaluator.** The stop points are in the async evaluator: the boundary of an expression visit (`evalInternalAsync`, `evaluator.ts:409`) and the entry of a function (section 7.6). When a form must stop (an error, a breakpoint, a step), the evaluator does not return from that form. It waits for a promise. On this path the evaluator already waits for promises (`evaluator.ts:1877-1878`). The program stays alive: its frames and their environments exist as long as the wait lasts. The event loop of the daemon stays free, so keys keep being served. This is "the paused program waits on the call stack" of 5.1.
+**The pause is a wait inside the async evaluator.** The stop points are in the async evaluator: the boundary of an expression visit (`evalInternalAsync`, `evaluator.ts:409`) and the entry of a function (section 6.6). When a form must stop (an error, a breakpoint, a step), the evaluator does not return from that form. It waits for a promise. On this path the evaluator already waits for promises (`evaluator.ts:1877-1878`). The program stays alive: its frames and their environments exist as long as the wait lasts. The event loop of the daemon stays free, so keys keep being served. This is "the paused program waits on the call stack" of 5.1.
 
 **The interpreter calls a function, and that function starts the second loop.** At the stop point the evaluator calls the pause function. The pause function gets the facts: the form, the environment of the form, the stack and the error. It runs the T-Lisp function `debugger-enter`, with the variable of 5.2 set. That T-Lisp opens the stack buffer, sets the debugger mode and binds the debugger keys. Then the pause function waits until a debugger command ends the pause.
 
 **The second command loop.** tmax has no T-Lisp loop that reads keys. Its command loop is the key loop of the client plus the key handler of the daemon: the client sends a key, the daemon runs `handleKey`, the client shows the state. The second loop is this loop, run again, for the debugger mode:
 
 1. A key press stops a command. The request of that key press gets one answer: the debugger state. The daemon copies the state to the frame, and the client shows the stack buffer. The program stays paused.
-2. Each next key from that client is a normal `keypress` request. The daemon handles it while the paused evaluation waits (section 2.4: there is no single request loop). The handler loads the state of the frame into the editor (`editing.ts:240`). The mode is now the debugger mode, so `handleKey` sends the key to the debugger's bindings. Those bindings are T-Lisp. After the key, the daemon copies the state back to the frame (`editing.ts:252`), and the client shows it.
+2. Each next key from that client is a normal `keypress` request. The daemon handles it while the paused evaluation waits (section 3.4: there is no single request loop). The handler loads the state of the frame into the editor (`editing.ts:240`). The mode is now the debugger mode, so `handleKey` sends the key to the debugger's bindings. Those bindings are T-Lisp. After the key, the daemon copies the state back to the frame (`editing.ts:252`), and the client shows it.
 3. `Continue` is a T-Lisp command. It does not wait for the program that it resumes. Its primitive checks the ID of the pause and records one pending resume action. Then the command returns, and the paused evaluation keeps its wait. When the command of the debugger has ended without an error, its slice makes the change: it puts back the saved view of the owner, closes the pause, makes the parked work of that owner runnable in its order, and puts the resumed evaluation at the end of the queue. It publishes the state and releases the slice. The request of the `Continue` key answers once, with that state. Only when the resumed evaluation gets a slice does the scheduler load the current state of its owner and end the wait of the pause with the recorded action. The evaluation runs under its own ID and its own owner. Its later pauses, yields, waits and its end are published by its own slices. They never answer the request of `Continue`, and they never finish it. When the command of the debugger fails before the change is made, the pause stays open. Today the handler of a key waits for `handleKey`, and then copies, publishes and restores (`editing.ts:241-255`). That end of the request is replaced for `Continue`. It does not run again when the resumed program has finished. Section 5.4 has the whole sequence, section 5.5 has the transitions, and section 5.6 says how each request ends.
 
 **The request that paused is finished at the pause.** The request of item 1 waits for the first of two things: the end of `handleKey`, or a pause in that frame. At a pause it copies the editor state to the frame, answers once, and ends. It has no later part: no second answer, no later copy to the frame, no later restore of the active frame. Today all of that runs after `await handleKey` (`editing.ts:241-255`). A late copy would overwrite the state that `Continue` publishes. From the pause on, the suspended evaluation belongs to the daemon and to no request.
@@ -200,7 +247,7 @@ The two decisions above are not changed by review. Sections 5.3 to 5.12 say what
 
 **No owner, no stop.** A stop needs an owner that can send keys: a frame of the daemon, or the local owner of the single-process editor. An evaluation without an owner does not stop. This is `tmax -e`, a tool that sends `eval`, and a callback that starts on its own (a process filter, a sentinel). Section 5.6 has the contract of each. An error there makes a report (section 5.8). A breakpoint there is not taken, and the status line says so when the program ends.
 
-**The pause record.** The debugger never reads the live stack or the last-error slot while it is open. The pause function makes one record when the program stops. It has an ID. It holds the frames (name, kind, position of the call, arguments, and the active environment of each frame), the error with its line and its phase, the form that stopped, and the frame that owns the pause. The reason: other tabs can run code between two debugger keys, and the interpreter is shared (section 2.4).
+**The pause record.** The debugger never reads the live stack or the last-error slot while it is open. The pause function makes one record when the program stops. It has an ID. It holds the frames (name, kind, position of the call, arguments, and the active environment of each frame), the error with its line and its phase, the form that stopped, and the frame that owns the pause. The reason: other tabs can run code between two debugger keys, and the interpreter is shared (section 3.4).
 
 **The variable of 5.2.** TypeScript sets the variable and clears it. The debugger's own T-Lisp does not have to remember it, so a mistake in that T-Lisp cannot let the debugger stop inside itself. The variable is set while: (a) a command of the debugger mode runs during a pause; (b) the interpreter evaluates a typed expression, a breakpoint condition or a log mark; (c) a report is built, and when it is published. Section 5.7 has the policy. The stop point looks at the variable first.
 
@@ -278,7 +325,7 @@ One sequence shows who owns each piece of state. Client A starts an insertion co
 
 Shared by all tabs: global T-Lisp variables and the buffers of a workspace, which are kept by name (`src/core/contracts/workspace.ts:84`, `:176`). A change that one tab makes is seen by the other tabs, in the order of the slices. Nothing is rolled back. For that reason a report buffer has the ID of its owner in its name. Two owners never write into one buffer.
 
-**The scheduler.** Today requests overlap. A request changes the active frame, waits, and restores it (`editing.ts:238-255`), and two requests can interleave at their waits. That is not enough. A report must be written under the owner that caused the error, and a resumed program must run under its own owner at every moment. The scheduler is a queue of slices. One slice runs at a time. A slice that begins an external wait or reaches a yield point publishes the state of its owner, releases the editor, and goes to the back of the queue. When it runs again, it loads the current state of its owner. The single-process editor uses the same scheduler with its local owner: every local `handleKey` (`src/steep/assam.ts:122`) enters it as a slice. The scheduler comes in Phase 1 (section 7.4). Phase 2 uses it for the pauses.
+**The scheduler.** Today requests overlap. A request changes the active frame, waits, and restores it (`editing.ts:238-255`), and two requests can interleave at their waits. That is not enough. A report must be written under the owner that caused the error, and a resumed program must run under its own owner at every moment. The scheduler is a queue of slices. One slice runs at a time. A slice that begins an external wait or reaches a yield point publishes the state of its owner, releases the editor, and goes to the back of the queue. When it runs again, it loads the current state of its owner. The single-process editor uses the same scheduler with its local owner: every local `handleKey` (`src/steep/assam.ts:122`) enters it as a slice. The scheduler comes in Phase 1 (section 6.4). Phase 2 uses it for the pauses.
 
 **Selected-frame return.** Choice 2 makes one frame return a value before its time. Each live call has an ID inside its evaluation. The command does four things:
 1. It evaluates the value in the active environment of the frame under the cursor.
@@ -300,7 +347,7 @@ Shared by all tabs: global T-Lisp variables and the buffers of a workspace, whic
 - An evaluation captures its owner when it is admitted, and it keeps that owner across waits, yields and switches of tab. Each slice loads the state of that owner and publishes to it. A publication to a tab that is not active changes the stored view of that tab. It does not select that tab.
 - A pause parks the ordinary work that targets that owner only. A switch of tab, rendering and the cleanup of a life cycle stay admissible. A switch to another tab sends the later editing commands to that tab. A return to the paused tab shows its debugger. Global T-Lisp variables and the buffers of the workspace stay shared.
 - The closing of a tab cleans up its owners. The disconnect of a frame cleans up every owner attached through that frame.
-- **What exists and what is planned.** The frame for each client exists today. Layout tabs do not exist yet: a workspace has `tabs` with the note "reserved for future use" (`workspace.ts:91`). RFC-042 decides layout tabs inside a workspace (`docs/rfcs/RFC-042-agent-aware-workspaces.md:3`, `:32`, `:41`). That model is a prerequisite of the checks with tabs of one client (section 7.5). Until it exists, the tab of an owner is the one layout of its frame, and the checks with two clients stand in for it.
+- **What exists and what is planned.** The frame for each client exists today. Layout tabs do not exist yet: a workspace has `tabs` with the note "reserved for future use" (`workspace.ts:91`). RFC-042 decides layout tabs inside a workspace (`docs/rfcs/RFC-042-agent-aware-workspaces.md:3`, `:32`, `:41`). That model is a prerequisite of the checks with tabs of one client (section 6.5). Until it exists, the tab of an owner is the one layout of its frame, and the checks with two clients stand in for it.
 
 **The transitions.** One slice runs at a time. No execution holds a slice while it waits for queued work.
 
@@ -325,7 +372,7 @@ A typed expression runs as work of the debugger, attached to the pause that exis
 
 ### 5.6 Entry points and completion contract
 
-There are four ways to start an evaluation. Each one has a complete contract here. The phases in section 7 refer to this table and do not redefine it.
+There are four ways to start an evaluation. Each one has a complete contract here. The phases in section 4.1 refer to this table and do not redefine it.
 
 | Entry | Owner and workspace | Entry into the scheduler | First completion | Final completion | Result or error | Can pause | When the client goes away |
 |---|---|---|---|---|---|---|---|
@@ -343,7 +390,7 @@ There are four ways to start an evaluation. Each one has a complete contract her
 
 **The cooperative wait.** The waits are not in one place. The evaluator waits for a native async function directly (`evaluator.ts:1877-1878`), and a wait can be inside that function: `promise-value` waits in the builtin (`src/tlisp/stdlib.ts:380-392`), and the workspace builtins wait in their handlers (`server.ts:1032-1075`). A builtin can also return a T-Lisp promise from a function that has no `await` in it, as the file builtins do. And the evaluator opens such a promise at its own boundaries (`evaluator.ts:1895`, `:1902`). A gate in one place is not enough. The contract: every native operation that starts external work puts the cooperative wait of the evaluation context around that work. The wait does three things. It publishes the state of the owner and releases the editor. It waits. It takes a slice and loads the current state of the owner. Only after that does the implementation go on and change the interpreter, the editor, the frame or the workspace. The same holds when the promise is opened at a boundary of the evaluator: both when the promise is fulfilled and when it is rejected, the evaluation takes its slice again before anything is read or changed. A rejection keeps the error that the operation has today. A continuation of a promise enters through a scheduled invocation, under the ID of its evaluation. The cooperative wait comes in Phase 1.
 
-**The yield point.** A program without an external wait never gives the event loop a turn. Its awaits are on promises that are already resolved, and those do not let a request of another client in. So the evaluation yields by itself. After each 1,000 evaluated expressions it publishes the state of its owner, releases the editor, and gives the event loop one turn. Then it takes a slice, loads the owner's state, and checks its interrupt flag. The number 1,000 is the first value. It can be changed inside the tests. The time of one key press is measured with it (section 7.6). The yield point comes in Phase 2. Code that runs sync, and the loading of a module, cannot be interrupted until it returns.
+**The yield point.** A program without an external wait never gives the event loop a turn. Its awaits are on promises that are already resolved, and those do not let a request of another client in. So the evaluation yields by itself. After each 1,000 evaluated expressions it publishes the state of its owner, releases the editor, and gives the event loop one turn. Then it takes a slice, loads the owner's state, and checks its interrupt flag. The number 1,000 is the first value. It can be changed inside the tests. The time of one key press is measured with it (section 6.6). The yield point comes in Phase 2. Code that runs sync, and the loading of a module, cannot be interrupted until it returns.
 
 **The audit.** The audit has two parts. First, every native operation that starts external work. The search must find the functions with an `await` and the functions that return a T-Lisp promise. Second, every boundary of the evaluator that opens a promise on its own. Today the search finds these:
 
@@ -429,7 +476,7 @@ Three tables say what may enter the scheduler, what waits while a pause is open,
 
 **A control outcome never opens it.** Quit, a nonlocal return, `DebuggerReturn`, the abort of the debugger and a cancellation are not errors (section 5.11). With debugging on, `q` quits the editor as it does without a debugger. No report opens and nothing pauses.
 
-**Phase 1: after the error.** `condition-case` runs on the sync evaluator today (section 2.2). It tries its handler after the body has returned an error (`evaluator.ts:2311`, `:2317`). A caught error does not arrive at a boundary as an error, so it makes no report.
+**Phase 1: after the error.** `condition-case` runs on the sync evaluator today (section 3.2). It tries its handler after the body has returned an error (`evaluator.ts:2311`, `:2317`). A caught error does not arrive at a boundary as an error, so it makes no report.
 
 **Phase 2: at the error.** The debugger stops before any frame is gone. It cannot wait for `condition-case`, because by then the frames are gone. So from Phase 2 on, the body of a `condition-case` runs on the async evaluator, and the evaluation context holds the clauses of each `condition-case` that is open. At the failing expression, before its frame is gone, the stop point asks whether one of the open clauses matches the error under the rule of the interpreter. One matches: the error goes on to that handler, and nothing stops. None matches: the program stops at the failing expression, and the frames and their active environments are alive. A clause that does not match does not keep the debugger away.
 
@@ -476,9 +523,9 @@ The rule of the project: TypeScript provides facts and primitives, and T-Lisp ow
 
 Nothing in the TypeScript column decides what the user sees. Nothing in the T-Lisp column touches the socket or the control flow of the evaluator.
 
-### 5.10 The lessons of section 4 in this design
+### 5.10 The lessons of section 4.3 in this design
 
-| Section 4 says | The design |
+| Section 4.3 says | The design |
 |---|---|
 | Values are hard to read (Rust, OCaml, Emacs) | R1: a short form for every value, one key for one more level |
 | The stack is hard to read (Emacs: one long line per frame) | One row for each frame, with a fixed number of short columns |
@@ -487,7 +534,7 @@ Nothing in the TypeScript column decides what the user sees. Nothing in the T-Li
 | Breakpoints are weak or absent (Common Lisp, OCaml) | Phase 3: breakpoints on a name and on a line, with a condition |
 | Stepping is awkward, or shows expanded code. Code stays instrumented (Emacs) | R7: the stop mark is in the interpreter. No function is rewritten. A macro can be stopped in at its own line |
 | Fix the code and go on is limited (IntelliJ, Delve) | A new `(defun …)` typed on the eval line takes effect for the calls that come after it. A frame that is already open keeps its old code |
-| Going back does not undo side effects | Phase 4 keeps the warning of section 6: no tool undoes side effects |
+| Going back does not undo side effects | Phase 4 keeps the warning of section 4.1: no tool undoes side effects |
 | It is hard to set up (JavaScript, OCaml) | Nothing to set up. The buffer opens on an error |
 | It slows the program | With no stop armed, the stop mark is one test per form. Phase 3 has a test for the time of one key press |
 | The debugger breaks itself (Smalltalk) | R8: the variable, the T-Lisp rule for a failed command, the emergency abort, and the inhibition of the building and the publication of a report |
@@ -503,13 +550,13 @@ One visit of one expression has one contract. Sections 5.4, 5.8 and 7 use it and
 2. **Update the frame.** When the expression opens a scope, the active environment of the frame becomes the child environment while the body runs.
 3. **Schedule and check the cancellation.** On the async path, on every visit, also while the inhibition of the debugger is set: count the yield budget, and look for a cancellation. At the limit of the budget, the execution publishes the current state of its owner, releases the slice, gives the event loop one turn, and takes admission again (section 5.5). A yield makes no pause and closes no pause.
 4. **Check the stops of the debugger.** On the async path only, and only when the variable of 5.2 is not set: is a breakpoint armed for this location, is a step waiting, is the interrupt flag set. When one of them says yes, the program pauses here (section 5.3), and the pause holds the visit open. The inhibition suppresses the stops of the debugger. It does not suppress the scheduling and the cancellation.
-5. **Evaluate.** An atom gives its value. A `quasiquote` runs its async traversal (section 7.5, step 1). A macro call is expanded on the async path, and the expansion is evaluated under the provenance of the macro call (below). A call enters a new frame.
-6. **An error is made.** At the first boundary that sees the error, the failure snapshot is taken (Phase 1). It is complete and immutable, and it is taken before any environment is given back and before any frame leaves the stack. The rule is in section 7.4. Then the error is compared with the boundaries that consume errors (below). One of them will consume it: the error goes on, and nothing stops. None will: the program pauses at this expression (Phase 2).
+5. **Evaluate.** An atom gives its value. A `quasiquote` runs its async traversal (section 6.5, step 1). A macro call is expanded on the async path, and the expansion is evaluated under the provenance of the macro call (below). A call enters a new frame.
+6. **An error is made.** At the first boundary that sees the error, the failure snapshot is taken (Phase 1). It is complete and immutable, and it is taken before any environment is given back and before any frame leaves the stack. The rule is in section 6.4. Then the error is compared with the boundaries that consume errors (below). One of them will consume it: the error goes on, and nothing stops. None will: the program pauses at this expression (Phase 2).
 7. **Exit, on every path.** A visit gives back any active environment it changed, and it ends. It never pops the frame of a call because an expression ended. A call boundary pushes one frame after its arguments are evaluated, and pops that same frame exactly once when the call returns, fails or unwinds. A nested visit can end while the frame of the call around it is still live. A pause that is abandoned takes the same exit.
 
 **Control outcomes are not failures.** Quit, a normal nonlocal return, `DebuggerReturn`, the abort of the debugger and a cancellation are control outcomes. They pass through the boundaries of expressions and calls with the normal cleanup. They do not make or replace a failure snapshot, a diagnostic or a report, and nothing pauses on them. Quit becomes a typed control outcome in the evaluator and at the command boundary. Today it is an error whose message is `EDITOR_QUIT_SIGNAL`: `editor-quit` returns it (`src/editor/api/bindings-ops.ts:59`), the `q` of the command line returns it (`:77`), and the command boundary knows it by its message after the evaluation (`src/editor/editor.ts:2534`, `:2540`). Phase 1 changes the producers and the consumers to the typed outcome. An ordinary error of the user whose text is `EDITOR_QUIT_SIGNAL` stays an error.
 
-**Errors that a form consumes.** A `condition-case` registers its matching clauses while its body runs. `assert-error` consumes the error of its operand and returns true. When the operand succeeds, it makes a new error of its own (`evaluator.ts:2256-2268`). So the evaluation context holds *active boundaries that consume errors*, not only clauses. While the operand of `assert-error` runs, a boundary is registered that consumes any error of the operand. Before a pause, the stop point checks the active boundaries in propagation order. It suppresses the pause when one of them will consume the error. A boundary is removed before its handler runs, and before it makes its own error. So an error from a handler, and the error of an `assert-error` whose operand succeeded, are checked against the boundaries outside them, and can pause. Phase 2 audits every other form that consumes an error on purpose, and registers it (section 7.5, step 1). A boundary that consumes errors does not consume a control outcome.
+**Errors that a form consumes.** A `condition-case` registers its matching clauses while its body runs. `assert-error` consumes the error of its operand and returns true. When the operand succeeds, it makes a new error of its own (`evaluator.ts:2256-2268`). So the evaluation context holds *active boundaries that consume errors*, not only clauses. While the operand of `assert-error` runs, a boundary is registered that consumes any error of the operand. Before a pause, the stop point checks the active boundaries in propagation order. It suppresses the pause when one of them will consume the error. A boundary is removed before its handler runs, and before it makes its own error. So an error from a handler, and the error of an `assert-error` whose operand succeeded, are checked against the boundaries outside them, and can pause. Phase 2 audits every other form that consumes an error on purpose, and registers it (section 6.5, step 1). A boundary that consumes errors does not consume a control outcome.
 
 **The provenance of a macro expansion.** A quote returns the expression itself (`evaluator.ts:822`), and an expansion returns what the macro made (`src/tlisp/evaluator/function-calls.ts:79`). Syntax from the definition of the macro can keep a position in the file of that definition. That position must not become a place where the program stops. So the execution keeps a provenance apart from the source positions:
 - The evaluation of an expansion is marked as coming from its macro call, also for a nested expansion.
@@ -527,11 +574,11 @@ One visit of one expression has one contract. Sections 5.4, 5.8 and 7 use it and
 
 The report renders only this representation. The eval line of Phase 2 uses the live environment of the paused frame. That is a different thing.
 
-**Read errors are before any visit.** An error of the reader is made before there is an expression to visit. It is a requirement of Phase 1 on its own (section 7.4).
+**Read errors are before any visit.** An error of the reader is made before there is an expression to visit. It is a requirement of Phase 1 on its own (section 6.4).
 
 ### 5.12 Ownership and execution boundaries
 
-Two tables hold the decisions of layout, snapshot, module and quit in one place. The phases in section 7 use them and do not infer them again.
+Two tables hold the decisions of layout, snapshot, module and quit in one place. The phases in section 4.1 use them and do not infer them again.
 
 **State ownership.**
 
@@ -555,52 +602,35 @@ Two tables hold the decisions of layout, snapshot, module and quit in one place.
 | An inline `defmodule` that an async evaluation reaches | when the form is evaluated on the async path | after its last body form | yes. Breakpoints, steps and error pauses work in its body forms | as today: registration, exports and order are kept | a report or a pause, as in any other form | it passes |
 | The load of a module through the sync loader (`src/tlisp/module-loader.ts:107`) | at the sync `execute` | when the module is loaded | no | as today | a report of Phase 1 | it passes. The load cannot be interrupted until it returns |
 
-## 6. Requirements (approved by the user, 2026-11-27)
+## 6. Phases (each one usable on its own)
 
-Ordered by how often users name them.
-
-| # | Requirement | Source of the requirement |
-|---|---|---|
-| R1 | Show values well: a short form for long lists and large structures, with a key to unfold one level | Rust survey: values hard to read is the top complaint. Emacs: one long line. OCaml: lists unfold one element at a time |
-| R2 | Let the user type code at the pause, in the frame under the cursor. Show this as a visible line in the stack buffer, not as a hidden key | Common Lisp: the feature exists and users cannot find it. Loved in IntelliJ, Smalltalk, Common Lisp |
-| R3 | Open on an error with the program alive, and offer numbered choices: continue, return a value from the frame, go back to the top level | Smalltalk, Common Lisp restarts. Clojure users miss it most |
-| R4 | Name every frame with file and line. Put the user's own functions first. Fold the editor's internal frames. Show no frame for a tail call that replaced its caller | Emacs backtrace, Common Lisp, SBCL manual on tail calls |
-| R5 | Breakpoints on a function name, and later on a line, with a condition | Common Lisp: never had real breakpoints. Loved in IntelliJ, Visual Studio, Chrome |
-| R6 | A mark that prints a value and goes on, without editing the code | Logpoints and tracepoints in IntelliJ, Visual Studio, Chrome DevTools |
-| R7 | Stepping runs the real interpreter with a stop mark. It does not rebuild the stack | Smalltalk issue 20173: stepping that rebuilds the stack changes what the program does |
-| R8 | The debugger must not break itself. The variable in 5.2 is the first guard. A fallback for when the debugger itself fails is the second | Smalltalk: an error in the debugger crashes the system |
-| R9 | A pause in one tab does not stop the other tabs | Clojure: pausing one thread makes others time out. Needed for RFC-042 |
-| R10 | Say which phase failed: reading, expanding a macro, or running, with file and line | Clojure `ex-triage` |
-
-**Later, as a fourth phase:** go back to an earlier frame and run it again (Smalltalk, IntelliJ "drop frame"). It is loved, it is the hardest to do correctly, and no tool undoes side effects.
-
-## 7. Phases (each one usable on its own)
+This section says what each phase builds, and how each requirement is checked.
 
 The phases use the contract of sections 5.4, 5.6, 5.7, 5.11 and 5.12 and do not redefine it.
 
-### 7.1 Each requirement has a phase and a check
+### 6.1 Each requirement has a phase and a check
 
 | Requirement | Phase | How it is checked |
 |---|---|---|
 | R1 Show values well | 1 | A list of 50 numbers and a hashmap three levels deep each show one short line. One key shows one more level. |
 | R2 Type code at the pause | 2 | Type `(+ n 1)` on the eval line with the cursor on the frame that has `n`. The result shows under the line. Also in a frame paused inside a nested `let`, with a shadowed name. |
-| R3 Open on an error, numbered choices | 2 | Choices 1, 2 and 3 each do what section 7.5 says. |
+| R3 Open on an error, numbered choices | 2 | Choices 1, 2 and 3 each do what section 6.5 says. |
 | R4 Name every frame | 1 | Each row shows the call location of its frame when the source has it, and opens it. Checked with a call in module A to a function defined in module B, and with a builtin and a function defined in a string. User frames are open, editor frames are folded. A tail call is shown as section 8, question 3 says. |
 | R5 Breakpoints with a condition | 3 | A breakpoint on a function name and one on a line, each with and without a condition. Also inside `when`, inside `condition-case` and inside `mapcar`, and on a line that runs several times. |
 | R6 A mark that prints and goes on | 3 | A log mark on a line that runs three times prints three lines and does not stop. |
 | R7 Stepping in the real interpreter | 3 | Step into, over and out stop on the lines listed in the test, with lines that are visited several times, with a body that is one symbol, and with a caller whose body is one call. The result and the side effects of the program do not change. |
-| R8 The debugger must not break itself | 2 | Each covered failure has one test (section 7.5). A failed command leaves the pause. Two in a row end it, and the editor is as before. |
+| R8 The debugger must not break itself | 2 | Each covered failure has one test (section 6.5). A failed command leaves the pause. Two in a row end it, and the editor is as before. |
 | R9 A pause does not stop the other tabs | 1 for the slices and the reports, 2 for the pause and the interrupt, and again in 3 | Tabs of one client: A pauses, the user works in B, and A is intact on return. Two pauses, an independent continue, a closed tab. Two clients: the isolation of two attachments, a shared variable, a disconnect. The layout tab of RFC-042 is a prerequisite of the checks with tabs. |
 | R10 Say which phase failed | 1 | A read error, a macro error and a run error each show their phase and their position. |
 
-**Clarifications of the requirements.** The text of section 6 is the text the user approved, and it is not changed. Review showed five places where it needs one more sentence:
+**Clarifications of the requirements.** The text of section 4.1 is the text the user approved, and it is not changed. Review showed five places where it needs one more sentence:
 - R4 and R10: a row navigates to the call location that was captured, whatever the kind and the origin of the called function. A builtin, and a function defined in a string, can have a call location that opens. "No source for this frame" means that the row has no captured call location. A captured location whose text is not available reports that the source is not available. The first line makes the same distinction for the failure location. The reason: `traceEnter` reads the position from the expression of the call (`src/tlisp/evaluator/function-calls.ts:115-116`, `:127`) and does not look at the definition of the called function.
-- R3: "continue" at an error gives the expression that failed a value, because an error in T-Lisp is a returned value and not a signal (section 7.5).
+- R3: "continue" at an error gives the expression that failed a value, because an error in T-Lisp is a returned value and not a signal (section 6.5).
 - R8 covers the failures of section 5.3 and no others. It does not promise a recovery from a damaged interpreter.
 - R9: the contract of section 5.4 says what a tab may hold while another tab is paused, waits or runs.
 - The tracker asks for "stop" from the TUI client. It means a pause that the user asks for while the program runs (section 5.4, steps 10 to 12). It does not mean the end of the program.
 
-### 7.2 How this maps to the tracker (#367)
+### 6.2 How this maps to the tracker (#367)
 
 The tracker has three phases.
 - **Phase 1, see the stack:** a stack for each evaluation, and a report for each owner, with the arguments, the local variables of the snapshot, and navigation to the source.
@@ -612,21 +642,21 @@ The issue had its phases in another order: its Phase 2 had the breakpoints, and 
 The tracker names design points to settle first. They are settled here: the pause in section 5.3, tail calls in section 8 question 3, keys during a pause in section 5.3, and the line between TypeScript and T-Lisp in section 5.9. Its test rule is kept.
 
 **The tracker was corrected in review rounds 3 to 5.** The local copy `ISSUE-367.md` matches this RFC. The GitHub issue is not changed by this review. The corrections:
-1. "A hook at every function call." A function that the higher-order helper calls has no frame today (`src/tlisp/stdlib.ts:322-336`, section 2.2). The copy names that exception.
+1. "A hook at every function call." A function that the higher-order helper calls has no frame today (`src/tlisp/stdlib.ts:322-336`, section 3.2). The copy names that exception.
 2. "`Enter` on a frame jumps to its source line, the way `describe-function` does." `describe-function` shows a file and a line (`src/tlisp/core/commands/describe.tlisp:50-57`). `help-follow` describes the word at point (`describe.tlisp:349-356`). Two commands do open a file at a line: `helpgrep-jump` (`describe.tlisp:434`) and `grep-ret` (`src/tlisp/core/commands/grep.tlisp:417`). The copy says that the debugger connects its own locations to that navigation.
 3. "A tail call shows no frame for the function that made the call." That is true on the sync path only. On the key path the caller has a frame (section 8, question 3). The test in the copy names the path.
-4. "The interpreter is synchronous." Some key handlers start on the async evaluator and some on the sync one (section 2.2). Phase 2, step 1 makes them all async.
+4. "The interpreter is synchronous." Some key handlers start on the async evaluator and some on the sync one (section 3.2). Phase 2, step 1 makes them all async.
 5. The two other ways to pause (return a special value and continue later; a second interpreter). Section 5.1 replaces them.
 6. "Stop" from the TUI client. The copy says that it is a pause that the user asks for.
 
-### 7.3 Test method for every phase
+### 6.3 Test method for every phase
 
 - Unit tests go through the editor fixture (`createStartedEditor`, `test/helpers/editor-fixture.ts:292`).
 - The client path is tested with an in-process daemon on a private socket and with real TUI clients on pseudo-terminals (`src/core/pty.ts`).
 - Every new test runs first against the previous commit and must fail there (`docs/learnings.md`).
 - Every phase ends with the type checks and the full test suite. Phase 2, step 1 changes how a large part of the editor's code runs, so that step ends with the full test suite on its own.
 
-### 7.4 Phase 1: see the stack
+### 6.4 Phase 1: see the stack
 
 No pause. The control flow of the evaluator does not change. The request handling of the daemon changes: the scheduler and the cooperative wait of section 5.6 come in this phase. The single-process editor uses the same scheduler with its local owner.
 
@@ -705,11 +735,11 @@ Checks for Phase 1. Each one is a test.
 43. `insert`: a T-Lisp error keeps its diagnostic and goes back to the caller. No report buffer opens.
 44. A failure put into the formatting of a report, a failure put into the publication of a frame, and a listener of the state change that evaluates T-Lisp which fails: there is no second debugger, the original error is not replaced, the layout is put back, and no evaluation and no request is left stranded.
 
-### 7.5 Phase 2: stop and look
+### 6.5 Phase 2: stop and look
 
 Built, in TypeScript:
 1. **One evaluator on the key path.** This comes first, and it ends with the full test suite on its own. The rule: every evaluation of T-Lisp that is reachable from a key press goes through the async evaluator, in one evaluation context.
-   - **Every entry point.** Today the handlers start T-Lisp in two ways (section 2.2). The normal-mode bindings use the async evaluator. The insert handler uses both. The replace, visual and command-line handlers, and some native code, use the sync one. Each handler that starts T-Lisp and each native call back into T-Lisp waits for the async evaluator and passes the evaluation context on. The async result goes back through the callers. No handler starts an evaluation and leaves it alone.
+   - **Every entry point.** Today the handlers start T-Lisp in two ways (section 3.2). The normal-mode bindings use the async evaluator. The insert handler uses both. The replace, visual and command-line handlers, and some native code, use the sync one. Each handler that starts T-Lisp and each native call back into T-Lisp waits for the async evaluator and passes the evaluation context on. The async result goes back through the callers. No handler starts an evaluation and leaves it alone.
    - **The forms that evaluate an expression of the program** get handlers on the async path, as `if`, `let`, `cond`, `progn` and `while` have them (`evaluator.ts:768-780`): `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq` and `set!`, `defvar`, `return-from`, `assert-type` and `assert-error`. And `unquote` and `unquote-splicing`, which today call the sync one (`evaluator.ts:1439`, `:1507`).
    - **The higher-order builtins.** `funcall`, `apply`, `mapcar`, `filter`, `sort` and `stable-sort` call the function through the traced async call boundary (`stdlib.ts:479-524`). The thunk of `make-promise` and the continuation of `promise-then` do the same, under the ID of their evaluation. Today they call the function directly (`stdlib.ts:419-423`, `:462-467`). `run-hooks` runs each hook function through the same boundary (`src/editor/api/hook-ops.ts:157`).
    - **Macros.** A macro call is expanded on the async path. The macro function gets an async form, as a lambda has one (`createMacro`, `evaluator.ts:1677`). Today the expansion is a sync call on both paths (`src/tlisp/evaluator/function-calls.ts:75`).
@@ -745,9 +775,9 @@ Built, in T-Lisp:
 13. **`debugger-interrupt`.** The stop command. It sends an interrupt request for an evaluation of its own owner (section 5.4, steps 10 to 12). In this phase it is an `M-x` command. The stop key of the TUI client is bound to it in Phase 3.
 
 Checks for Phase 2, step 1 (one evaluator on the key path). Each one is a test.
-1. The audit: a list of every start of T-Lisp that a key press can reach, with the kind of each one. The forms that still use the sync evaluator are the ones that only define. Every other form goes through the async evaluator, in each of `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq`, `defvar` and `return-from`. This is the measurement of section 2.2 with the opposite result.
+1. The audit: a list of every start of T-Lisp that a key press can reach, with the kind of each one. The forms that still use the sync evaluator are the ones that only define. Every other form goes through the async evaluator, in each of `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq`, `defvar` and `return-from`. This is the measurement of section 3.2 with the opposite result.
 2. The same through `funcall`, `apply`, `mapcar`, `filter`, `sort`, `run-hooks`, a macro body, `unquote`, `unquote-splicing`, the thunk of `make-promise` and the continuation of `promise-then`.
-3. `(make-promise (lambda () 7))` inside `when` and inside a function that `mapcar` calls returns 7 (section 2.2).
+3. `(make-promise (lambda () 7))` inside `when` and inside a function that `mapcar` calls returns 7 (section 3.2).
 4. `return-from` inside `when` leaves the function with its value.
 5. The full test suite passes.
 6. `quasiquote` on the async path: a pause and a resume inside an `unquote` and inside an `unquote-splicing`; a quasiquote two levels deep, where only the inner unquote is active; the order of two splices; an error inside an unquote. The result and the side effects equal those of the sync traversal.
@@ -827,10 +857,10 @@ Checks for the interrupt and for the end of a request, with real TUI clients. Ea
 58. While A is paused, a finite expression typed on its eval line crosses several yield budgets. Before it ends, an editing request of another client is answered within one second. Another tab of the client of A stays usable. The expression shows its result, and no second debugger opens.
 59. The typed expression is cancelled at a yield. The original pause, the selected frame and the live environments are still there.
 
-### 7.6 Phase 3: stop where you choose
+### 6.6 Phase 3: stop where you choose
 
 Built, in TypeScript:
-1. **The stop mark (R7).** One check at the boundary of an expression visit on the async path (`evalInternalAsync`, `evaluator.ts:409`). Every visit of an expression enters there once (section 5.11), atoms included. With no stop armed, the check is one test of a flag. With a stop armed, the check compares the source identity, the line and the kind of the expression with the armed stops. Nothing is written into a function, and no definition changes. So the program runs as it is, and nothing stays instrumented after debugging. Here the design does not follow edebug (section 3.2), which reads the function again and changes it.
+1. **The stop mark (R7).** One check at the boundary of an expression visit on the async path (`evalInternalAsync`, `evaluator.ts:409`). Every visit of an expression enters there once (section 5.11), atoms included. With no stop armed, the check is one test of a flag. With a stop armed, the check compares the source identity, the line and the kind of the expression with the armed stops. Nothing is written into a function, and no definition changes. So the program runs as it is, and nothing stays instrumented after debugging. Here the design does not follow edebug (section 4.2.2), which reads the function again and changes it.
 2. **The function-entry stop.** A breakpoint on a function name stops after the arguments are bound and before the first expression of the body runs (`evaluator.ts:1120`, `:1155`).
 3. **Armed stops as a fact.** T-Lisp keeps the breakpoints. It gives the armed stops to TypeScript with one primitive: a function name, or a source identity and a line, with a condition or a log expression.
 4. **Step marks.** Three kinds, each armed for one step: into, over and out.
@@ -903,23 +933,187 @@ Checks for Phase 3. Each one is a test.
 20. Arguments on the same line as their call, two calls that are siblings on one line, an argument of several lines, and a recursive function: the stops are the lines listed in the test. Call IDs tell the recursive calls apart.
 21. A condition of a breakpoint that computes for a long time, and an expression of a log mark that computes for a long time: while each one runs, a key of another client is answered within one second. Each one yields at each budget, keeps its state across the yield, and ends with its result. No debugger opens.
 
-### 7.7 Phase 4, later: go back
+### 6.7 Phase 4, later: go back
 
 Run an earlier frame again. The work that the program has done is not undone. R9 holds for every phase and is tested with two tabs.
 
+## 7. The base of the debugger: findings and directions (2026-11-27)
+
+This part was added after the first review loop. It holds what codex and three research reports found about question 6, a correction to section 3, a comparison of the designs, and the decisions that are open. The grading loop in section 11 did not see this part. Sources are in section 10.10.
+
+### 7.1 What question 6 asks
+
+Section 8, question 6, asks the user to confirm one change before phase 2 is built: every T-Lisp reachable from a key press moves to the async evaluator. The user said they would read it first. On 2026-11-27 the user asked for the question to be put to codex, and for a check against other systems, "to be sure we aren't missing any options or gotchas".
+
+### 7.2 Corrections to section 3
+
+Codex checked section 3 against the source. Three statements were too broad.
+
+| Section 3 said | The source shows | Evidence |
+|---|---|---|
+| About 1,214 forms run on the path that cannot wait | The number reproduces as a text count (1,214 by text, 1,161 as list heads outside comments and strings, in 156 files). It is a count of how common the forms are. It is not a count of places where the debugger cannot stop. It leaves out assignment, higher-order calls and macros | `REVIEW/codex-question6-review.md`, part 1 |
+| Normal mode starts its command on the async evaluator | Normal mode also runs T-Lisp on the sync evaluator before the command starts: for splash clearing, pending-state queries, keymap lookup and recording. Some of these call editor logic written in T-Lisp | `src/editor/handlers/normal-handler.ts:48`, `:58`, `:65`, `:225`, `:253` |
+| The debugger will stop anywhere | The proposal keeps the module loader sync. A module body can hold any form. A key press that loads a module is an exception to the rule | `src/tlisp/module-loader.ts:107`, `src/tlisp/evaluator/module-forms.ts:262–265` |
+
+Two more facts came out of the reviews:
+
+- **The sync tail-call trampoline is not a stack machine.** It stores the next tail call (`{ type: "tail-call", funcExpr, argExprs, env }`), and nothing else. Each pass of its loop still calls `this.eval` for the function expression, for each argument and for the body. So it is "a loop with recursion inside each pass", not a flat loop over a data stack. Evidence: `src/tlisp/evaluator.ts:312–342`, `src/tlisp/types.ts:197–202`.
+- **The async path does not keep constant-space tail calls today.** An async lambda body calls `evalAsync` normally, and async application makes the call without a tail record. Evidence: `src/tlisp/evaluator.ts:1155`, `:1834–1858`.
+
+### 7.3 What could change in T-Lisp behavior
+
+No `.tlisp` file needs to change for either design. Behavior can still change by accident. Codex named these constructs, with the place in the code:
+
+| Construct | What could change |
+|---|---|
+| Tail calls | Constant-space tail recursion is lost on a path that keeps its callers. The editor has real recursive code: Fikra collects thread rows recursively (`src/tlisp/core/fikra/thread.tlisp:542–548`) |
+| `sort`, `stable-sort` | JavaScript's `Array.sort` cannot wait for a comparison. An async or a resumable sort must be written, and the order of comparisons may change |
+| `funcall`, `apply`, `mapcar`, `filter` | Callback order and error information. The current helper discards error metadata (`src/tlisp/stdlib.ts:322–336`) |
+| `when`, `unless`, `and`, `or` | Short-circuiting and the exact return values |
+| `condition-case`, `assert-error` | They consume errors on purpose. The debugger must not stop on an error that they handle |
+| `setq`, `set!`, `defvar` | A value may be a promise before it is stored |
+| Promises and `async-let` | Async evaluation and async input mode are two separate switches. Moving to the async evaluator does not turn async input on (`src/tlisp/async.ts:6–17`) |
+| Hooks and mode activation | Hook order, and the policy of logging a failed hook and running the next |
+| Process filters and sentinels | The order of output events |
+| Macros and quasiquote | The two environments (macro and caller) and the order of side effects |
+| Tail position | The tail flag is not passed through `when`, `unless`, `and` and `or` today (`src/tlisp/evaluator.ts:2037`, `:2057`, `:2532`, `:2554`) |
+
+Rule from codex: "Do not silently change these language rules as part of debugger plumbing." Each intended change gets its own stated contract and tests.
+
+### 7.4 The designs compared
+
+Five designs can make the sync path pausable. "Frame" here means a record of work that is still pending.
+
+| Design | How it works | Stops anywhere | Can inspect and change the stack | Can rerun a frame | Cost in tmax |
+|---|---|---|---|---|---|
+| **A. Every form returns a promise** | A pause is a promise that resolves on Continue | Yes, except sync module loading | Yes, if live frames are kept | No | Extend the existing async evaluator. Each sync escape in it must be converted. Tail calls lose constant space unless that is fixed first. Speed not measured |
+| **B. Stop only where the code can already wait** | Leave the interpreter as it is | No | Partly | No | None to build. The debugger has large blind regions |
+| **C1. One explicit stack machine** | `eval` becomes `step(state)`. A pause is "stop calling step" | Yes, at every step | Yes. Frames are plain data | Yes | A control-flow rewrite of most of the evaluator (about 50 control-flow sites, 20 to 30 frame kinds). Builtins that call Lisp become steps |
+| **C2. Generators** | `eval` yields to pause | Yes | No. Frames are opaque | No | A rewrite, and every builtin that calls Lisp becomes a generator |
+| **D. Worker thread** | The interpreter blocks on another thread | Only where the worker polls | Only what the worker reports | No | Editor state lives on the other thread. Bun's worker API is "still experimental" |
+
+**A hybrid of A and C1 is possible.** One explicit machine, with a sync driver and an async driver. It gives one semantics and no promise per expression for ordinary work. Its risk is the full C1 rewrite plus the effect and driver integration. Codex would consider it "for a separately justified interpreter redesign", not for this debugger.
+
+**Against the ten requirements.** Codex checked each design against R1 to R10. A meets all ten, except in sync module loads. C1 meets all ten. B meets them only in part. D meets them, and it contradicts 5.1's "no second interpreter". No design gives R9 (other tabs keep working) by itself: all need a scheduler and event-loop yields.
+
+### 7.5 What other systems show
+
+**A sync interpreter can host a debugger without promises.** Emacs does it with a nested command loop. Its manual: "Since a break is a recursive edit, all the usual editing facilities of Emacs are available; you can even run programs that will enter the debugger recursively." tmax cannot copy this exactly, because its interpreter is TypeScript on an event loop, and a JavaScript call stack cannot wait for a key.
+
+**Projects that made everything pausable found it costly, and some refused.**
+
+- Clojure's async library: translating everything "complicates things and causes the logic of one library to infect the code of an entire JVM".
+- SqueakJS, a Smalltalk interpreter in JavaScript, measured four designs. "Every suspendable function (that is every method) needs to be a generator" was about 8 times slower than its flat design on Chrome.
+- A generator in every function and a promise from every form have the same cause of cost: work on every call.
+
+**A second option the RFC did not have.** With the Debug Adapter Protocol, the editor never sits under the paused program. It asks for the stack, the scopes and the variables, and sends Continue. tmax has a daemon and a client, so this shape fits it.
+
+**The stack across waits is always reconstructed, and it costs.** V8: async stack traces "come with major overhead". Kotlin: capturing a creation stack for each coroutine "can significantly reduce your application's performance".
+
+**One attempt to make async code debuggable changed how the program ran, and was withdrawn** (cljs-devtools issue 20).
+
+### 7.6 Gotchas that apply to tmax
+
+From the research on editors with a debugger:
+
+- **Code that draws the screen cannot use the interactive debugger.** Emacs: "Emacs's usual debugging mechanisms are unusable, for technical reasons."
+- **Timers and process output keep running while the debugger is open.** A timer then sees the debugger's buffer, not the user's.
+- **The debugger must not depend on the code it debugs.** Emacs runs its debugger compiled. Pharo ships a separate emergency debugger, because an error in the debugger can crash the system.
+- **"Restart a method in a debugger is a goto."** Side effects are not undone.
+- **Stepping can change what the program does.** Pharo issue 20173 is open: fast stepping rebuilt the stack, and `ensure:` handlers never ran.
+- **Stopping a loop is a separate problem from debugging.** A sync interpreter needs a quit flag that is checked at safe points.
+- **Typing code in the debugger sees the wrong context unless it is fixed.** Emacs: "The debugger alters certain important variables, and the current buffer, as part of its operation".
+- **Do not gate the debugger on wall-clock heuristics.** Medley did, and "the clock resolution is too coarse" on modern machines.
+- **An accidental abort loses the paused program.** Genera disables Abort by default.
+
+From the research on pausable interpreters:
+
+- **CPS breaks the host's exceptions.** T-Lisp error handling and tail calls would have to be expressed as machine steps.
+- **A debugger written in T-Lisp runs on the same interpreter.** It must be re-entrant, or run on a second interpreter.
+- **A tight machine loop still blocks the event loop.** C1 needs scheduled yields as much as A does.
+
+### 7.7 The trampoline review, with measurements
+
+Codex reviewed the sync evaluator read-only and built a small proof: a stack machine for a subset of T-Lisp (numbers, symbols, lambda, application, `if`, `progn`), 217 lines. The lead ran the proof again and got the same picture.
+
+| Workload | Recursive evaluator | Stack machine | Machine / recursive |
+|---|---|---|---|
+| Non-tail sum, 100,000 calls deep | Stack overflow in all 5 runs | 148 ms | not defined |
+| Tail loop, 100,000 iterations | 54 ms | 107 ms | 2.0 times |
+| Non-tail sum, 200 runs of 500 calls | 53 ms | 122 ms | 2.3 times |
+| Tail loop, 200 runs of 500 iterations | 49 ms | 118 ms | 2.4 times |
+
+- The machine paused at step 12 with the stack `progn`, `arguments`, `if` (bottom to top), and continued to the same result (16) without running an expression again.
+- The tail loop kept a stack of 2. The deep non-tail sum reached 100,002 frames.
+- **These numbers do not predict tmax's evaluator.** The proof has no macros, mutation, optional parameters, handlers, source positions or editor callbacks. It does not compare A with C1.
+
+Codex's verdict on the trampoline: "Is the existing trampoline reusable as the top-level machine loop? No, not in a meaningful implementation sense." On C1: "C1 is a rewrite of evaluation control flow. Calling it an extension of the trampoline understates both its scope and its verification burden."
+
+### 7.8 What codex recommends, and what it requires first
+
+Codex recommends **A** for this debugger, for one reason: each step can be reviewed on its own. The sync escapes in the async evaluator are visible in three places (`src/tlisp/evaluator.ts:782`, `:1826`, `:1880`), and each can be converted in a separate change. C1 changes how every pending computation is represented.
+
+Codex does not approve the RFC's version of A as written. Before it would approve A, it requires:
+
+1. **An audited list of every entry point** on the key path, so that no user callback silently re-enters sync evaluation.
+2. **A written policy for promise values.** Sync evaluation accepts a promise as a value. Async evaluation resolves it.
+3. **A deliberate decision on tail calls**, with evidence of bounded memory if constant-space tail calls must be kept. Codex favors an async driver that carries the next call as a raw result, as the sync path does.
+4. **Correct error stops before the stack unwinds**, live environments, frame return and cleanup.
+5. **Resumable replacements for native callback loops**, including sorting.
+6. **The owner isolation, responsiveness, debugger-failure and real-editor performance checks.**
+
+Before it would approve C1, it requires a complete frame and transition specification, differential checks against today's evaluation, demonstrated constant-space tail chains, pause and continue tests in every evaluation family, two-owner scheduling tests, and real editor benchmarks with a performance budget.
+
+No performance number exists for either design in tmax. The benchmark for normal-mode keys (`bench/micro-keynorm.ts`) does not cover insert, replace, visual or command-line paths. The T-Lisp benchmark (`bench/micro-tlisp.ts:53`, `:59`) measures the sync evaluator only.
+
+### 7.9 The decisions that are open
+
+All of these go to the user. Nothing of phase 2 is built before they are settled.
+
+1. **The base: A or C1.** Codex recommends A. The research shows the cost of A in other projects and names C1 as the design with more capability and a larger rewrite. The user chose to decide after the trampoline review, which is in 7.7.
+2. **Tail calls.** If A is chosen: must constant-space tail calls be kept on the converted paths? The RFC today accepts that async callers are retained and puts a change to async tail calls out of scope (section 9). Keeping them is more work and it is a separate decision.
+3. **Sync module loading.** Keep it as a documented exception, or make loading suspendable too.
+4. **The order of work.** Codex: the runtime change lands on its own, with the full suite and paired performance measurements, before any pause is built.
+5. **Whether phase 1 waits.** The user decided on 2026-11-27 that phase 1 waits until everything is decided.
+
 ## 8. Open questions
+
+This section holds the questions that are answered from the source, and the questions that wait for the user.
+
+**Statements in conflict.** Some statements in this document disagree. Both are kept. Each line names the statement of section 7 that settles it. The decision is the user's.
+
+| Where | One statement | The other | Settled by |
+|---|---|---|---|
+| 5.3, and 6.5 step 1 | Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator. That is design A | 7.4 compares five designs, and 7.9 decision 1 says that the base is the choice of the user | 7.9, decision 1 |
+| 3.2 | 1,214 forms is the count of the forms on the path that cannot wait | 7.2: it is a count of how common the forms are. It is not a count of places where the debugger cannot stop | 7.2 |
+| 3.2 | The bindings of normal mode start on the async evaluator | 7.2: normal mode also runs T-Lisp on the sync evaluator before the command | 7.2 |
+| 5.3 | After that change a stop can be taken anywhere in a program | 7.2: the loader of a module stays sync, and the body of a module can hold any form | 7.2, and 7.9 decision 3 |
+| 6 | Each phase is usable on its own, and phase 1 comes first | 7.9 decision 5: phase 1 waits until everything is decided | 7.9, decision 5 |
+| 6.3, and 6.5 step 1 | The change of the runtime is step 1 of phase 2. It ends with the full test suite | 7.8, and 7.9 decision 4: the change of the runtime lands on its own, before any pause is built, with paired measurements of performance | 7.9, decision 4 |
+| 9 | A change to tail calls on the async path is out of scope | 7.9 decision 2: tail calls are a decision for the user | 7.9, decision 2 |
+
+**What codex requires before it approves design A (7.8), and where this document has it.** This is a cross-check, not a decision.
+
+| Codex requires | In this document |
+|---|---|
+| 1. An audited list of every entry point on the key path | 3.2 has the table of today. 6.5, step 1, has the audit and the list of the exceptions |
+| 2. A written policy for promise values | Not in this document yet |
+| 3. A deliberate decision on tail calls | Open: 7.9, decision 2. The paths of today are in 8, question 3 |
+| 4. Error stops before the stack unwinds, live environments, frame return and cleanup | 5.4 (selected-frame return), 5.11 (the visit), 6.4 item 3, and the checks of 6.5 |
+| 5. Resumable replacements for the native loops that call back, with sorting | 6.5, step 1, sends the higher-order builtins, the hooks and the quasiquote through the async boundary. That `sort` needs a replacement of its own is in 7.3 only |
+| 6. The checks of owner isolation, responsiveness, debugger failure and performance | 6.4 checks 38 and 42, 6.5 (the interrupt, the failures), 6.6 check 13. The benchmark of 6.6 is for one key of normal mode only (7.8) |
 
 Questions 1 to 5 are answered from the source and from measurements in review round 1. Question 6 waits for the user. Question 7 is decided by the user (2026-11-27).
 
 1. **Where the stack buffer lives in the TUI. Answered, and made exact in round 4.** A buffer in a window of the frame that ran the command. It is shown the way `*Help*` is shown today (`describe-to-help`, `src/tlisp/core/commands/describe.tlisp:24`). It is not a window over the code. That would need a new kind of window in the client. A buffer needs nothing new. There is one buffer for each owner frame, named `*Backtrace:<owner-id>*`. The frames of a workspace share its buffers (`src/core/contracts/workspace.ts:84`, `:176`), so one buffer with a fixed name would let two frames write into it.
 
-2. **How a condition is written. Answered.** A T-Lisp expression, evaluated in the environment of the stopped frame with the variable of 5.2 set (section 7.6). A condition that fails does not open a second debugger. The program stops at the breakpoint, and the buffer shows the error.
+2. **How a condition is written. Answered.** A T-Lisp expression, evaluated in the environment of the stopped frame with the variable of 5.2 set (section 6.6). A condition that fails does not open a second debugger. The program stops at the breakpoint, and the buffer shows the error.
 
 3. **What a tail call shows. Answered from the code.** It depends on the path. The buffer shows the frames that the path keeps. It does not guess.
-   - Sync path (the CLI, and the forms of section 2.2 until Phase 2, step 1). The frame of the caller is popped before the next call runs (`evaluator.ts:334-336`; `function-calls.ts:143`). The caller is gone. Measured: a tail call of three levels leaves 0 frames. The buffer shows no frame for the caller, because no frame is there.
+   - Sync path (the CLI, and the forms of section 3.2 until Phase 2, step 1). The frame of the caller is popped before the next call runs (`evaluator.ts:334-336`; `function-calls.ts:143`). The caller is gone. Measured: a tail call of three levels leaves 0 frames. The buffer shows no frame for the caller, because no frame is there.
    - Async path (the bindings of normal mode today, and every key press after Phase 2, step 1). There is no tail call. Each call has its own frame (`evaluator.ts:1810-1859`). Measured: the same program leaves 4 frames, the top-level call and one for each of the three calls. The buffer shows the caller, because the caller is really on the stack.
-   - So R4 holds on both paths. On the sync path a frame was replaced, and the buffer does not show it. On the async path no frame was replaced, and there is nothing to hide. The tracker's test must name the path (section 7.2).
-   - For stepping, on the key path "the frame above" is the caller, also after a tail call (section 7.6).
+   - So R4 holds on both paths. On the sync path a frame was replaced, and the buffer does not show it. On the async path no frame was replaced, and there is nothing to hide. The tracker's test must name the path (section 6.2).
+   - For stepping, on the key path "the frame above" is the caller, also after a tail call (section 6.6).
    - A deep tail recursion on the key path makes one frame for each call. Rule 4 of Phase 1 keeps the frames nearest to the error.
 
 4. **How much a value is shortened. Decided.** One line of at most 80 characters. Two levels deep. At most 10 elements of a list, then "…". A value that contains itself shows `<cycle>`. One key shows one more level, and the same limits hold for what it shows.
@@ -927,25 +1121,29 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
 5. **Remote debugging.** Not designed here. The daemon already serves more than one client, so the debugger needs nothing new for a client on another machine. The transport does. A second daemon is not the fallback of R8. The fallback is in section 5.3, and it needs T-Lisp for its rule and TypeScript for its last step.
 
 6. **One evaluator on the key path. WAITING FOR THE USER.**
-   - *The question is open.* Section 12 holds the findings about it: the corrections to section 2 (12.2), the comparison of five designs (12.4), and the trampoline review with its measurements (12.7). The user decides after the trampoline review.
+   - *The question is open.* Section 7 holds the findings about it: the corrections to section 3 (7.2), the comparison of five designs (7.4), and the trampoline review with its measurements (7.7). The user decides after the trampoline review.
    - The design takes this way. The user said on 2026-11-27 that they will read it first. It is not confirmed, and nothing of it is built.
-   - *The problem.* 5.1 says that the interpreter calls a function and the program waits. That needs the async evaluator. Today much code on the key path runs on the sync evaluator (section 2.2), which cannot wait. There the program cannot stop where an expression fails, and a breakpoint is not taken.
-   - *The evidence.* The default branch of `evalListAsync` calls the sync evaluator (`evaluator.ts:781-782`). The higher-order helper is sync and gives no frame (`stdlib.ts:322-336`). Hooks and macro bodies run sync (`src/editor/api/hook-ops.ts:55-56`; `src/tlisp/evaluator/function-calls.ts:75`). The insert handler starts T-Lisp on both evaluators. The replace, visual and command-line handlers start on the sync one (section 2.2). Measured: an async builtin fails inside `when` and inside `mapcar` even under `async-let`. A text search counts 1,214 of these forms in the editor's own T-Lisp.
-   - *What the design says.* Phase 2 begins with the change in section 7.5, step 1: every start of T-Lisp on a key press goes to the async evaluator, with async handlers for the forms, the async call boundary for the higher-order builtins and for hooks, and the async expansion of a macro. Then R2, R3, R5 and R7 hold in every form of a program, with no exception for the user to remember.
+   - *The problem.* 5.1 says that the interpreter calls a function and the program waits. That needs the async evaluator. Today much code on the key path runs on the sync evaluator (section 3.2), which cannot wait. There the program cannot stop where an expression fails, and a breakpoint is not taken.
+   - *The evidence.* The default branch of `evalListAsync` calls the sync evaluator (`evaluator.ts:781-782`). The higher-order helper is sync and gives no frame (`stdlib.ts:322-336`). Hooks and macro bodies run sync (`src/editor/api/hook-ops.ts:55-56`; `src/tlisp/evaluator/function-calls.ts:75`). The insert handler starts T-Lisp on both evaluators. The replace, visual and command-line handlers start on the sync one (section 3.2). Measured: an async builtin fails inside `when` and inside `mapcar` even under `async-let`. A text search counts 1,214 of these forms in the editor's own T-Lisp.
+   - *What the design says.* Phase 2 begins with the change in section 6.5, step 1: every start of T-Lisp on a key press goes to the async evaluator, with async handlers for the forms, the async call boundary for the higher-order builtins and for hooks, and the async expansion of a macro. Then R2, R3, R5 and R7 hold in every form of a program, with no exception for the user to remember.
    - *The cost.* The change touches how a large part of the editor's code runs. It ends with the full test suite on its own, before any pause is built. It adds handlers to the existing evaluator. It is not a special evaluator, and it is not a second interpreter, so 5.1 holds.
    - *The other way.* Keep the sync part. The program then stops only at the edge of that part, the user cannot type code in the expression that failed, and breakpoints and steps are not taken in 1,214 forms of the editor's own code. The requirements R2, R3, R5 and R7 would hold only in part. For that reason the design does not take it.
    - *What the user is asked to decide.* Whether the design may take this way. A no means that Phases 2 and 3 are written again with the limits of the sync part.
 
 7. **Two readings of 5.1 in section 5.3. DECIDED BY THE USER on 2026-11-27.** Section 5.3 keeps the text of 5.1 and reads it in two ways that the text did not settle. The user confirmed both readings. The text of 5.1 is not changed.
    - *Reading a.* "The paused program waits on the call stack" means that the program waits as a suspended call inside the async evaluator, and the event loop stays free. A wait on the stack of JavaScript itself would stop the daemon, and then no key could reach the nested loop.
-   - *Reading b.* The daemon answers the key press that caused the pause as soon as the pause begins, and the program waits on in the background, owned by the daemon. The request answers in the same way at the first external wait of a command (a file, a process or a timer). If the answer waited for the program, the TUI client would drop the request after 30 s (`src/editor/remote-editor.ts:7`) and would not show the stack buffer (section 2.4). The single-process editor needs the same: one draw at the pause.
+   - *Reading b.* The daemon answers the key press that caused the pause as soon as the pause begins, and the program waits on in the background, owned by the daemon. The request answers in the same way at the first external wait of a command (a file, a process or a timer). If the answer waited for the program, the TUI client would drop the request after 30 s (`src/editor/remote-editor.ts:7`) and would not show the stack buffer (section 3.4). The single-process editor needs the same: one draw at the pause.
    - The coach of round 1 proposed this mechanism and called it a change to 5.1. This RFC does not change 5.1.
 
 ## 9. Out of scope
 
+This section lists what the debugger does not do.
+
 Time travel debugging, native code debugging, a debugger for TypeScript code, and watchpoints that stop when any value changes (a later addition after R5). Also: moving the execution point by hand, saving breakpoints to a file, a second daemon as a fallback debugger, and a change to tail calls on the async path.
 
 ## 10. Sources
+
+This section lists the sources of the design (10.1 to 10.9), and the sources of section 7 (10.10).
 
 All read or found on 2026-11-27, for later use.
 
@@ -1111,8 +1309,153 @@ All read or found on 2026-11-27, for later use.
 ### 10.9 Not readable with the tools available
 
 Reddit, Emacs Stack Exchange, Stack Overflow, Medium, the JetBrains blog and SauceLabs refused automated readers. They were not read.
+### 10.10 Sources for section 7
+
+Section 7 rests on five documents in `REVIEW/` at the root of the worktree, and on the pages that three of them quote. The two codex reviews contain no link.
+
+#### 10.10.1 The documents
+
+- `REVIEW/codex-question6-review.md`. Codex on question 6: the corrections to section 3, the constructs whose behavior could change, the five designs, and what codex requires before it approves one of them.
+- `REVIEW/codex-trampoline-review.md`. Codex on the sync tail-call trampoline, with the small proof.
+- `REVIEW/proof.ts` and `REVIEW/results.txt`. The stack machine for a subset of T-Lisp, and the numbers of section 7.7.
+- `REVIEW/research-editors-with-debuggers.md`. The research on other editors and Lisp machines: sections A1 to A7 for each system, then a comparison, the options that one interpreter may miss, the gotchas, and what was not read.
+- `REVIEW/interpreter-suspension-research.md`. The research on ways to pause an interpreter without promises everywhere.
+- `REVIEW/async-runtimes-research.md`. The research on debuggers in runtimes where the code is async.
+
+#### 10.10.2 Other editors and Lisp machines
+
+Grouped as in the report, by system.
+
+- **A1. GNU Emacs.** The Emacs Lisp Reference Manual, 14 pages:
+  - [The Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger.html)
+  - [Recursive Editing](https://www.gnu.org/software/emacs/manual/html_node/elisp/Recursive-Editing.html)
+  - [Using Edebug](https://www.gnu.org/software/emacs/manual/html_node/elisp/Using-Debugger.html)
+  - [Debugger Commands](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger-Commands.html)
+  - [Internals of the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Internals-of-Debugger.html)
+  - [Invoking the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Invoking-the-Debugger.html)
+  - [Debugging the Emacs Lisp Sources](https://www.gnu.org/software/emacs/manual/html_node/elisp/Error-Debugging.html)
+  - [Debugging Redisplay](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugging-Redisplay.html)
+  - [Infinite Loops](https://www.gnu.org/software/emacs/manual/html_node/elisp/Infinite-Loops.html)
+  - [Timers](https://www.gnu.org/software/emacs/manual/html_node/elisp/Timers.html)
+  - [Instrumenting](https://www.gnu.org/software/emacs/manual/html_node/elisp/Instrumenting.html)
+  - [Edebug Execution Modes](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Execution-Modes.html)
+  - [Jumping](https://www.gnu.org/software/emacs/manual/html_node/elisp/Jumping.html)
+  - [Edebug Recursive Edit](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Recursive-Edit.html)
+- **A2. Smalltalk and Pharo.**
+  - [Pharo issue 20173, fast step through changes the program behavior](https://github.com/pharo-project/pharo/issues/20173)
+  - [Pharo issue 5427, the debugger on a dead process hangs the image](https://github.com/pharo-project/pharo/issues/5427)
+  - [Pharo issue 17250, exceptions during stepping are captured and discarded](https://github.com/pharo-project/pharo/issues/17250)
+  - [Pharo dev list, how the debugger opens](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/4F67NDTMQCEJXSCXFQN6BJ5LIXCKS7M)
+  - [Pharo dev list, message W7GQI7ND](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/W7GQI7NDERFBNDW2JW4O6PHTEPWIF2IO)
+  - [Pharo dev archive, reinstating the UI thread after debugging](https://pharo-dev.pharo.narkive.com/tIAl2WMy/reinstating-original-ui-thread-after-debugging)
+  - [Ed, the emergency debugger of Pharo](https://thepharo.dev/2020/05/13/ed-your-new-emergency-debugger/)
+- **A3. Common Lisp with SLIME and SLY.**
+  - [The SLIME manual](https://elpa.nongnu.org/nongnu-devel/doc/slime.html)
+  - [SLIME, communication style](https://www.quicklisp.org/beta/UNOFFICIAL/docs/slime/doc/Communication-style.html)
+  - [Sly](https://joaotavora.github.io/sly/)
+  - [Sly on GitHub](https://github.com/joaotavora/sly)
+- **A4. ClojureScript and Clojure.**
+  - [Figwheel Main](https://github.com/bhauman/figwheel-main)
+  - [Dirac](https://github.com/binaryage/dirac)
+  - [FlowStorm, the user guide](https://flow-storm.github.io/flow-storm-debugger/user_guide.html)
+  - [cljs-devtools issue 20](https://github.com/binaryage/cljs-devtools/issues/20)
+- **A5. The Debug Adapter Protocol.**
+  - [The overview of the protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
+- **A6. JetBrains and coroutines.**
+  - [Kotlin, coroutines debugging](https://kotlinlang.org/docs/coroutines-debugging.html)
+  - [Kotlin, debug coroutines with IDEA](https://kotlinlang.org/docs/debug-coroutines-with-idea.html)
+  - [IntelliJ IDEA, debug Kotlin coroutines](https://www.jetbrains.com/help/idea/debug-kotlin-coroutines.html)
+- **A7. Genera and Medley.**
+  - [Genera, the Display Debugger](https://github.com/htayj/lisp-machine-container-museum/blob/main/docs/genera/debugger-and-display-debugger.md)
+  - [Interlisp and Medley, the FAQ](https://interlisp.org/project/faqs)
+  - [The Interlisp primer, debugging](https://primer.interlisp.org/debugging)
+
+The sections B to E of the report (the comparison, the options, the gotchas, and what was not read) quote the pages above and add no link.
+
+#### 10.10.3 Ways to pause an interpreter
+
+Grouped as in the report, by section.
+
+- **1. Continuation-passing style and an explicit stack machine.**
+  - [Might, CPS by example](https://matt.might.net/articles/by-example-continuation-passing-style)
+  - [Might, CPS conversion](https://matt.might.net/articles/cps-conversion)
+  - [Holk, CPS interpreters](https://theincredibleholk.org/blog/2013/11/27/continuation-passing-style-interpreters)
+  - [Gibbons, arXiv 2111.10413](https://arxiv.org/abs/2111.10413)
+- **2. Delimited continuations.**
+  - [Racket, continuations](https://docs.racket-lang.org/reference/cont.html)
+  - [Guile, delimited continuations](https://wingolog.org/archives/2010/02/26/guile-and-delimited-continuations)
+  - [Tübingen notes on shift and reset](https://ps-tuebingen-courses.github.io/pl1-lecture-notes/19-shift-reset/shift-reset.html)
+  - [okmij on continuations](https://okmij.org/ftp/continuations/index.html)
+- **3. Generators and function coloring.**
+  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
+  - [ClassDojo, red-blue function mistakes in JavaScript](https://engineering.classdojo.com/2022/03/25/red-blue-function-mistakes-in-js)
+- **4. Threads: a worker thread that runs the interpreter.**
+  - [Node, worker threads](https://nodejs.org/api/worker_threads.html)
+  - [MDN, Atomics.wait](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/wait)
+  - [Bun workers](https://bun.sh/docs/api/workers)
+  - [Bun issue 17537](https://github.com/oven-sh/bun/issues/17537)
+- **5. Genera, the Lisp machines.**
+  - [Genera documentation, University of Hamburg](https://www.chai.uni-hamburg.de/~moeller/symbolics-info/genera/genera.html)
+- **6. Stacks as heap objects.**
+  - [Ingalls, Design Principles Behind Smalltalk](https://www.cs.virginia.edu/~evans/cs655/readings/smalltalk.html)
+  - [The Squeak wiki, the debugger](https://wiki.squeak.org/squeak/2131)
+  - [Squeak issue 148, restart and ensure](https://github.com/squeak-smalltalk/squeak-object-memory/issues/148)
+- **7. Instrumentation: Edebug.**
+  - [The Emacs Lisp manual, an older mirror](https://www.math.utah.edu/docs/info/elisp_16.html)
+- **8. Lively Kernel: three ways to keep the state of an execution in JavaScript.**
+  - [The Lively Kernel presentation](https://lively-kernel.org/repository/webwerkstatt/users/cschuster/presentation2_print.html)
+
+#### 10.10.4 Debuggers in runtimes where the code is async
+
+Grouped as in the report, by section.
+
+- **1. JavaScript: V8, Chrome DevTools, the Node inspector.**
+  - [V8, faster async functions and promises](https://v8.dev/blog/fast-async)
+  - [The Chrome DevTools Protocol, the JavaScript domain](https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/json/js_protocol.json)
+  - [Node, getting started with debugging](https://nodejs.org/learn/getting-started/debugging)
+  - [Chrome DevTools, the reference](https://developer.chrome.com/docs/devtools/javascript/reference)
+  - [nodejs/node issue 11865](https://github.com/nodejs/node/issues/11865)
+- **2. Python asyncio and pdb.**
+  - [Python, the asyncio debugger](https://docs.python.org/3/library/asyncio-dev.html)
+  - [python/cpython issue 121468](https://github.com/python/cpython/issues/121468)
+- **3. Erlang and Elixir.**
+  - [Erlang, the debugger User's Guide](https://www.erlang.org/doc/apps/debugger/debugger_chapter.html)
+  - [Erlang, the `int` module](https://www.erlang.org/doc/apps/debugger/int.html)
+  - [Elixir, IEx.Helpers](https://iex.hexdocs.pm/IEx.Helpers.html)
+- **4. ClojureScript and core.async.**
+  - [Go block best practices](https://clojure.org/guides/core_async_go)
+  - [The core.async reference](https://clojure.github.io/core.async/reference.html)
+  - [ask.clojure.org 598, cljs cannot use js-debugger in a go block](https://ask.clojure.org/index.php/598/cljs-cannot-use-js-debugger-in-go-block)
+- **5. SqueakJS, Smalltalk in the browser.**
+  - [The SqueakJS README](https://raw.githubusercontent.com/codefrau/SqueakJS/main/README.md)
+  - [SqueakJS, the JIT notes](https://squeak.js.org/docs/jit.md.html)
+- **6. Bun.**
+  - [The Bun debugger](https://bun.com/docs/runtime/debugger)
+- **7. Scheme: Racket and Guile.**
+  - [Racket, debugging](https://docs.racket-lang.org/reference/debugging.html)
+  - [Racket, the stepper](https://docs.racket-lang.org/stepper/index.html)
+  - [DrRacket, the debugger](https://docs.racket-lang.org/drracket/debugger.html)
+  - [Racket, continuations](https://docs.racket-lang.org/guide/conts.html)
+  - [The Guile manual, continuations](https://www.gnu.org/software/guile/manual/html_node/Continuations.html)
+- **What "everything async" costs.**
+  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
+  - [MDN, the async function](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function)
 
 ## 11. Review record
+
+**How to read the numbers in this record.** The entries below were written during the first grading loop. They name the sections by the numbers they had then, and the text of each entry is kept. This table gives the number of each old section in the present document.
+
+| Old section | Old title | Present section |
+|---|---|---|
+| 1 | Problem | 2 |
+| 2 | What exists today | 3 |
+| 3 | How other debuggers work | 4.2 |
+| 4 | What users say about other debuggers | 4.3 |
+| 5 | Design decisions | 5 (unchanged) |
+| 6 | Requirements | 4.1 |
+| 7 | Phases | 6 |
+| 8, 9, 10, 11 | Open questions, out of scope, sources, review record | unchanged |
+| 12, 13 | The base of the debugger, and its sources | 7, and 10.10 |
 
 Codex grades the RFC from 1 to 10. Then codex writes a coach document for the round. The RFC is changed as the coach says, and each new fact is checked against the source before it is written.
 
@@ -1279,274 +1622,3 @@ The grader writes that a grade from 7 to 9 means: buildable, with gaps that a ca
 - Section 8, question 6 waits for the user: one evaluator on the key path. The design takes that way. The user said they will read it first. Nothing of it is confirmed.
 - The checks with tabs of one client (section 7.5) need the layout tab of RFC-042. It is decided there and not built.
 - The tracker: the local copy `ISSUE-367.md` matches the RFC. The GitHub issue #367 is not changed.
-
-## 12. The base of the debugger: findings and directions (2026-11-27)
-
-This part was added after the first review loop. It holds what codex and three research reports found about question 6, a correction to section 2, a comparison of the designs, and the decisions that are open. The grading loop in section 11 did not see this part. Sources are in section 13.
-
-### 12.1 What question 6 asks
-
-Section 8, question 6, asks the user to confirm one change before phase 2 is built: every T-Lisp reachable from a key press moves to the async evaluator. The user said they would read it first. On 2026-11-27 the user asked for the question to be put to codex, and for a check against other systems, "to be sure we aren't missing any options or gotchas".
-
-### 12.2 Corrections to section 2
-
-Codex checked section 2 against the source. Three statements were too broad.
-
-| Section 2 said | The source shows | Evidence |
-|---|---|---|
-| About 1,214 forms run on the path that cannot wait | The number reproduces as a text count (1,214 by text, 1,161 as list heads outside comments and strings, in 156 files). It is a count of how common the forms are. It is not a count of places where the debugger cannot stop. It leaves out assignment, higher-order calls and macros | `REVIEW/codex-question6-review.md`, part 1 |
-| Normal mode starts its command on the async evaluator | Normal mode also runs T-Lisp on the sync evaluator before the command starts: for splash clearing, pending-state queries, keymap lookup and recording. Some of these call editor logic written in T-Lisp | `src/editor/handlers/normal-handler.ts:48`, `:58`, `:65`, `:225`, `:253` |
-| The debugger will stop anywhere | The proposal keeps the module loader sync. A module body can hold any form. A key press that loads a module is an exception to the rule | `src/tlisp/module-loader.ts:107`, `src/tlisp/evaluator/module-forms.ts:262–265` |
-
-Two more facts came out of the reviews:
-
-- **The sync tail-call trampoline is not a stack machine.** It stores the next tail call (`{ type: "tail-call", funcExpr, argExprs, env }`), and nothing else. Each pass of its loop still calls `this.eval` for the function expression, for each argument and for the body. So it is "a loop with recursion inside each pass", not a flat loop over a data stack. Evidence: `src/tlisp/evaluator.ts:312–342`, `src/tlisp/types.ts:197–202`.
-- **The async path does not keep constant-space tail calls today.** An async lambda body calls `evalAsync` normally, and async application makes the call without a tail record. Evidence: `src/tlisp/evaluator.ts:1155`, `:1834–1858`.
-
-### 12.3 What could change in T-Lisp behavior
-
-No `.tlisp` file needs to change for either design. Behavior can still change by accident. Codex named these constructs, with the place in the code:
-
-| Construct | What could change |
-|---|---|
-| Tail calls | Constant-space tail recursion is lost on a path that keeps its callers. The editor has real recursive code: Fikra collects thread rows recursively (`src/tlisp/core/fikra/thread.tlisp:542–548`) |
-| `sort`, `stable-sort` | JavaScript's `Array.sort` cannot wait for a comparison. An async or a resumable sort must be written, and the order of comparisons may change |
-| `funcall`, `apply`, `mapcar`, `filter` | Callback order and error information. The current helper discards error metadata (`src/tlisp/stdlib.ts:322–336`) |
-| `when`, `unless`, `and`, `or` | Short-circuiting and the exact return values |
-| `condition-case`, `assert-error` | They consume errors on purpose. The debugger must not stop on an error that they handle |
-| `setq`, `set!`, `defvar` | A value may be a promise before it is stored |
-| Promises and `async-let` | Async evaluation and async input mode are two separate switches. Moving to the async evaluator does not turn async input on (`src/tlisp/async.ts:6–17`) |
-| Hooks and mode activation | Hook order, and the policy of logging a failed hook and running the next |
-| Process filters and sentinels | The order of output events |
-| Macros and quasiquote | The two environments (macro and caller) and the order of side effects |
-| Tail position | The tail flag is not passed through `when`, `unless`, `and` and `or` today (`src/tlisp/evaluator.ts:2037`, `:2057`, `:2532`, `:2554`) |
-
-Rule from codex: "Do not silently change these language rules as part of debugger plumbing." Each intended change gets its own stated contract and tests.
-
-### 12.4 The designs compared
-
-Five designs can make the sync path pausable. "Frame" here means a record of work that is still pending.
-
-| Design | How it works | Stops anywhere | Can inspect and change the stack | Can rerun a frame | Cost in tmax |
-|---|---|---|---|---|---|
-| **A. Every form returns a promise** | A pause is a promise that resolves on Continue | Yes, except sync module loading | Yes, if live frames are kept | No | Extend the existing async evaluator. Each sync escape in it must be converted. Tail calls lose constant space unless that is fixed first. Speed not measured |
-| **B. Stop only where the code can already wait** | Leave the interpreter as it is | No | Partly | No | None to build. The debugger has large blind regions |
-| **C1. One explicit stack machine** | `eval` becomes `step(state)`. A pause is "stop calling step" | Yes, at every step | Yes. Frames are plain data | Yes | A control-flow rewrite of most of the evaluator (about 50 control-flow sites, 20 to 30 frame kinds). Builtins that call Lisp become steps |
-| **C2. Generators** | `eval` yields to pause | Yes | No. Frames are opaque | No | A rewrite, and every builtin that calls Lisp becomes a generator |
-| **D. Worker thread** | The interpreter blocks on another thread | Only where the worker polls | Only what the worker reports | No | Editor state lives on the other thread. Bun's worker API is "still experimental" |
-
-**A hybrid of A and C1 is possible.** One explicit machine, with a sync driver and an async driver. It gives one semantics and no promise per expression for ordinary work. Its risk is the full C1 rewrite plus the effect and driver integration. Codex would consider it "for a separately justified interpreter redesign", not for this debugger.
-
-**Against the ten requirements.** Codex checked each design against R1 to R10. A meets all ten, except in sync module loads. C1 meets all ten. B meets them only in part. D meets them, and it contradicts 5.1's "no second interpreter". No design gives R9 (other tabs keep working) by itself: all need a scheduler and event-loop yields.
-
-### 12.5 What other systems show
-
-**A sync interpreter can host a debugger without promises.** Emacs does it with a nested command loop. Its manual: "Since a break is a recursive edit, all the usual editing facilities of Emacs are available; you can even run programs that will enter the debugger recursively." tmax cannot copy this exactly, because its interpreter is TypeScript on an event loop, and a JavaScript call stack cannot wait for a key.
-
-**Projects that made everything pausable found it costly, and some refused.**
-
-- Clojure's async library: translating everything "complicates things and causes the logic of one library to infect the code of an entire JVM".
-- SqueakJS, a Smalltalk interpreter in JavaScript, measured four designs. "Every suspendable function (that is every method) needs to be a generator" was about 8 times slower than its flat design on Chrome.
-- A generator in every function and a promise from every form have the same cause of cost: work on every call.
-
-**A second option the RFC did not have.** With the Debug Adapter Protocol, the editor never sits under the paused program. It asks for the stack, the scopes and the variables, and sends Continue. tmax has a daemon and a client, so this shape fits it.
-
-**The stack across waits is always reconstructed, and it costs.** V8: async stack traces "come with major overhead". Kotlin: capturing a creation stack for each coroutine "can significantly reduce your application's performance".
-
-**One attempt to make async code debuggable changed how the program ran, and was withdrawn** (cljs-devtools issue 20).
-
-### 12.6 Gotchas that apply to tmax
-
-From the research on editors with a debugger:
-
-- **Code that draws the screen cannot use the interactive debugger.** Emacs: "Emacs's usual debugging mechanisms are unusable, for technical reasons."
-- **Timers and process output keep running while the debugger is open.** A timer then sees the debugger's buffer, not the user's.
-- **The debugger must not depend on the code it debugs.** Emacs runs its debugger compiled. Pharo ships a separate emergency debugger, because an error in the debugger can crash the system.
-- **"Restart a method in a debugger is a goto."** Side effects are not undone.
-- **Stepping can change what the program does.** Pharo issue 20173 is open: fast stepping rebuilt the stack, and `ensure:` handlers never ran.
-- **Stopping a loop is a separate problem from debugging.** A sync interpreter needs a quit flag that is checked at safe points.
-- **Typing code in the debugger sees the wrong context unless it is fixed.** Emacs: "The debugger alters certain important variables, and the current buffer, as part of its operation".
-- **Do not gate the debugger on wall-clock heuristics.** Medley did, and "the clock resolution is too coarse" on modern machines.
-- **An accidental abort loses the paused program.** Genera disables Abort by default.
-
-From the research on pausable interpreters:
-
-- **CPS breaks the host's exceptions.** T-Lisp error handling and tail calls would have to be expressed as machine steps.
-- **A debugger written in T-Lisp runs on the same interpreter.** It must be re-entrant, or run on a second interpreter.
-- **A tight machine loop still blocks the event loop.** C1 needs scheduled yields as much as A does.
-
-### 12.7 The trampoline review, with measurements
-
-Codex reviewed the sync evaluator read-only and built a small proof: a stack machine for a subset of T-Lisp (numbers, symbols, lambda, application, `if`, `progn`), 217 lines. The lead ran the proof again and got the same picture.
-
-| Workload | Recursive evaluator | Stack machine | Machine / recursive |
-|---|---|---|---|
-| Non-tail sum, 100,000 calls deep | Stack overflow in all 5 runs | 148 ms | not defined |
-| Tail loop, 100,000 iterations | 54 ms | 107 ms | 2.0 times |
-| Non-tail sum, 200 runs of 500 calls | 53 ms | 122 ms | 2.3 times |
-| Tail loop, 200 runs of 500 iterations | 49 ms | 118 ms | 2.4 times |
-
-- The machine paused at step 12 with the stack `progn`, `arguments`, `if` (bottom to top), and continued to the same result (16) without running an expression again.
-- The tail loop kept a stack of 2. The deep non-tail sum reached 100,002 frames.
-- **These numbers do not predict tmax's evaluator.** The proof has no macros, mutation, optional parameters, handlers, source positions or editor callbacks. It does not compare A with C1.
-
-Codex's verdict on the trampoline: "Is the existing trampoline reusable as the top-level machine loop? No, not in a meaningful implementation sense." On C1: "C1 is a rewrite of evaluation control flow. Calling it an extension of the trampoline understates both its scope and its verification burden."
-
-### 12.8 What codex recommends, and what it requires first
-
-Codex recommends **A** for this debugger, for one reason: each step can be reviewed on its own. The sync escapes in the async evaluator are visible in three places (`src/tlisp/evaluator.ts:782`, `:1826`, `:1880`), and each can be converted in a separate change. C1 changes how every pending computation is represented.
-
-Codex does not approve the RFC's version of A as written. Before it would approve A, it requires:
-
-1. **An audited list of every entry point** on the key path, so that no user callback silently re-enters sync evaluation.
-2. **A written policy for promise values.** Sync evaluation accepts a promise as a value. Async evaluation resolves it.
-3. **A deliberate decision on tail calls**, with evidence of bounded memory if constant-space tail calls must be kept. Codex favors an async driver that carries the next call as a raw result, as the sync path does.
-4. **Correct error stops before the stack unwinds**, live environments, frame return and cleanup.
-5. **Resumable replacements for native callback loops**, including sorting.
-6. **The owner isolation, responsiveness, debugger-failure and real-editor performance checks.**
-
-Before it would approve C1, it requires a complete frame and transition specification, differential checks against today's evaluation, demonstrated constant-space tail chains, pause and continue tests in every evaluation family, two-owner scheduling tests, and real editor benchmarks with a performance budget.
-
-No performance number exists for either design in tmax. The benchmark for normal-mode keys (`bench/micro-keynorm.ts`) does not cover insert, replace, visual or command-line paths. The T-Lisp benchmark (`bench/micro-tlisp.ts:53`, `:59`) measures the sync evaluator only.
-
-### 12.9 The decisions that are open
-
-All of these go to the user. Nothing of phase 2 is built before they are settled.
-
-1. **The base: A or C1.** Codex recommends A. The research shows the cost of A in other projects and names C1 as the design with more capability and a larger rewrite. The user chose to decide after the trampoline review, which is in 12.7.
-2. **Tail calls.** If A is chosen: must constant-space tail calls be kept on the converted paths? The RFC today accepts that async callers are retained and puts a change to async tail calls out of scope (section 9). Keeping them is more work and it is a separate decision.
-3. **Sync module loading.** Keep it as a documented exception, or make loading suspendable too.
-4. **The order of work.** Codex: the runtime change lands on its own, with the full suite and paired performance measurements, before any pause is built.
-5. **Whether phase 1 waits.** The user decided on 2026-11-27 that phase 1 waits until everything is decided.
-
-## 13. Sources for section 12
-
-Section 12 rests on five documents in `REVIEW/` at the root of the worktree, and on the pages that three of them quote. The two codex reviews contain no link.
-
-### 13.1 The documents
-
-- `REVIEW/codex-question6-review.md`. Codex on question 6: the corrections to section 2, the constructs whose behavior could change, the five designs, and what codex requires before it approves one of them.
-- `REVIEW/codex-trampoline-review.md`. Codex on the sync tail-call trampoline, with the small proof.
-- `REVIEW/proof.ts` and `REVIEW/results.txt`. The stack machine for a subset of T-Lisp, and the numbers of section 12.7.
-- `REVIEW/research-editors-with-debuggers.md`. The research on other editors and Lisp machines: sections A1 to A7 for each system, then a comparison, the options that one interpreter may miss, the gotchas, and what was not read.
-- `REVIEW/interpreter-suspension-research.md`. The research on ways to pause an interpreter without promises everywhere.
-- `REVIEW/async-runtimes-research.md`. The research on debuggers in runtimes where the code is async.
-
-### 13.2 Other editors and Lisp machines
-
-Grouped as in the report, by system.
-
-- **A1. GNU Emacs.** The Emacs Lisp Reference Manual, 14 pages:
-  - [The Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger.html)
-  - [Recursive Editing](https://www.gnu.org/software/emacs/manual/html_node/elisp/Recursive-Editing.html)
-  - [Using Edebug](https://www.gnu.org/software/emacs/manual/html_node/elisp/Using-Debugger.html)
-  - [Debugger Commands](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger-Commands.html)
-  - [Internals of the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Internals-of-Debugger.html)
-  - [Invoking the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Invoking-the-Debugger.html)
-  - [Debugging the Emacs Lisp Sources](https://www.gnu.org/software/emacs/manual/html_node/elisp/Error-Debugging.html)
-  - [Debugging Redisplay](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugging-Redisplay.html)
-  - [Infinite Loops](https://www.gnu.org/software/emacs/manual/html_node/elisp/Infinite-Loops.html)
-  - [Timers](https://www.gnu.org/software/emacs/manual/html_node/elisp/Timers.html)
-  - [Instrumenting](https://www.gnu.org/software/emacs/manual/html_node/elisp/Instrumenting.html)
-  - [Edebug Execution Modes](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Execution-Modes.html)
-  - [Jumping](https://www.gnu.org/software/emacs/manual/html_node/elisp/Jumping.html)
-  - [Edebug Recursive Edit](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Recursive-Edit.html)
-- **A2. Smalltalk and Pharo.**
-  - [Pharo issue 20173, fast step through changes the program behavior](https://github.com/pharo-project/pharo/issues/20173)
-  - [Pharo issue 5427, the debugger on a dead process hangs the image](https://github.com/pharo-project/pharo/issues/5427)
-  - [Pharo issue 17250, exceptions during stepping are captured and discarded](https://github.com/pharo-project/pharo/issues/17250)
-  - [Pharo dev list, how the debugger opens](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/4F67NDTMQCEJXSCXFQN6BJ5LIXCKS7M)
-  - [Pharo dev list, message W7GQI7ND](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/W7GQI7NDERFBNDW2JW4O6PHTEPWIF2IO)
-  - [Pharo dev archive, reinstating the UI thread after debugging](https://pharo-dev.pharo.narkive.com/tIAl2WMy/reinstating-original-ui-thread-after-debugging)
-  - [Ed, the emergency debugger of Pharo](https://thepharo.dev/2020/05/13/ed-your-new-emergency-debugger/)
-- **A3. Common Lisp with SLIME and SLY.**
-  - [The SLIME manual](https://elpa.nongnu.org/nongnu-devel/doc/slime.html)
-  - [SLIME, communication style](https://www.quicklisp.org/beta/UNOFFICIAL/docs/slime/doc/Communication-style.html)
-  - [Sly](https://joaotavora.github.io/sly/)
-  - [Sly on GitHub](https://github.com/joaotavora/sly)
-- **A4. ClojureScript and Clojure.**
-  - [Figwheel Main](https://github.com/bhauman/figwheel-main)
-  - [Dirac](https://github.com/binaryage/dirac)
-  - [FlowStorm, the user guide](https://flow-storm.github.io/flow-storm-debugger/user_guide.html)
-  - [cljs-devtools issue 20](https://github.com/binaryage/cljs-devtools/issues/20)
-- **A5. The Debug Adapter Protocol.**
-  - [The overview of the protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
-- **A6. JetBrains and coroutines.**
-  - [Kotlin, coroutines debugging](https://kotlinlang.org/docs/coroutines-debugging.html)
-  - [Kotlin, debug coroutines with IDEA](https://kotlinlang.org/docs/debug-coroutines-with-idea.html)
-  - [IntelliJ IDEA, debug Kotlin coroutines](https://www.jetbrains.com/help/idea/debug-kotlin-coroutines.html)
-- **A7. Genera and Medley.**
-  - [Genera, the Display Debugger](https://github.com/htayj/lisp-machine-container-museum/blob/main/docs/genera/debugger-and-display-debugger.md)
-  - [Interlisp and Medley, the FAQ](https://interlisp.org/project/faqs)
-  - [The Interlisp primer, debugging](https://primer.interlisp.org/debugging)
-
-The sections B to E of the report (the comparison, the options, the gotchas, and what was not read) quote the pages above and add no link.
-
-### 13.3 Ways to pause an interpreter
-
-Grouped as in the report, by section.
-
-- **1. Continuation-passing style and an explicit stack machine.**
-  - [Might, CPS by example](https://matt.might.net/articles/by-example-continuation-passing-style)
-  - [Might, CPS conversion](https://matt.might.net/articles/cps-conversion)
-  - [Holk, CPS interpreters](https://theincredibleholk.org/blog/2013/11/27/continuation-passing-style-interpreters)
-  - [Gibbons, arXiv 2111.10413](https://arxiv.org/abs/2111.10413)
-- **2. Delimited continuations.**
-  - [Racket, continuations](https://docs.racket-lang.org/reference/cont.html)
-  - [Guile, delimited continuations](https://wingolog.org/archives/2010/02/26/guile-and-delimited-continuations)
-  - [Tübingen notes on shift and reset](https://ps-tuebingen-courses.github.io/pl1-lecture-notes/19-shift-reset/shift-reset.html)
-  - [okmij on continuations](https://okmij.org/ftp/continuations/index.html)
-- **3. Generators and function coloring.**
-  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
-  - [ClassDojo, red-blue function mistakes in JavaScript](https://engineering.classdojo.com/2022/03/25/red-blue-function-mistakes-in-js)
-- **4. Threads: a worker thread that runs the interpreter.**
-  - [Node, worker threads](https://nodejs.org/api/worker_threads.html)
-  - [MDN, Atomics.wait](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/wait)
-  - [Bun workers](https://bun.sh/docs/api/workers)
-  - [Bun issue 17537](https://github.com/oven-sh/bun/issues/17537)
-- **5. Genera, the Lisp machines.**
-  - [Genera documentation, University of Hamburg](https://www.chai.uni-hamburg.de/~moeller/symbolics-info/genera/genera.html)
-- **6. Stacks as heap objects.**
-  - [Ingalls, Design Principles Behind Smalltalk](https://www.cs.virginia.edu/~evans/cs655/readings/smalltalk.html)
-  - [The Squeak wiki, the debugger](https://wiki.squeak.org/squeak/2131)
-  - [Squeak issue 148, restart and ensure](https://github.com/squeak-smalltalk/squeak-object-memory/issues/148)
-- **7. Instrumentation: Edebug.**
-  - [The Emacs Lisp manual, an older mirror](https://www.math.utah.edu/docs/info/elisp_16.html)
-- **8. Lively Kernel: three ways to keep the state of an execution in JavaScript.**
-  - [The Lively Kernel presentation](https://lively-kernel.org/repository/webwerkstatt/users/cschuster/presentation2_print.html)
-
-### 13.4 Debuggers in runtimes where the code is async
-
-Grouped as in the report, by section.
-
-- **1. JavaScript: V8, Chrome DevTools, the Node inspector.**
-  - [V8, faster async functions and promises](https://v8.dev/blog/fast-async)
-  - [The Chrome DevTools Protocol, the JavaScript domain](https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/json/js_protocol.json)
-  - [Node, getting started with debugging](https://nodejs.org/learn/getting-started/debugging)
-  - [Chrome DevTools, the reference](https://developer.chrome.com/docs/devtools/javascript/reference)
-  - [nodejs/node issue 11865](https://github.com/nodejs/node/issues/11865)
-- **2. Python asyncio and pdb.**
-  - [Python, the asyncio debugger](https://docs.python.org/3/library/asyncio-dev.html)
-  - [python/cpython issue 121468](https://github.com/python/cpython/issues/121468)
-- **3. Erlang and Elixir.**
-  - [Erlang, the debugger User's Guide](https://www.erlang.org/doc/apps/debugger/debugger_chapter.html)
-  - [Erlang, the `int` module](https://www.erlang.org/doc/apps/debugger/int.html)
-  - [Elixir, IEx.Helpers](https://iex.hexdocs.pm/IEx.Helpers.html)
-- **4. ClojureScript and core.async.**
-  - [Go block best practices](https://clojure.org/guides/core_async_go)
-  - [The core.async reference](https://clojure.github.io/core.async/reference.html)
-  - [ask.clojure.org 598, cljs cannot use js-debugger in a go block](https://ask.clojure.org/index.php/598/cljs-cannot-use-js-debugger-in-go-block)
-- **5. SqueakJS, Smalltalk in the browser.**
-  - [The SqueakJS README](https://raw.githubusercontent.com/codefrau/SqueakJS/main/README.md)
-  - [SqueakJS, the JIT notes](https://squeak.js.org/docs/jit.md.html)
-- **6. Bun.**
-  - [The Bun debugger](https://bun.com/docs/runtime/debugger)
-- **7. Scheme: Racket and Guile.**
-  - [Racket, debugging](https://docs.racket-lang.org/reference/debugging.html)
-  - [Racket, the stepper](https://docs.racket-lang.org/stepper/index.html)
-  - [DrRacket, the debugger](https://docs.racket-lang.org/drracket/debugger.html)
-  - [Racket, continuations](https://docs.racket-lang.org/guide/conts.html)
-  - [The Guile manual, continuations](https://www.gnu.org/software/guile/manual/html_node/Continuations.html)
-- **What "everything async" costs.**
-  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
-  - [MDN, the async function](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function)
