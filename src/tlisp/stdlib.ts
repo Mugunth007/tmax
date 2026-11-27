@@ -14,7 +14,9 @@
  * interpreter's global environment, making them available to all T-Lisp code.
  */
 
-import type { EvalContext, TLispFunctionImpl, TLispInterpreter, TLispValue } from "./types.ts";
+import type { EvalContext, TLispFunction, TLispInterpreter, TLispValue } from "./types.ts";
+import type { EvalError } from "../error/types.ts";
+import { getSourceSpan } from "./source-metadata.ts";
 import {
   createBoolean,
   createHashmap,
@@ -319,19 +321,47 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
     return value;
   };
 
-  const call = (callable: TLispValue, args: TLispValue[]): TLispValue => {
+  /**
+   * Call a function from a higher-order builtin (RFC-043, Phase 1). The
+   * called function gets its own frame on the stack of the current
+   * evaluation, so an error inside it shows that function. An error that the
+   * function made comes back as it is, with its snapshot: the builtin does
+   * not make a new error that keeps only the message.
+   * @param callable - The function, or the symbol or string that names it
+   * @param args - The arguments of the call
+   * @returns The value of the call, or a Left when the function failed
+   */
+  const call = (callable: TLispValue, args: TLispValue[]): Either<EvalError, TLispValue> => {
     const resolved = resolveCallable(callable);
     if (resolved.type !== "function") {
       throw new Error("Value is not callable");
     }
-    const result = (resolved.value as TLispFunctionImpl)(args);
-    if (result && typeof result === "object" && "_tag" in result) {
-      if (Either.isLeft(result)) {
-        throw new Error(result.left.message);
-      }
-      return result.right;
+    const functionValue = resolved as TLispFunction;
+    const debugState = interpreter.getDebugState?.();
+    const evaluation = debugState?.getCurrentEvaluation();
+    if (debugState && evaluation) {
+      const name = (callable.type === "symbol" || callable.type === "string")
+        ? String(callable.value)
+        : functionValue.name ?? "<anonymous>";
+      debugState.pushFrame(
+        name,
+        getSourceSpan(callable),
+        args,
+        functionValue.bodyEval === undefined && functionValue.asyncValue === undefined,
+        functionValue.definitionLocation ?? null,
+        evaluation,
+      );
     }
-    return result as TLispValue;
+    try {
+      const result = functionValue.value(args);
+      if (Either.isLeft(result)) {
+        // Captured here, while the frame of the called function is still on the stack.
+        return Either.left(debugState ? debugState.captureFailure(result.left as EvalError) : result.left as EvalError);
+      }
+      return result;
+    } finally {
+      debugState?.popFrame(evaluation);
+    }
   };
 
   // #224 gate catch: process-output chunks must cross the READER-safe
@@ -476,50 +506,74 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
     }
   );
 
-  interpreter.defineBuiltin("funcall", raw((args: TLispValue[]) => {
+  interpreter.defineBuiltin("funcall", (args: TLispValue[]) => {
     if (args.length === 0) throw new Error("funcall requires a function");
     return call(args[0]!, args.slice(1));
-  }));
+  });
 
-  interpreter.defineBuiltin("apply", raw((args: TLispValue[]) => {
+  interpreter.defineBuiltin("apply", (args: TLispValue[]) => {
     if (args.length < 2) throw new Error("apply requires a function and argument list");
     const finalArg = args[args.length - 1]!;
     if (finalArg.type !== "list") throw new Error("apply final argument must be a list");
     return call(args[0]!, [...args.slice(1, -1), ...(finalArg.value as TLispValue[])]);
-  }));
+  });
 
-  interpreter.defineBuiltin("mapcar", raw((args: TLispValue[]) => {
+  interpreter.defineBuiltin("mapcar", (args: TLispValue[]) => {
     if (args.length !== 2 || args[1]?.type !== "list") {
       throw new Error("mapcar requires a function and list");
     }
-    return createList((args[1].value as TLispValue[]).map(value => call(args[0]!, [value])));
-  }));
+    const results: TLispValue[] = [];
+    for (const value of args[1].value as TLispValue[]) {
+      const result = call(args[0]!, [value]);
+      if (Either.isLeft(result)) return result;
+      results.push(result.right);
+    }
+    return Either.right(createList(results));
+  });
 
-  interpreter.defineBuiltin("filter", raw((args: TLispValue[]) => {
+  interpreter.defineBuiltin("filter", (args: TLispValue[]) => {
     if (args.length !== 2 || args[1]?.type !== "list") {
       throw new Error("filter requires a predicate and list");
     }
-    return createList(
-      (args[1].value as TLispValue[]).filter(value => isTruthy(call(args[0]!, [value]))),
-    );
-  }));
+    const kept: TLispValue[] = [];
+    for (const value of args[1].value as TLispValue[]) {
+      const keeps = call(args[0]!, [value]);
+      if (Either.isLeft(keeps)) return keeps;
+      if (isTruthy(keeps.right)) kept.push(value);
+    }
+    return Either.right(createList(kept));
+  });
 
   // #255: one implementation, two names — `sort` (the Emacs name, primary)
   // and `stable-sort` (the original name, kept for compatibility). T-Lisp
   // lists are values, so unlike Emacs's destructive `sort` this returns a
   // NEW list (documented in tlisp.texinfo).
-  const sortImpl = raw((args: TLispValue[]) => {
+  const sortImpl = (args: TLispValue[]) => {
     if (args.length !== 2 || args[1]?.type !== "list") {
       throw new Error("sort requires a predicate and list");
     }
     const values = [...(args[1].value as TLispValue[])];
+    // The first error of the predicate ends the sort: the comparator cannot
+    // return it, so it is kept here and returned below.
+    let failure: Either<EvalError, TLispValue> | null = null;
     values.sort((left, right) => {
-      if (isTruthy(call(args[0]!, [left, right]))) return -1;
-      if (isTruthy(call(args[0]!, [right, left]))) return 1;
+      if (failure) return 0;
+      const before = call(args[0]!, [left, right]);
+      if (Either.isLeft(before)) {
+        failure = before;
+        return 0;
+      }
+      if (isTruthy(before.right)) return -1;
+      const after = call(args[0]!, [right, left]);
+      if (Either.isLeft(after)) {
+        failure = after;
+        return 0;
+      }
+      if (isTruthy(after.right)) return 1;
       return 0;
     });
-    return createList(values);
-  });
+    return failure ?? Either.right(createList(values));
+  };
   interpreter.defineBuiltin("sort", sortImpl);
   interpreter.defineBuiltin("stable-sort", sortImpl);
 

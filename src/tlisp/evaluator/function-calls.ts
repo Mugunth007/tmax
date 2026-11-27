@@ -19,11 +19,12 @@
  * are MOVED out of `evalFunctionCall`, not rewritten).
  */
 
-import type { TLispValue, TLispEnvironment } from "../types.ts";
+import type { TLispValue, TLispEnvironment, TLispFunction, TLispList } from "../types.ts";
 import type { EvalError } from "../../error/types.ts";
 import { Either } from "../../utils/task-either.ts";
 import { isMacro } from "../values.ts";
-import type { DebugState } from "../debug-state.ts";
+import type { DebugState, EvaluationRecord } from "../debug-state.ts";
+import type { SnapshotLocation } from "../debug-snapshot.ts";
 import type { SourceSpan } from "../source.ts";
 import { getSourceSpan } from "../source-metadata.ts";
 
@@ -57,11 +58,22 @@ export type MacroExpansionResult =
  * `evalFunctionCallAsync` (which were byte-identical). Centralizing it here
  * removes the duplication and guarantees the sync and async paths perform
  * the SAME macro detection.
+ *
+ * RFC-043, Phase 1: `runMacro`, when given, wraps the body of the macro and
+ * nothing else. The caller uses it to run that body in the phase `macro` of
+ * the evaluation, so an error made there is recorded as a macro error. A
+ * call of an ordinary function does not pay for it.
+ * @param env - The environment of the call expression
+ * @param funcExpr - The expression that names the function
+ * @param argExprs - The argument expressions, not evaluated
+ * @param runMacro - Runs the body of the macro (defaults to running it as it is)
+ * @returns The kind of the call and, for a macro, its expansion or its error
  */
 export function tryMacroExpansion(
   env: TLispEnvironment,
   funcExpr: TLispValue,
   argExprs: TLispValue[],
+  runMacro: (expand: () => Either<EvalError, TLispValue>) => Either<EvalError, TLispValue> = (expand) => expand(),
 ): MacroExpansionResult {
   if (funcExpr.type !== "symbol") {
     return { kind: "regular-call" };
@@ -72,7 +84,7 @@ export function tryMacroExpansion(
     return { kind: "regular-call" };
   }
   const macroImpl = value.value as (args: TLispValue[]) => Either<EvalError, TLispValue>;
-  const expandedResult = macroImpl(argExprs);
+  const expandedResult = runMacro(() => macroImpl(argExprs));
   if (Either.isLeft(expandedResult)) {
     return { kind: "error", error: expandedResult.left };
   }
@@ -101,49 +113,95 @@ export interface TraceEnterResult {
   span: SourceSpan | undefined;
 }
 
+/** Whether a function value is a TypeScript function (a builtin). */
+const isNativeFunction = (func: TLispValue | undefined): boolean =>
+  (func as TLispFunction | undefined)?.type === "function"
+  && (func as TLispFunction).bodyEval === undefined
+  && (func as TLispFunction).asyncValue === undefined;
+
 /**
- * Begin a traced function-call frame: record the enter trace (if the
- * function is being traced) and push the frame onto the debug stack. The
- * caller MUST pair this with a {@link traceExit} call. Body MOVED from the
- * inline bracket in both call paths.
+ * Begin a function-call frame: record the enter trace (if the function is
+ * being traced) and push the frame onto the debug stack. The caller MUST pair
+ * this with a {@link traceExit} call, in a `finally`, so that a frame never
+ * stays on the stack after a nonlocal exit. Body MOVED from the inline
+ * bracket in both call paths.
+ *
+ * RFC-043, Phase 1: the frame keeps its arguments, whether the function is a
+ * builtin, and where it was defined. The scope of the call is recorded on
+ * the frame of the caller, so a caller that waits for the call keeps the
+ * scope it runs in. This is the hot path of every call: the values are plain
+ * parameters, and nothing is allocated but the frame.
+ * @param debugState - The debug state of the evaluator
+ * @param funcExpr - The expression that named the function
+ * @param args - The arguments as they were evaluated
+ * @param func - The function value that is called, when the call site knows it
+ * @param callSiteEnv - The environment of the call expression
+ * @param evaluation - The evaluation whose stack receives the frame (defaults to the current evaluation)
+ * @returns What {@link traceExit} needs to end the frame
  */
 export function traceEnter(
   debugState: DebugState,
   funcExpr: TLispValue,
   args: TLispValue[],
+  func?: TLispValue,
+  callSiteEnv?: TLispEnvironment,
+  evaluation?: EvaluationRecord,
 ): TraceEnterResult {
   const frameName = funcExpr.type === "symbol" ? funcExpr.value as string : "<anonymous>";
   const span = getSourceSpan(funcExpr);
+  // The caller runs its current expression in the scope of this call: record
+  // it, so a caller that waits for the call keeps that scope.
+  debugState.setCallerActiveEnv(callSiteEnv, evaluation);
   const wasTraced = debugState.isTraced(frameName);
   if (wasTraced) {
     debugState.recordTrace({
-      depth: debugState.getStackDepth(),
+      depth: debugState.getStackDepth(evaluation),
       functionName: frameName,
       args,
       span,
       direction: "enter",
     });
   }
-  debugState.pushFrame(frameName, span);
+  debugState.pushFrame(
+    frameName,
+    span,
+    args,
+    isNativeFunction(func),
+    (func as TLispFunction | undefined)?.definitionLocation ?? null,
+    evaluation,
+  );
   return { wasTraced, frameName, span };
 }
 
 /**
- * End a traced function-call frame: pop the debug stack and (if traced)
- * record the exit trace with the call result (tail calls record an
- * `undefined` result since the actual value is computed by the trampoline
- * drive). Body MOVED from the inline bracket in both call paths.
+ * End a function-call frame: pop the debug stack and (if traced) record the
+ * exit trace with the call result (tail calls record an `undefined` result
+ * since the actual value is computed by the trampoline drive). The frame is
+ * popped even when there is no result, which is the case of a nonlocal exit.
+ * Body MOVED from the inline bracket in both call paths.
+ *
+ * RFC-043, Phase 1: the frame stays only when the called function made a
+ * tail call (`keepFrame`). The trampoline removes it when the tail call
+ * replaces it.
+ * @param debugState - The debug state of the evaluator
+ * @param enter - What {@link traceEnter} returned
+ * @param callResult - The result of the call, or null when the call did not return
+ * @param isTailCallResult - Whether the result is a deferred tail call
+ * @param evaluation - The evaluation of the frame (defaults to the current evaluation)
+ * @param keepFrame - True when the frame stays on the stack for a tail call
  */
 export function traceExit(
   debugState: DebugState,
   enter: TraceEnterResult,
-  callResult: Either<EvalError, TLispValue>,
+  callResult: Either<EvalError, TLispValue> | null,
   isTailCallResult: boolean,
+  evaluation?: EvaluationRecord,
+  keepFrame?: boolean,
 ): void {
-  debugState.popFrame();
-  if (enter.wasTraced && Either.isRight(callResult)) {
+  if (!keepFrame) debugState.popFrame(evaluation);
+  if (callResult && enter.wasTraced && Either.isRight(callResult)) {
     debugState.recordTrace({
-      depth: debugState.getStackDepth(),
+      depth: debugState.getStackDepth(evaluation),
       functionName: enter.frameName,
       args: [],
       result: isTailCallResult ? undefined : callResult.right,

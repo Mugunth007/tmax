@@ -106,8 +106,8 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right({ type: 'list', value: entries });
     });
 
-    this.defineBuiltin("tlisp-backtrace", (args) => {
-      const stack = debugState.getStack();
+    this.defineBuiltin("tlisp-backtrace", (_args, context) => {
+      const stack = debugState.getStack(context?.debug);
       if (stack.length === 0) return Either.right(createNil());
       const frames = stack.map((frame, i) => {
         const loc = frame.callSpan
@@ -214,9 +214,11 @@ export class TLispInterpreterImpl implements TLispInterpreter {
 
     let lastResult: Either<EvalError, TLispValue> | null = null;
 
+    // RFC-043, Phase 1: each top-level evaluation has its own stack.
+    const evaluation = this.evaluator.getDebugState().beginEvaluation();
     try {
       for (const form of forms) {
-        const evalResult = this.evaluator.eval(form.value, evalEnv);
+        const evalResult = this.evaluator.getDebugState().withEvaluation(evaluation, () => this.evaluator.eval(form.value, evalEnv));
         if (Either.isLeft(evalResult)) {
           return evalResult;
         }

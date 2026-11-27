@@ -62,6 +62,12 @@ export type EvalError = {
   message: string;
   details?: Record<string, any>;
   diagnostic?: import("../tlisp/diagnostics.ts").TLispDiagnostic;
+  /**
+   * The snapshot of the stack at the moment the error was first seen
+   * (RFC-043, Phase 1). It is attached by the evaluator once, and it holds
+   * copies only.
+   */
+  snapshot?: import("../tlisp/debug-snapshot.ts").FailureSnapshot;
 };
 
 /**

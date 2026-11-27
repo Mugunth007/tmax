@@ -70,13 +70,14 @@ import {
   traceEnter,
   traceExit,
   type FunctionCallCoverage,
+  type TraceEnterResult,
 } from "./evaluator/function-calls.ts";
 import { CoverageState } from "./coverage-state.ts";
 import { createValidationError, type EvalError } from "../error/types";
 import { TLispParser } from "./parser.ts";
 import { registerStdlibFunctions } from "./stdlib.ts";
 // trt framework is loaded by the daemon/server bootstrap (src/tlisp/trt/bootstrap.ts), not here.
-import { DebugState } from "./debug-state.ts";
+import { DebugState, type EvaluationRecord } from "./debug-state.ts";
 import { createDiagnostic, type TLispDiagnostic } from "./diagnostics.ts";
 import { getSourceSpan } from "./source-metadata.ts";
 import { awaitIfPromise, createEvalContext, withAsyncMode } from "./async.ts";
@@ -282,6 +283,135 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
   }
 
   /**
+   * The debug record of the evaluation an async context belongs to
+   * (RFC-043, Phase 1). It is made when the context first needs it, and it
+   * then travels with the context.
+   * @param context - The evaluation context
+   * @returns The record of the evaluation: its own stack, ID and phase
+   */
+  private evaluationOf(context: EvalContext): EvaluationRecord {
+    if (!context.debug) {
+      context.debug = this.debugState.beginEvaluation();
+    }
+    return context.debug;
+  }
+
+  /**
+   * Run a call inside its frame (RFC-043, Phase 1). A failure gets its
+   * snapshot while the frame of the callee is still on the stack, so a
+   * builtin that fails is the innermost frame. The frame leaves the stack in
+   * a `finally`, so a nonlocal exit leaves no stale frame.
+   * @param enter - What the matching `traceEnter` returned
+   * @param func - The function that is called
+   * @param args - The evaluated arguments
+   * @param env - The environment of the call
+   * @returns The result of the call, with its snapshot when it failed
+   */
+  private callInFrame(
+    enter: TraceEnterResult,
+    func: TLispValue,
+    args: TLispValue[],
+    env: TLispEnvironment,
+  ): Either<EvalError, EvalResult> {
+    let callResult: Either<EvalError, EvalResult> | undefined;
+    try {
+      callResult = this.evalFunctionCallInternal(func, args, env);
+      return Either.isLeft(callResult) ? this.captureAtCall(callResult) : callResult;
+    } finally {
+      this.exitCall(enter, callResult);
+    }
+  }
+
+  /**
+   * End a call frame on any exit, also when the call did not return
+   * (RFC-043, Phase 1). When the called function made a tail call, its frame
+   * stays on the stack: the tail call replaces it only when the callee is
+   * entered, so an error in the function's own last expression, or in the
+   * arguments of its tail call, still shows that function. The tail call
+   * then carries the evaluation whose top frame it is, and the trampoline
+   * ({@link runTrampoline}) removes the frame.
+   * @param enter - What the matching `traceEnter` returned
+   * @param callResult - The result of the call, or undefined when it threw
+   * @param evaluation - The evaluation of the frame (defaults to the current evaluation)
+   */
+  private exitCall(enter: TraceEnterResult, callResult: Either<EvalError, EvalResult> | undefined, evaluation?: EvaluationRecord): void {
+    const ended = callResult as Either<EvalError, TLispValue> | undefined;
+    const makesTailCall = ended !== undefined && Either.isRight(ended) && isTailCall(ended.right);
+    if (makesTailCall) {
+      (ended.right as TailCall).frameOwner = evaluation ?? this.debugState.getCurrentEvaluation();
+    }
+    // The common case first: the call returned a value and nobody traces
+    // the function. Then only the frame leaves the stack.
+    if (!makesTailCall && !enter.wasTraced) {
+      this.debugState.popFrame(evaluation);
+      return;
+    }
+    traceExit(this.debugState, enter, ended ?? null, makesTailCall, evaluation, makesTailCall);
+  }
+
+  /**
+   * The asynchronous form of {@link callInFrame}: the frame stays on the
+   * stack of its evaluation while the call waits, also when other
+   * evaluations run in between.
+   * @param enter - What the matching `traceEnter` returned
+   * @param run - The call
+   * @param evaluation - The evaluation of the frame
+   * @returns The result of the call, with its snapshot when it failed
+   */
+  private async callInFrameAsync(
+    enter: TraceEnterResult,
+    run: () => Promise<Either<EvalError, EvalResult>>,
+    evaluation: EvaluationRecord | undefined,
+  ): Promise<Either<EvalError, EvalResult>> {
+    let callResult: Either<EvalError, EvalResult> | undefined;
+    try {
+      callResult = await run();
+      return Either.isLeft(callResult) ? this.captureAtCall(callResult, evaluation) : callResult;
+    } finally {
+      this.exitCall(enter, callResult, evaluation);
+    }
+  }
+
+  /**
+   * Attach the failure snapshot when an error first leaves an expression
+   (RFC-043, Phase 1). The scope of the failing expression is known here.
+   * An error that has a snapshot already is left alone.
+   * @param result - The failed evaluation
+   * @param expr - The expression that was evaluated
+   * @param env - The environment the expression was evaluated in
+   * @param evaluation - The evaluation (defaults to the current evaluation)
+   * @returns The same failure, with its snapshot
+   */
+  private captureAtExpression<R>(
+    result: Either<EvalError, R>,
+    expr: TLispValue,
+    env: TLispEnvironment,
+    evaluation?: EvaluationRecord,
+  ): Either<EvalError, R> {
+    const error = (result as { left: EvalError }).left;
+    if (error.snapshot) return result;
+    return Either.left(this.debugState.captureFailure(error, { evaluation, env, expr }));
+  }
+
+  /**
+   * Attach the failure snapshot when an error leaves a call bracket
+   * (RFC-043, Phase 1). The frame of the callee is still on the stack, so a
+   * builtin that fails is the innermost frame. An error that has a snapshot
+   * already is left alone.
+   * @param result - The failed call
+   * @param evaluation - The evaluation (defaults to the current evaluation)
+   * @returns The same failure, with its snapshot
+   */
+  private captureAtCall<R>(
+    result: Either<EvalError, R>,
+    evaluation?: EvaluationRecord,
+  ): Either<EvalError, R> {
+    const error = (result as { left: EvalError }).left;
+    if (error.snapshot) return result;
+    return Either.left(this.debugState.captureFailure(error, { evaluation }));
+  }
+
+  /**
    * Evaluate a T-Lisp expression with tail-call optimization
    * @param expr - Expression to evaluate
    * @param env - Environment for evaluation
@@ -291,7 +421,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     const result = this.evalInternal(expr, env);
 
     if (Either.isLeft(result)) {
-      return result;
+      return this.captureAtExpression(result, expr, env);
     }
 
     return this.runTrampoline(result.right);
@@ -311,44 +441,58 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
     while (isTailCall(currentResult)) {
       const tailCall = currentResult as TailCall;
-
-      const funcResult = this.eval(tailCall.funcExpr, tailCall.env);
-      if (Either.isLeft(funcResult)) {
-        return funcResult;
-      }
-
-      const func = funcResult.right;
-
-      const argsResults: Either<EvalError, TLispValue>[] = [];
-      for (const expr of tailCall.argExprs) {
-        const argResult = this.eval(expr, tailCall.env);
-        if (Either.isLeft(argResult)) {
-          return argResult;
+      // RFC-043, Phase 1: the frame of the function that made this tail call
+      // is still on the stack. It stays while the function and the arguments
+      // are evaluated, and the tail call replaces it when the callee is
+      // entered. On any other exit of this iteration the frame is removed,
+      // so the stack stays clean.
+      const owner = tailCall.frameOwner;
+      let replaced = false;
+      try {
+        const funcResult = this.eval(tailCall.funcExpr, tailCall.env);
+        if (Either.isLeft(funcResult)) {
+          return funcResult;
         }
-        argsResults.push(argResult);
+
+        const func = funcResult.right;
+
+        const argsResults: Either<EvalError, TLispValue>[] = [];
+        for (const expr of tailCall.argExprs) {
+          const argResult = this.eval(expr, tailCall.env);
+          if (Either.isLeft(argResult)) {
+            return argResult;
+          }
+          argsResults.push(argResult);
+        }
+
+        const args = argsResults.map(r => (r as { right: TLispValue }).right);
+
+        if (owner) this.debugState.popFrame(owner);
+        replaced = true;
+        // CHORE-44 Change 4 AC4.7: tracing bracket uses the shared helper.
+        const traceEnterResult = traceEnter(this.debugState, tailCall.funcExpr, args, func, tailCall.env);
+        const callResult = this.callInFrame(traceEnterResult, func, args, tailCall.env);
+        if (Either.isLeft(callResult)) {
+          return callResult;
+        }
+
+        currentResult = callResult.right;
+      } finally {
+        if (owner && !replaced) this.debugState.popFrame(owner);
       }
-
-      const args = argsResults.map(r => (r as { right: TLispValue }).right);
-
-      // CHORE-44 Change 4 AC4.7: tracing bracket uses the shared helper.
-      const traceEnterResult = traceEnter(this.debugState, tailCall.funcExpr, args);
-      const callResult = this.evalFunctionCallInternal(func, args, tailCall.env);
-      traceExit(this.debugState, traceEnterResult, callResult as Either<EvalError, TLispValue>, Either.isRight(callResult) && isTailCall(callResult.right));
-
-      if (Either.isLeft(callResult)) {
-        return callResult;
-      }
-
-      currentResult = callResult.right;
     }
 
     return Either.right(currentResult);
   }
 
   async evalAsync(expr: TLispValue, env: TLispEnvironment, context: EvalContext = createEvalContext()): Promise<Either<EvalError, TLispValue>> {
+    // RFC-043, Phase 1: every async evaluation has its own stack. The record
+    // travels with the context, so an evaluation that waits and goes on again
+    // always finds its own stack, also when other evaluations ran in between.
+    const evaluation = this.evaluationOf(context);
     const result = await this.evalInternalAsync(expr, env, context);
     if (Either.isLeft(result)) {
-      return result;
+      return this.captureAtExpression(result, expr, env, evaluation);
     }
 
     let currentResult: EvalResult = result.right;
@@ -779,7 +923,10 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
         case "WHILE":
           return this.evalWhileAsync(elements, env, context);
         default:
-          return this.evalList(list, env, inTailPosition);
+          // The sync evaluator uses the evaluation that is current. For the
+          // duration of this synchronous call, that is the evaluation of the
+          // async context (RFC-043, Phase 1).
+          return this.debugState.withEvaluation(context.debug, () => this.evalList(list, env, inTailPosition));
       }
     }
 
@@ -1060,6 +1207,9 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
       // Create new environment for function call
       const callEnv = new TLispEnvironmentImpl(env);
+      // RFC-043, Phase 1: nothing runs between the push of the frame and
+      // this line, so the frame that was just pushed gets the environment.
+      this.debugState.setTopFrameEnv(callEnv);
 
       // Bind parameters to arguments
       for (let i = 0; i < lambdaParams.length; i++) {
@@ -1118,6 +1268,8 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       }
 
       const callEnv = new TLispEnvironmentImpl(env);
+      // RFC-043, Phase 1: the frame that was just pushed gets the environment.
+      this.debugState.setTopFrameEnv(callEnv, context.debug);
 
       for (let i = 0; i < lambdaParams.length; i++) {
         const param = lambdaParams[i];
@@ -1160,7 +1312,8 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     };
 
     const funcValue = createFunction(lambdaFunction, undefined, asyncLambdaFunction, bodyEval);
-    
+    funcValue.definitionLocation = this.definitionLocationOf(elements[0]);
+
     // Add metadata to the function
     if (docstring) {
       funcValue.docstring = docstring;
@@ -1239,6 +1392,18 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
    * @param env - Environment
    * @returns Either with error or function symbol
    */
+  /**
+   * Where a form was written, for the definition location of a function
+   * (RFC-043, Phase 1).
+   * @param expr - The form
+   * @returns The 0-based line and column, or undefined when the form has no position
+   */
+  private definitionLocationOf(expr: TLispValue | undefined): { file?: string; line: number; column: number } | undefined {
+    if (!expr) return undefined;
+    const span = getSourceSpan(expr);
+    return span ? { line: span.start.line, column: span.start.column } : undefined;
+  }
+
   private evalDefun(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {
     // CHORE-44 Change 4 AC4.1: shared form-shape validator.
     const shape = validateDefun(elements);
@@ -1268,6 +1433,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     if (lambdaFunction.type === "function") {
       const fn = lambdaFunction as TLispFunction;
       fn.name = name!.value as string;
+      fn.definitionLocation = this.definitionLocationOf(name) ?? fn.definitionLocation;
       if (docstring && docstring.type === "string") {
         fn.docstring = docstring.value as string;
       }
@@ -1700,7 +1866,9 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     // CHORE-44 Change 4 AC4.7: macro detection + coverage mark + tracing
     // hooks are extracted to `./evaluator/function-calls.ts`. The TCO
     // tail-call emission below stays in evaluator.ts (AC4.4 preservation).
-    const macroResult = tryMacroExpansion(env, funcExpr, argExprs);
+    // RFC-043, Phase 1: the body of a macro runs in the phase `macro`.
+    const macroResult = tryMacroExpansion(env, funcExpr, argExprs, (expand) =>
+      this.debugState.withPhase(this.debugState.getCurrentEvaluation(), "macro", expand));
     if (macroResult.kind === "error") {
       return Either.left(macroResult.error);
     }
@@ -1736,9 +1904,8 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       markFunctionCoverage(this.coverage, funcExpr);
 
       // Tracing bracket — shared helpers from function-calls.ts.
-      const traceEnterResult = traceEnter(this.debugState, funcExpr, args);
-      const callResult = this.evalFunctionCallInternal(func, args, env);
-      traceExit(this.debugState, traceEnterResult, callResult as Either<EvalError, TLispValue>, Either.isRight(callResult) && isTailCall(callResult.right));
+      const traceEnterResult = traceEnter(this.debugState, funcExpr, args, func, env);
+      const callResult = this.callInFrame(traceEnterResult, func, args, env);
       if (Either.isLeft(callResult)) return callResult;
       // Non-tail call site: a lambda body may have returned a TailCall thunk
       // (#129). Drive it to a concrete value via the shared trampoline so this
@@ -1823,7 +1990,11 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     const argExprs = elements.slice(1);
 
     // CHORE-44 Change 4 AC4.7: shared macro detection (same helper as sync path).
-    const macroResult = tryMacroExpansion(env, funcExpr, argExprs);
+    // RFC-043, Phase 1: the body of a macro runs in the phase `macro`, and in
+    // the evaluation of the async context.
+    const macroResult = tryMacroExpansion(env, funcExpr, argExprs, (expand) =>
+      this.debugState.withEvaluation(context.debug, () =>
+        this.debugState.withPhase(context.debug, "macro", expand)));
     if (macroResult.kind === "error") {
       return Either.left(macroResult.error);
     }
@@ -1852,10 +2023,12 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
     // Coverage mark + tracing bracket — shared helpers from function-calls.ts.
     markFunctionCoverage(this.coverage, funcExpr);
-    const traceEnterResult = traceEnter(this.debugState, funcExpr, argValues);
-    const callResult = await this.evalFunctionCallInternalAsync(funcResult.right, argValues, env, context);
-    traceExit(this.debugState, traceEnterResult, callResult as Either<EvalError, TLispValue>, Either.isRight(callResult) && isTailCall(callResult.right));
-    return callResult;
+    const traceEnterResult = traceEnter(this.debugState, funcExpr, argValues, funcResult.right, env, context.debug);
+    return this.callInFrameAsync(
+      traceEnterResult,
+      () => this.evalFunctionCallInternalAsync(funcResult.right, argValues, env, context),
+      context.debug,
+    );
   }
 
   private async evalFunctionCallInternalAsync(
@@ -1877,7 +2050,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
         if (functionValue.asyncValue) {
           result = await functionValue.asyncValue(args, context);
         } else {
-          result = functionValue.value(args, context);
+          result = this.debugState.withEvaluation(context.debug, () => functionValue.value(args, context));
         }
       } catch (err) {
         // return-from must propagate, not be converted to a RuntimeError (BUG-32).
@@ -4153,6 +4326,9 @@ export const createEvaluatorWithBuiltins = (moduleRegistry?: ModuleRegistry): { 
     getAllTestNames: () => evaluator.getAllTestNames(),
     getSuiteDefinition: (name: string) => evaluator.getSuiteDefinition(name),
     getAllSuiteNames: () => evaluator.getAllSuiteNames(),
+    // RFC-043, Phase 1: the standard library puts the frame of a function
+    // that a higher-order builtin calls on the stack of the evaluation.
+    getDebugState: () => evaluator.getDebugState(),
     moduleRegistry
   } as any;
   registerStdlibFunctions(interpreterMock as any);

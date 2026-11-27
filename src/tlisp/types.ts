@@ -86,6 +86,12 @@ export interface TLispList extends TLispValue {
 export interface EvalContext {
   asyncMode: boolean;
   sourceName?: string;
+  /**
+   * The debug state of the evaluation the context belongs to: its own stack,
+   * its ID and its phase (RFC-043, Phase 1). It is created at the top of an
+   * async evaluation and travels with the context.
+   */
+  debug?: import("./debug-state.ts").EvaluationRecord;
 }
 
 export type TLispFunctionImpl = (args: TLispValue[], context?: EvalContext) => Either<AppError, TLispValue>;
@@ -112,6 +118,12 @@ export interface TLispFunction extends TLispValue {
   docstring?: string;
   parameters?: string[];
   source?: string;
+  /**
+   * Where the function was defined: the file, when it is known, and the
+   * 0-based line and column of its `lambda` (RFC-043, Phase 1). A TypeScript
+   * function (a builtin) has none.
+   */
+  definitionLocation?: { file?: string; line: number; column: number };
   /**
    * True when the defun declared `(interactive)` (Emacs parity, SPEC-115). An
    * interactive function is an M-x command candidate. Absent on built-in
@@ -199,6 +211,12 @@ export interface TailCall {
   funcExpr: TLispValue;
   argExprs: TLispValue[];
   env: TLispEnvironment;
+  /**
+   * The evaluation whose top frame is the frame of the function that made
+   * this tail call. The frame stays on the debug stack until the trampoline
+   * enters the callee, then the tail call replaces it (RFC-043, Phase 1).
+   */
+  frameOwner?: import("./debug-state.ts").EvaluationRecord;
 }
 
 /**
@@ -234,6 +252,12 @@ export interface TLispInterpreter {
 
   /** Define a built-in function with an async implementation */
   defineAsyncBuiltin?(name: string, fn: TLispFunctionImpl, asyncFn: TLispFunctionImplAsync): void;
+
+  /**
+   * The debug state of the interpreter: the stacks, the trace and the last
+   * error (RFC-043, Phase 1). Absent on a stand-in interpreter.
+   */
+  getDebugState?(): import("./debug-state.ts").DebugState;
 
   /** Get test definition by name */
   getTestDefinition?(name: string): { body: TLispValue[], name: string, params: TLispValue, isAsync?: boolean } | undefined;
