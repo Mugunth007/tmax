@@ -55,9 +55,9 @@ Two reasons for that last measurement. The helper `call` does not go through `tr
 
 Measured also: an async builtin does not work inside the sync forms. Inside `async-let`, `(make-promise (lambda () 7))` returns 7 in the body of `if`, `let`, `progn` and `cond`. Inside `when`, and inside a function that `mapcar` calls, it fails with "make-promise requires async evaluation; use async-let". The sync part runs without the evaluation context.
 
-Counted with a text search in the 156 `.tlisp` files of `src/tlisp/core`: `and` 537, `or` 360, `condition-case` 181, `dolist` 91, `when` 36, `unless` 9. In all 1,214 forms.
+Counted with a text search in the 156 `.tlisp` files of `src/tlisp/core`: `and` 537, `or` 360, `condition-case` 181, `dolist` 91, `when` 36, `unless` 9. In all 1,214 forms. (corrected in section 12.2)
 
-Why this matters. The async evaluator can wait for a promise: it waits for the result of an async builtin (`evaluator.ts:1877-1878`). The sync evaluator cannot wait without stopping the event loop of the daemon, and then no key can arrive. So a program can stop only where the async evaluator is. Phase 2 begins by making every start of T-Lisp on a key press async (section 7.5, step 1). How that was decided is in section 8, question 6.
+Why this matters. The async evaluator can wait for a promise: it waits for the result of an async builtin (`evaluator.ts:1877-1878`). The sync evaluator cannot wait without stopping the event loop of the daemon, and then no key can arrive. So a program can stop only where the async evaluator is. Phase 2 begins by making every start of T-Lisp on a key press async (section 7.5, step 1). How that was decided is in section 8, question 6. (corrected in section 12.2)
 
 ### 2.3 Source positions
 
@@ -178,7 +178,7 @@ The two decisions above are not changed by review. Sections 5.3 to 5.12 say what
 
 ### 5.3 How 5.1 works in tmax
 
-**One evaluator on the key path.** Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator, and every form that it reaches runs there (section 7.5, step 1). After that change a stop can be taken anywhere in a program.
+**One evaluator on the key path.** Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator, and every form that it reaches runs there (section 7.5, step 1). After that change a stop can be taken anywhere in a program. (corrected in section 12.2)
 
 **The pause is a wait inside the async evaluator.** The stop points are in the async evaluator: the boundary of an expression visit (`evalInternalAsync`, `evaluator.ts:409`) and the entry of a function (section 7.6). When a form must stop (an error, a breakpoint, a step), the evaluator does not return from that form. It waits for a promise. On this path the evaluator already waits for promises (`evaluator.ts:1877-1878`). The program stays alive: its frames and their environments exist as long as the wait lasts. The event loop of the daemon stays free, so keys keep being served. This is "the paused program waits on the call stack" of 5.1.
 
@@ -926,7 +926,9 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
 
 5. **Remote debugging.** Not designed here. The daemon already serves more than one client, so the debugger needs nothing new for a client on another machine. The transport does. A second daemon is not the fallback of R8. The fallback is in section 5.3, and it needs T-Lisp for its rule and TypeScript for its last step.
 
-6. **One evaluator on the key path. WAITING FOR THE USER.** The design takes this way. The user said on 2026-11-27 that they will read it first. It is not confirmed, and nothing of it is built.
+6. **One evaluator on the key path. WAITING FOR THE USER.**
+   - *The question is open.* Section 12 holds the findings about it: the corrections to section 2 (12.2), the comparison of five designs (12.4), and the trampoline review with its measurements (12.7). The user decides after the trampoline review.
+   - The design takes this way. The user said on 2026-11-27 that they will read it first. It is not confirmed, and nothing of it is built.
    - *The problem.* 5.1 says that the interpreter calls a function and the program waits. That needs the async evaluator. Today much code on the key path runs on the sync evaluator (section 2.2), which cannot wait. There the program cannot stop where an expression fails, and a breakpoint is not taken.
    - *The evidence.* The default branch of `evalListAsync` calls the sync evaluator (`evaluator.ts:781-782`). The higher-order helper is sync and gives no frame (`stdlib.ts:322-336`). Hooks and macro bodies run sync (`src/editor/api/hook-ops.ts:55-56`; `src/tlisp/evaluator/function-calls.ts:75`). The insert handler starts T-Lisp on both evaluators. The replace, visual and command-line handlers start on the sync one (section 2.2). Measured: an async builtin fails inside `when` and inside `mapcar` even under `async-let`. A text search counts 1,214 of these forms in the editor's own T-Lisp.
    - *What the design says.* Phase 2 begins with the change in section 7.5, step 1: every start of T-Lisp on a key press goes to the async evaluator, with async handlers for the forms, the async call boundary for the higher-order builtins and for hooks, and the async expansion of a macro. Then R2, R3, R5 and R7 hold in every form of a program, with no exception for the user to remember.
@@ -1277,3 +1279,274 @@ The grader writes that a grade from 7 to 9 means: buildable, with gaps that a ca
 - Section 8, question 6 waits for the user: one evaluator on the key path. The design takes that way. The user said they will read it first. Nothing of it is confirmed.
 - The checks with tabs of one client (section 7.5) need the layout tab of RFC-042. It is decided there and not built.
 - The tracker: the local copy `ISSUE-367.md` matches the RFC. The GitHub issue #367 is not changed.
+
+## 12. The base of the debugger: findings and directions (2026-11-27)
+
+This part was added after the first review loop. It holds what codex and three research reports found about question 6, a correction to section 2, a comparison of the designs, and the decisions that are open. The grading loop in section 11 did not see this part. Sources are in section 13.
+
+### 12.1 What question 6 asks
+
+Section 8, question 6, asks the user to confirm one change before phase 2 is built: every T-Lisp reachable from a key press moves to the async evaluator. The user said they would read it first. On 2026-11-27 the user asked for the question to be put to codex, and for a check against other systems, "to be sure we aren't missing any options or gotchas".
+
+### 12.2 Corrections to section 2
+
+Codex checked section 2 against the source. Three statements were too broad.
+
+| Section 2 said | The source shows | Evidence |
+|---|---|---|
+| About 1,214 forms run on the path that cannot wait | The number reproduces as a text count (1,214 by text, 1,161 as list heads outside comments and strings, in 156 files). It is a count of how common the forms are. It is not a count of places where the debugger cannot stop. It leaves out assignment, higher-order calls and macros | `REVIEW/codex-question6-review.md`, part 1 |
+| Normal mode starts its command on the async evaluator | Normal mode also runs T-Lisp on the sync evaluator before the command starts: for splash clearing, pending-state queries, keymap lookup and recording. Some of these call editor logic written in T-Lisp | `src/editor/handlers/normal-handler.ts:48`, `:58`, `:65`, `:225`, `:253` |
+| The debugger will stop anywhere | The proposal keeps the module loader sync. A module body can hold any form. A key press that loads a module is an exception to the rule | `src/tlisp/module-loader.ts:107`, `src/tlisp/evaluator/module-forms.ts:262–265` |
+
+Two more facts came out of the reviews:
+
+- **The sync tail-call trampoline is not a stack machine.** It stores the next tail call (`{ type: "tail-call", funcExpr, argExprs, env }`), and nothing else. Each pass of its loop still calls `this.eval` for the function expression, for each argument and for the body. So it is "a loop with recursion inside each pass", not a flat loop over a data stack. Evidence: `src/tlisp/evaluator.ts:312–342`, `src/tlisp/types.ts:197–202`.
+- **The async path does not keep constant-space tail calls today.** An async lambda body calls `evalAsync` normally, and async application makes the call without a tail record. Evidence: `src/tlisp/evaluator.ts:1155`, `:1834–1858`.
+
+### 12.3 What could change in T-Lisp behavior
+
+No `.tlisp` file needs to change for either design. Behavior can still change by accident. Codex named these constructs, with the place in the code:
+
+| Construct | What could change |
+|---|---|
+| Tail calls | Constant-space tail recursion is lost on a path that keeps its callers. The editor has real recursive code: Fikra collects thread rows recursively (`src/tlisp/core/fikra/thread.tlisp:542–548`) |
+| `sort`, `stable-sort` | JavaScript's `Array.sort` cannot wait for a comparison. An async or a resumable sort must be written, and the order of comparisons may change |
+| `funcall`, `apply`, `mapcar`, `filter` | Callback order and error information. The current helper discards error metadata (`src/tlisp/stdlib.ts:322–336`) |
+| `when`, `unless`, `and`, `or` | Short-circuiting and the exact return values |
+| `condition-case`, `assert-error` | They consume errors on purpose. The debugger must not stop on an error that they handle |
+| `setq`, `set!`, `defvar` | A value may be a promise before it is stored |
+| Promises and `async-let` | Async evaluation and async input mode are two separate switches. Moving to the async evaluator does not turn async input on (`src/tlisp/async.ts:6–17`) |
+| Hooks and mode activation | Hook order, and the policy of logging a failed hook and running the next |
+| Process filters and sentinels | The order of output events |
+| Macros and quasiquote | The two environments (macro and caller) and the order of side effects |
+| Tail position | The tail flag is not passed through `when`, `unless`, `and` and `or` today (`src/tlisp/evaluator.ts:2037`, `:2057`, `:2532`, `:2554`) |
+
+Rule from codex: "Do not silently change these language rules as part of debugger plumbing." Each intended change gets its own stated contract and tests.
+
+### 12.4 The designs compared
+
+Five designs can make the sync path pausable. "Frame" here means a record of work that is still pending.
+
+| Design | How it works | Stops anywhere | Can inspect and change the stack | Can rerun a frame | Cost in tmax |
+|---|---|---|---|---|---|
+| **A. Every form returns a promise** | A pause is a promise that resolves on Continue | Yes, except sync module loading | Yes, if live frames are kept | No | Extend the existing async evaluator. Each sync escape in it must be converted. Tail calls lose constant space unless that is fixed first. Speed not measured |
+| **B. Stop only where the code can already wait** | Leave the interpreter as it is | No | Partly | No | None to build. The debugger has large blind regions |
+| **C1. One explicit stack machine** | `eval` becomes `step(state)`. A pause is "stop calling step" | Yes, at every step | Yes. Frames are plain data | Yes | A control-flow rewrite of most of the evaluator (about 50 control-flow sites, 20 to 30 frame kinds). Builtins that call Lisp become steps |
+| **C2. Generators** | `eval` yields to pause | Yes | No. Frames are opaque | No | A rewrite, and every builtin that calls Lisp becomes a generator |
+| **D. Worker thread** | The interpreter blocks on another thread | Only where the worker polls | Only what the worker reports | No | Editor state lives on the other thread. Bun's worker API is "still experimental" |
+
+**A hybrid of A and C1 is possible.** One explicit machine, with a sync driver and an async driver. It gives one semantics and no promise per expression for ordinary work. Its risk is the full C1 rewrite plus the effect and driver integration. Codex would consider it "for a separately justified interpreter redesign", not for this debugger.
+
+**Against the ten requirements.** Codex checked each design against R1 to R10. A meets all ten, except in sync module loads. C1 meets all ten. B meets them only in part. D meets them, and it contradicts 5.1's "no second interpreter". No design gives R9 (other tabs keep working) by itself: all need a scheduler and event-loop yields.
+
+### 12.5 What other systems show
+
+**A sync interpreter can host a debugger without promises.** Emacs does it with a nested command loop. Its manual: "Since a break is a recursive edit, all the usual editing facilities of Emacs are available; you can even run programs that will enter the debugger recursively." tmax cannot copy this exactly, because its interpreter is TypeScript on an event loop, and a JavaScript call stack cannot wait for a key.
+
+**Projects that made everything pausable found it costly, and some refused.**
+
+- Clojure's async library: translating everything "complicates things and causes the logic of one library to infect the code of an entire JVM".
+- SqueakJS, a Smalltalk interpreter in JavaScript, measured four designs. "Every suspendable function (that is every method) needs to be a generator" was about 8 times slower than its flat design on Chrome.
+- A generator in every function and a promise from every form have the same cause of cost: work on every call.
+
+**A second option the RFC did not have.** With the Debug Adapter Protocol, the editor never sits under the paused program. It asks for the stack, the scopes and the variables, and sends Continue. tmax has a daemon and a client, so this shape fits it.
+
+**The stack across waits is always reconstructed, and it costs.** V8: async stack traces "come with major overhead". Kotlin: capturing a creation stack for each coroutine "can significantly reduce your application's performance".
+
+**One attempt to make async code debuggable changed how the program ran, and was withdrawn** (cljs-devtools issue 20).
+
+### 12.6 Gotchas that apply to tmax
+
+From the research on editors with a debugger:
+
+- **Code that draws the screen cannot use the interactive debugger.** Emacs: "Emacs's usual debugging mechanisms are unusable, for technical reasons."
+- **Timers and process output keep running while the debugger is open.** A timer then sees the debugger's buffer, not the user's.
+- **The debugger must not depend on the code it debugs.** Emacs runs its debugger compiled. Pharo ships a separate emergency debugger, because an error in the debugger can crash the system.
+- **"Restart a method in a debugger is a goto."** Side effects are not undone.
+- **Stepping can change what the program does.** Pharo issue 20173 is open: fast stepping rebuilt the stack, and `ensure:` handlers never ran.
+- **Stopping a loop is a separate problem from debugging.** A sync interpreter needs a quit flag that is checked at safe points.
+- **Typing code in the debugger sees the wrong context unless it is fixed.** Emacs: "The debugger alters certain important variables, and the current buffer, as part of its operation".
+- **Do not gate the debugger on wall-clock heuristics.** Medley did, and "the clock resolution is too coarse" on modern machines.
+- **An accidental abort loses the paused program.** Genera disables Abort by default.
+
+From the research on pausable interpreters:
+
+- **CPS breaks the host's exceptions.** T-Lisp error handling and tail calls would have to be expressed as machine steps.
+- **A debugger written in T-Lisp runs on the same interpreter.** It must be re-entrant, or run on a second interpreter.
+- **A tight machine loop still blocks the event loop.** C1 needs scheduled yields as much as A does.
+
+### 12.7 The trampoline review, with measurements
+
+Codex reviewed the sync evaluator read-only and built a small proof: a stack machine for a subset of T-Lisp (numbers, symbols, lambda, application, `if`, `progn`), 217 lines. The lead ran the proof again and got the same picture.
+
+| Workload | Recursive evaluator | Stack machine | Machine / recursive |
+|---|---|---|---|
+| Non-tail sum, 100,000 calls deep | Stack overflow in all 5 runs | 148 ms | not defined |
+| Tail loop, 100,000 iterations | 54 ms | 107 ms | 2.0 times |
+| Non-tail sum, 200 runs of 500 calls | 53 ms | 122 ms | 2.3 times |
+| Tail loop, 200 runs of 500 iterations | 49 ms | 118 ms | 2.4 times |
+
+- The machine paused at step 12 with the stack `progn`, `arguments`, `if` (bottom to top), and continued to the same result (16) without running an expression again.
+- The tail loop kept a stack of 2. The deep non-tail sum reached 100,002 frames.
+- **These numbers do not predict tmax's evaluator.** The proof has no macros, mutation, optional parameters, handlers, source positions or editor callbacks. It does not compare A with C1.
+
+Codex's verdict on the trampoline: "Is the existing trampoline reusable as the top-level machine loop? No, not in a meaningful implementation sense." On C1: "C1 is a rewrite of evaluation control flow. Calling it an extension of the trampoline understates both its scope and its verification burden."
+
+### 12.8 What codex recommends, and what it requires first
+
+Codex recommends **A** for this debugger, for one reason: each step can be reviewed on its own. The sync escapes in the async evaluator are visible in three places (`src/tlisp/evaluator.ts:782`, `:1826`, `:1880`), and each can be converted in a separate change. C1 changes how every pending computation is represented.
+
+Codex does not approve the RFC's version of A as written. Before it would approve A, it requires:
+
+1. **An audited list of every entry point** on the key path, so that no user callback silently re-enters sync evaluation.
+2. **A written policy for promise values.** Sync evaluation accepts a promise as a value. Async evaluation resolves it.
+3. **A deliberate decision on tail calls**, with evidence of bounded memory if constant-space tail calls must be kept. Codex favors an async driver that carries the next call as a raw result, as the sync path does.
+4. **Correct error stops before the stack unwinds**, live environments, frame return and cleanup.
+5. **Resumable replacements for native callback loops**, including sorting.
+6. **The owner isolation, responsiveness, debugger-failure and real-editor performance checks.**
+
+Before it would approve C1, it requires a complete frame and transition specification, differential checks against today's evaluation, demonstrated constant-space tail chains, pause and continue tests in every evaluation family, two-owner scheduling tests, and real editor benchmarks with a performance budget.
+
+No performance number exists for either design in tmax. The benchmark for normal-mode keys (`bench/micro-keynorm.ts`) does not cover insert, replace, visual or command-line paths. The T-Lisp benchmark (`bench/micro-tlisp.ts:53`, `:59`) measures the sync evaluator only.
+
+### 12.9 The decisions that are open
+
+All of these go to the user. Nothing of phase 2 is built before they are settled.
+
+1. **The base: A or C1.** Codex recommends A. The research shows the cost of A in other projects and names C1 as the design with more capability and a larger rewrite. The user chose to decide after the trampoline review, which is in 12.7.
+2. **Tail calls.** If A is chosen: must constant-space tail calls be kept on the converted paths? The RFC today accepts that async callers are retained and puts a change to async tail calls out of scope (section 9). Keeping them is more work and it is a separate decision.
+3. **Sync module loading.** Keep it as a documented exception, or make loading suspendable too.
+4. **The order of work.** Codex: the runtime change lands on its own, with the full suite and paired performance measurements, before any pause is built.
+5. **Whether phase 1 waits.** The user decided on 2026-11-27 that phase 1 waits until everything is decided.
+
+## 13. Sources for section 12
+
+Section 12 rests on five documents in `REVIEW/` at the root of the worktree, and on the pages that three of them quote. The two codex reviews contain no link.
+
+### 13.1 The documents
+
+- `REVIEW/codex-question6-review.md`. Codex on question 6: the corrections to section 2, the constructs whose behavior could change, the five designs, and what codex requires before it approves one of them.
+- `REVIEW/codex-trampoline-review.md`. Codex on the sync tail-call trampoline, with the small proof.
+- `REVIEW/proof.ts` and `REVIEW/results.txt`. The stack machine for a subset of T-Lisp, and the numbers of section 12.7.
+- `REVIEW/research-editors-with-debuggers.md`. The research on other editors and Lisp machines: sections A1 to A7 for each system, then a comparison, the options that one interpreter may miss, the gotchas, and what was not read.
+- `REVIEW/interpreter-suspension-research.md`. The research on ways to pause an interpreter without promises everywhere.
+- `REVIEW/async-runtimes-research.md`. The research on debuggers in runtimes where the code is async.
+
+### 13.2 Other editors and Lisp machines
+
+Grouped as in the report, by system.
+
+- **A1. GNU Emacs.** The Emacs Lisp Reference Manual, 14 pages:
+  - [The Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger.html)
+  - [Recursive Editing](https://www.gnu.org/software/emacs/manual/html_node/elisp/Recursive-Editing.html)
+  - [Using Edebug](https://www.gnu.org/software/emacs/manual/html_node/elisp/Using-Debugger.html)
+  - [Debugger Commands](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugger-Commands.html)
+  - [Internals of the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Internals-of-Debugger.html)
+  - [Invoking the Debugger](https://www.gnu.org/software/emacs/manual/html_node/elisp/Invoking-the-Debugger.html)
+  - [Debugging the Emacs Lisp Sources](https://www.gnu.org/software/emacs/manual/html_node/elisp/Error-Debugging.html)
+  - [Debugging Redisplay](https://www.gnu.org/software/emacs/manual/html_node/elisp/Debugging-Redisplay.html)
+  - [Infinite Loops](https://www.gnu.org/software/emacs/manual/html_node/elisp/Infinite-Loops.html)
+  - [Timers](https://www.gnu.org/software/emacs/manual/html_node/elisp/Timers.html)
+  - [Instrumenting](https://www.gnu.org/software/emacs/manual/html_node/elisp/Instrumenting.html)
+  - [Edebug Execution Modes](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Execution-Modes.html)
+  - [Jumping](https://www.gnu.org/software/emacs/manual/html_node/elisp/Jumping.html)
+  - [Edebug Recursive Edit](https://www.gnu.org/software/emacs/manual/html_node/elisp/Edebug-Recursive-Edit.html)
+- **A2. Smalltalk and Pharo.**
+  - [Pharo issue 20173, fast step through changes the program behavior](https://github.com/pharo-project/pharo/issues/20173)
+  - [Pharo issue 5427, the debugger on a dead process hangs the image](https://github.com/pharo-project/pharo/issues/5427)
+  - [Pharo issue 17250, exceptions during stepping are captured and discarded](https://github.com/pharo-project/pharo/issues/17250)
+  - [Pharo dev list, how the debugger opens](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/4F67NDTMQCEJXSCXFQN6BJ5LIXCKS7M)
+  - [Pharo dev list, message W7GQI7ND](https://lists.pharo.org/hyperkitty/list/pharo-dev@lists.pharo.org/message/W7GQI7NDERFBNDW2JW4O6PHTEPWIF2IO)
+  - [Pharo dev archive, reinstating the UI thread after debugging](https://pharo-dev.pharo.narkive.com/tIAl2WMy/reinstating-original-ui-thread-after-debugging)
+  - [Ed, the emergency debugger of Pharo](https://thepharo.dev/2020/05/13/ed-your-new-emergency-debugger/)
+- **A3. Common Lisp with SLIME and SLY.**
+  - [The SLIME manual](https://elpa.nongnu.org/nongnu-devel/doc/slime.html)
+  - [SLIME, communication style](https://www.quicklisp.org/beta/UNOFFICIAL/docs/slime/doc/Communication-style.html)
+  - [Sly](https://joaotavora.github.io/sly/)
+  - [Sly on GitHub](https://github.com/joaotavora/sly)
+- **A4. ClojureScript and Clojure.**
+  - [Figwheel Main](https://github.com/bhauman/figwheel-main)
+  - [Dirac](https://github.com/binaryage/dirac)
+  - [FlowStorm, the user guide](https://flow-storm.github.io/flow-storm-debugger/user_guide.html)
+  - [cljs-devtools issue 20](https://github.com/binaryage/cljs-devtools/issues/20)
+- **A5. The Debug Adapter Protocol.**
+  - [The overview of the protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
+- **A6. JetBrains and coroutines.**
+  - [Kotlin, coroutines debugging](https://kotlinlang.org/docs/coroutines-debugging.html)
+  - [Kotlin, debug coroutines with IDEA](https://kotlinlang.org/docs/debug-coroutines-with-idea.html)
+  - [IntelliJ IDEA, debug Kotlin coroutines](https://www.jetbrains.com/help/idea/debug-kotlin-coroutines.html)
+- **A7. Genera and Medley.**
+  - [Genera, the Display Debugger](https://github.com/htayj/lisp-machine-container-museum/blob/main/docs/genera/debugger-and-display-debugger.md)
+  - [Interlisp and Medley, the FAQ](https://interlisp.org/project/faqs)
+  - [The Interlisp primer, debugging](https://primer.interlisp.org/debugging)
+
+The sections B to E of the report (the comparison, the options, the gotchas, and what was not read) quote the pages above and add no link.
+
+### 13.3 Ways to pause an interpreter
+
+Grouped as in the report, by section.
+
+- **1. Continuation-passing style and an explicit stack machine.**
+  - [Might, CPS by example](https://matt.might.net/articles/by-example-continuation-passing-style)
+  - [Might, CPS conversion](https://matt.might.net/articles/cps-conversion)
+  - [Holk, CPS interpreters](https://theincredibleholk.org/blog/2013/11/27/continuation-passing-style-interpreters)
+  - [Gibbons, arXiv 2111.10413](https://arxiv.org/abs/2111.10413)
+- **2. Delimited continuations.**
+  - [Racket, continuations](https://docs.racket-lang.org/reference/cont.html)
+  - [Guile, delimited continuations](https://wingolog.org/archives/2010/02/26/guile-and-delimited-continuations)
+  - [Tübingen notes on shift and reset](https://ps-tuebingen-courses.github.io/pl1-lecture-notes/19-shift-reset/shift-reset.html)
+  - [okmij on continuations](https://okmij.org/ftp/continuations/index.html)
+- **3. Generators and function coloring.**
+  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
+  - [ClassDojo, red-blue function mistakes in JavaScript](https://engineering.classdojo.com/2022/03/25/red-blue-function-mistakes-in-js)
+- **4. Threads: a worker thread that runs the interpreter.**
+  - [Node, worker threads](https://nodejs.org/api/worker_threads.html)
+  - [MDN, Atomics.wait](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/wait)
+  - [Bun workers](https://bun.sh/docs/api/workers)
+  - [Bun issue 17537](https://github.com/oven-sh/bun/issues/17537)
+- **5. Genera, the Lisp machines.**
+  - [Genera documentation, University of Hamburg](https://www.chai.uni-hamburg.de/~moeller/symbolics-info/genera/genera.html)
+- **6. Stacks as heap objects.**
+  - [Ingalls, Design Principles Behind Smalltalk](https://www.cs.virginia.edu/~evans/cs655/readings/smalltalk.html)
+  - [The Squeak wiki, the debugger](https://wiki.squeak.org/squeak/2131)
+  - [Squeak issue 148, restart and ensure](https://github.com/squeak-smalltalk/squeak-object-memory/issues/148)
+- **7. Instrumentation: Edebug.**
+  - [The Emacs Lisp manual, an older mirror](https://www.math.utah.edu/docs/info/elisp_16.html)
+- **8. Lively Kernel: three ways to keep the state of an execution in JavaScript.**
+  - [The Lively Kernel presentation](https://lively-kernel.org/repository/webwerkstatt/users/cschuster/presentation2_print.html)
+
+### 13.4 Debuggers in runtimes where the code is async
+
+Grouped as in the report, by section.
+
+- **1. JavaScript: V8, Chrome DevTools, the Node inspector.**
+  - [V8, faster async functions and promises](https://v8.dev/blog/fast-async)
+  - [The Chrome DevTools Protocol, the JavaScript domain](https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/json/js_protocol.json)
+  - [Node, getting started with debugging](https://nodejs.org/learn/getting-started/debugging)
+  - [Chrome DevTools, the reference](https://developer.chrome.com/docs/devtools/javascript/reference)
+  - [nodejs/node issue 11865](https://github.com/nodejs/node/issues/11865)
+- **2. Python asyncio and pdb.**
+  - [Python, the asyncio debugger](https://docs.python.org/3/library/asyncio-dev.html)
+  - [python/cpython issue 121468](https://github.com/python/cpython/issues/121468)
+- **3. Erlang and Elixir.**
+  - [Erlang, the debugger User's Guide](https://www.erlang.org/doc/apps/debugger/debugger_chapter.html)
+  - [Erlang, the `int` module](https://www.erlang.org/doc/apps/debugger/int.html)
+  - [Elixir, IEx.Helpers](https://iex.hexdocs.pm/IEx.Helpers.html)
+- **4. ClojureScript and core.async.**
+  - [Go block best practices](https://clojure.org/guides/core_async_go)
+  - [The core.async reference](https://clojure.github.io/core.async/reference.html)
+  - [ask.clojure.org 598, cljs cannot use js-debugger in a go block](https://ask.clojure.org/index.php/598/cljs-cannot-use-js-debugger-in-go-block)
+- **5. SqueakJS, Smalltalk in the browser.**
+  - [The SqueakJS README](https://raw.githubusercontent.com/codefrau/SqueakJS/main/README.md)
+  - [SqueakJS, the JIT notes](https://squeak.js.org/docs/jit.md.html)
+- **6. Bun.**
+  - [The Bun debugger](https://bun.com/docs/runtime/debugger)
+- **7. Scheme: Racket and Guile.**
+  - [Racket, debugging](https://docs.racket-lang.org/reference/debugging.html)
+  - [Racket, the stepper](https://docs.racket-lang.org/stepper/index.html)
+  - [DrRacket, the debugger](https://docs.racket-lang.org/drracket/debugger.html)
+  - [Racket, continuations](https://docs.racket-lang.org/guide/conts.html)
+  - [The Guile manual, continuations](https://www.gnu.org/software/guile/manual/html_node/Continuations.html)
+- **What "everything async" costs.**
+  - [Nystrom, What Color is Your Function?](https://journal.stuffwithstuff.com/2015/02/01/what-color-is-your-function)
+  - [MDN, the async function](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function)
