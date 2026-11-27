@@ -1,0 +1,184 @@
+{
+  "schema": 1,
+  "benchmark": "deep-recursion",
+  "commit": "291862b8",
+  "date": "2026-11-27T16:08:01.088Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    9.3505859375,
+    7.95654296875,
+    9.6083984375
+  ],
+  "loadAverageAtStart": [
+    9.3505859375,
+    7.95654296875,
+    9.6083984375
+  ],
+  "loadAbove2": true,
+  "debugger": "off",
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "sync",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            4847008,
+            4849824,
+            4850047,
+            4853592,
+            4864286
+          ],
+          "median": 4850047,
+          "p95": 4864286
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            8079562,
+            8082346,
+            8082569,
+            8086322,
+            8099736
+          ],
+          "median": 8082569,
+          "p95": 8099736
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -34827,
+            -37746,
+            -37533,
+            -26903,
+            -37533
+          ],
+          "median": -37533,
+          "p95": -26903
+        },
+        {
+          "metric": "peak_bytes",
+          "unit": "bytes",
+          "samples": [
+            3232554,
+            3232522,
+            3232522,
+            3232730,
+            3235450
+          ],
+          "median": 3232554,
+          "p95": 3235450
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            29.146902,
+            28.221175,
+            29.023437,
+            28.739259,
+            27.467092
+          ],
+          "median": 28.739259,
+          "p95": 29.146902
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth"
+      }
+    },
+    {
+      "name": "async",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            4896301,
+            4896301,
+            4896365,
+            4932761,
+            4896493
+          ],
+          "median": 4896365,
+          "p95": 4932761
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            16058214,
+            15968870,
+            15881190,
+            15934507,
+            16098886
+          ],
+          "median": 15968870,
+          "p95": 16098886
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -37629,
+            -37565,
+            -1297,
+            -73897,
+            -37565
+          ],
+          "median": -37565,
+          "p95": -1297
+        },
+        {
+          "metric": "peak_bytes",
+          "unit": "bytes",
+          "samples": [
+            11161913,
+            11072569,
+            10984825,
+            11001746,
+            11202393
+          ],
+          "median": 11072569,
+          "p95": 11202393
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            112.369795,
+            108.828642,
+            123.875362,
+            100.023339,
+            116.531807
+          ],
+          "median": 112.369795,
+          "p95": 123.875362
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth"
+      }
+    }
+  ]
+}
