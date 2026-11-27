@@ -80,6 +80,7 @@ import { registerStdlibFunctions } from "./stdlib.ts";
 import { DebugState, type EvaluationRecord } from "./debug-state.ts";
 import { createDiagnostic, type TLispDiagnostic } from "./diagnostics.ts";
 import { getSourceSpan } from "./source-metadata.ts";
+import type { SourceSpan } from "./source.ts";
 import { awaitIfPromise, createEvalContext, withAsyncMode } from "./async.ts";
 
 
@@ -291,7 +292,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
    */
   private evaluationOf(context: EvalContext): EvaluationRecord {
     if (!context.debug) {
-      context.debug = this.debugState.beginEvaluation();
+      context.debug = this.debugState.beginEvaluation(context.source);
     }
     return context.debug;
   }
@@ -316,7 +317,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     let callResult: Either<EvalError, EvalResult> | undefined;
     try {
       callResult = this.evalFunctionCallInternal(func, args, env);
-      return Either.isLeft(callResult) ? this.captureAtCall(callResult) : callResult;
+      return Either.isLeft(callResult) ? this.captureAtCall(callResult, undefined, enter.span) : callResult;
     } finally {
       this.exitCall(enter, callResult);
     }
@@ -366,7 +367,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     let callResult: Either<EvalError, EvalResult> | undefined;
     try {
       callResult = await run();
-      return Either.isLeft(callResult) ? this.captureAtCall(callResult, evaluation) : callResult;
+      return Either.isLeft(callResult) ? this.captureAtCall(callResult, evaluation, enter.span) : callResult;
     } finally {
       this.exitCall(enter, callResult, evaluation);
     }
@@ -395,20 +396,23 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
   /**
    * Attach the failure snapshot when an error leaves a call bracket
-   * (RFC-043, Phase 1). The frame of the callee is still on the stack, so a
-   * builtin that fails is the innermost frame. An error that has a snapshot
-   * already is left alone.
+   * (RFC-043, Phase 1). The frame of the callee is still on the stack, so
+   * a builtin that fails is the innermost frame. The position of the call
+   * expression is the failure location: a builtin error has none of its own.
+   * An error that has a snapshot already is left alone.
    * @param result - The failed call
    * @param evaluation - The evaluation (defaults to the current evaluation)
+   * @param failureSpan - The position of the call expression
    * @returns The same failure, with its snapshot
    */
   private captureAtCall<R>(
     result: Either<EvalError, R>,
     evaluation?: EvaluationRecord,
+    failureSpan?: SourceSpan,
   ): Either<EvalError, R> {
     const error = (result as { left: EvalError }).left;
     if (error.snapshot) return result;
-    return Either.left(this.debugState.captureFailure(error, { evaluation }));
+    return Either.left(this.debugState.captureFailure(error, { evaluation, failureSpan }));
   }
 
   /**
@@ -1398,10 +1402,11 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
    * @param expr - The form
    * @returns The 0-based line and column, or undefined when the form has no position
    */
-  private definitionLocationOf(expr: TLispValue | undefined): { file?: string; line: number; column: number } | undefined {
-    if (!expr) return undefined;
-    const span = getSourceSpan(expr);
-    return span ? { line: span.start.line, column: span.start.column } : undefined;
+  private definitionLocationOf(expr: TLispValue | undefined): TLispFunction["definitionLocation"] {
+    const span = expr ? getSourceSpan(expr) : undefined;
+    if (!span) return undefined;
+    // The span names the revision of the source the function was defined in.
+    return { line: span.start.line, column: span.start.column, ...(span.source ? { source: span.source } : {}) };
   }
 
   private evalDefun(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {

@@ -92,6 +92,11 @@ export interface EvalContext {
    * async evaluation and travels with the context.
    */
   debug?: import("./debug-state.ts").EvaluationRecord;
+  /**
+   * The revision of the source the context evaluates (RFC-043, Phase 1). A
+   * function that is defined gives its definition location this revision.
+   */
+  source?: import("./source-identity.ts").SourceRevision;
 }
 
 export type TLispFunctionImpl = (args: TLispValue[], context?: EvalContext) => Either<AppError, TLispValue>;
@@ -119,11 +124,11 @@ export interface TLispFunction extends TLispValue {
   parameters?: string[];
   source?: string;
   /**
-   * Where the function was defined: the file, when it is known, and the
-   * 0-based line and column of its `lambda` (RFC-043, Phase 1). A TypeScript
-   * function (a builtin) has none.
+   * Where the function was defined: the 0-based line and column of its
+   * `lambda`, and the revision of the source it was defined in (RFC-043,
+   * Phase 1). A TypeScript function (a builtin) has none.
    */
-  definitionLocation?: { file?: string; line: number; column: number };
+  definitionLocation?: { line: number; column: number; source?: import("./source-identity.ts").SourceRevision };
   /**
    * True when the defun declared `(interactive)` (Emacs parity, SPEC-115). An
    * interactive function is an M-x command candidate. Absent on built-in
@@ -236,10 +241,10 @@ export interface TLispInterpreter {
   evalAsync?(expr: TLispValue, env?: TLispEnvironment): Promise<Either<AppError, TLispValue>>;
 
   /** Execute T-Lisp source code */
-  execute(source: string, env?: TLispEnvironment, sourceName?: string): Either<AppError, TLispValue>;
+  execute(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision): Either<AppError, TLispValue>;
 
   /** Execute T-Lisp source code asynchronously */
-  executeAsync?(source: string, env?: TLispEnvironment, sourceName?: string): Promise<Either<AppError, TLispValue>>;
+  executeAsync?(source: string, env?: TLispEnvironment, origin?: string | import("./source-identity.ts").SourceRevision): Promise<Either<AppError, TLispValue>>;
 
   /** Drop all cached parses (#234). Hook for memory-pressure wiring (#243). */
   clearParseCache?(): void;

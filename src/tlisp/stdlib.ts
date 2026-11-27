@@ -331,6 +331,42 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
    * @param args - The arguments of the call
    * @returns The value of the call, or a Left when the function failed
    */
+  /**
+   * Call a callback of a promise (RFC-043, Phase 1). The callback gets its
+   * own frame on the stack of the evaluation of the context while it runs.
+   * The result is what the function returned, as it is.
+   * @param callable - The function, or the symbol or string that names it
+   * @param args - The arguments of the call
+   * @param context - The context of the evaluation that made the promise
+   * @returns The result of the callback
+   */
+  const callCallback = async (callable: TLispValue, args: TLispValue[], context: EvalContext): Promise<Either<AppError, TLispValue> | TLispValue> => {
+    const functionValue = resolveCallable(callable) as TLispFunction;
+    const debugState = interpreter.getDebugState?.();
+    const evaluation = context.debug;
+    if (debugState && evaluation) {
+      const name = (callable.type === "symbol" || callable.type === "string")
+        ? String(callable.value)
+        : functionValue.name ?? "<anonymous>";
+      debugState.pushFrame(
+        name,
+        undefined,
+        args,
+        functionValue.bodyEval === undefined && functionValue.asyncValue === undefined,
+        functionValue.definitionLocation ?? null,
+        evaluation,
+      );
+    }
+    try {
+      if (functionValue.asyncValue) return await functionValue.asyncValue(args, context);
+      // A function of T-Lisp runs in the evaluator: for the duration of the
+      // call, the evaluation that is current is the one of the context.
+      return debugState?.withEvaluation(evaluation, () => functionValue.value(args, context)) ?? functionValue.value(args, context);
+    } finally {
+      debugState?.popFrame(evaluation);
+    }
+  };
+
   const call = (callable: TLispValue, args: TLispValue[]): Either<EvalError, TLispValue> => {
     const resolved = resolveCallable(callable);
     if (resolved.type !== "function") {
@@ -447,10 +483,7 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
       }
 
       return Either.right(createPromise(args[0].value.then(async (value) => {
-        const fn = callback as any;
-        const result = fn.asyncValue
-          ? await fn.asyncValue([value], context)
-          : fn.value([value], context);
+        const result = await callCallback(callback, [value], context);
         if (result && typeof result === "object" && "_tag" in result) {
           if (Either.isLeft(result)) {
             throw result.left;
@@ -490,11 +523,8 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
         return Either.left({ type: "EvalError", variant: "TypeError", message: "make-promise thunk must be a function" });
       }
       return Either.right(createPromise((async () => {
-        const fn = thunk as any;
         // A thunk may itself return a promise (chained) or a plain value.
-        const result = fn.asyncValue
-          ? await fn.asyncValue([], context)
-          : fn.value([], context);
+        const result = await callCallback(thunk, [], context);
         if (result && typeof result === "object" && "_tag" in result) {
           if (Either.isLeft(result)) {
             throw result.left;

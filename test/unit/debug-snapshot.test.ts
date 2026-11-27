@@ -474,6 +474,20 @@ describe("captureFailureSnapshot", () => {
     expect(countText(snapshot)).toBe(1000);
   });
 
+  test("when the node budget runs out inside the bindings of a frame, the bindings that are left are marked", () => {
+    const env = new TLispEnvironmentImpl();
+    env.define("a-big-list", createList(Array.from({ length: CAPTURE_LIMITS.nodes + 100 }, (_, index) => createNumber(index))));
+    env.define("z-small", createNumber(1));
+
+    const snapshot = captureFailureSnapshot([frame({ env, activeEnv: env })], ERROR, CONTEXT);
+
+    // A binding that is not captured is marked. It is not left out silently.
+    const bindings = snapshot.frames[0]!.bindings;
+    expect(bindings.map((binding) => binding.name)).toEqual(["a-big-list", "z-small"]);
+    expect(isTruncated(bindings[1]!.value, "nodes")).toBe(true);
+    expect(snapshot.limits).toEqual(["nodes"]);
+  });
+
   test("400 frames give the newest 256 frames and omit 144", () => {
     const frames = Array.from({ length: 400 }, (_, index) =>
       frame({ name: `f${index}`, args: [createNumber(index)], env: null, activeEnv: null }),

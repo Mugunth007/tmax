@@ -12,6 +12,7 @@ import type { SourceSpan } from "./source.ts";
 import { getSourceSpan } from "./source-metadata.ts";
 import type { FailureSnapshot, SnapshotLocation } from "./debug-snapshot.ts";
 import { captureFailureSnapshot } from "./debug-snapshot.ts";
+import type { SourceRevision } from "./source-identity.ts";
 
 const MAX_STACK_DEPTH = 256;
 const MAX_TRACE_HISTORY = 1000;
@@ -26,7 +27,7 @@ export interface TraceEntry {
 }
 
 /** The phase of the evaluation in which an error was made (RFC-043, item 8). */
-export type DebugPhase = "macro" | "run";
+export type DebugPhase = "read" | "macro" | "run";
 
 /** One call on the debug stack of an evaluation. */
 export interface DebugFrameRecord {
@@ -123,6 +124,8 @@ export interface EvaluationRecord {
   /** Older frames that the frame limit left out. */
   omitted: number;
   phase: DebugPhase;
+  /** The revision of the source that is evaluated. */
+  readonly source: SourceRevision | null;
 }
 
 /** What a boundary knows about an error when it captures the failure. */
@@ -135,6 +138,8 @@ export interface FailureCaptureInput {
   expr?: TLispValue;
   /** The position of the failing expression, when the caller knows it and gives no expression. */
   failureSpan?: SourceSpan | null;
+  /** The phase of the error, when the boundary is not the one of the evaluation (a failure of the reader). */
+  phase?: DebugPhase;
 }
 
 /** Convert a frame record into the plain frame of a diagnostic. */
@@ -143,10 +148,10 @@ const toStackFrame = (frame: DebugFrameRecord): TLispStackFrame => ({
   ...(frame.callSpan ? { callSpan: frame.callSpan } : {}),
 });
 
-/** Convert a source position into a snapshot location. */
+/** Convert a source position into a snapshot location, with the revision of its source. */
 const toLocation = (span: SourceSpan | undefined): SnapshotLocation | null =>
   span
-    ? { line: span.start.line, column: span.start.column }
+    ? { line: span.start.line, column: span.start.column, ...(span.source ? { source: span.source } : {}) }
     : null;
 
 export class DebugState {
@@ -156,6 +161,7 @@ export class DebugState {
     ring: new FrameRing(),
     omitted: 0,
     phase: "run",
+    source: null,
   };
   /** The evaluation that synchronous evaluator code runs in now. */
   private currentEvaluation: EvaluationRecord = this.defaultEvaluation;
@@ -166,15 +172,17 @@ export class DebugState {
 
   /**
    * Start a new evaluation with its own stack.
+   * @param source - The revision of the source that is evaluated, when it is known
    * @returns The record of the new evaluation
    */
-  beginEvaluation(): EvaluationRecord {
+  beginEvaluation(source?: SourceRevision): EvaluationRecord {
     this.evaluationSequence += 1;
     return {
       id: this.evaluationSequence,
       ring: new FrameRing(),
       omitted: 0,
       phase: "run",
+      source: source ?? null,
     };
   }
 
@@ -316,6 +324,9 @@ export class DebugState {
   captureFailure(error: EvalError, input: FailureCaptureInput = {}): EvalError {
     if (error.snapshot) return error;
     const evaluation = input.evaluation ?? this.currentEvaluation;
+    const failureSpan = input.expr
+      ? getSourceSpan(input.expr) ?? null
+      : input.failureSpan ?? null;
     let snapshot: FailureSnapshot;
     try {
       const frames = evaluation.ring.toArray();
@@ -334,8 +345,12 @@ export class DebugState {
         { message: error.message, code: error.diagnostic?.code ?? null },
         {
           evaluationId: evaluation.id,
-          phase: evaluation.phase,
-          failureSpan: input.expr ? getSourceSpan(input.expr) ?? null : input.failureSpan ?? null,
+          phase: input.phase ?? evaluation.phase,
+          // A span names its own revision. One that does not name any gets the
+          // revision of the evaluation.
+          failureSpan: failureSpan && evaluation.source && !failureSpan.source
+            ? { ...failureSpan, source: evaluation.source }
+            : failureSpan,
           omitted: evaluation.omitted,
         },
       );
@@ -444,7 +459,7 @@ export class DebugState {
    * Put the debug state back to its start.
    */
   reset(): void {
-    this.defaultEvaluation = { id: 0, ring: new FrameRing(), omitted: 0, phase: "run" };
+    this.defaultEvaluation = { id: 0, ring: new FrameRing(), omitted: 0, phase: "run", source: null };
     this.currentEvaluation = this.defaultEvaluation;
     this.tracedFunctions.clear();
     this.traceHistory = [];

@@ -7,6 +7,7 @@ export function createEvalContext(options?: Partial<EvalContext>): EvalContext {
   return {
     asyncMode: options?.asyncMode ?? false,
     sourceName: options?.sourceName,
+    ...(options?.source ? { source: options.source } : {}),
   };
 }
 

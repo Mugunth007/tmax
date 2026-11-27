@@ -16,9 +16,40 @@ import {
 import { Either } from "../utils/task-either.ts";
 import { createConfigError, ConfigError } from "../error/types.ts";
 import { setSourceSpan } from "./source-metadata.ts";
-import type { SourceSpan } from "./source.ts";
+import type { SourceSpan, SourcePosition } from "./source.ts";
+import type { SourceRevision } from "./source-identity.ts";
 
-export type ParseError = ConfigError;
+/**
+ * A failure of the reader (RFC-043, Phase 1, item 8). `span` is the
+ * position of the cause. `endOfInput` is the end of the input, as a second
+ * position for a list that is not closed.
+ */
+export type ParseError = ConfigError & { code: "TL0001" | "TL0002"; span?: SourceSpan; endOfInput?: SourceSpan };
+
+/**
+ * Make a failure of the reader with the position of its cause.
+ * @param message - The message, as it was before the position was added
+ * @param span - The position of the cause, when it is known
+ * @param endOfInput - The end of the input, for a list that is not closed
+ * @returns The error
+ */
+const readError = (message: string, span?: SourceSpan, endOfInput?: SourceSpan): ParseError => {
+  const error: ParseError = { ...createConfigError('ParseError', message), code: "TL0001" };
+  if (span) error.span = span;
+  if (endOfInput) error.endOfInput = endOfInput;
+  return error;
+};
+
+/**
+ * The position at the end of a source, with no width.
+ * @param source - The source
+ * @returns The position
+ */
+const endOfSource = (source: string): SourcePosition => {
+  const line = source.split("\n").length - 1;
+  const lineStart = source.lastIndexOf("\n") + 1;
+  return { line, column: source.length - lineStart, offset: source.length };
+};
 
 export interface ParsedForm {
   value: TLispValue;
@@ -33,6 +64,7 @@ export class TLispParser implements TLispParserInterface {
   private tokens: Token[] = [];
   private pos: number = 0;
   private sourceName: string = "<unknown>";
+  private source: string = "";
 
   constructor() {
     this.tokenizer = new TLispTokenizer();
@@ -50,44 +82,75 @@ export class TLispParser implements TLispParserInterface {
   /**
    * Parse with source metadata attached to values
    */
-  parseWithSource(source: string, sourceName: string): Either<ParseError, TLispValue> {
+  parseWithSource(source: string, sourceName: string, revision?: SourceRevision): Either<ParseError, TLispValue> {
     this.sourceName = sourceName;
-    const tokenizeResult = this.tokenizer.tokenizeWithSpans(source, sourceName);
-    if (Either.isLeft(tokenizeResult)) {
-      return Either.left(tokenizeResult.left);
-    }
-    this.tokens = tokenizeResult.right;
+    const tokenized = this.tokenizeSource(source, sourceName, revision);
+    if (Either.isLeft(tokenized)) return tokenized;
     this.pos = 0;
 
     if (this.tokens.length === 0) {
       return Either.right(createNil());
     }
 
-    let parenCount = 0;
+    // The delimiters that are not closed yet, in their order.
+    const openDelimiters: Token[] = [];
     for (const token of this.tokens) {
-      if (token.text === "(") parenCount++;
-      else if (token.text === ")") parenCount--;
-      if (parenCount < 0) {
-        return Either.left(createConfigError('ParseError', `Unmatched closing parenthesis at line ${token.span.start.line + 1}`));
+      if (token.text === "(") {
+        openDelimiters.push(token);
+      } else if (token.text === ")") {
+        // Nothing is open: this delimiter closes a form that is complete.
+        if (openDelimiters.length === 0) {
+          return Either.left(readError(`Unmatched closing parenthesis at line ${token.span.start.line + 1}`, token.span));
+        }
+        openDelimiters.pop();
       }
     }
-    if (parenCount > 0) {
-      return Either.left(createConfigError('ParseError', "Unmatched opening parenthesis"));
+    if (openDelimiters.length > 0) {
+      const opener = openDelimiters[0]!;
+      return Either.left(readError("Unmatched opening parenthesis", opener.span, this.endOfInput()));
     }
 
     return this.parseExpression();
   }
 
+  /** The position at the end of the source, with no width. */
+  private endOfInput(): SourceSpan {
+    const position = endOfSource(this.source);
+    return { start: position, end: { ...position } };
+  }
+
+  /**
+   * Tokenize a source and keep its tokens.
+   * @param source - The source
+   * @param sourceName - The name of the source
+   * @param revision - The revision of the source. Every span then names it.
+   * @returns A failure of the tokenizer, or nothing
+   */
+  private tokenizeSource(source: string, sourceName: string, revision?: SourceRevision): Either<ParseError, undefined> {
+    this.source = source;
+    const tokenizeResult = this.tokenizer.tokenizeWithSpans(source, sourceName);
+    if (Either.isLeft(tokenizeResult)) {
+      const failure = tokenizeResult.left;
+      // The tokenizer names its own code: this failure is kept as it is, with the revision on its span.
+      return Either.left({ ...failure, span: this.withRevision(failure.span, revision) } as ParseError);
+    }
+    this.tokens = revision
+      ? tokenizeResult.right.map((token) => ({ ...token, span: this.withRevision(token.span, revision) }))
+      : tokenizeResult.right;
+    return Either.right(undefined);
+  }
+
+  private withRevision(span: SourceSpan, revision?: SourceRevision): SourceSpan {
+    return revision ? { ...span, source: revision } : span;
+  }
+
   /**
    * Parse all top-level forms preserving original source positions
    */
-  parseProgram(source: string, sourceName?: string): Either<ParseError, ParsedForm[]> {
+  parseProgram(source: string, sourceName?: string, revision?: SourceRevision): Either<ParseError, ParsedForm[]> {
     this.sourceName = sourceName ?? "<unknown>";
-    const tokenizeResult = this.tokenizer.tokenizeWithSpans(source, this.sourceName);
-    if (Either.isLeft(tokenizeResult)) {
-      return Either.left(tokenizeResult.left);
-    }
-    this.tokens = tokenizeResult.right;
+    const tokenized = this.tokenizeSource(source, this.sourceName, revision);
+    if (Either.isLeft(tokenized)) return tokenized;
     this.pos = 0;
 
     const forms: ParsedForm[] = [];
@@ -136,7 +199,8 @@ export class TLispParser implements TLispParserInterface {
     const token = this.peek();
 
     if (!token) {
-      return Either.left(createConfigError('ParseError', "Unexpected end of input"));
+      // RFC-043, Phase 1: a zero-width position at the end of the input.
+      return Either.left(readError("Unexpected end of input", this.endOfInput()));
     }
 
     if (token.text === "'") return this.parseQuote();
@@ -145,7 +209,7 @@ export class TLispParser implements TLispParserInterface {
     if (token.text === ",@") return this.parseUnquoteSplicing();
     if (token.text === "(") return this.parseList();
     if (token.text === ")") {
-      return Either.left(createConfigError('ParseError', `Unexpected closing parenthesis at line ${token.span.start.line + 1}`));
+      return Either.left(readError(`Unexpected closing parenthesis at line ${token.span.start.line + 1}`, token.span));
     }
 
     return this.parseAtom();
@@ -209,7 +273,9 @@ export class TLispParser implements TLispParserInterface {
     }
 
     if (this.peek()?.text !== ")") {
-      return Either.left(createConfigError('ParseError', "Expected ')' to close list"));
+      // RFC-043, Phase 1: the position of the opening delimiter, and the end
+      // of the input as a second position.
+      return Either.left(readError("Expected ')' to close list", startSpan, this.endOfInput()));
     }
 
     const closeParenResult = this.consume(")");
@@ -223,7 +289,7 @@ export class TLispParser implements TLispParserInterface {
   private parseAtom(): Either<ParseError, TLispValue> {
     const token = this.advance();
     if (!token) {
-      return Either.left(createConfigError('ParseError', "Unexpected end of input"));
+      return Either.left(readError("Unexpected end of input", this.endOfInput()));
     }
 
     const span = token.span;
@@ -238,7 +304,7 @@ export class TLispParser implements TLispParserInterface {
     } else if (this.isNumber(token.text)) {
       value = createNumber(parseFloat(token.text));
     } else if (this.isString(token.text)) {
-      const stringResult = this.parseStringLiteral(token.text);
+      const stringResult = this.parseStringLiteral(token.text, span);
       if (Either.isLeft(stringResult)) return stringResult;
       value = createString(stringResult.right);
     } else {
@@ -249,9 +315,9 @@ export class TLispParser implements TLispParserInterface {
     return Either.right(value);
   }
 
-  private parseStringLiteral(token: string): Either<ParseError, string> {
+  private parseStringLiteral(token: string, tokenSpan?: SourceSpan): Either<ParseError, string> {
     if (token.length < 2 || !token.startsWith('"') || !token.endsWith('"')) {
-      return Either.left(createConfigError('ParseError', "Invalid string literal"));
+      return Either.left(readError("Invalid string literal", tokenSpan));
     }
     const content = token.slice(1, -1);
     try {
@@ -267,7 +333,7 @@ export class TLispParser implements TLispParserInterface {
       });
       return Either.right(result);
     } catch (error) {
-      return Either.left(createConfigError('ParseError', `Error parsing string literal: ${error instanceof Error ? error.message : String(error)}`));
+      return Either.left(readError(`Error parsing string literal: ${error instanceof Error ? error.message : String(error)}`, tokenSpan));
     }
   }
 
@@ -284,7 +350,7 @@ export class TLispParser implements TLispParserInterface {
     if (!token || token.text !== expected) {
       const got = token ? `'${token.text}'` : "end of input";
       const loc = token ? ` at line ${token.span.start.line + 1}` : "";
-      return Either.left(createConfigError('ParseError', `Expected '${expected}' but got ${got}${loc}`));
+      return Either.left(readError(`Expected '${expected}' but got ${got}${loc}`, token ? token.span : this.endOfInput()));
     }
     return Either.right(undefined);
   }

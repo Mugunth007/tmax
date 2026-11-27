@@ -99,8 +99,11 @@ describe("#234 — interpreter parse cache", () => {
     const i = new TLispInterpreterImpl();
     // Cache internals are private, but eviction IDENTITY is the behavior under
     // test — reach the Map to assert which key survived. Key format for a
-    // no-sourceName execute is "\0" + source.
-    const cached = (src: string) => (i as unknown as { parseCache: Map<string, unknown> }).parseCache.has(String.fromCharCode(0) + src);
+    // no-sourceName execute is the origin, the name of the string and the
+    // source, each followed by a NUL (RFC-043: the identity of the source is
+    // part of the key).
+    const cached = (src: string) =>
+      (i as unknown as { parseCache: Map<string, unknown> }).parseCache.has(`string\0<string>\0${src}`);
 
     // Fill to the cap: s1 oldest, ..., s256 newest.
     for (let k = 1; k <= 256; k++) val(i.execute(`(+ 1 ${k * 10})`));

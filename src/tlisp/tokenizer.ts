@@ -7,7 +7,8 @@ import { Either } from "../utils/task-either.ts";
 import { createConfigError, ConfigError } from "../error/types.ts";
 import type { SourceSpan, SourcePosition } from "./source.ts";
 
-export type TokenizeError = ConfigError;
+/** A failure of the tokenizer. It always has the span of its token (RFC-043, Phase 1, item 8). */
+export type TokenizeError = ConfigError & { code: "TL0002"; span: SourceSpan };
 
 export interface Token {
   text: string;
@@ -70,6 +71,9 @@ export class TLispTokenizer {
     return Either.right(tokens);
   }
 
+  // Every token of one character counts its column. Before RFC-043 the
+  // delimiters and the quotes did not, so each one shifted the columns of the
+  // rest of its line by one.
   private currentPos(): SourcePosition {
     return { line: this.line, column: this.column, offset: this.pos };
   }
@@ -100,16 +104,19 @@ export class TLispTokenizer {
 
     if (char === "(" || char === ")") {
       const text = this.advance().toString();
+      this.column++;
       return Either.right({ text, span: { start, end: this.currentPos() } });
     }
 
     if (char === "'") {
       const text = this.advance().toString();
+      this.column++;
       return Either.right({ text, span: { start, end: this.currentPos() } });
     }
 
     if (char === "`") {
       const text = this.advance().toString();
+      this.column++;
       return Either.right({ text, span: { start, end: this.currentPos() } });
     }
 
@@ -121,6 +128,7 @@ export class TLispTokenizer {
         return Either.right({ text: ",@", span: { start, end: this.currentPos() } });
       }
       const text = this.advance().toString();
+      this.column++;
       return Either.right({ text, span: { start, end: this.currentPos() } });
     }
 
@@ -140,8 +148,13 @@ export class TLispTokenizer {
 
     this.pos++;
     this.column++;
-    return Either.left(createConfigError('ParseError',
-      `Unexpected character '${char}' at line ${start.line + 1}, column ${start.column + 1}`));
+    // RFC-043, Phase 1: the error has the span of its token.
+    return Either.left({
+      ...createConfigError('ParseError',
+        `Unexpected character '${char}' at line ${start.line + 1}, column ${start.column + 1}`),
+      code: "TL0002",
+      span: { start, end: this.currentPos() },
+    });
   }
 
   private readString(start: SourcePosition): Either<TokenizeError, Token> {
@@ -185,8 +198,14 @@ export class TLispTokenizer {
       return Either.right({ text: result, span: { start, end: this.currentPos() } });
     }
 
-    return Either.left(createConfigError('ParseError',
-      `Unterminated string literal starting at line ${start.line + 1}, column ${start.column + 1}`));
+    // RFC-043, Phase 1: the error has the span of the string, up to the end
+    // of the input.
+    return Either.left({
+      ...createConfigError('ParseError',
+        `Unterminated string literal starting at line ${start.line + 1}, column ${start.column + 1}`),
+      code: "TL0002",
+      span: { start, end: this.currentPos() },
+    });
   }
 
   private readNumber(): string {

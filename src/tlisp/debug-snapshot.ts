@@ -35,7 +35,13 @@ import {
 } from "./values.ts";
 
 /** A position. `line` and `column` are 0-based, like SourcePosition in src/tlisp/source.ts. */
-export interface SnapshotLocation { file?: string; line: number; column: number; }
+export interface SnapshotLocation {
+  file?: string;
+  line: number;
+  column: number;
+  /** The revision of the source of the position (RFC-043, Phase 1). It is plain data, so the snapshot shares it. */
+  source?: import("./source-identity.ts").SourceRevision;
+}
 
 export type SnapshotPhase = "read" | "macro" | "run";
 export type SnapshotLimit = "frames" | "nodes" | "text" | "depth";
@@ -426,6 +432,7 @@ const copyLocation = (location: SnapshotLocation | null): SnapshotLocation | nul
   if (location === null) return null;
   const copy: SnapshotLocation = { line: location.line, column: location.column };
   if (typeof location.file === "string") copy.file = location.file;
+  if (location.source) copy.source = location.source;
   return copy;
 };
 
@@ -459,7 +466,9 @@ const collectBindings = (
 };
 
 /**
- * Copy the bindings of a frame into its snapshot.
+ * Copy the bindings of a frame into its snapshot, one binding at a time.
+ * When the node budget runs out, each binding that is left is marked. It is
+ * not left out without a word.
  * @param state - The capture state
  * @param input - The frame as the caller describes it
  * @returns The captured bindings, in name order
@@ -468,18 +477,20 @@ const captureBindings = (state: CaptureState, input: DebugFrameSnapshotInput): D
   const captured: DebugBindingSnapshot[] = [];
   const start = input.activeEnv !== null ? input.activeEnv : input.env;
   if (start === null) return captured;
-  const pairs = collectBindings(start, input.env);
-  for (let index = pairs.length - 1; index >= 0; index--) {
-    const pair = pairs[index];
-    if (pair === undefined) continue;
+  for (const pair of collectBindings(start, input.env)) {
+    if (state.stopped) {
+      captured.push({ name: pair.name, value: truncatedMarker("nodes") });
+      continue;
+    }
+    let value: TLispValue | undefined;
     state.queue.push({
       value: pair.value,
       depth: 0,
-      // Jobs run in name order, so the captured list keeps that order.
-      slot: { kind: "single", set: (result) => captured.push({ name: pair.name, value: result }) },
+      slot: { kind: "single", set: (result) => { value = result; } },
     });
+    drain(state);
+    captured.push({ name: pair.name, value: value ?? truncatedMarker("nodes") });
   }
-  drain(state);
   return captured;
 };
 
@@ -522,6 +533,7 @@ const failureLocation = (context: CaptureContextInput): SnapshotLocation | null 
   const file = context.failureFile;
   const location: SnapshotLocation = { line: span.start.line, column: span.start.column };
   if (typeof file === "string") location.file = file;
+  if (span.source) location.source = span.source;
   return location;
 };
 

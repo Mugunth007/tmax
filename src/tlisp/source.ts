@@ -12,6 +12,11 @@ export interface SourcePosition {
 export interface SourceSpan {
   start: SourcePosition;
   end: SourcePosition;
+  /**
+   * The revision of the source the span is in (RFC-043, Phase 1). The parser
+   * sets it on the spans of the sources it is given a revision for.
+   */
+  source?: import("./source-identity.ts").SourceRevision;
 }
 
 export interface SourceFile {

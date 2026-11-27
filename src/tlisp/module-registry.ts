@@ -23,6 +23,8 @@ export interface ModuleRecord {
   exports: Set<string>;
   sourcePath: string;
   state: "loading" | "loaded" | "failed";
+  /** The exact text that was loaded (RFC-043, Phase 1). It is kept as long as the module is loaded. */
+  revision?: import("./source-identity.ts").SourceRevision;
 }
 
 export interface ModuleExportRecord {
@@ -178,6 +180,18 @@ export class ModuleRegistry {
     const record = this.modules.get(name);
     if (record) {
       record.sourcePath = sourcePath;
+    }
+  }
+
+  /**
+   * Keep the revision of a module that was loaded.
+   * @param name - The module name
+   * @param revision - The exact text that was loaded, with the identity of its source
+   */
+  setRevision(name: string, revision: import("./source-identity.ts").SourceRevision): void {
+    const record = this.modules.get(name);
+    if (record) {
+      record.revision = revision;
     }
   }
 

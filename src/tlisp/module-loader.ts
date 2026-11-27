@@ -10,6 +10,7 @@ import { Either } from "../utils/task-either.ts";
 import type { TLispValue } from "./types.ts";
 import { STANDALONE_STDLIB_MODULES } from "./stdlib-assets.ts";
 import type { TLispInterpreterImpl } from "./interpreter.ts";
+import { createSourceRevision, type SourceOrigin } from "./source-identity.ts";
 
 export interface ModuleLoaderOptions {
   cwd?: string;
@@ -103,13 +104,28 @@ export function createModuleLoader(
     ...(options.userRoots ?? []),
   ];
 
-  const loadSource = (moduleName: string, source: string, sourcePath: string): Either<EvalError, TLispValue> => {
-    const result = interpreter.execute(source);
-    if (Either.isLeft(result)) return result;
+  /**
+   * Load the text of a module.
+   * RFC-043, Phase 1: the source has an identity (the module, the origin of
+   * the load, the path), and the exact text that was loaded is kept as its
+   * revision.
+   * @param moduleName - The module name
+   * @param source - The text of the module
+   * @param sourcePath - Where the text came from: a path, or `<embedded:name>`
+   * @param origin - The origin of the load
+   * @returns The result of the evaluation of the module
+   */
+  const loadSource = (moduleName: string, source: string, sourcePath: string, origin: SourceOrigin): Either<EvalError, TLispValue> => {
+    const revision = createSourceRevision({ module: moduleName, origin, location: sourcePath }, source);
+    const result = interpreter.execute(source, undefined, revision);
+    // The revision is kept from here on, also when the module did not load:
+    // a report of a read error refers to it.
+    interpreter.moduleRegistry.setRevision(moduleName, revision);
 
     interpreter.moduleRegistry.setSourcePath(moduleName, sourcePath);
     const declaredName = findDeclaredModuleName(source);
     if (declaredName && declaredName !== moduleName) {
+      interpreter.moduleRegistry.setRevision(declaredName, revision);
       interpreter.moduleRegistry.setSourcePath(declaredName, sourcePath);
     }
 
@@ -123,7 +139,7 @@ export function createModuleLoader(
 
     const embedded = embeddedModules[moduleName];
     if (embedded !== undefined) {
-      return loadSource(moduleName, embedded, `<embedded:${moduleName}>`);
+      return loadSource(moduleName, embedded, `<embedded:${moduleName}>`, "embedded");
     }
 
     const searched: string[] = [];
@@ -131,7 +147,7 @@ export function createModuleLoader(
       searched.push(coreCandidate);
       if (existsSync(coreCandidate)) {
         try {
-          return loadSource(moduleName, readFileSync(coreCandidate, "utf8"), coreCandidate);
+          return loadSource(moduleName, readFileSync(coreCandidate, "utf8"), coreCandidate, "core");
         } catch (error) {
           return Either.left(runtimeError(`Failed to load module '${moduleName}'`, {
             moduleName,
@@ -149,7 +165,7 @@ export function createModuleLoader(
       searched.push(candidate);
       if (existsSync(candidate)) {
         try {
-          return loadSource(moduleName, readFileSync(candidate, "utf8"), candidate);
+          return loadSource(moduleName, readFileSync(candidate, "utf8"), candidate, "user");
         } catch (error) {
           return Either.left(runtimeError(`Failed to load module '${moduleName}'`, {
             moduleName,
@@ -164,7 +180,7 @@ export function createModuleLoader(
         searched.push(pluginCandidate);
         if (existsSync(pluginCandidate)) {
           try {
-            return loadSource(moduleName, readFileSync(pluginCandidate, "utf8"), pluginCandidate);
+            return loadSource(moduleName, readFileSync(pluginCandidate, "utf8"), pluginCandidate, "user");
           } catch (error) {
             return Either.left(runtimeError(`Failed to load module '${moduleName}'`, {
               moduleName,

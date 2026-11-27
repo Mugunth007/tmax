@@ -12,7 +12,8 @@ import { createFunction, createNil } from "./values.ts";
 import { Either } from "../utils/task-either.ts";
 import { ModuleRegistry } from "./module-registry.ts";
 import type { CoverageState } from "./coverage-state.ts";
-import { diagnosticToJSON } from "./diagnostics.ts";
+import { createDiagnostic, diagnosticToJSON } from "./diagnostics.ts";
+import { revisionOf, type SourceRevision } from "./source-identity.ts";
 import { renderDiagnostic } from "./diagnostic-renderer.ts";
 
 /**
@@ -159,8 +160,8 @@ export class TLispInterpreterImpl implements TLispInterpreter {
    * no rplaca/vector-set-style primitives exist). Syntax errors and empty
    * programs are never cached.
    */
-  private parseProgramCached(source: string, sourceName?: string): Either<ParseError, ParsedForm[]> {
-    const key = (sourceName ?? "") + "\0" + source;
+  private parseProgramCached(source: string, revision: SourceRevision): Either<ParseError, ParsedForm[]> {
+    const key = `${revision.identity.origin}\0${revision.identity.module}\0${source}`;
     const hit = this.parseCache.get(key);
     if (hit !== undefined) {
       // LRU refresh: re-insert so Map insertion order tracks recency.
@@ -168,7 +169,9 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       this.parseCache.set(key, hit);
       return Either.right(hit);
     }
-    const result = this.parser.parseProgram(source, sourceName);
+    // The spans of the forms name the revision of their first parse. A later
+    // evaluation of the same text shares them: the text is the same.
+    const result = this.parser.parseProgram(source, revision.identity.module, revision);
     if (Either.isLeft(result) || result.right.length === 0) {
       return result;
     }
@@ -178,6 +181,39 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       if (oldest !== undefined) this.parseCache.delete(oldest);
     }
     return result;
+  }
+
+  /**
+   * Turn a failure of the reader into an error of the evaluation
+   * (RFC-043, Phase 1, item 8). The message stays as it was. The error gets
+   * a diagnostic with the position and the source, and a snapshot whose
+   * phase is `read`.
+   * @param failure - The failure of the parser or of the tokenizer
+   * @param revision - The revision that was read
+   * @returns The error
+   */
+  private readError(failure: ParseError, revision: SourceRevision): EvalError {
+    const { identity } = revision;
+    const span = failure.span ? { ...failure.span, source: revision } : undefined;
+    const diagnostic = createDiagnostic({
+      code: failure.code,
+      message: failure.message,
+      source: {
+        kind: identity.origin,
+        name: identity.module,
+        // A string has no place to open: its revision is the text itself.
+        ...(identity.origin === "string" ? {} : { uri: identity.location }),
+      },
+      ...(span ? { primarySpan: span } : {}),
+      ...(failure.endOfInput
+        ? { related: [{ span: { ...failure.endOfInput, source: revision }, sourceName: identity.module, message: "end of the input" }] }
+        : {}),
+    });
+    const debugState = this.evaluator.getDebugState();
+    return debugState.captureFailure(
+      { type: 'EvalError', variant: 'SyntaxError', message: failure.message, diagnostic },
+      { evaluation: debugState.beginEvaluation(revision), failureSpan: span ?? null, phase: "read" },
+    );
   }
 
   /**
@@ -198,13 +234,17 @@ export class TLispInterpreterImpl implements TLispInterpreter {
    * Execute T-Lisp source code (single expression or multiple expressions)
    * @param source - Source code to execute
    * @param env - Environment for execution
+   * @param origin - The revision of the source (a module), or the name of the string
    * @returns Either with error or execution result (result of last expression for multiple expressions)
    */
-  execute(source: string, env?: TLispEnvironment, sourceName?: string): Either<EvalError, TLispValue> {
+  execute(source: string, env?: TLispEnvironment, origin?: string | SourceRevision): Either<EvalError, TLispValue> {
     const evalEnv = env || this.globalEnv;
-    const programResult = this.parseProgramCached(source, sourceName);
+    // RFC-043, Phase 1: the evaluation has the revision of its source: the
+    // one it is given, or the revision of the string that is evaluated.
+    const revision = revisionOf(origin, source);
+    const programResult = this.parseProgramCached(source, revision);
     if (Either.isLeft(programResult)) {
-      return Either.left({ type: 'EvalError', variant: 'SyntaxError', message: programResult.left.message });
+      return Either.left(this.readError(programResult.left, revision));
     }
 
     const forms = programResult.right;
@@ -215,7 +255,7 @@ export class TLispInterpreterImpl implements TLispInterpreter {
     let lastResult: Either<EvalError, TLispValue> | null = null;
 
     // RFC-043, Phase 1: each top-level evaluation has its own stack.
-    const evaluation = this.evaluator.getDebugState().beginEvaluation();
+    const evaluation = this.evaluator.getDebugState().beginEvaluation(revision);
     try {
       for (const form of forms) {
         const evalResult = this.evaluator.getDebugState().withEvaluation(evaluation, () => this.evaluator.eval(form.value, evalEnv));
@@ -235,11 +275,14 @@ export class TLispInterpreterImpl implements TLispInterpreter {
     return lastResult || Either.right(createNil());
   }
 
-  async executeAsync(source: string, env?: TLispEnvironment, sourceName?: string): Promise<Either<EvalError, TLispValue>> {
+  async executeAsync(source: string, env?: TLispEnvironment, origin?: string | SourceRevision): Promise<Either<EvalError, TLispValue>> {
     const evalEnv = env || this.globalEnv;
-    const programResult = this.parseProgramCached(source, sourceName);
+    // RFC-043, Phase 1: the evaluation has the revision of its source: the
+    // one it is given, or the revision of the string that is evaluated.
+    const revision = revisionOf(origin, source);
+    const programResult = this.parseProgramCached(source, revision);
     if (Either.isLeft(programResult)) {
-      return Either.left({ type: 'EvalError', variant: 'SyntaxError', message: programResult.left.message });
+      return Either.left(this.readError(programResult.left, revision));
     }
 
     const forms = programResult.right;
@@ -247,7 +290,7 @@ export class TLispInterpreterImpl implements TLispInterpreter {
       return Either.right(createNil());
     }
 
-    const context = createEvalContext({ sourceName });
+    const context = createEvalContext({ sourceName: revision.identity.module, source: revision });
     let lastResult: Either<EvalError, TLispValue> | null = null;
 
     try {

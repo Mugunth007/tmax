@@ -269,6 +269,29 @@ describe("RFC-043 phase 1: a function called by a higher-order builtin", () => {
   });
 });
 
+describe("RFC-043 phase 1: a callback of a promise", () => {
+  /** Run a source on the async path and return the error that came out of it. */
+  const errorOfAsync = async (source: string): Promise<{ message: string; snapshot?: FailureSnapshot }> => {
+    const interpreter = new TLispInterpreterImpl();
+    const result = await interpreter.executeAsync!(source);
+    return (result as { left?: { message: string; snapshot?: FailureSnapshot } }).left ?? { message: "" };
+  };
+
+  test("the thunk of make-promise gets its own frame, and its error comes out as it is", async () => {
+    const error = await errorOfAsync(
+      "(defun fails-inside () (+ 0 (car 1))) (async-let () (make-promise 'fails-inside))",
+    );
+    expect(error.message).toBe("car requires a list argument");
+    // The builtin waits for the thunk, so its frame is on the stack too.
+    const snapshot = error.snapshot!;
+    expect(frameNames(snapshot)).toEqual(["make-promise", "fails-inside", "car"]);
+  });
+
+  // `promise-then` uses the same helper. A promise that evaluated code makes
+  // does not reach it, because every promise a call returns is awaited, so
+  // there is no honest test of that builtin on its own.
+});
+
 describe("RFC-043 phase 1: the snapshot is taken at the first boundary", () => {
   test("an error in a builtin keeps the frame of the builtin and its evaluated arguments", () => {
     // Check 36: a builtin failure inside two nested shadowing lets.
