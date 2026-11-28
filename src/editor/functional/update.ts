@@ -80,8 +80,14 @@ export function update(model: EditorModel, msg: Msg): UpdateResult {
 
     case "UpsertBuffer":
       return { model: patch(model, { buffers: withMapEntry(model.buffers ?? new Map(), msg.name, msg.buffer) }), cmds: noCmds };
-    case "SetCurrentBuffer":
-      return { model: patch(model, { currentBuffer: msg.buffer }), cmds: noCmds };
+    case "SetCurrentBuffer": {
+      // #381: the text under the cursor can change with the buffer (a
+      // substitute replaces the character at the cursor's column by a longer
+      // one). The column is read by the cursor rule again; a command that
+      // sets the cursor after this (the common case) says the last word.
+      const patched = patch(model, { currentBuffer: msg.buffer });
+      return { model: patch(patched, { cursorPosition: cursorOnCharacterBoundary(patched, patched.cursorPosition) }), cmds: noCmds };
+    }
     case "SetBuffers":
       return { model: patch(model, { buffers: new Map(msg.buffers) }), cmds: noCmds };
     case "SetCurrentFilename":

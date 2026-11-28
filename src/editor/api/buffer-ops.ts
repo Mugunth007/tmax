@@ -408,8 +408,10 @@ export function createBufferOps(
       // an emoji glues the typed emoji, the joiner and that emoji into one).
       // The cursor then goes ON, to where that character ends. Going back to
       // the character's start would put the next key BEFORE what was typed.
-      const column = getCursorColumn() + text.length;
-      const lineNow = insertResult.right.getLine(getCursorLine());
+      // From the column the text went in at (the cursor may have been read
+      // again by the cursor rule when the new buffer was set).
+      const column = position.column + text.length;
+      const lineNow = insertResult.right.getLine(position.line);
       setCursorColumn(Either.isRight(lineNow) ? unitEndOf(lineNow.right, column) : column);
     }
 
