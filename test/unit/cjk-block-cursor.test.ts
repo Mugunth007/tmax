@@ -25,7 +25,11 @@ function makeState(content: string, cursor: { line: number; column: number }): E
     mxCommand: "",
     currentFilename: "note.md",
     currentMajorMode: "fundamental",
-    activeMinorModes: [],
+    // #334 made wrap a per-buffer minor mode: the renderer reads
+    // `activeMinorModes` (wordWrapActive), not config.wordWrap. With the
+    // flag alone these five tests rendered UNWRAPPED at width 12 — which is
+    // why they were among the known failures of #345.
+    activeMinorModes: ["visual-line"],
   };
 }
 

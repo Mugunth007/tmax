@@ -1,0 +1,127 @@
+/**
+ * @file render-wrap-boundary.test.ts
+ * @description #379 member 7 — a wide character at the boundary of a wrapped row,
+ *   and the block cursor on a row that is exactly full.
+ *
+ * THE RULES:
+ *   - A wide character that does not fit at the end of a wrapped row starts
+ *     the next row, whole. The row before it is padded to exactly the content
+ *     width. Never is a wide character cut, and never is a wrapped row
+ *     shorter or longer than the content width (line numbers on or off).
+ *   - A cursor past the end of a row: the block goes on the row's LAST
+ *     character (a blank when the row has padding; the last character when
+ *     the row is exactly full — vim's rule for a cursor at the end of a full
+ *     row). A row never grows: before, a block was APPENDED after a full row,
+ *     which made the row one cell too long, and the terminal wrapped it.
+ *     The client hides the terminal cursor, so the painted block is the only
+ *     cursor: on a full row it cannot simply be left out.
+ */
+import { describe, test, expect } from "bun:test";
+import { TextBufferImpl } from "../../src/core/buffer.ts";
+import type { EditorState } from "../../src/core/contracts/editor.ts";
+import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
+
+const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+const cells = (text: string): number => Bun.stringWidth(text);
+const CURSOR_CELL = /\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/;
+const cursorCell = (row: string): { text: string; at: number } | undefined => {
+  const m = CURSOR_CELL.exec(row);
+  return m ? { text: m[1]!, at: cells(stripAnsi(row.slice(0, m.index))) } : undefined;
+};
+
+function screen(line: string, column: number, width: number, lineNumbers: boolean): string[] {
+  const state = {
+    currentBuffer: TextBufferImpl.create(line + "\nsecond"),
+    cursorPosition: { line: 0, column },
+    mode: "insert",
+    statusMessage: "",
+    viewportTop: 0,
+    config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: lineNumbers, relativeLineNumbers: false, wordWrap: false },
+    commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental",
+    // Wrap is a per-buffer minor mode (#334): the renderer reads this list.
+    activeMinorModes: ["visual-line"],
+  } as unknown as EditorState;
+  return renderBufferLines(state, width, 6);
+}
+
+/** The gutter takes 4 cells with line numbers (" 1 │"), 0 without. */
+const gutter = (lineNumbers: boolean): number => (lineNumbers ? 4 : 0);
+
+describe("#379 member 7 — a wide character at the boundary of a wrapped row", () => {
+  for (const lineNumbers of [false, true]) {
+    const name = lineNumbers ? "with line numbers" : "without line numbers";
+
+    test(`${name}: the character starts the next row; the row before is padded to the content width`, () => {
+      // Content width 3: "ab" takes cells 0-1; 中 needs two cells and does not fit.
+      const rows = screen("ab中cd", 0, 3 + gutter(lineNumbers), lineNumbers);
+      const content = rows.map(row => stripAnsi(row ?? "").slice(gutter(lineNumbers)));
+      expect(content[0]).toBe("ab ");
+      expect(content[1]).toBe("中c");
+      expect(content[2]).toBe("d".padEnd(3));
+      for (const row of rows.slice(0, 2)) expect(cells(stripAnsi(row)), JSON.stringify(content)).toBe(3 + gutter(lineNumbers));
+    });
+
+    test(`${name}: an emoji at the boundary starts the next row whole`, () => {
+      const rows = screen("ab😀cd", 0, 3 + gutter(lineNumbers), lineNumbers);
+      const content = rows.map(row => stripAnsi(row ?? "").slice(gutter(lineNumbers)));
+      expect(content[0]).toBe("ab ");
+      expect(content[1]).toBe("😀c");
+      for (const row of rows.slice(0, 2)) {
+        expect(cells(stripAnsi(row))).toBe(3 + gutter(lineNumbers));
+        expect(row).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+      }
+    });
+
+    test(`${name}: only wide characters: every row is full and every character is whole`, () => {
+      const rows = screen("中中中中中", 0, 5 + gutter(lineNumbers), lineNumbers);
+      const content = rows.map(row => stripAnsi(row ?? "").slice(gutter(lineNumbers)));
+      expect(content[0]).toBe("中中 "); // 4 cells of text, padded to the content width
+      expect(content[1]).toBe("中中 ");
+      expect(content[2]).toBe("中   "); // 2 cells of text, padded to 5
+      for (const row of rows.slice(0, 3)) expect(cells(stripAnsi(row))).toBe(5 + gutter(lineNumbers));
+    });
+
+    test(`${name}: the cursor right after the wide character that started a row is on the character at its cell`, () => {
+      // Column 3 of ab中cd is right after 中. 中 starts row 1 at cell 0, so
+      // the cursor is at row 1, cell 2: the block is on `c`, the character there.
+      const rows = screen("ab中cd", 3, 3 + gutter(lineNumbers), lineNumbers);
+      expect(cursorCell(rows[0]!)).toBeUndefined();
+      expect(cursorCell(rows[1]!)).toEqual({ text: "c", at: gutter(lineNumbers) + 2 });
+      expect(cursorCell(rows[2]!)).toBeUndefined();
+    });
+
+    test(`${name}: the cursor exactly at a row boundary is on the next row (the rule of #328)`, () => {
+      // Column 4 is between c and d: d starts row 2.
+      const rows = screen("ab中cd", 4, 3 + gutter(lineNumbers), lineNumbers);
+      expect(cursorCell(rows[1]!)).toBeUndefined();
+      expect(cursorCell(rows[2]!)).toEqual({ text: "d", at: gutter(lineNumbers) });
+    });
+  }
+});
+
+describe("#379 member 7 — the block cursor at the end of a row that is exactly full", () => {
+  for (const lineNumbers of [false, true]) {
+    const name = lineNumbers ? "with line numbers" : "without line numbers";
+
+    test(`${name}: the block is on the last character and the row stays the content width`, () => {
+      // Before: the block was appended after the full row: one cell too long.
+      const width = 3 + gutter(lineNumbers);
+      const rows = screen("中a", 2, width, lineNumbers);
+      expect(cells(stripAnsi(rows[0]!))).toBe(width);
+      expect(stripAnsi(rows[0]!)).toBe(" 1 │中a".slice(gutter(lineNumbers) ? 0 : 4));
+      expect(cursorCell(rows[0]!)).toEqual({ text: "a", at: gutter(lineNumbers) + 2 });
+    });
+
+    test(`${name}: plain ASCII at the right margin`, () => {
+      const rows = screen("ab", 2, 2 + gutter(lineNumbers), lineNumbers);
+      expect(cells(stripAnsi(rows[0]!))).toBe(2 + gutter(lineNumbers));
+      expect(cursorCell(rows[0]!)).toEqual({ text: "b", at: gutter(lineNumbers) + 1 });
+    });
+
+    test(`${name}: a row that ends with a wide character: the block covers it whole`, () => {
+      const rows = screen("a中", 2, 3 + gutter(lineNumbers), lineNumbers);
+      expect(cells(stripAnsi(rows[0]!))).toBe(3 + gutter(lineNumbers));
+      expect(cursorCell(rows[0]!)).toEqual({ text: "中", at: gutter(lineNumbers) + 1 });
+    });
+  }
+});

@@ -10,7 +10,9 @@
  *   - no surrogate pair and no base+marks unit is ever split;
  *   - the colour that was active at the cursor continues after the ghost
  *     (the ghost's own style ends with a reset);
- *   - the row is exactly the content width.
+ *   - the row is exactly the content width;
+ *   - the cursor's cell stays the cursor's: the ghost is clipped to what fits
+ *     beside the cursor's unit, and is not drawn when nothing does.
  * The text after the cursor stays visible when it fits (#248 r38).
  */
 import { describe, test, expect } from "bun:test";
@@ -118,33 +120,52 @@ describe("#379 member 6 — the ghost text on a highlighted row", () => {
 });
 
 describe("#379 member 6 — the ghost text at the right edge", () => {
-  test("the ghost is cut after what fits; no code is cut and no style is left open", () => {
+  // THE CURSOR'S CELL IS THE CURSOR'S: the ghost is clipped to what fits beside
+  // the cursor's unit, and is not drawn when nothing does. Before, the ghost
+  // took the whole remaining row and the block cursor — the only cursor, the
+  // client hides the terminal's — was pushed off the row.
+
+  test("the ghost is cut after what fits beside the cursor; no code is cut and no style is left open", () => {
     // Before: the row ended in `ESC[23mESC[22m`, the remains of the ghost's style.
     const row = render("abcdefghijklmnopqrs", 18, { ghost: "ghost" });
     expectWholeRow(row, 20);
-    expect(stripAnsi(row)).toBe("abcdefghijklmnopqrgh");
-    expect(showEsc(row).endsWith("ghESC[0m")).toBe(true); // the ghost's style is closed
+    // a to q is 17 letters: the cursor is on `s` (cell 18); one cell is left
+    // for the ghost.
+    expect(stripAnsi(row)).toBe("abcdefghijklmnopqrgs");
+    expect(cursorCell(row)).toEqual({ text: "s", at: 19 });
+    expect(showEsc(row).endsWith("sESC[0m")).toBe(true); // every style is closed
     expect(showEsc(row)).not.toContain("ESC[23m");
   });
 
   test("after a wide character at the right edge", () => {
     const row = render("中中中中中中中中中", 9, { ghost: "ghost" });
     expectWholeRow(row, 20);
-    expect(stripAnsi(row)).toBe("中中中中中中中中中gh");
+    expect(stripAnsi(row)).toBe("中中中中中中中中中g ");
+    expect(cursorCell(row)?.at).toBe(19);
   });
 
   test("a wide character of the ghost that does not fit is dropped whole, never split", () => {
-    const row = render("abc", 1, { ghost: "《《" }, 3);
-    expectWholeRow(row, 3);
-    expect(stripAnsi(row)).toBe("a《");
+    const row = render("abc", 1, { ghost: "《《" }, 4);
+    expectWholeRow(row, 4);
+    // Two cells for the ghost (one 《), one for the cursor on `b`.
+    expect(stripAnsi(row)).toBe("a《b");
+    expect(cursorCell(row)?.text).toBe("b");
   });
 
-  test("a long ghost is clipped to the row at a unit boundary", () => {
+  test("a long ghost is clipped beside the cursor at a unit boundary", () => {
     const row = render("x中y", 4, { ghost: "a long ghost text" });
     expectWholeRow(row, 20);
     // Column 4 is one position past the end of `x中y` (3 characters): the cursor
-    // sits on a blank cell at cell 5, and 15 cells remain for the ghost.
-    expect(stripAnsi(row)).toBe("x中y a long ghost te");
+    // sits on a blank cell at cell 5; 14 cells remain beside it for the ghost.
+    expect(stripAnsi(row)).toBe("x中y a long ghost t ");
+    expect(cursorCell(row)?.at).toBe(19);
+  });
+
+  test("no room beside the cursor: the ghost is not drawn, the cursor stays", () => {
+    // Content width 4: `abcde` is truncated to `abc…`; the block is on the last
+    // cell (a full row), so there is no cell for the ghost.
+    const line = "abcde";
+    expect(render(line, 5, { ghost: "g" }, 4)).toBe(render(line, 5, { ghost: "g" }, 4, false));
   });
 });
 

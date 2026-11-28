@@ -205,15 +205,19 @@ describe("#379 member 4 — the block cursor on a wide character covers both of 
   });
 });
 
-describe("#379 member 4 — when no position is found, the block is appended", () => {
-  test("a cursor past the truncated row: the first byte of the row is not painted over; the block is the last cell", () => {
+describe("#379 member 4 — when no position is found, the block goes on the last unit of the row", () => {
+  test("a cursor past a truncated row: the first byte of the row is not painted over; the block is the last cell", () => {
+    // CHANGED ON PURPOSE (step 4 of the order): the block used to be APPENDED
+    // after the row, which made the row one cell too long and the terminal
+    // wrapped it. The row is full, so the block goes on its last unit; the row
+    // keeps the content width.
     const line = "abcdefghijklmnopqrstuvwxyz";
     const without = stripAnsi(renderBufferLines(state(line, 1), 10, 3)[0]!);
     const r = row(line, 26, {}, 10);
     const cell = cursorCell(r);
-    expect(stripAnsi(r).startsWith(without)).toBe(true); // before: the block replaced the first character
-    expect(cell?.text).toBe(" ");
-    expect(cell?.at).toBe(cells(without));
+    expect(stripAnsi(r)).toBe(without); // before: the block replaced the first character
+    expect(cell?.text).toBe("."); // the last cell of the truncated row
+    expect(cell?.at).toBe(cells(without) - 1);
   });
 
   test("a cursor past the end of a row that has room: the block is on the padding after the text", () => {

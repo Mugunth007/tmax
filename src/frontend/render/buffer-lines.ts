@@ -413,8 +413,15 @@ const CURSOR_FACE = { fg: "black", bg: "white" } as const;
  *      combining marks. A cell that falls inside a wide unit (a caller that
  *      passes such a cell) puts the block ON that unit.
  *   3. When no unit starts at or covers the cell (the cursor is past the end
- *      of the row), a block is appended on a blank cell and nothing of the
- *      row is painted over.
+ *      of the row's text), the block goes on the row's LAST unit: a blank
+ *      when the row has padding (nothing of the text is touched), the last
+ *      character when the row is exactly full — vim's rule for a cursor at
+ *      the end of a full row; the character stays visible in the cursor's
+ *      face. A row is never made longer: a block appended after a full row
+ *      pushed it one cell past the content width, and the terminal wrapped
+ *      it (#379 family B). It cannot be left out either: the client hides
+ *      the terminal cursor, so the block is the only cursor.
+ *      Only a row without any unit gets a block appended (it is empty).
  *
  * The row is read as tokens (`tokenizeRow`), so no escape sequence, no
  * surrogate pair and no base+marks unit is ever split. The SGR state that
@@ -438,7 +445,12 @@ function renderWithBlockCursorAnsi(text: string, cursorCell: number): string {
       break;
     }
   }
-  if (!unit) return text + style(" ", CURSOR_FACE);
+  if (!unit) {
+    // Past the end of the row: its last unit (rule 3).
+    const units = tokenizeRow(text).filter(token => token.kind === "unit");
+    unit = units[units.length - 1];
+    if (!unit) return text + style(" ", CURSOR_FACE);
+  }
   const before = text.slice(0, unit.index);
   const after = text.slice(unit.index + unit.text.length);
   return before + style(unit.text, CURSOR_FACE) + activeSgr + after;
@@ -485,7 +497,8 @@ function appendTokensWithin(tokens: RowToken[], width: number, pos: { cell: numb
  * colour code, surrogate pair or base+marks unit is cut, the colour that was
  * active at the cursor is opened again after the ghost (the ghost's own
  * style ends with a reset), and the row is exactly WIDTH cells. When no
- * character of the ghost fits, the row is returned as it was.
+ * character of the ghost fits beside the cursor's unit, the row is returned
+ * as it was.
  */
 function renderWithGhost(row: string, ghost: string, width: number): string {
   const face = row.indexOf(CURSOR_FACE_OPEN);
@@ -500,7 +513,14 @@ function renderWithGhost(row: string, ghost: string, width: number): string {
   }
   const pos = { cell: tokens[cut]!.cell };
   const head = row.slice(0, tokens[cut]!.index);
-  const ghostPart = appendTokensWithin(tokenizeRow(style(ghost, { dim: true, italic: true })), width, pos);
+  // The cursor's cell is the cursor's: the ghost is clipped to what fits
+  // beside the cursor's unit, and is not drawn when nothing does. The client
+  // hides the terminal cursor, so a ghost that pushed the block cursor off
+  // the row left no cursor at all.
+  const cursorWidth = tokens.slice(cut).find(token => token.kind === "unit")?.width ?? 0;
+  const roomForGhost = width - pos.cell - cursorWidth;
+  if (roomForGhost <= 0) return row;
+  const ghostPart = appendTokensWithin(tokenizeRow(style(ghost, { dim: true, italic: true })), roomForGhost + pos.cell, pos);
   if (ghostPart === "") return row;
   const rest = appendTokensWithin(tokens.slice(cut), width, pos);
   return head + ghostPart + activeSgr + rest + " ".repeat(Math.max(0, width - pos.cell));
