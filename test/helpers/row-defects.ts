@@ -191,6 +191,14 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
       end = next;
     }
     n = end;
+    const restIsBlank = content.slice(n).trim() === "";
+    if (!restIsBlank && (n === 0 || expect.line === "")) {
+      // Shown where the line has nothing left: on an empty line anything but
+      // padding, on any line a row that is not the line's at all.
+      if (r === 0) shownRows.push(content);
+      verdict = "defect";
+      break;
+    }
     if (n === 0) {
       // Nothing of the line in this row. An empty line is one row of padding;
       // the first row of any other line is the wrong row and is named.
@@ -210,7 +218,8 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   }
   if (verdict === "defect") {
     // Reported, and the checks go on: a wrong row can be wrong in more ways.
-    add("A", `D7 the row shows \`${shownRows.join("").trimEnd().slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
+    const shownText = expect.line === "" ? shownRows.join("").trim() : shownRows.join("").trimEnd();
+    add("A", `D7 the row shows \`${shownText.slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
   }
 
   // D6: no combining mark apart from its base, anywhere in the line's rows —
