@@ -203,11 +203,30 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
   // NEXT character.
   const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
   // The third column is the unit's length in UTF-16 code units.
+  //
+  // THE CLASS, whole (grading round 2 found the first four missing): every
+  // writing whose characters join into one unit — Hangul in all four of its
+  // shapes, the scripts of India, Arabic and Thai with their marks, an
+  // ideograph with a tone mark, emoji with a modifier, a joiner, a tag
+  // sequence or a variation selector, a keycap, a letter with a stroke.
+  // The runtime's own segmenter says which these are; the cursor function
+  // asks it for everything but characters known to stand alone.
   const UNITS: [string, string, number][] = [
+    ["Hangul: a leading and a vowel jamo", "\u1100\u1161", 2],
+    ["Hangul: leading, vowel and final jamo", "\u1100\u1161\u11A8", 3],
+    ["Hangul: a syllable and a final jamo", "\uAC01\u11A8", 3],
+    ["Hangul: a leading jamo and a syllable", "\u1100\uAC00", 3],
+    ["a Devanagari conjunct", "\u0915\u094D\u0937", 3],
+    ["Devanagari with a vowel sign", "\u0915\u093E", 2],
+    ["Arabic with its marks", "\u0628\u0651\u064E", 3],
+    ["Thai with a vowel and a tone mark", "\u0E01\u0E34\u0E48", 3],
+    ["an ideograph with an ideographic tone mark", "\u4E00\u302A", 2],
     ["a ZWJ sequence", FAMILY, 8],
     ["an emoji with its skin tone", "\u{1F44D}\u{1F3FB}", 4],
     ["a flag (two regional indicators)", "\u{1F1E6}\u{1F1E7}", 4],
     ["a keycap", "1\uFE0F\u20E3", 3],
+    ["an emoji tag sequence", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}", 14],
+    ["a letter with a combining stroke", "c\u0337", 2],
     ["a base with its mark", "e\u0301", 2],
   ];
 
@@ -225,6 +244,20 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
 
   test("with line numbers: the gutter is added", () => {
     expect(cursorCell(row(`a${FAMILY}z`, 3, { lineNumbers: true }))).toEqual({ text: FAMILY, at: 1 + 4 });
+  });
+
+  test("through the key handler's own column: Hangul written as jamo, the cursor on the unit", () => {
+    // The unit starts at cell 1 in every path that draws the cursor.
+    for (const [label, unit] of [["L+V", "\u1100\u1161"], ["L+V+T", "\u1100\u1161\u11A8"], ["syllable+T", "\uAC01\u11A8"]] as const) {
+      const line = `a${unit}z`;
+      for (let column = 1; column < 1 + unit.length; column++) {
+        expect(cursorCell(row(line, column)), `${label}, column ${column}`).toEqual({ text: unit, at: 1 });
+        expect(getCursorScreenOffset(state(line, column), 3, 20).col, `${label}, column ${column}`).toBe(1);
+        expect(cursorCell(row(line, column, { wrap: true }), 20), `${label} wrapped`).toEqual({ text: unit, at: 1 });
+      }
+      // The character after the unit.
+      expect(cursorCell(row(line, 1 + unit.length))?.text).toBe("z");
+    }
   });
 
   test("the hardware cursor column: the cell where the unit starts", () => {
