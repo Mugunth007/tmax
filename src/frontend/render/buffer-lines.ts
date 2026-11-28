@@ -444,6 +444,68 @@ function renderWithBlockCursorAnsi(text: string, cursorCell: number): string {
   return before + style(unit.text, CURSOR_FACE) + activeSgr + after;
 }
 
+/** The codes `style(unit, CURSOR_FACE)` opens with: they mark the cursor's unit in a row. */
+const CURSOR_FACE_OPEN = style("", CURSOR_FACE).slice(0, -"\x1b[0m".length);
+
+/**
+ * Append TOKENS to a row while their units fit before WIDTH, from the cell
+ * `pos.cell` (#379). Escape sequences take no cell and are written before the
+ * unit that follows them; a unit that does not fit whole ends the row. A
+ * style that is still open where the row ends is closed with a reset (the
+ * reset that would have closed it lies after the cut): nothing may leak into
+ * the next row. Returns what was appended; `pos.cell` advances.
+ */
+function appendTokensWithin(tokens: RowToken[], width: number, pos: { cell: number }): string {
+  let out = "";
+  let waiting = "";
+  let activeSgr = "";
+  for (const token of tokens) {
+    if (token.kind === "escape") {
+      waiting += token.text;
+      continue;
+    }
+    if (pos.cell + token.width > width) break;
+    out += waiting + token.text;
+    for (const escape of tokenizeRow(waiting)) {
+      activeSgr = isSgrReset(escape) ? "" : activeSgr + escape.text;
+    }
+    waiting = "";
+    pos.cell += token.width;
+  }
+  if (activeSgr !== "") out += "\x1b[0m";
+  return out;
+}
+
+/**
+ * Splice the ghost text into a rendered row at the cursor (#248, #379
+ * member 6). The row carries the block cursor; the ghost goes where the
+ * cursor's unit starts (the cell where the next character starts — so after
+ * a WHOLE wide character), before that unit. The text after the cursor
+ * follows the ghost while it fits (r38). Everything is done on tokens: no
+ * colour code, surrogate pair or base+marks unit is cut, the colour that was
+ * active at the cursor is opened again after the ghost (the ghost's own
+ * style ends with a reset), and the row is exactly WIDTH cells. When no
+ * character of the ghost fits, the row is returned as it was.
+ */
+function renderWithGhost(row: string, ghost: string, width: number): string {
+  const face = row.indexOf(CURSOR_FACE_OPEN);
+  if (face === -1) return row; // no block cursor on this row: nothing to anchor the ghost
+  const tokens = tokenizeRow(row);
+  const cut = tokens.findIndex(token => token.index >= face);
+  if (cut === -1) return row;
+  // The SGR state active at the cursor: every escape before it; a reset empties it.
+  let activeSgr = "";
+  for (const token of tokens.slice(0, cut)) {
+    if (token.kind === "escape") activeSgr = isSgrReset(token) ? "" : activeSgr + token.text;
+  }
+  const pos = { cell: tokens[cut]!.cell };
+  const head = row.slice(0, tokens[cut]!.index);
+  const ghostPart = appendTokensWithin(tokenizeRow(style(ghost, { dim: true, italic: true })), width, pos);
+  if (ghostPart === "") return row;
+  const rest = appendTokensWithin(tokens.slice(cut), width, pos);
+  return head + ghostPart + activeSgr + rest + " ".repeat(Math.max(0, width - pos.cell));
+}
+
 function renderSingleWindow(
   buffer: Window["buffer"],
   cursorLine: number,
@@ -816,30 +878,22 @@ export function renderBufferLines(
       state.foldRanges,
       wikiDisp,
     );
-    // RFC-029 §8.8: the ghost renders AT THE CURSOR — splice the row at the
-    // cursor's screen column (gutter + column minus horizontal scroll),
-    // dim italic, width-clipped to the content width. (Appending after the
-    // row's padding pushed it off-screen at wide terminals — live catch.)
+    // RFC-029 §8.8: the ghost renders AT THE CURSOR — spliced into the
+    // cursor's row at the cursor's screen cell, dim italic, clipped to the
+    // row's width. (Appending after the row's padding pushed it off-screen at
+    // wide terminals — live catch.)
     // §8.8: the ghost renders ONLY while the cursor sits at its recorded
     // anchor (r39: movement otherwise displayed the suggestion at a spot it
-    // was not computed for). col is a SCREEN column (gutter included) and
-    // the clip budgets use the TOTAL width against it (mixing cw —
-    // gutter-excluded — clipped the ghost too early under a gutter).
+    // was not computed for). #379 member 6: the splice is made on the row's
+    // tokens (renderWithGhost), so it lands where the cursor's character
+    // starts — after a whole wide character — and never cuts a colour code.
     if (state.ghostText
         && state.ghostAnchor
         && state.ghostAnchor.line === state.cursorPosition.line
         && state.ghostAnchor.column === state.cursorPosition.column) {
       const cursorRow = state.cursorPosition.line - getVisibleViewportTop(state, height);
       if (cursorRow >= 0 && cursorRow < rows.length) {
-        const gw = gutterDisplayWidth(getLineCount(state), gutterCfg);
-        const col = gw + Math.max(0, state.cursorPosition.column - viewportLeft);
-        const row = rows[cursorRow]!;
-        const head = sliceToVisualWidth(row, col);
-        const ghost = sliceToVisualWidth(style(state.ghostText, { dim: true, italic: true }), Math.max(0, width - col));
-        // Keep the text after the cursor visible (r38), TOTAL-width budget.
-        const afterGhost = col + stringWidth(state.ghostText);
-        const suffix = afterGhost < width ? sliceToVisualWidth(sliceFromVisualOffset(row, col), width - afterGhost) : "";
-        rows[cursorRow] = head + ghost + suffix;
+        rows[cursorRow] = renderWithGhost(rows[cursorRow]!, state.ghostText, width);
       }
     }
     return rows;
