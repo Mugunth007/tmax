@@ -30,7 +30,7 @@ import {
   valuesEqual,
 } from "./values.ts";
 import { Either } from "../utils/task-either.ts";
-import { isWideChar } from "../core/screen-buffer.ts";
+import { stringWidth } from "../frontend/render/width.ts";
 import type { AppError } from "../error/types.ts";
 import { awaitPromiseValue } from "./async.ts";
 
@@ -560,18 +560,16 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
     return createBoolean((args[1].value as string).endsWith(args[0].value as string));
   }));
 
-  // #229: terminal display width of a string — wide (CJK/emoji) code points
-  // count as 2 columns. Reuses the renderer's isWideChar table so text padded
-  // by markdown-align-table lines up with what the terminal actually draws.
+  // #229: terminal display width of a string, so text padded by
+  // markdown-align-table lines up with what the terminal actually draws.
+  // #379: it is the render layer's ONE width function — the same answer the
+  // renderer gives every row (CJK and emoji 2, an emoji sequence 2, a base
+  // with its marks 1), not a table of its own.
   interpreter.defineBuiltin("string-display-width", raw((args: TLispValue[]) => {
     if (args.length !== 1 || args[0]?.type !== "string") {
       throw new Error("string-display-width requires a string");
     }
-    let width = 0;
-    for (const ch of args[0].value as string) {
-      width += isWideChar(ch) ? 2 : 1;
-    }
-    return createNumber(width);
+    return createNumber(stringWidth(args[0].value as string));
   }));
 
   interpreter.defineBuiltin("string-contains-p", raw((args: TLispValue[]) => {

@@ -218,6 +218,38 @@ describe("SPEC-229: table alignment", () => {
     );
   });
 
+  // #379 member 9: string-display-width is the render layer's one width
+  // function now. Before, it counted code points: an emoji sequence was 5
+  // columns and a base with its mark 2, so such a cell got too much padding
+  // and the table's columns did not line up on screen.
+  test("an emoji sequence (ZWJ) is 2 display columns (#379)", async () => {
+    const editor = await setupMdEditor("| a | b |\n| --- | --- |\n| \u{1F468}\u200D\u{1F469}\u200D\u{1F467} | xy |");
+    executeTlisp(editor, `(cursor-move 0 0)`);
+    executeTlisp(editor, `(markdown-align-table)`);
+    expect(bufferLines(editor, 3)).toBe(
+      [
+        "| a  | b  |",
+        "| -- | -- |",
+        "| \u{1F468}\u200D\u{1F469}\u200D\u{1F467} | xy |",
+      ].join("\n"),
+    );
+  });
+
+  test("a base with its combining mark is 1 display column (#379)", async () => {
+    // Before: the mark counted as a column, so the first column was made 2
+    // wide and the header's `a` got a space it does not need on screen.
+    const editor = await setupMdEditor("| a | b |\n| -- | -- |\n| e\u0301 | xy |");
+    executeTlisp(editor, `(cursor-move 0 0)`);
+    executeTlisp(editor, `(markdown-align-table)`);
+    expect(bufferLines(editor, 3)).toBe(
+      [
+        "| a | b  |",
+        "| - | -- |",
+        "| e\u0301 | xy |",
+      ].join("\n"),
+    );
+  });
+
   test("formula evaluation leaves the table aligned (SPEC-039:373)", async () => {
     const editor = await setupMdEditor(
       "| a | b |\n| --- | --- |\n| 1 | x |\n<!-- tblfm: @3$2=@3$1+@3$1 -->",

@@ -11,6 +11,16 @@
 //     guards that so it never returns more columns than asked for.
 // Known limitation (unchanged by #242): tabs count 0 (the old model said 1);
 // neither model expands real tab stops. See SPEC-242 "Out of scope".
+//
+// #379: `stringWidth` (through sliceToVisualWidth) is the ONE width function
+// of everything that reaches the screen: the buffer rows, the block cursor,
+// the ghost text, the tab bar, the minibuffer, the echo row (the TUI client
+// and capture-frame), the rows of a terminal buffer, and the padding that
+// `string-display-width` gives a markdown table cell — so that all of them
+// agree on how wide a character is. The answers are pinned in
+// test/unit/render-width-answers.test.ts. The terminal emulator's own grid
+// (isWideChar, src/core/screen-buffer.ts) is not a render path and keeps its
+// table: it gives every code point a cell.
 
 // Bun 1.4 built-ins; feature-detected fallbacks for older runtimes
 // (codex r40 ran 1.3.9 where Bun.sliceAnsi is absent — renders THREW). The
