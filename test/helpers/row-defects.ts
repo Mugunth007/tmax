@@ -22,6 +22,13 @@
  * The expected cursor and text are computed HERE, from the line and the
  * column alone (Intl.Segmenter and Bun.stringWidth), not with the
  * renderer's own cursor function — a check must not trust what it checks.
+ *
+ * WHAT THESE CHECKS DO NOT MODEL:
+ *   - a row cut with dots (a line longer than its row without wrap): it is
+ *     reported as not showing the line. The matrix has no such row; the
+ *     split-window test covers it with its own assertion;
+ *   - a column PAST the end of the line (the editor never holds one): every
+ *     blank between the line's end and the column's own cell is accepted.
  */
 
 export type Family = "A" | "B" | "C";
@@ -160,31 +167,50 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     }
   });
 
-  // The rows that show the cursor's line, from the first row on: what each
-  // one adds to the line (its padding is not text), and what it shows.
-  const added: string[] = [];
+  // D7: every row of the cursor's line, from the first row on, shows a piece
+  // of the line — whole units, in order — and then nothing but padding. The
+  // line may end in any of its rows; an empty line is one row of padding.
+  // (The ghost may push the line's tail off its row: when the row before
+  //  showed no end of the line and the next row shows none of it either,
+  //  the tail is taken as pushed off, only if that row drew the ghost.)
+  const GHOST_STYLE = /\x1b\[2m\x1b\[3m[^\x1b]*\x1b\[0m/;
   const shownRows: string[] = [];
-  let shown = "";
-  for (let r = 0; r < rows.length - 1 && shown.length < expect.line.length && expect.line.startsWith(shown); r++) {
+  const pieces: string[] = [];
+  let remaining = expect.line;
+  let verdict: "ok" | "defect" | "pushed off" = "ok";
+  for (let r = 0; r < rows.length - 1; r++) {
     const content = contentOf(rows[r] ?? "", !!expect.ghost);
-    // The longest start of this row that continues the line.
-    let take = content;
-    while (take !== "" && !expect.line.startsWith(shown + take)) take = take.slice(0, -1);
-    if (take === "") {
-      // This row is not the line's. The first row is named (it is what is
-      // wrong); a later one is the next line's business.
-      if (r === 0) shownRows.push(content.trimEnd());
+    // The longest start of the row that is also the line's next text …
+    let n = 0;
+    while (n < content.length && n < remaining.length && content[n] === remaining[n]) n++;
+    // … ending at the end of a unit of the line.
+    let end = 0;
+    for (const part of segmenter.segment(remaining)) {
+      const next = end + part.segment.length;
+      if (next > n) break;
+      end = next;
+    }
+    n = end;
+    if (n === 0) {
+      // Nothing of the line in this row. An empty line is one row of padding;
+      // the first row of any other line is the wrong row and is named.
+      if (r === 0 && expect.line !== "") shownRows.push(content);
+      verdict = remaining === "" ? "ok" : (r > 0 && GHOST_STYLE.test(rows[r - 1] ?? "")) ? "pushed off" : "defect";
       break;
     }
-    shownRows.push(content.trimEnd());
-    added.push(take);
-    shown += take;
+    shownRows.push(content);
+    if (content.slice(n).trim() !== "") { verdict = "defect"; break; } // shown where the line's text ended
+    pieces.push(content.slice(0, n));
+    remaining = remaining.slice(n);
+    if (remaining === "") { verdict = "ok"; break; }
   }
-
-  // D7: the rows of the line, read in order, show the line the buffer holds.
-  if (shown !== expect.line) {
+  if (remaining !== "" && verdict === "ok") {
+    // The screen's rows ended with the line not shown to its end.
+    verdict = GHOST_STYLE.test(rows[Math.max(0, pieces.length - 1)] ?? "") ? "pushed off" : "defect";
+  }
+  if (verdict === "defect") {
     // Reported, and the checks go on: a wrong row can be wrong in more ways.
-    add("A", `D7 the row shows \`${shownRows.join("").slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
+    add("A", `D7 the row shows \`${shownRows.join("").trimEnd().slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
   }
 
   // D6: no combining mark apart from its base, anywhere in the line's rows —
@@ -192,7 +218,7 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   // under wrap a row starts between units, so it cannot happen; a line may
   // begin with one on purpose.)
   shownRows.forEach((content, i) => {
-    const characters = Array.from(content);
+    const characters = Array.from(content.trimEnd());
     for (let k = 1; k < characters.length; k++) {
       if (MARK.test(characters[k]!) && characters[k - 1] === " ") {
         add("A", "D6 a combining mark apart from its base", i);
@@ -206,13 +232,13 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     [...(row ?? "").matchAll(CURSOR_CELL)].map(m => ({ row: r, cell: cells(stripAnsi((row ?? "").slice(0, m.index))), text: m[1]! })));
   if (blocks.length === 0) { add("A", "D3 no cursor block on the screen", 0); return defects; }
   if (blocks.length > 1) { add("A", "D3 two cursor blocks on the screen", blocks[1]!.row); return defects; }
-  if (added.length === 0) return defects;
+  if (pieces.length === 0) pieces.push(""); // an empty line is one row
   const block = blocks[0]!;
 
   const units = unitsOf(expect.line);
   const gutter = gutterOf(stripAnsi(rows[0] ?? ""));
   const contentWidth = width - gutter;
-  const widths = added.map(text => cells(text));
+  const widths = pieces.map(text => cells(text));
   const before = (i: number): number => widths.slice(0, i).reduce((sum, w) => sum + w, 0);
   /** Where a cursor at CELL of the line is drawn: its row, its cell in that row, and what the block holds. */
   const place = (cell: number): Place & { text: string } => {
@@ -223,7 +249,7 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     let text = unit?.text ?? " ";
     if (local >= contentWidth) {
       // Rule 3: no cell left on the row — the block is on the row's last unit.
-      const last = Array.from(added[row]!).pop() ?? " ";
+      const last = Array.from(pieces[row]!.trimEnd()).pop() ?? " ";
       local = widths[row]! - cells(last);
       text = last;
     }
