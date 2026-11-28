@@ -1,6 +1,7 @@
 (defmodule editor/commands/vim-replace
   (export vim-replace-char-pending-p vim-replace-begin vim-replace-apply vim-replace-reset
-          vim-replace-mode-enter vim-replace-mode-insert-char vim-replace-key-to-char)
+          vim-replace-mode-enter vim-replace-mode-insert-char vim-replace-key-to-char
+          vim-replace-count-chars)
 
 ;; vim-replace.tlisp -- SPEC-044 Phase 2.B: r{char} two-key replace command.
 ;; Pure T-Lisp using the same pending-state pattern as macros/register-prefix.
@@ -31,6 +32,7 @@ vim-replace-apply via the handler's pending-state route."
     (editor-set-status "r")
     t))
 
+;; Exported for the replay of r (repeat.tlisp calls it by name).
 (defun vim-replace-count-chars (line from to)
   "How many characters (#381: whole units) stand from column FROM up to
 column TO of LINE."

@@ -216,7 +216,7 @@ whole current line and replace it in place. COMBO is the undo-commit label."
                                           (min (+ ec 1) len)
                                           len)))
                                 (if (< cs ce)
-                                  (let ((slice (substring text cs ce)))
+                                  (let ((slice (buffer-get-range line cs line ce))) ;; #381: whole characters, as the write below takes them
                                     (let ((out (string-toggle-case slice)))
                                       (buffer-replace-range line cs line ce out))))))))
                         (set! line (+ line 1))))
@@ -248,7 +248,7 @@ char in the visual selection. COMBO is the undo-commit label."
                                           (min (+ ec 1) len)
                                           len)))
                                 (if (< cs ce)
-                                  (let ((slice (substring text cs ce)))
+                                  (let ((slice (buffer-get-range line cs line ce))) ;; #381: whole characters, as the write below takes them
                                     (let ((out
                                             (cond
                                               ((string= transform-name "upcase") (string-upcase slice))

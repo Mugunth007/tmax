@@ -179,8 +179,8 @@ which is deferred to a follow-up slice."
     (let ((col (cursor-column)))
       (let ((text (buffer-line line)))
         (let ((len (length text)))
-          (let ((end (min (+ col count) len)))
-            (let ((slice (substring text col end)))
+          (let ((end (min (column-after-chars text col count) len))) ;; #381: COUNT characters
+            (let ((slice (buffer-get-range line col line end)))
               (let ((out (string-toggle-case slice)))
                 (progn
                   (buffer-replace-range line col line end out)
@@ -199,17 +199,18 @@ from COMBO and replace COUNT chars at cursor."
         (let ((col (cursor-column)))
           (let ((text (buffer-line line)))
             (let ((len (length text)))
-              (let ((remaining (- len col)))
-                (if (<= remaining 0)
+              ;; #381: COUNT characters (whole units), as r itself does.
+              (let ((end-col (min (column-after-chars text col count) len)))
+                (if (<= end-col col)
                   t
-                  (let ((n (min count remaining)))
-                    (let ((end-col (+ col n)))
-                      (let ((replacement (string-repeat ch n)))
-                        (progn
-                          (buffer-replace-range line col line end-col replacement)
-                          (if (string= key "Enter")
-                            (cursor-move (+ line 1) 0)
-                            (cursor-move line (- end-col 1))))))))))))))))
+                  (let ((n (if (string= key "Enter") 1 (funcall "vim-replace-count-chars" line col end-col))))
+                    (let ((replacement (string-repeat ch n)))
+                      (progn
+                        (buffer-replace-range line col line end-col replacement)
+                        (if (string= key "Enter")
+                          (cursor-move (+ line 1) 0)
+                          ;; the cursor on the LAST replaced character
+                          (cursor-move line (+ col (* (- n 1) (length ch)))))))))))))))))
 
 ;; . with optional count override: 5. repeats with count 5; plain . uses recorded count.
 (key-bind "." "(vim-repeat-last-change (vim-count-consume 0))" "normal")

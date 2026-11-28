@@ -5,8 +5,13 @@
  * The matrix says what is wrong; this file says WHERE. Each test names the
  * primitive that computed "one character" as one UTF-16 code unit — or the
  * cursor that would stand inside a character — and what it answers now.
- * Before the fixes (main 4e73b8a8, these very tests): 124 tests, 110 FAIL,
- * 14 pass. Those that passed are the guards (a range between two units is
+ *   12. A command read a slice of UTF-16 units and wrote it back over the
+ *      range the buffer rounds to whole units (v ~ U u; `.` after ~ and r).
+ *  13. The text changed under the cursor (:​%s) and the column stayed.
+ *  14. f and t compared one code unit at a time; transpose-chars swapped two.
+ *
+ * Before the fixes (main 4e73b8a8, these very tests): 141 tests, 120 FAIL,
+ * 21 pass. Those that passed are the guards (a range between two units is
  * not widened, `~` on a unit of no case) and the tests of typing that the
  * runtime's joiners already let through (cause 11, the first key).
  *
@@ -30,7 +35,6 @@
  *  10. `~` — the case of one UTF-16 code unit was changed.
  *  11. After typing a joiner the cursor went back inside what was typed
  *      (found when typing was opened, step 4).
- * (The scans the T-Lisp commands ask are tested at the end.)
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -438,6 +442,175 @@ describe("#381 cause 11 — after typing, the cursor goes on when the typed text
     // 👨 replaces the family; the joiner and 👩 join the emoji typed.
     expect(line0()).toBe(`a👨${JOINER}👩b c`);
     expect(column()).toBe(6);
+  });
+});
+
+describe("#381 cause 12 — a command that reads a slice and writes it back reads whole characters", () => {
+  // v ~ on an emoji read ONE UTF-16 unit of it with (substring …) and wrote
+  // that half back over the range — which the buffer rounds to the whole
+  // emoji. A half was written where the whole emoji had been: U+FFFD
+  // (step 5). The read now uses buffer-get-range, which rounds as the write
+  // does.
+  const FAMILY = "👨‍👩‍👧";
+  const ACCENT = "e" + cp(0x301);
+
+  for (const [label, keys, expected] of [
+    ["v ~", ["v", "~"], "a😀b c"],
+    ["v U", ["v", "U"], "a😀b c"],
+    ["v u", ["v", "u"], "a😀b c"],
+    ["v l ~", ["v", "l", "~"], "a😀B c"],
+    ["v l U", ["v", "l", "U"], "a😀B c"],
+    ["v e U", ["v", "e", "U"], "a😀B c"],
+  ] as const) {
+    test(`${label} on the emoji leaves it whole`, async () => {
+      open("😀", 1);
+      await press(...keys);
+      expect(line0()).toBe(expected);
+      expect(loneHalvesOf(line0())).toBe(0);
+    });
+  }
+
+  test("on a family emoji, a flag, a skin tone and a keycap", async () => {
+    for (const unit of [FAMILY, "🇯🇵", "👍🏽", "1️⃣"]) {
+      open(unit, 1);
+      await press("v", "l", "~");
+      expect(line0(), unit).toBe(`a${unit}B c`);
+      expect(loneHalvesOf(line0())).toBe(0);
+      open(unit, 1);
+      await press("v", "U");
+      expect(line0(), unit).toBe(`a${unit}b c`);
+      open(unit, 1);
+      await press("v", "e", "u");
+      expect(line0(), unit).toBe(`a${unit}b c`);
+    }
+  });
+
+  test("the case transforms keep the accent on its letter", async () => {
+    open(ACCENT, 1);
+    await press("v", "~");
+    expect(line0()).toBe(`aE${cp(0x301)}b c`);
+    open(ACCENT, 1);
+    await press("v", "l", "U");
+    expect(line0()).toBe(`aE${cp(0x301)}B c`);
+    open(ACCENT, 1);
+    await press("v", "u");
+    expect(line0()).toBe(`ae${cp(0x301)}b c`);
+  });
+});
+
+describe("#381 cause 12b — `.` repeats ~ and r by characters", () => {
+  test("`~` then `.`: the emoji has no case and stays whole", async () => {
+    open("😀", 0);
+    await press("~");
+    expect(line0()).toBe("A😀b c");
+    await press(".");
+    expect(line0()).toBe("A😀b c");
+    expect(loneHalvesOf(line0())).toBe(0);
+    open("😀", 0);
+    await press("2", "~");
+    expect(line0()).toBe("A😀b c");
+    expect(column()).toBe(3);
+  });
+
+  test("`r` then `.` replaces the same number of characters", async () => {
+    // 2r z: a and the emoji become z. `.` replaces two characters again.
+    open("😀", 0);
+    await press("2", "r", "z");
+    expect(line0()).toBe("zzb c");
+    await press(".");
+    // the second z and the b become zz
+    expect(line0()).toBe("zzz c");
+    expect(column()).toBe(2);
+    // r on the emoji, one right, `.`: one character.
+    open("😀", 0);
+    await press("r", "z", "l", ".");
+    expect(line0()).toBe("zzb c");
+  });
+});
+
+describe("#381 cause 13 — the text changes under the cursor", () => {
+  // :%s/😀/👍🏽/g replaces the character at the cursor's column by a longer
+  // one; the cursor's column stayed where it was — inside the new character.
+  // The cursor rule is read again whenever the buffer changes.
+  test("after :%s the cursor is on a character's start", async () => {
+    open("😀", 1);
+    for (const key of Array.from(":%s/😀/👍🏽/g")) await editor.handleKey(key);
+    await editor.handleKey("Enter");
+    expect(line0()).toBe("a👍🏽b c");
+    expect(column()).toBe(1);
+    await press("l");
+    expect(column()).toBe(5);
+  });
+
+  test("typing a combining mark after a letter keeps the cursor after it", async () => {
+    // The buffer changes under the cursor before the cursor is set: the
+    // insert places the cursor from the column the text went in at, not
+    // from a cursor read after the buffer changed.
+    open("x", 1);
+    await press("i", "e", cp(0x301), "s", "Escape");
+    expect(line0()).toBe(`ae${cp(0x301)}sxb c`);
+    expect(column()).toBe(4);
+  });
+});
+
+describe("#381 cause 14 — f, t and transpose-chars walk characters", () => {
+  test("f with an emoji finds the emoji; t stops on the character before its target", async () => {
+    open("😀", 0);
+    await press("f", "😀");
+    expect(column()).toBe(1);
+    open("😀", 0);
+    await press("t", "b");
+    expect(column()).toBe(1); // the character before b is the emoji: the cursor is on its start
+    open("😀", 0);
+    await press("f", "c");
+    expect(column()).toBe(5);
+    open("😀", 0);
+    await press("t", "c");
+    expect(column()).toBe(4);
+  });
+
+  test("F and T back onto an emoji", async () => {
+    open("😀", 5);
+    await press("F", "😀");
+    expect(column()).toBe(1);
+    open("😀", 5);
+    await press("T", "a");
+    expect(column()).toBe(1);
+    open("😀", 5);
+    await press("T", "b");
+    expect(column()).toBe(4); // after b is the blank
+  });
+
+  test("a target that begins with the same half as the emoji is not a match for a half", async () => {
+    // 😁 and 😀 share their first UTF-16 half.
+    open("😀", 0);
+    await press("f", "😁");
+    expect(column()).toBe(0); // not found
+    expect(String(editor.getState().statusMessage ?? "")).toMatch(/not found/i);
+  });
+
+  test("transpose-chars swaps whole characters, and the cursor follows", async () => {
+    // a 😀 | b  →  a b 😀 |
+    open("😀", 3);
+    tl("(transpose-chars)");
+    expect(line0()).toBe("ab😀 c");
+    expect(column()).toBe(4);
+    tl("(transpose-chars)");
+    expect(line0()).toBe("ab 😀c");
+    expect(column()).toBe(5);
+    expect(loneHalvesOf(line0())).toBe(0);
+  });
+
+  test("transpose-chars moves an accented letter as one character", async () => {
+    editor.createBuffer("cause-transpose", `xy e${cp(0x301)}z `);
+    tl("(cursor-move 0 2)");
+    tl("(transpose-chars)");
+    expect(line0()).toBe(`x ye${cp(0x301)}z `);
+    expect(column()).toBe(3); // after the swapped pair: y and the blank
+    tl("(cursor-move 0 6)");
+    tl("(transpose-chars)");
+    // z and the blank after it are swapped; the accented letter did not move.
+    expect(line0()).toBe(`x ye${cp(0x301)} z`);
   });
 });
 
