@@ -253,7 +253,7 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
       for (let column = 1; column < 1 + unit.length; column++) {
         expect(cursorCell(row(line, column)), `${label}, column ${column}`).toEqual({ text: unit, at: 1 });
         expect(getCursorScreenOffset(state(line, column), 3, 20).col, `${label}, column ${column}`).toBe(1);
-        expect(cursorCell(row(line, column, { wrap: true }), 20), `${label} wrapped`).toEqual({ text: unit, at: 1 });
+        expect(cursorCell(row(line, column, { wrap: true })), `${label} wrapped`).toEqual({ text: unit, at: 1 });
       }
       // The character after the unit.
       expect(cursorCell(row(line, 1 + unit.length))?.text).toBe("z");
