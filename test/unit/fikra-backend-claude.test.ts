@@ -186,10 +186,19 @@ describe("#214 claude normalization (recorded stream-json fixtures)", () => {
     // Wire the module's abort to this pid: set its process handle, abort.
     e(editor, `(fikra/backend-claude/fikra-backend-claude-adopt-process ${Number(pid.value)})`);
     expect(String(e(editor, "(fikra/backend-claude/fikra-backend-claude-abort)").value)).toBe("true");
-    // Wait for the SENTINEL itself (test-trim B3), not a fixed 400 ms: poll
-    // the thread status until the sentinel's interrupted-turn-end lands
-    // (bounded; the abort already returned true above). Then the original
-    // invariant: the turn ended EXACTLY once.
+    // Wait for the SENTINEL to have RUN, not a fixed sleep (grade r1 F2).
+    // The sentinel is a NO-OP on this path BY DESIGN (abort cleared the
+    // process slot, so the exit is 'superseded), so it leaves no module
+    // state to poll. Its dispatch completion is bounded by three facts:
+    // (a) the child is reaped when Bun's `proc.exited` resolves — poll
+    //     kill(pid, 0) until ESRCH from THIS test;
+    // (b) the machinery then waits its 150 ms exit grace
+    //     (src/editor/tlisp-api.ts, the sentinel chain comment);
+    // (c) the sentinel eval itself dispatches synchronously after that.
+    // So: pid-reap + 250 ms covers (b)+(c) with margin; then the invariant
+    // is asserted and RE-ASSERTED across a 500 ms stability window (an
+    // active continuous check, not a final glance — a second append by a
+    // broken sentinel inside the window fails the test).
     const { readFileSync } = await import("node:fs");
     const turnEnds = () => {
       const logPath = String(e(editor, "(fikra/thread/fikra-thread-log-path)").value);
@@ -198,17 +207,18 @@ describe("#214 claude normalization (recorded stream-json fixtures)", () => {
     };
     {
       const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline
-          && (String(e(editor, "(fikra/thread/fikra-thread-status)").value) !== "interrupted"
-              || turnEnds() < 1)) {
+      while (Date.now() < deadline) {
+        try { process.kill(Number(pid.value), 0); } catch { break; } // reaped
         await new Promise((r) => setTimeout(r, 25));
       }
     }
+    await new Promise((r) => setTimeout(r, 250)); // the 150 ms grace + dispatch
     expect(String(e(editor, "(fikra/thread/fikra-thread-status)").value)).toBe("interrupted");
-    // Settle one tick, then the double-turn-end guard must still hold: a
-    // LATE second append (the exact regression this test pins) would show.
-    await new Promise((r) => setTimeout(r, 100));
     expect(turnEnds()).toBe(1);
+    for (let i = 0; i < 20; i++) { // 500 ms stability window, re-asserted
+      await new Promise((r) => setTimeout(r, 25));
+      expect(turnEnds()).toBe(1);
+    }
   });
 
   // r154c (codex gate P1): a send while a turn runs interrupts it and
