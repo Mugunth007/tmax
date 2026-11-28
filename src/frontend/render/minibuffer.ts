@@ -1,6 +1,6 @@
 import type { MinibufferRenderSegment, MinibufferRenderView } from "../../core/contracts/editor.ts";
 import { style, type AnsiColor } from "../../steep/matcha.ts";
-import { cursorCellOf, sliceToVisualWidth, stringWidth, tokenizeRow } from "./width.ts";
+import { cursorCellOf, sliceFromVisualOffset, sliceToVisualWidth, stringWidth, tokenizeRow } from "./width.ts";
 
 export interface RenderedMinibuffer {
   lines: string[];
@@ -90,7 +90,16 @@ export const renderMinibuffer = (
   // The prompt, the input and the message are laid out in cells (#379).
   const promptText = `${view.prompt}${view.input}`;
   const messageSpace = Math.max(1, safeWidth - stringWidth(promptText) - stringWidth(view.message));
-  const promptLine = sliceToVisualWidth(`${promptText}${" ".repeat(messageSpace)}${view.message}`, safeWidth);
+  let promptLine = sliceToVisualWidth(`${promptText}${" ".repeat(messageSpace)}${view.message}`, safeWidth);
+  // HELP2 (item G): when prompt and input are wider than the terminal, the
+  // line is scrolled just enough to keep the CURSOR on screen — as in Emacs,
+  // where the minibuffer scrolls to keep the point visible. Before, the line
+  // was cut after its first cells: with a long path before a confirm
+  // question, neither `Type yes to confirm:` nor the typed `yes` (the
+  // cursor sits after it) could be seen.
+  const cursorAt = cursorCellOf(promptText, view.prompt.length + view.inputPoint);
+  const scrolled = Math.max(0, cursorAt - (safeWidth - 1));
+  if (scrolled > 0) promptLine = sliceToVisualWidth(sliceFromVisualOffset(promptText, scrolled), safeWidth);
   const lines: string[] = [
     style(promptLine + " ".repeat(safeWidth - stringWidth(promptLine)), { fg: "white" }),
   ];
@@ -101,8 +110,8 @@ export const renderMinibuffer = (
   return {
     lines,
     cursorRow: 0,
-    // The cell where the next character starts (rule 1 of #379); a cursor
-    // past the right edge stays on the last cell of the row, as before.
-    cursorColumn: Math.max(0, Math.min(safeWidth - 1, cursorCellOf(promptText, view.prompt.length + view.inputPoint))),
+    // The cell where the next character starts (rule 1 of #379), counted
+    // from what is shown: on the last cell when the line is scrolled.
+    cursorColumn: Math.max(0, Math.min(safeWidth - 1, cursorAt - scrolled)),
   };
 };

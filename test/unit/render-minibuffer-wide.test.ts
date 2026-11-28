@@ -63,11 +63,17 @@ describe("#379 member 10 — the prompt line is the terminal width in cells", ()
     expect(r.lines[0]).not.toMatch(LONE_SURROGATE);
   });
 
-  test("wide characters up to the width: the row is full and whole", () => {
-    // 11 + 32 = 43 cells of text: 中 at cells 39-40 does not fit.
+  test("corrected (HELP2, item G): wide characters past the width — the line is scrolled to the cursor, and is whole", () => {
+    // This test pinned the line cut after its first cells (the prompt and
+    // 14 of the 16 中). The user's decision 7 asks that a confirm question
+    // and the typed yes be readable at 40 columns; so a line wider than the
+    // terminal is now scrolled just enough to keep the CURSOR on screen (as
+    // in Emacs). The cursor is after the input: the start of the prompt
+    // goes off the line, no character is cut.
     const r = render({ prompt: PROMPT, input: "中".repeat(16) }, 40);
     expect(cells(stripAnsi(r.lines[0]!))).toBe(40);
-    expect(stripAnsi(r.lines[0]!)).toBe(PROMPT + "中".repeat(14) + " ");
+    expect(stripAnsi(r.lines[0]!)).toBe(" file: " + "中".repeat(16) + " ");
+    expect(r.cursorColumn).toBe(39);
     expect(r.lines[0]).not.toMatch(LONE_SURROGATE);
   });
 
@@ -78,12 +84,16 @@ describe("#379 member 10 — the prompt line is the terminal width in cells", ()
     expect(r.cursorColumn).toBe(39);
   });
 
-  test("a wide character at the right edge is left out whole and the cell is blank", () => {
-    // 11 + 28 = 39 cells of text: 中 would take cells 39 and 40.
-    // Before: 41 cells — the character was put one cell past the edge.
+  test("corrected (HELP2, item G): a wide character past the right edge is shown whole — the line is scrolled to the cursor", () => {
+    // Before #379: 41 cells — the character was put one cell past the edge.
+    // This test then pinned it left out with a blank cell (the line cut
+    // after its first cells). The line is now scrolled to the cursor
+    // (HELP2, item G): the first two cells of the prompt go off, and 中
+    // is on the line, whole.
     const r = render({ prompt: PROMPT, input: "a".repeat(28) + "中" }, 40);
     expect(cells(stripAnsi(r.lines[0]!))).toBe(40);
-    expect(stripAnsi(r.lines[0]!)).toBe(PROMPT + "a".repeat(28) + " ");
+    expect(stripAnsi(r.lines[0]!)).toBe("nd file: " + "a".repeat(28) + "中 ");
+    expect(r.lines[0]).not.toMatch(LONE_SURROGATE);
   });
 
   test("the message stays at the right end of the line", () => {
@@ -153,17 +163,35 @@ describe("#379 member 10 — what the minibuffer kept", () => {
     expect(r.cursorColumn).toBe(15);
   });
 
-  test("a cursor past the width is still clamped to the last cell of the row", () => {
+  test("corrected (HELP2, item G): a long input is scrolled to its end, where the cursor is", () => {
+    // This test pinned the line cut after its first cells (the prompt and
+    // 29 of the 50 letters, the cursor clamped to the last cell). The line
+    // is now scrolled just enough to keep the cursor on screen (as in
+    // Emacs): the last 39 letters and the cursor after them.
     const r = render({ prompt: PROMPT, input: "a".repeat(50) }, 40);
     expect(cells(stripAnsi(r.lines[0]!))).toBe(40);
-    expect(stripAnsi(r.lines[0]!)).toBe("Find file: " + "a".repeat(29));
+    expect(stripAnsi(r.lines[0]!)).toBe("a".repeat(39) + " ");
     expect(r.cursorColumn).toBe(39);
   });
 
-  test("a narrow width", () => {
-    // M-x 中 is 6 cells in a width of 5: 中 is left out.
+  test("the cursor's cell is on the line wherever the point is (HELP2, item G)", () => {
+    for (const point of [0, 1, 10, 28, 29, 38, 39, 45, 50]) {
+      const r = render({ prompt: PROMPT, input: "a".repeat(50), inputPoint: point }, 40);
+      const shown = stripAnsi(r.lines[0]!);
+      expect(cells(shown), `point ${point}`).toBe(40);
+      // The cursor stands right after the letter at the point, in what is shown.
+      expect(shown.slice(0, r.cursorColumn).endsWith("a".repeat(Math.min(point, 39))), `point ${point}`).toBe(true);
+      // … and after it the letters that still fit before the right edge.
+      expect(shown.slice(r.cursorColumn).trimEnd(), `point ${point}`).toBe("a".repeat(Math.min(50 - point, 40 - r.cursorColumn)));
+      expect(r.cursorColumn, `point ${point}`).toBeLessThanOrEqual(39);
+    }
+  });
+
+  test("corrected (HELP2, item G): a narrow width — scrolled to the cursor, not cut", () => {
+    // M-x 中 is 6 cells in a width of 5. This test pinned 中 left out; the
+    // line is now scrolled by the one cell that does not fit.
     const r = render({ prompt: "M-x ", input: "中", rows: ["中文"] }, 5);
-    expect(r.lines.map(row => stripAnsi(row))).toEqual(["M-x  ", "中文 "]);
+    expect(r.lines.map(row => stripAnsi(row))).toEqual(["x 中 ", "中文 "]);
     for (const row of r.lines) expect(cells(stripAnsi(row))).toBe(5);
     expect(r.cursorColumn).toBe(5 - 1);
   });
