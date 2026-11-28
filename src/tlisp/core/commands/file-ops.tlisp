@@ -15,29 +15,13 @@
 ;; tree removal behind an explicit confirm — ADR-0168 state machines, because
 ;; completing-read is async and only the last live session survives).
 
-(defun file-ops-dirname (path)
-  "Directory portion of PATH. \"/\" when PATH is directly under root
-(codex r1 finding 4 — was \".\"), \".\" when PATH has no slash at all."
-  (let ((i (- (length path) 1)))
-    (while (and (> i 0) (not (string= (substring path i (+ i 1)) "/")))
-      (set! i (- i 1)))
-    (if (> i 0)
-      (substring path 0 i)
-      (if (and (= i 0) (> (length path) 0) (string= (substring path 0 1) "/"))
-        "/"
-        "."))))
-
 (defun file-ops-default-dir ()
-  "Prefill for file-ops prompts: the current file's directory with a
-trailing slash when a file is visited, else \"~/\". A root file's
-dirname is already \"/\" — no double slash (codex r1 finding 4)."
-  (let ((fn (buffer-filename)))
-    (if fn
-      (let ((dir (file-ops-dirname fn)))
-        (if (string= (substring dir (- (length dir) 1)) "/")
-          dir
-          (concat dir "/")))
-      "~/")))
+  "Prefill for file-ops prompts: the directory of the current buffer with a
+trailing slash (#374) — the folder of its file, or the process working
+directory when the buffer has no file (before #374 that case was \"~/\").
+A root file's directory is already \"/\" — no double slash (codex r1
+finding 4)."
+  (funcall "file-prompt-initial"))
 
 (defun file-ops-yes-no-table (input action)
   "Completion table offering yes/no for file-ops confirmation prompts.
@@ -78,20 +62,22 @@ reported, not treated as an error."
 
 (defun mkdir-do (path)
   "Create PATH (recursive) and report on the status line.
+A relative PATH counts from the directory of the current buffer (#374).
 file-mkdir returns t on success and nil on failure (#359 gave the
 primitive honest returns); an existing path short-circuits with its own
 message before the call."
-  (cond
-    ((string= path "")
-      (message "mkdir: empty path"))
-    ((file-entry-id path)
-      ;; Round 14 sweep: a dangling link at PATH is an existing ENTRY —
-      ;; "already exists", not a mkdir attempt that fails EEXIST.
-      (message (concat "mkdir: " path " already exists")))
-    ((file-mkdir path)
-      (message (concat "Created directory " path)))
-    (t
-      (message (concat "mkdir: failed to create " path)))))
+  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+    (cond
+      ((string= target "")
+        (message "mkdir: empty path"))
+      ((file-entry-id target)
+        ;; Round 14 sweep: a dangling link at TARGET is an existing ENTRY —
+        ;; "already exists", not a mkdir attempt that fails EEXIST.
+        (message (concat "mkdir: " target " already exists")))
+      ((file-mkdir target)
+        (message (concat "Created directory " target)))
+      (t
+        (message (concat "mkdir: failed to create " target))))))
 
 ;; ── delete-file (#361, confirmed) ─────────────────────────────────────
 
@@ -125,18 +111,20 @@ to a protected tree (coach r3: the same canonical guard
 delete-directory applies, so a symlink to $HOME or the cwd is refused
 here too, before any prompt). Coach r10: the prompt is FREE-FORM
 (read-from-minibuffer) — only the exact string \"yes\" authorizes;
-completion must not turn \"y\" into \"yes\". The question opens with an
+completion must not turn \"y\" into \"yes\". A relative PATH counts from
+the directory of the current buffer (#374). The question opens with an
 EMPTY input, as in Emacs yes-or-no-p (HELP2, the user's decision 7):
 Enter on the empty input cancels."
-  (if (file-ops-destructive-p path)
-    (message (concat "delete-file: refusing to delete protected path " path))
-    (progn
-      (setq delete-file-pending-path path)
-      (read-from-minibuffer
-    (concat "Delete " path "? Type yes to confirm: ")
-    ""
-    "file-ops-history"
-    "delete-file-do"))))
+  (let ((path (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+    (if (file-ops-destructive-p path)
+      (message (concat "delete-file: refusing to delete protected path " path))
+      (progn
+        (setq delete-file-pending-path path)
+        (read-from-minibuffer
+          (concat "Delete " path "? Type yes to confirm: ")
+          ""
+          "file-ops-history"
+          "delete-file-do")))))
 
 (defun delete-file-do (answer)
   "Confirm accept handler: delete the pending path on \"yes\".
@@ -209,27 +197,31 @@ destination. ~ expands to $HOME in both."
 (defun rename-file-do (source dest)
   "Rename SOURCE to DEST and report. file-rename signals errors
 (EACCES, missing source, existing destination); the condition-case
-turns them into a visible status-line message."
-  (cond
-    ((or (string= source "") (string= dest ""))
-      (message "rename-file: empty path"))
-    ((and (not (file-exists-p source)) (not (file-symlink-p source)))
-      ;; file-exists-p FOLLOWS links — a dangling symlink is still a
-      ;; renameable directory entry (coach r3).
-      (message (concat "rename-file: no such file " source)))
-    ((file-entry-id dest)
-      ;; Safety pass + round 14: renameSync SILENTLY OVERWRITES an existing
-      ;; destination. Taken = a DIRECTORY ENTRY of that name exists (lstat
-      ;; identity, following nothing) — file-exists-p follows links, so a
-      ;; DANGLING destination link read as free and the rename replaced it.
-      (message (concat "rename-file: destination exists — not overwriting " dest)))
-    (t
-      (condition-case err
-        (progn
-          (file-rename source dest)
-          (message (concat "Renamed " source " to " dest)))
-        (error (e)
-          (message (concat "rename-file: failed to rename " source)))))))
+turns them into a visible status-line message. A relative SOURCE or
+DEST counts from the directory of the current buffer (#374)."
+  (let ((dir (funcall "buffer-default-directory")))
+    (let ((source (funcall "file-expand-path" source dir))
+          (dest (funcall "file-expand-path" dest dir)))
+      (cond
+        ((or (string= source "") (string= dest ""))
+          (message "rename-file: empty path"))
+        ((and (not (file-exists-p source)) (not (file-symlink-p source)))
+          ;; file-exists-p FOLLOWS links — a dangling symlink is still a
+          ;; renameable directory entry (coach r3).
+          (message (concat "rename-file: no such file " source)))
+        ((file-entry-id dest)
+          ;; Safety pass + round 14: renameSync SILENTLY OVERWRITES an existing
+          ;; destination. Taken = a DIRECTORY ENTRY of that name exists (lstat
+          ;; identity, following nothing) — file-exists-p follows links, so a
+          ;; DANGLING destination link read as free and the rename replaced it.
+          (message (concat "rename-file: destination exists — not overwriting " dest)))
+        (t
+          (condition-case err
+            (progn
+              (file-rename source dest)
+              (message (concat "Renamed " source " to " dest)))
+            (error (e)
+              (message (concat "rename-file: failed to rename " source)))))))))
 
 (defvar copy-file-pending-source nil
   "The source awaiting copy-file's destination prompt (ADR-0168).")
@@ -273,20 +265,24 @@ destination. ~ expands to $HOME in both."
 
 (defun copy-file-do (source dest)
   "Copy SOURCE to DEST and report. file-copy returns an honest
-boolean (#361 fixed the swallowed sync-path failures)."
-  (cond
-    ((or (string= source "") (string= dest ""))
-      (message "copy-file: empty path"))
-    ((not (file-exists-p source))
-      (message (concat "copy-file: no such file " source)))
-    ((file-entry-id dest)
-      ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
-      ;; a dangling destination link is TAKEN, not free.
-      (message (concat "copy-file: destination exists — not overwriting " dest)))
-    ((file-copy source dest)
-      (message (concat "Copied " source " to " dest)))
-    (t
-      (message (concat "copy-file: failed to copy " source)))))
+boolean (#361 fixed the swallowed sync-path failures). A relative SOURCE
+or DEST counts from the directory of the current buffer (#374)."
+  (let ((dir (funcall "buffer-default-directory")))
+    (let ((source (funcall "file-expand-path" source dir))
+          (dest (funcall "file-expand-path" dest dir)))
+      (cond
+        ((or (string= source "") (string= dest ""))
+          (message "copy-file: empty path"))
+        ((not (file-exists-p source))
+          (message (concat "copy-file: no such file " source)))
+        ((file-entry-id dest)
+          ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
+          ;; a dangling destination link is TAKEN, not free.
+          (message (concat "copy-file: destination exists — not overwriting " dest)))
+        ((file-copy source dest)
+          (message (concat "Copied " source " to " dest)))
+        (t
+          (message (concat "copy-file: failed to copy " source)))))))
 
 ;; ── delete-directory (#361 tier 2, guarded) ───────────────────────────
 
@@ -416,8 +412,10 @@ The OPERAND is the user's path with trailing separators stripped
 its target); realpath forms feed only the safety guard. Every case
 confirms (r2 finding 2): symlink, empty directory, or tree. A
 non-directory operand reports visibly instead of crashing on read-dir
-(r1 finding 3)."
-  (let ((p (file-ops-strip-trailing-slashes path)))
+(r1 finding 3). A relative PATH counts from the directory of the current
+buffer (#374)."
+  (let ((p (file-ops-strip-trailing-slashes
+             (funcall "file-expand-path" path (funcall "buffer-default-directory")))))
     (cond
       ((string= p "")
         (message "delete-directory: empty path"))

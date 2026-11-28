@@ -6,7 +6,8 @@
 ;; find-file.tlisp — find-file command composed from primitives
 
 (defun find-file (&optional path)
-  "Open a file into a buffer. Prompts via minibuffer when called without a path."
+  "Open a file into a buffer. Prompts via minibuffer when called without a
+path; the prompt starts in the directory of the current buffer (#374)."
   (interactive)
   (if path
     (find-file-open path)
@@ -15,7 +16,7 @@
       "file-completion-table"
       nil
       nil
-      ""
+      (funcall "file-prompt-initial")
       "find-file-history"
       "find-file-accept")))
 
@@ -24,27 +25,30 @@
   (find-file-open path))
 
 (defun find-file-open (path)
-  "Open PATH into a buffer."
-  (let ((content (read-file-content path)))
-    (if content
-      (progn
-        (buffer-create path)
-        (buffer-switch path)
-        (cursor-move 0 0)
-        (set-buffer-filename path)
-        (buffer-insert content)
-        (cursor-move 0 0)
-        (set-buffer-modified-p false)
-        (major-mode-auto-detect)
-        (message (concat "Opened " path)))
-      (progn
-        (buffer-create path)
-        (buffer-switch path)
-        (cursor-move 0 0)
-        (set-buffer-filename path)
-        (set-buffer-modified-p false)
-        (major-mode-auto-detect)
-        (message (concat "New file " path))))))
+  "Open PATH into a buffer. A relative PATH is made absolute against the
+directory of the current buffer first (#374), so the buffer name and :w
+are unambiguous; a PATH that starts with / or with ~ is used as given."
+  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+    (let ((content (read-file-content target)))
+      (if content
+        (progn
+          (buffer-create target)
+          (buffer-switch target)
+          (cursor-move 0 0)
+          (set-buffer-filename target)
+          (buffer-insert content)
+          (cursor-move 0 0)
+          (set-buffer-modified-p false)
+          (major-mode-auto-detect)
+          (message (concat "Opened " target)))
+        (progn
+          (buffer-create target)
+          (buffer-switch target)
+          (cursor-move 0 0)
+          (set-buffer-filename target)
+          (set-buffer-modified-p false)
+          (major-mode-auto-detect)
+          (message (concat "New file " target)))))))
 
 ;; find-file-read-only — open a file into a read-only buffer (view without editing).
 ;; Composes find-file-open (which establishes the buffer + filename association, the
@@ -62,7 +66,7 @@ reversible: (buffer-set-read-only nil) re-enables editing."
       "file-completion-table"
       nil
       nil
-      ""
+      (funcall "file-prompt-initial")
       "find-file-history"
       "find-file-read-only-accept"))
   (buffer-set-read-only t))
@@ -90,7 +94,7 @@ buffers or change the current buffer's filename."
       "file-completion-table"
       nil
       nil
-      ""
+      (funcall "file-prompt-initial")
       "find-file-history"
       "insert-file-accept")))
 
@@ -98,10 +102,11 @@ buffers or change the current buffer's filename."
   "Read PATH and insert its contents at point in the current buffer.
 Messages 'no such file' when PATH is missing or not valid UTF-8 and
 leaves the buffer unchanged."
-  (let ((content (read-file-content path)))
-    (if content
-      (progn
-        (buffer-insert content)
-        (message (concat "Inserted " path)))
-      (message (concat "insert-file: no such file " path))))))
+  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+    (let ((content (read-file-content target)))
+      (if content
+        (progn
+          (buffer-insert content)
+          (message (concat "Inserted " target)))
+        (message (concat "insert-file: no such file " target)))))))
 

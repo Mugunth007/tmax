@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createStartedEditor, executeTlisp, minibufferRowText } from "../helpers/editor-fixture.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,13 +68,25 @@ describe("File completion", () => {
     expect(state.minibufferView?.rows.some(row => minibufferRowText(row).includes("src/core"))).toBe(true);
   });
 
-  test("accepting a candidate opens the file", async () => {
+  test("the prompt starts in the working directory (the buffer has no file)", async () => {
+    // #374: a file prompt shows the directory it reads — the daemon's
+    // working folder for a buffer without a file.
+    const editor = await startFindFile();
+
+    expect(editor.getEditorState().minibufferView?.input).toBe(process.cwd() + "/");
+  });
+
+  test("accepting a candidate opens the file under its absolute name", async () => {
+    // #374: before, the buffer was named "package.json" — a relative name
+    // that :w wrote against the working folder. The name is absolute now.
     const editor = await startFindFile();
 
     for (const key of "package.json") await editor.handleKey(key);
     await editor.handleKey("Enter");
 
-    expect(executeTlisp(editor, "(buffer-current)").value).toBe("package.json");
+    const opened = String(executeTlisp(editor, "(buffer-filename)").value);
+    expect(opened.startsWith("/")).toBe(true);
+    expect(realpathSync(opened)).toBe(realpathSync(join(fixtureDir, "package.json")));
   });
 
   test("cancel returns to normal mode", async () => {

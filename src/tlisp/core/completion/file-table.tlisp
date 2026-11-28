@@ -1,7 +1,13 @@
 (defmodule editor/completion/file-table
-  (export file-completion-table file-completion-candidate file-completion-split-path file-completion-candidates file-find-last-slash file-entry-matches-p)
+  (export file-completion-table file-completion-candidate file-completion-split-path file-completion-candidates file-find-last-slash file-entry-matches-p
+          file-default-dir-name file-normalize-path file-expand-path buffer-default-directory file-prompt-initial
+          file-stat-directory-p)
 
 ;; file-table.tlisp --- Filesystem completion table
+;;
+;; #374: every file prompt starts in the directory of the current buffer
+;; (the Emacs default-directory). buffer-default-directory says which one;
+;; file-expand-path makes a typed relative path absolute against it.
 
 (defun file-find-last-slash (path pos)
   "Find index of last / in PATH, searching backward from POS."
@@ -11,28 +17,115 @@
       pos
       (file-find-last-slash path (- pos 1)))))
 
+;; ── the directory of a buffer, and paths against it (#374) ────────────
+
+(defun file-default-dir-name (path)
+  "Directory portion of PATH without a trailing slash: \"/\" for a name
+directly under the root, nil when PATH has no slash."
+  (let ((slash (file-find-last-slash path (- (length path) 1))))
+    (if (< slash 0)
+      nil
+      (if (= slash 0) "/" (substring path 0 slash)))))
+
+(defun file-normalize-path (path)
+  "Absolute PATH with . and .. folded lexically (/a/b/../y is /a/y).
+No symlink is resolved, so the name stays the one that was typed."
+  (let ((parts (string-split path "/"))
+        (kept (list)))
+    (dolist (part parts)
+      (cond
+        ((or (string= part "") (string= part ".")) t)
+        ((string= part "..")
+          (if (null kept) t (setq kept (cdr kept))))
+        (t (setq kept (cons part kept)))))
+    (concat "/" (string-join "/" (reverse kept)))))
+
+(defun file-absolute-dir (dir)
+  "DIR made absolute when it is not: ~/... counts from the home folder,
+anything else that is relative counts from the process working directory."
+  (cond
+    ((string-prefix-p "/" dir) dir)
+    ((string-prefix-p "~" dir)
+      (concat (file-realpath "~") (substring dir 1)))
+    (t (file-normalize-path (concat (process-cwd) "/" dir)))))
+
+(defun file-expand-path (path dir)
+  "PATH made absolute against DIR (#374). The empty PATH stays empty. A
+PATH that starts with / is returned as typed. A PATH that starts with ~
+is returned as typed too (the primitives expand ~ themselves): what ~
+does is not changed here. Any other PATH is joined to DIR with . and ..
+folded."
+  (let ((base (file-absolute-dir dir)))
+    (cond
+      ;; The empty path stays empty: it is not the directory itself.
+      ((string= path "") path)
+      ((or (string-prefix-p "/" path) (string-prefix-p "~" path)) path)
+      (t (file-normalize-path (concat base "/" path))))))
+
+(defun file-stat-directory-p (plist)
+  "The isDirectory flag of a file-stat PLIST; nil when PLIST is nil or
+has no such flag."
+  (if (or (null plist) (null (cdr plist)))
+    nil
+    (if (equal (car plist) 'isDirectory)
+      (car (cdr plist))
+      (file-stat-directory-p (cdr (cdr plist))))))
+
+(defun buffer-default-directory ()
+  "The directory of the current buffer (#374, the Emacs default-directory):
+the folder of its file when the buffer has one, else the process working
+directory. A buffer whose file IS a directory (the dired listing) has that
+directory. Absolute, no trailing slash except for the root itself."
+  (let ((fn (buffer-filename)))
+    (if (or (null fn) (string= fn ""))
+      (process-cwd)
+      (let ((dir (file-default-dir-name fn))
+            (is-dir (file-stat-directory-p (file-stat fn))))
+        (if (and dir (not is-dir))
+          (file-expand-path dir (process-cwd))
+          (file-expand-path fn (process-cwd)))))))
+
+(defun file-prompt-initial ()
+  "What a file prompt starts with: the directory of the current buffer
+and a slash, as in Emacs (Find file: /tmp/x/a/)."
+  (let ((dir (buffer-default-directory)))
+    (if (string= dir "/") dir (concat dir "/"))))
+
+;; ── the completion table ──────────────────────────────────────────────
+
 (defun file-completion-split-path (input)
-  "Split INPUT into directory and filename-prefix parts."
+  "Split INPUT into directory and filename-prefix parts. \"dir\" is the
+directory as typed (nil when INPUT has no slash) and \"abs-dir\" the
+directory that is read: the typed one, made absolute against the directory
+of the current buffer (#374). An input without a slash reads that
+directory, no longer \".\"."
   (if (= (length input) 0)
-    (hashmap "dir" "." "prefix" "")
+    (hashmap "dir" nil "abs-dir" (buffer-default-directory) "prefix" "")
     (let ((slash (file-find-last-slash input (- (length input) 1))))
       (if (< slash 0)
-        (hashmap "dir" "." "prefix" input)
-        (hashmap
-          "dir" (if (= slash 0) "/" (substring input 0 slash))
-          "prefix" (substring input (+ slash 1) (length input)))))))
+        (hashmap "dir" nil "abs-dir" (buffer-default-directory) "prefix" input)
+        (let ((dir (if (= slash 0) "/" (substring input 0 slash))))
+          (hashmap
+            "dir" dir
+            "abs-dir" (file-expand-path dir (buffer-default-directory))
+            "prefix" (substring input (+ slash 1) (length input))))))))
 
-(defun file-completion-candidate (entry dir)
-  "Build a completion candidate from read-dir ENTRY relative to DIR."
+(defun file-completion-candidate (entry dir shown-dir)
+  "Build a completion candidate from read-dir ENTRY. The entry was read
+from the absolute DIR; SHOWN-DIR is the directory as the user typed it
+(nil for none). \"display\" is the name under the typed directory, so
+matching does not change with the buffer; \"value\" is the absolute path,
+so a selected candidate puts an absolute path in the input."
   (let ((name (concat
                 (hashmap-get entry "name")
                 (if (hashmap-get entry "isDirectory") "/" ""))))
-    (let ((full-path (if (string= dir ".")
-                       name
-                       (concat (if (string= dir "/") "" dir) "/" name))))
+    (let ((full-path (concat (if (string= dir "/") "" dir) "/" name))
+          (shown (if shown-dir
+                   (concat (if (string= shown-dir "/") "" shown-dir) "/" name)
+                   name)))
       (hashmap
         "value" full-path
-        "display" full-path
+        "display" shown
         "annotation" ""
         "spans" (list)
         "metadata" (hashmap
@@ -44,23 +137,25 @@
   "Check if ENTRY name starts with PREFIX."
   (string-prefix-p prefix (hashmap-get entry "name")))
 
-(defun file-completion-candidates (dir prefix)
-  "Return completion candidates for DIR filtered by PREFIX."
+(defun file-completion-candidates (dir shown-dir prefix)
+  "Return completion candidates for the absolute DIR filtered by PREFIX."
   (let ((entries (read-dir dir)))
     (if (null entries)
       (list)
       (mapcar
-        (lambda (entry) (file-completion-candidate entry dir))
+        (lambda (entry) (file-completion-candidate entry dir shown-dir))
         (filter
           (lambda (entry) (file-entry-matches-p prefix entry))
           entries)))))
 
 (defun file-completion-table (input action)
-  "Completion table for filesystem entries."
+  "Completion table for filesystem entries, read from the directory of the
+current buffer (#374)."
   (if (string= action "metadata")
     (hashmap "category" "file")
     (let ((split (file-completion-split-path input)))
       (file-completion-candidates
+        (hashmap-get split "abs-dir")
         (hashmap-get split "dir")
         (hashmap-get split "prefix")))))
 
