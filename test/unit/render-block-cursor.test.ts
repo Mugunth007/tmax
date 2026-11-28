@@ -520,3 +520,100 @@ describe("#379 — a highlight that begins or ends inside a character unit (grad
     expect(row).not.toMatch(/e\x1b\[0m/);
   });
 });
+
+describe("#379 — the hardware cursor is where the block is (grading round 5, found by the probe pack)", () => {
+  // The hardware cursor's column was worked out from a scroll DERIVED by
+  // comparing the cursor's COLUMN (code units) with the row's width (CELLS).
+  // The renderer derives no scroll: it uses the editor's own and cuts a long
+  // row with dots. So on a line that fits its row in cells but not in code
+  // units — `e` + mark, ten times: 30 code units, 10 cells — the hardware
+  // cursor was moved left although nothing was cut, and on a long line of
+  // joined characters it was moved off the row altogether.
+  // THE RULE: the hardware cursor sits on the cell the block is painted on —
+  // the same row text, the same unit. (The TUI client hides the terminal's
+  // cursor and the block is the only cursor; Steep shows the terminal's.)
+  const FLAG = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"; // 14 code units, 2 cells
+  const MARKS = "e\u0301".repeat(10); // 30 code units, 10 cells
+  const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // 8 code units, 2 cells
+  const g = (lineNumbers: boolean): number => (lineNumbers ? 4 : 0);
+  /** The block's cell and the hardware cursor's column must be one number. */
+  function expectTogether(s: EditorState, label: string, cell: number, text: string): void {
+    const rows = renderBufferLines(s, 20, 3);
+    expect(cursorCell(rows[0]!), label).toEqual({ text, at: cell });
+    expect(getCursorScreenOffset(s, 3, 20), label).toEqual({ row: 0, col: cell });
+    expect(cells(stripAnsi(rows[0]!)), label).toBe(20);
+  }
+
+  test("a short line of many code units: nothing is cut, the cursor is where the line ends", () => {
+    for (const lineNumbers of [false, true]) {
+      expectTogether(state(MARKS, MARKS.length, { lineNumbers }), `ln=${+lineNumbers}`, g(lineNumbers) + 10, " ");
+    }
+  });
+
+  test("a flag (an emoji tag sequence): the cursor after it, and past the end of the line", () => {
+    // `a` is column 0; the flag fills columns 1 to 15; `z` is column 15.
+    const line = `a${FLAG}z`;
+    expect(line.length).toBe(16);
+    expectTogether(state(line, 15, { lineNumbers: true }), "on z", 4 + 3, "z");
+    for (const column of [16, 17]) expectTogether(state(line, column, { lineNumbers: true }), `column ${column}`, 4 + 3 + (column - 15), " ");
+    // On the flag itself, and inside it.
+    for (const column of [1, 7, 15 - 1]) expectTogether(state(line, column, { lineNumbers: true }), `column ${column}`, 4 + 1, FLAG);
+  });
+
+  test("a long line of joined characters is cut with dots, as any long line; block and hardware cursor are on the last dot", () => {
+    const line = FAMILY.repeat(12); // 24 cells, 96 code units
+    for (const lineNumbers of [false, true]) {
+      const cw = 20 - g(lineNumbers);
+      const s = state(line, line.length, { lineNumbers });
+      // Eight families fit before the dots (six with line numbers); the ninth
+      // needs two cells and one is left: a blank follows the dots.
+      expect(stripAnsi(renderBufferLines(s, 20, 3)[0]!)).toBe(`${lineNumbers ? " 1 │" : ""}${FAMILY.repeat((cw - 4) / 2)}... `);
+      expectTogether(s, `ln=${+lineNumbers}`, g(lineNumbers) + cw - 1, " ");
+    }
+  });
+
+  test("the cursor inside a joined character that lies beyond the cut: the last cell", () => {
+    const line = FAMILY.repeat(12);
+    const column = 10 * FAMILY.length + 3; // inside the eleventh family
+    for (const lineNumbers of [false, true]) {
+      expectTogether(state(line, column, { lineNumbers }), `ln=${+lineNumbers}`, g(lineNumbers) + (20 - g(lineNumbers)) - 1, " ");
+    }
+  });
+
+  test("kept: a plain long line is cut with dots; block and hardware cursor on the last dot", () => {
+    const line = "x".repeat(40);
+    for (const lineNumbers of [false, true]) {
+      const cw = 20 - g(lineNumbers);
+      const s = state(line, line.length, { lineNumbers });
+      expect(stripAnsi(renderBufferLines(s, 20, 3)[0]!)).toBe(`${lineNumbers ? " 1 │" : ""}${"x".repeat(cw - 3)}...`);
+      expectTogether(s, `ln=${+lineNumbers}`, g(lineNumbers) + cw - 1, ".");
+    }
+  });
+
+  test("kept: a row the editor has scrolled", () => {
+    for (const lineNumbers of [false, true]) {
+      const s = state("x".repeat(40), 25, { lineNumbers });
+      (s as { viewportLeft?: number }).viewportLeft = 10;
+      const rows = renderBufferLines(s, 20, 3);
+      // The row starts with `«`; the hardware cursor is on the block's cell.
+      // (On main as here, in a row the editor has scrolled, the block sits
+      // one cell left of the cursor's character: outside this family, found
+      // on the way — RENDER-REPORT section 11.)
+      expect(stripAnsi(rows[0]!).includes("«")).toBe(true);
+      const at = cursorCell(rows[0]!)!.at;
+      expect(at).toBe(g(lineNumbers) + 15);
+      expect(getCursorScreenOffset(s, 3, 20).col).toBe(at);
+    }
+  });
+
+  test("under wrap, a row that is exactly full: the block and the hardware cursor are on the last character", () => {
+    for (const lineNumbers of [false, true]) {
+      const width = 7 + g(lineNumbers);
+      const s = state("aaaaaaa", 7, { wrap: true, lineNumbers });
+      const rows = renderBufferLines(s, width, 6);
+      expect(cursorCell(rows[0]!), `ln=${+lineNumbers}`).toEqual({ text: "a", at: g(lineNumbers) + 6 });
+      expect(getWrappedCursorRow(s, 6, width)).toBe(0);
+      expect(getWrappedCursorColumn(s, width), `ln=${+lineNumbers}`).toBe(g(lineNumbers) + 6);
+    }
+  });
+});

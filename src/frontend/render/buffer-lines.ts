@@ -200,18 +200,48 @@ export function getWrappedViewportTop(state: EditorState, visibleLines: number, 
 }
 
 export function getVisibleViewportLeft(state: EditorState, contentWidth: number): number {
-  const cursorColumn = state.cursorPosition.column;
+  // #379 rule 1: the cursor's place on its row is a CELL — the visible width
+  // of the line before the column — not its column in code units. (Before: a
+  // line of characters that take several code units each, which fits its row,
+  // was taken for scrolled.)
+  const cursorCell = cursorCellOf(getLine(state, state.cursorPosition.line) ?? "", state.cursorPosition.column);
   const viewportLeft = state.viewportLeft ?? 0;
 
-  if (cursorColumn < viewportLeft) {
-    return Math.max(0, cursorColumn);
+  if (cursorCell < viewportLeft) {
+    return Math.max(0, cursorCell);
   }
 
-  if (cursorColumn >= viewportLeft + contentWidth) {
-    return Math.max(0, cursorColumn - contentWidth + 1);
+  if (cursorCell >= viewportLeft + contentWidth) {
+    return Math.max(0, cursorCell - contentWidth + 1);
   }
 
   return viewportLeft;
+}
+
+/** The row the cursor's line is drawn as when nothing wraps it — the text
+ *  the renderer paints the block on (renderSingleWindow): the line cut to
+ *  the content width with dots, or, when the editor has scrolled it, from
+ *  the scroll on, behind a `«`. */
+function cursorRowText(line: string, cw: number, viewportLeft: number): string {
+  if (viewportLeft <= 0) return fitToWidth(line, cw);
+  const sliced = sliceFromVisualOffset(line, viewportLeft);
+  return stringWidth(sliced) > cw - 1 ? "\u00AB" + sliceToVisualWidth(sliced, cw - 2) + "\u00BB" : fitToWidth("\u00AB" + sliced, cw);
+}
+
+/** The cell of the unit the block cursor is painted on in a row (#379 rule
+ *  2 and 3): the unit that covers CURSOR_CELL, or, past the end of the row's
+ *  units, the last of them. The same choice as renderWithBlockCursorAnsi. */
+function blockCellOf(text: string, cursorCell: number): number {
+  let cell = 0;
+  let last = 0;
+  for (const token of tokenizeRow(text)) {
+    if (token.kind === "escape") continue;
+    const width = cursorUnitWidth(token);
+    if (cell + width > cursorCell) return cell;
+    last = cell;
+    cell += width;
+  }
+  return last;
 }
 
 /**
@@ -293,7 +323,11 @@ export function getWrappedCursorColumn(state: EditorState, width: number): numbe
   const segs = wrapLine(dispLine, cw);
   // The ABSOLUTE screen column: gutter + the within-segment VISUAL offset
   // (the rendered frame prefixes every row with the gutter; codex r3 c1).
-  return gw + wrappedSegOf(segs, dispLine, dispCol)[1];
+  // #379: the cell the block is painted on in that row — on a row that is
+  // exactly full, its last unit (rule 3), where before the column was one
+  // past the row.
+  const [row, col] = wrappedSegOf(segs, dispLine, dispCol);
+  return gw + blockCellOf(fitToWidth(segs[row] ?? "", cw), col);
 }
 
 export function getCursorScreenOffset(state: EditorState, bufferHeight: number, contentWidth: number): { row: number; col: number } {
@@ -307,7 +341,12 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   // byte-identical to the old behavior.
   const gutterCfg = gutterConfigFromState(state.activeMinorModes, state.config);
   const gw = gutterDisplayWidth(getLineCount(state), gutterCfg);
-  const viewportLeft = getVisibleViewportLeft(state, Math.max(1, contentWidth - gw));
+  // The scroll the EDITOR gave the row — the renderer derives none (it cuts a
+  // long row with dots). The hardware cursor used to derive one by comparing
+  // the cursor's column with the row's width; on a line of characters that
+  // take several code units each it was moved left of the block.
+  const viewportLeft = wordWrapActive(state) ? 0 : (state.viewportLeft ?? 0);
+  const cw = Math.max(1, contentWidth - gw);
   const row = Math.max(0, Math.min(bufferHeight - 1, state.cursorPosition.line - viewportTop));
   let cursorColumn = state.cursorPosition.column;
   // The text the cursor's line is rendered from (the display text when the
@@ -340,9 +379,11 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
       }
     }
   }
-  // #379 rule 1: the same screen cell the block cursor is painted at — the
-  // visible width of the line before the cursor, not its character count.
-  const col = gw + Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft);
+  // #379: the same cell the block cursor is painted on — worked out from the
+  // same row text and the same unit (rule 1: a cell, not a character count;
+  // rule 3: past the end of the row, its last unit). The ghost text is not
+  // counted: it is spliced into the drawn row only.
+  const col = gw + blockCellOf(cursorRowText(lineText, cw, viewportLeft), Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft));
   return { row, col };
 }
 
