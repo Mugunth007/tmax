@@ -256,23 +256,25 @@ describe("#368 a: the keys work in the real editor (commands executed)", () => {
     expect(header(second)).toBe(true);
     await ed.handleKey("{");
     expect(Number(str(ed, "(cursor-line)"))).toBe(first);
-    // man-search itself is broken before and after #368 (it opens no prompt
-    // and reports TL4001), so only the DISPATCH is asserted here: the mode
-    // command ran, and vim's `s` (delete the character, insert mode) did not.
+    // Before HELP2 man-search opened no prompt and reported TL4001 (item J,
+    // W2); it asks what to search for now. What is asserted here is the
+    // DISPATCH: the mode command ran, and vim's `s` (delete the character,
+    // insert mode) did not.
     const calls = spyCommands(ed, true);
     const line = str(ed, `(buffer-line ${first})`);
     executeTlisp(ed, `(cursor-move ${first} 0)`);
     await ed.handleKey("s");
     expect(calls).toEqual(["(man-search)"]);
-    expect(ed.getState().mode).toBe("normal");
+    expect(ed.getState().mode).toBe("mx"); // the search prompt (HELP2, item J)
     expect(str(ed, `(buffer-line ${first})`)).toBe(line);
+    executeTlisp(ed, '(editor-set-mode "normal")'); // leave the prompt
   });
 
   test("man: RET reaches man-follow and is not vim's move-down", { timeout: 30_000 }, async () => {
-    // man-follow itself cannot recognise a `name(section)` reference on this
-    // host (it reports "No man-page reference under point"; true before
-    // #368 too), so the DISPATCH is what is asserted: the mode command ran
-    // once, and vim's Enter (cursor to the next line) did not.
+    // man-follow recognises a `name(section)` reference since HELP2 (item J,
+    // W3; test/unit/man-help-defects.test.ts). The DISPATCH is what is
+    // asserted here: the mode command ran once, and vim's Enter (cursor to
+    // the next line) did not.
     const ed = await createStartedEditor("");
     executeTlisp(ed, '(man "ls")');
     const first = str(ed, "(buffer-line 0)");

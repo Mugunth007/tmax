@@ -284,6 +284,34 @@ describe("item D: the node history — l back, r forward (decision 4)", () => {
     expect(node(ed)).toBe("Introduction");
   });
 
+  test("guard: Enter on a CROSS-REFERENCE line (*Note), in the reader's own buffer", { timeout: 60_000 }, async () => {
+    // Neither installed manual has a *Note line (grading round 1, test gap 1).
+    // The reader's buffer is the real one, with the real nodes loaded; the
+    // cross-reference lines are put into it at its end, where the reader
+    // shows them. Enter reads the line under the cursor.
+    const cases: readonly [string, string, string][] = [
+      ["See *Note Key Bindings:: for more.", "tmax", "Key Bindings"],
+      ["See *Note Key Bindings: Configuration.", "tmax", "Configuration"],
+      ["See *Note Other manual: (tlisp)Data Types.", "tlisp", "Data Types"],
+    ];
+    for (const [text, inManual, shown] of cases) {
+      const ed = await infoEditor();
+      const last = Number(str(ed, "(buffer-line-count)"));
+      // The buffer is read-only, as the reader makes it: the flag is lifted
+      // for the insertion and put back, as a user cannot.
+      executeTlisp(ed, '(buffer-set-read-only nil)');
+      executeTlisp(ed, `(cursor-move ${last - 1} 9999)`);
+      executeTlisp(ed, `(buffer-insert "
+${text}")`);
+      executeTlisp(ed, '(buffer-set-read-only t)');
+      expect(str(ed, `(buffer-line ${last})`), text).toBe(text);
+      expect(Number(str(ed, "(cursor-line)"))).toBe(last);
+      await ed.handleKey("\r");
+      expect(node(ed), text).toBe(shown);
+      expect(manual(ed), text).toBe(inManual);
+    }
+  });
+
   test("red first: Enter (a reference) is a navigation", { timeout: 30_000 }, async () => {
     const ed = await infoEditor();
     const at = lines(ed).findIndex(line => line.startsWith("* Installation::"));
