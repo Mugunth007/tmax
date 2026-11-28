@@ -17,8 +17,8 @@
  */
 import { spawnSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs';
+import { resolveUid } from '../core/socket-path.ts';
 import { readLockRaw } from './lock-file.ts';
-import { userInfo } from 'os';
 import path from 'path';
 
 // ---------------------------------------------------------------------------
@@ -449,7 +449,8 @@ function printUsage(): void {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const uid = userInfo().uid;
+  // #380: the same uid rule as every other site (socket-path.ts, BUG-30).
+  const uid = Number(resolveUid());
   const opts: SweepOptions = { apply: false, force: false, uid };
   for (const a of argv) {
     if (a === '--apply') opts.apply = true;

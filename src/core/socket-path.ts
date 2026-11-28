@@ -18,9 +18,18 @@ export function resolveUid(): string {
 }
 
 /**
- * The canonical daemon socket path: `TMAX_SOCKET` env if set, else
- * `/tmp/tmax-<uid>/server` using {@link resolveUid}.
+ * The canonical daemon socket path, whatever `TMAX_SOCKET` says:
+ * `/tmp/tmax-<uid>/server` using {@link resolveUid}. This is the socket of
+ * the user's running editor — the one a test run must never touch (#380).
+ */
+export function canonicalSocketPath(): string {
+  return `/tmp/tmax-${resolveUid()}/server`;
+}
+
+/**
+ * The daemon socket path: `TMAX_SOCKET` env if set, else the canonical
+ * path ({@link canonicalSocketPath}).
  */
 export function defaultSocketPath(): string {
-  return process.env.TMAX_SOCKET || `/tmp/tmax-${resolveUid()}/server`;
+  return process.env.TMAX_SOCKET || canonicalSocketPath();
 }

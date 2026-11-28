@@ -62,6 +62,7 @@ export const STOP_LINES = {
   survived: "Warning: daemon did not stop",
   embedded: "embedded tmax session running (not stopped) — --stop targets daemons only",
   unresponsive: "server unresponsive — not signaling, socket left in place",
+  socketLost: "Warning: daemon still running — its socket file was removed by another process (daemon not stopped)",
   ownerChanged: "socket owner changed or pid reused — not signaling",
 } as const;
 
@@ -129,7 +130,15 @@ export async function runStopSequence(deps: StopDeps): Promise<StopOutcome> {
   } catch { /* surfaced by the socket re-check below */ }
   deps.close();
   await deps.sleep(1000);
-  if (deps.socketGone()) return out("stdout", STOP_LINES.stopped);
+  if (deps.socketGone()) {
+    // #380: a gone socket FILE is not a stopped daemon. Another process can
+    // remove the file while the daemon lives (a test run did it twice on
+    // 2026-11-28): the daemon then still runs, cut off from every client.
+    // "Daemon stopped" is said only when the identified pid is gone too.
+    return deps.pidAlive(String(identity.pid))
+      ? out("stderr", STOP_LINES.socketLost)
+      : out("stdout", STOP_LINES.stopped);
+  }
 
   // 5) Survives → revalidate: identity + exactly-one lsof pid + cmdline
   //    contains the daemon path. All pass → SIGTERM the verified pid;

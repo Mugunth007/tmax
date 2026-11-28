@@ -14,8 +14,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, rmSync, unlinkSync, mkdtempSync } from 'node:fs';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { defaultSocketPath } from '../core/socket-path.ts';
 import { TmaxClient } from '../client/rpc-client.ts';
 import { runTmaxClient } from '../client/cli.ts';
 import { daemonSpawnTarget } from './exec-target.ts';
@@ -26,7 +27,7 @@ import { readLockRaw } from '../server/lock-file.ts';
 
 export type LauncherRoute = 'embedded' | 'daemon';
 
-const SOCKET = process.env.TMAX_SOCKET ?? `/tmp/tmax-${userInfo().uid}/server`;
+const SOCKET = defaultSocketPath();
 const LAST_WS_FILE = `${process.env.HOME ?? ''}/.config/tmax/last-workspace`;
 
 function usage(): never {
