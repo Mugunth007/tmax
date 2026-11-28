@@ -27,6 +27,16 @@
 // fallback skips ANSI CSI sequences and counts East-Asian-wide code points
 // as 2 cells; wide-GRAPHHEME grouping (ZWJ etc.) degrades to per-code-point
 // — the wide-char parity suite gates the 1.4 path where it runs.
+// #381: WHERE a character starts and ends is answered by ONE module for the
+// render layer and the editing layer — src/core/character-units.ts. This
+// file asks it for the units of a row; the render family's rules are the same.
+
+import { characterUnitsOf, unitStartOf } from "../../core/character-units.ts";
+
+// The three unit questions the render layer asks, from the one module that
+// answers them. They were born here (#379) and are still read from here.
+export { firstUnitOf, unitEndOf, unitStartOf } from "../../core/character-units.ts";
+
 const bunSlice = (Bun as unknown as { sliceAnsi?: (t: string, s: number, e: number) => string }).sliceAnsi;
 const bunWidth = (Bun as unknown as { stringWidth?: (s: string) => number }).stringWidth;
 
@@ -148,19 +158,6 @@ export interface RowToken {
   width: number;
 }
 
-const graphemeSegmenter: Intl.Segmenter | undefined =
-  typeof Intl === "object" && Intl !== null && typeof (Intl as { Segmenter?: unknown }).Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : undefined;
-
-/** The units of TEXT, which holds no escape sequence: graphemes when the
- *  runtime can find them, code points otherwise (Bun before 1.4). */
-function graphemesOf(text: string): string[] {
-  if (graphemeSegmenter) return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
-  return Array.from(text);
-}
-
-/** The end of the escape sequence that starts at row[i] (the index after its last byte). */
 function escapeEnd(row: string, i: number): number {
   const next = row.charCodeAt(i + 1);
   if (next === 0x5b /* [ */) {
@@ -196,22 +193,13 @@ export function tokenizeRow(row: string): RowToken[] {
     // The run of plain text up to the next escape.
     let runEnd = row.indexOf("\x1b", index);
     if (runEnd === -1) runEnd = row.length;
-    for (const unit of graphemesOf(row.slice(index, runEnd))) {
+    for (const unit of characterUnitsOf(row.slice(index, runEnd))) {
       tokens.push({ kind: "unit", text: unit, index, cell, width: stringWidth(unit) });
       index += unit.length;
       cell += tokens[tokens.length - 1]!.width;
     }
   }
   return tokens;
-}
-
-/** The first character unit of TEXT (empty text: ""). */
-export function firstUnitOf(text: string): string {
-  if (text === "") return "";
-  const first = String.fromCodePoint(text.codePointAt(0)!);
-  if (first.length === text.length) return text;
-  const next = text.codePointAt(first.length)!;
-  return standsAlone(text.codePointAt(0)!) && standsAlone(next) ? first : (graphemesOf(text)[0] ?? first);
 }
 
 /** Is this escape sequence the SGR reset (it ends every style this renderer writes)? */
@@ -236,60 +224,6 @@ export function cursorCellOf(text: string, column: number): number {
   return cursorCells(text.slice(0, unitStartOf(text, column)));
 }
 
-/** A code point that never joins its neighbour into one character: the basic
- *  Latin, Latin-1 and Latin Extended blocks (below U+0300, where the
- *  combining marks begin) but for CR and LF, which the runtime joins into
- *  one character; the CJK ideographs; the precomposed Hangul syllables; the
- *  fullwidth forms. Every OTHER code point may join — a mark, a joiner, a
- *  jamo (two jamo are one Hangul character), an emoji, a modifier, a tag
- *  character, kana, a script with vowel signs — and when one is on either
- *  side of an offset, the units are walked. (The first version listed what
- *  joins and missed the jamo: grading round 2. A list of what joins is
- *  always one class short; this lists what does not. Checked against the
- *  runtime's own segmenter by a random test in render-width-answers.)
- *  A buffer line never holds a line feed — lines are split at newlines. */
-function standsAlone(code: number): boolean {
-  return (code < 0x300 && code !== 0x0a && code !== 0x0d)
-    || (code >= 0x4e00 && code <= 0x9fff)
-    || (code >= 0xac00 && code <= 0xd7a3)
-    || (code >= 0xff01 && code <= 0xff60);
-}
-
-/** The code point that ends at OFFSET in TEXT (its last code unit is at OFFSET - 1). */
-function codePointEndingAt(text: string, offset: number): number {
-  const code = text.charCodeAt(offset - 1);
-  return isLowSurrogate(code) && offset > 1 && isHighSurrogate(text.charCodeAt(offset - 2))
-    ? text.codePointAt(offset - 2)!
-    : code;
-}
-
-/** The offset where the character unit that holds OFFSET starts: OFFSET
- *  itself when it is the boundary between two units (or lies past the text). */
-export function unitStartOf(text: string, offset: number): number {
-  if (offset <= 0 || offset >= text.length) return Math.max(0, offset);
-  // Fast path — the common case: when both neighbours are code points that
-  // never join, OFFSET is a boundary between two units and nothing is
-  // walked. (Half of a surrogate pair is an emoji or the like: it never
-  // stands alone, so it walks.)
-  if (standsAlone(codePointEndingAt(text, offset)) && standsAlone(text.codePointAt(offset)!)) return offset;
-  // Walk the units up to OFFSET (the walk stops there).
-  let index = 0;
-  for (const unit of graphemesOf(text)) {
-    if (index + unit.length > offset) return index;
-    index += unit.length;
-    if (index >= offset) return offset;
-  }
-  return offset;
-}
-
-/** The cells of TEXT as the cursor counts them: a tab is ONE cell — the
- *  cell the buffer's column names, so the block is on the character at the
- *  column. The width of a row counts a tab as none (#242: tab stops are not
- *  expanded — a known limitation); counting it as none here too put the
- *  block on the letter AFTER the tab at the tab's own column. Before #379
- *  the block was one character to the RIGHT of the column once a tab came
- *  before the cursor. What a terminal draws — a jump to the next tab stop —
- *  no version accounts for. */
 function cursorCells(text: string): number {
   return text.includes("\t") ? stringWidth(text.replace(/\t/g, " ")) : stringWidth(text);
 }
@@ -297,23 +231,4 @@ function cursorCells(text: string): number {
 /** How many cells a unit takes for the cursor (see cursorCells). */
 export function cursorUnitWidth(unit: RowToken): number {
   return unit.text === "\t" ? 1 : unit.width;
-}
-
-/** The offset where the character unit that holds OFFSET ENDS: OFFSET
- *  itself when it is the boundary between two units (or lies past the text).
- *  A style boundary that falls inside a unit is moved to it, so that a unit
- *  keeps the style of its first character (#379). */
-export function unitEndOf(text: string, offset: number): number {
-  const start = unitStartOf(text, offset);
-  if (start === offset) return offset;
-  const first = graphemesOf(text.slice(start))[0];
-  return first === undefined ? offset : start + first.length;
-}
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number): boolean {
-  return code >= 0xdc00 && code <= 0xdfff;
 }
