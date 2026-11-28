@@ -287,19 +287,12 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     add("A", `D7 the row shows \`${shownText.slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
   }
 
-  // D6: no combining mark apart from its base, anywhere in the line's rows —
-  // a mark right after a blank. (A mark at the start of a row is not judged:
-  // under wrap a row starts between units, so it cannot happen; a line may
-  // begin with one on purpose.)
-  shownRows.forEach((content, i) => {
-    const characters = Array.from(content.trimEnd());
-    for (let k = 1; k < characters.length; k++) {
-      if (MARK.test(characters[k]!) && characters[k - 1] === " ") {
-        add("A", "D6 a combining mark apart from its base", i);
-        break;
-      }
-    }
-  });
+  // (A row-level "mark apart from its base" check is not needed: a mark that
+  //  loses its base across rows leaves a row that ends INSIDE a unit, and D7
+  //  names that — it compares the line in whole units. The first version of
+  //  that check called every mark after a blank detached; a blank and the
+  //  mark after it are one unit, so a correct screen was reported. Grading
+  //  round 6. The check on the CURSOR's cell stays, in scanRow.)
 
   // D3: the cursor — exactly one block, where the column says, holding the unit that is there.
   const blocks: Block[] = rows.flatMap((row, r) =>
