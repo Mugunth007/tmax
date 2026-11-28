@@ -527,6 +527,7 @@ behavior.
 @menu
 * Normal Mode::      Navigation and commands.
 * Insert Mode::      Entering text.
+* Characters::       What is one character (emoji, accents, wide characters).
 * Visual Mode::      Selecting text.
 * Command Mode::     Vim-style ex commands.
 * M-x Mode::        Execute T-Lisp functions by name.
@@ -574,6 +575,42 @@ Insert a newline.
 @item Any printable character
 Insert at cursor position.
 @end table
+
+@node Characters
+@section What Is One Character
+@cindex character
+@cindex emoji
+@cindex Unicode
+
+One character is what the terminal draws as one.  That is the rule of every
+editing command, of the cursor and of the screen:
+
+@itemize
+@item
+A letter, a digit, a blank: one character.
+@item
+@code{中}, @code{《}, a Korean syllable: one character, two cells wide.
+@item
+An emoji (@code{😀}), an emoji with a skin tone (@code{👍🏽}), a family
+(@code{👨‍👩‍👧}), a flag (@code{🇯🇵}), a keycap (@code{1️⃣}): one character each,
+however many code units they are made of.
+@item
+A letter with a combining accent (@code{e} followed by U+0301): one character.
+@end itemize
+
+So @kbd{x} on a family emoji removes the whole family, @kbd{Backspace} after
+@code{e} with its accent removes both, @kbd{~} changes the case of the letter
+and keeps its accent, and the cursor never stands between the two halves of
+an emoji.  @kbd{p} pastes after the whole character at the cursor.
+
+You can type all of these in insert mode, in replace mode, on the @kbd{:}
+command line (a file name with emoji or accented letters) and in @kbd{M-x}.
+A pasted sequence arrives one code point at a time and lands whole.
+
+A note on typing a joined sequence right before the same emoji: a zero-width
+joiner completes the character on both of its sides, so the typed emoji, the
+joiner and the emoji after it become one character.  The keys that follow are
+typed after that character.
 
 @node Visual Mode
 @section Visual Mode
