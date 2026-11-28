@@ -138,6 +138,20 @@ export interface ScreenExpectation {
 const GUTTER_SHAPE = /^(\s*\d+\s│|\s*~\s|\s*[▶▼]\s*│)/;
 const gutterShown = (plain: string): string | undefined => GUTTER_SHAPE.exec(plain)?.[0];
 
+/** The longest start of CONTENT that is also a start of TEXT (the line's
+ *  remaining text), ending at the end of a unit of TEXT. */
+function commonStart(content: string, text: string): number {
+  let n = 0;
+  while (n < content.length && n < text.length && content[n] === text[n]) n++;
+  let end = 0;
+  for (const part of segmenter.segment(text)) {
+    const next = end + part.segment.length;
+    if (next > n) break;
+    end = next;
+  }
+  return end;
+}
+
 /** The gutter the row R of the cursor's line must show, exactly. */
 function expectedGutterOf(expect: ScreenExpectation, r: number): string | undefined {
   if (!expect.gutter) return undefined;
@@ -161,7 +175,7 @@ function unitsOf(line: string): { text: string; start: number; cell: number }[] 
 
 /** The visible text of a row: no escape sequences, no ghost. */
 function plainOf(row: string, ghost: boolean): string {
-  const text = ghost ? row.replace(/\x1b\[2m\x1b\[3m[^\x1b]*\x1b\[0m/, "") : row;
+  const text = ghost ? row.replace(/\x1b\[2m\x1b\[3m[^\x1b]*\x1b\[0m/g, "") : row;
   return stripAnsi(text);
 }
 
@@ -205,9 +219,12 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   let verdict: "ok" | "defect" | "pushed off" = "ok";
   for (let r = 0; r < rows.length - 1; r++) {
     const plain = plainOf(rows[r] ?? "", !!expect.ghost);
+    const ghostBefore = r > 0 && GHOST_STYLE.test(rows[r - 1] ?? "");
+    const ghostCells = expect.ghost ? cells(expect.ghost) : 0;
     // D8: the gutter of this row of the cursor's line — exactly the one expected.
     const gutter = expectedGutterOf(expect, r);
     if (gutter !== undefined && !plain.startsWith(gutter)) {
+      if (ghostBefore && remaining !== "") { verdict = "pushed off"; break; } // the rest went off the ghost's row
       const shown = gutterShown(plainOf(rows[r] ?? "", false));
       add("A", shown === undefined
         ? `D8 the row shows no gutter; \`${gutter}\` is expected`
@@ -216,17 +233,29 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
       break;
     }
     const content = plain.slice(gutter?.length ?? 0);
-    // The longest start of the row that is also the line's next text …
-    let n = 0;
-    while (n < content.length && n < remaining.length && content[n] === remaining[n]) n++;
-    // … ending at the end of a unit of the line.
-    let end = 0;
-    for (const part of segmenter.segment(remaining)) {
-      const next = end + part.segment.length;
-      if (next > n) break;
-      end = next;
+    // The ghost takes cells of its row, and as many cells of that row's tail
+    // go off it while it shows (#248's design, the same without wrap). So
+    // after the ghost's row the line may be short by up to the ghost's width.
+    let n = commonStart(content, remaining);
+    if (n === 0 && ghostBefore && remaining !== "") {
+      let dropped = 0;
+      let emptied = false;
+      for (const part of segmenter.segment(remaining)) {
+        if (dropped + cells(part.segment) > ghostCells) break;
+        dropped += cells(part.segment);
+        remaining = remaining.slice(part.segment.length);
+        if (remaining === "") { emptied = true; break; }
+        n = commonStart(content, remaining);
+        if (n > 0) break;
+      }
+      if (emptied) { verdict = "ok"; break; }
+      if (n === 0) {
+        // This row is not the line's: the rest of the line went off the ghost's
+        // row, and it must have fitted in the ghost's width.
+        verdict = cells(remaining) <= ghostCells - dropped ? "pushed off" : "defect";
+        break;
+      }
     }
-    n = end;
     const restIsBlank = content.slice(n).trim() === "";
     if (!restIsBlank && (n === 0 || expect.line === "")) {
       // Shown where the line has nothing left: on an empty line anything but
@@ -239,7 +268,7 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
       // Nothing of the line in this row. An empty line is one row of padding;
       // the first row of any other line is the wrong row and is named.
       if (r === 0 && expect.line !== "") shownRows.push(content);
-      verdict = remaining === "" ? "ok" : (r > 0 && GHOST_STYLE.test(rows[r - 1] ?? "")) ? "pushed off" : "defect";
+      verdict = remaining === "" ? "ok" : ghostBefore ? "pushed off" : "defect";
       break;
     }
     shownRows.push(content);
@@ -300,30 +329,71 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     }
     return { row, local, text };
   };
-  // The ghost text, when drawn, sits in the row just before the cursor's character.
-  const ghostDrawn = expect.ghost ? /\x1b\[2m\x1b\[3m([^\x1b]*)\x1b\[0m/.exec(rows[block.row] ?? "") : null;
-  const shift = gutter + (ghostDrawn ? cells(ghostDrawn[1]!) : 0);
-
-  // A column AT the end of the line is the first blank after it. A column
-  // PAST the end the editor never holds (it clamps the column to the line:
-  // `cursor-move` onto a shorter line); a matrix can build one, and the two
-  // render paths answer it differently — under wrap the block is at the
-  // line's end, without wrap one blank further per column. The check accepts
-  // every blank from the line's end to the column's own cell, and names the range.
-  // ON a character: the cell where that unit starts.
-  const unit = units.find(u => expect.column >= u.start && expect.column < u.start + u.text.length);
+  // A column ON a character: the cell where that unit starts. A column AT
+  // the end of the line: the first blank after it. A column PAST the end the
+  // editor never holds (it clamps the column to the line); a matrix can build
+  // one, and the two render paths answer it differently — under wrap the
+  // block is at the line's end, without wrap one blank further per column.
+  // The check accepts every blank from the line's end to the column's own
+  // cell, and names the range.
+  const onUnit = units.find(u => expect.column >= u.start && expect.column < u.start + u.text.length);
   const lineCells = cells(expect.line);
-  const low = place(unit ? unit.cell : lineCells);
-  const high = unit ? low : place(lineCells + Math.max(0, expect.column - expect.line.length));
-  const at = { row: block.row, local: block.cell - shift };
-  const same = (p: { row: number; local: number }, q: { row: number; local: number }): boolean => p.row === q.row && p.local === q.local;
-  const between = (p: Place, q: Place, x: Place): boolean =>
-    p.row === q.row ? x.row === p.row && x.local >= Math.min(p.local, q.local) && x.local <= Math.max(p.local, q.local) : same(x, p) || same(x, q);
-  const name = (p: Place): string => `row ${p.row} cell ${shift + p.local}`;
-  const expected = same(low, high) ? name(low) : `${name(low)}, or anywhere up to ${name(high)}`;
-  const text = same(at, high) ? high.text : low.text;
-  if (!between(low, high, at)) add("A", `D3 the cursor block is at row ${block.row} cell ${block.cell}, not ${expected}`, block.row);
-  else if (block.text !== text) add("A", `D3 the cursor block holds \`${block.text}\`, not \`${text}\``, block.row);
+  const low = place(onUnit ? onUnit.cell : lineCells);
+  const high = onUnit ? low : place(lineCells + Math.max(0, expect.column - expect.line.length));
+
+  // THE GHOST (the renderer's rule, kept): on the cursor's row, before the
+  // cursor's unit, cut to the cells that are free beside it, in whole units;
+  // not drawn when its first unit does not fit. It is computed here from the
+  // expectation, for each place the cursor may have — never read off the row.
+  const ghostBeside = (p: Place & { text: string }): string => {
+    if (!expect.ghost) return "";
+    const room = contentWidth - p.local - (p.text.trim() === "" ? 1 : cells(p.text));
+    let ghost = "";
+    if (room < 1) return ghost;
+    for (const part of segmenter.segment(expect.ghost)) {
+      if (cells(ghost + part.segment) > room) break;
+      ghost += part.segment;
+    }
+    return ghost;
+  };
+  // Every place the cursor may be drawn at, with the ghost that belongs to it.
+  const candidates: (Place & { text: string; ghost: string })[] = [];
+  const from = low.row === high.row ? Math.min(low.local, high.local) : low.local;
+  const to = low.row === high.row ? Math.max(low.local, high.local) : low.local;
+  for (let local = from; local <= to; local++) candidates.push({ ...low, local, ghost: ghostBeside({ ...low, local }) });
+  if (low.row !== high.row) candidates.push({ ...high, ghost: ghostBeside(high) });
+  const name = (p: Place & { ghost: string }): string => `row ${p.row} cell ${gutter + cells(p.ghost) + p.local}`;
+
+  // D9: the ghost text — the one expected, where it belongs, once; none when
+  // none is expected.
+  const shownGhosts = rows.flatMap((row, r) =>
+    [...(row ?? "").matchAll(/\x1b\[2m\x1b\[3m([^\x1b]*)\x1b\[0m/g)].map(m => ({ row: r, cell: cells(stripAnsi((row ?? "").slice(0, m.index))), text: m[1]! })));
+  const shownText = shownGhosts.map(g => g.text).join("");
+
+  // D3: the cursor. A place matches when the block is where that place puts
+  // it, ghost included; the ghost's TEXT decides which matching place it is.
+  const placed = candidates.filter(p => block.row === p.row && block.cell === gutter + cells(p.ghost) + p.local);
+  const reference = placed.find(p => p.ghost === shownText)
+    ?? placed.find(p => cells(p.ghost) === cells(shownText) && shownGhosts.length < 2)
+    ?? placed[0]
+    ?? candidates[0]!;
+  const expected = candidates.length === 1 ? name(candidates[0]!)
+    : `${name(candidates[0]!)}, or anywhere up to ${name(candidates[candidates.length - 1]!)}`;
+  if (placed.length === 0) add("A", `D3 the cursor block is at row ${block.row} cell ${block.cell}, not ${expected}`, block.row);
+  else if (block.text !== reference.text) add("A", `D3 the cursor block holds \`${block.text}\`, not \`${reference.text}\``, block.row);
+
+  if (!expect.ghost) {
+    if (shownGhosts.length > 0) add("A", "D9 a ghost is shown; none is expected", shownGhosts[0]!.row);
+  } else if (shownGhosts.length > 1) {
+    add("A", shownGhosts.length === 2 ? "D9 the ghost is shown twice" : `D9 the ghost is shown ${shownGhosts.length} times`, shownGhosts[1]!.row);
+  } else if (shownText !== reference.ghost) {
+    if (shownGhosts.length === 0) add("A", `D9 no ghost is shown; \`${reference.ghost}\` is expected`, reference.row);
+    else add("A", reference.ghost === ""
+      ? `D9 a ghost is shown (\`${shownText}\`), where nothing fits beside the cursor`
+      : `D9 the ghost shown is \`${shownText}\`, not \`${reference.ghost}\``, shownGhosts[0]!.row);
+  } else if (shownGhosts.length === 1 && (shownGhosts[0]!.row !== reference.row || shownGhosts[0]!.cell !== gutter + reference.local)) {
+    add("A", `D9 the ghost is at row ${shownGhosts[0]!.row} cell ${shownGhosts[0]!.cell}, not row ${reference.row} cell ${gutter + reference.local}`, shownGhosts[0]!.row);
+  }
   return defects;
 }
 
