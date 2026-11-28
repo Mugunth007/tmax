@@ -20,11 +20,20 @@ const WIDTH = 20;
 const BLOCK = "\x1b[38;5;16m\x1b[48;5;231m";
 const GHOST = "gh";
 
-interface Options { lineNumbers?: boolean; wrap?: boolean; width?: number; ghost?: boolean }
+interface Options { lineNumbers?: boolean; wrap?: boolean; width?: number; ghost?: boolean; lines?: number }
+
+/** The buffer the screens are drawn from: the line, then `lines - 1` more. */
+const bufferText = (line: string, lines = 2): string => [line, ...Array.from({ length: lines - 1 }, (_, i) => `line ${i + 2}`)].join("\n");
+
+/** The gutter a screen with line numbers must show, from the FIXTURE: its
+ *  width follows the number of lines of the buffer (three cells for a number,
+ *  one more when the numbers need two digits, and the separator). */
+const gutterOf = (lines: number): { width: number; lineNumber: number } => ({ width: Math.max(3, String(lines).length + 1) + 1, lineNumber: 1 });
 
 function screen(line: string, column: number, options: Options = {}): string[] {
+  const lines = options.lines ?? 2;
   const state = {
-    currentBuffer: TextBufferImpl.create(line + "\nsecond"),
+    currentBuffer: TextBufferImpl.create(bufferText(line, lines)),
     cursorPosition: { line: 0, column },
     mode: "normal", statusMessage: "", viewportTop: 0,
     config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: !!options.lineNumbers, relativeLineNumbers: false, wordWrap: !!options.wrap },
@@ -38,12 +47,18 @@ function screen(line: string, column: number, options: Options = {}): string[] {
   return renderBufferLines(state, options.width ?? WIDTH, 6);
 }
 
+/** What the checks are told the screen must show — from the fixture, never from the row. */
+const expectationOf = (line: string, column: number, options: Options): Parameters<typeof scanScreen>[2] => ({
+  line, column, ghost: options.ghost ? GHOST : undefined,
+  gutter: options.lineNumbers ? gutterOf(options.lines ?? 2) : undefined,
+});
+
 /** The defects the checks name on a screen, without the row suffix. */
 function defectsOf(rows: string[], line: string, column: number, options: Options = {}): string[] {
   return kindOf(rows, line, column, options).map(d => d.kind.replace(/ \(row \d+\)$/, ""));
 }
 const kindOf = (rows: string[], line: string, column: number, options: Options = {}): Defect[] =>
-  scanScreen(rows, options.width ?? WIDTH, { line, column, ghost: options.ghost ? GHOST : undefined }, false);
+  scanScreen(rows, options.width ?? WIDTH, expectationOf(line, column, options), false);
 
 /** The row without its cursor block: the cell shows its character, plain. */
 const withoutCursor = (row: string): string => row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/g, "$1");
@@ -374,5 +389,95 @@ describe("#379 — the checks on an empty line that shows something (round 3)", 
     }
     // The block itself is not text: it is the cursor on the first blank.
     expect(defectsOf(screen("", 0, { width: EMPTY_WIDTH }), "", 0, { width: EMPTY_WIDTH })).toEqual([]);
+  });
+});
+
+// ── grading round 4 ──────────────────────────────────────────────────────────
+// Round 4: the checker read the gutter off the row it was checking, so a row
+// with an invented gutter (` 9 │` where ` 1 │` belongs, or any gutter where
+// none should be) passed. The expectation now says what gutter the screen
+// must show, from the fixture: its width and the cursor's line number.
+
+describe("#379 — the checks on a wrong gutter", () => {
+  test("no line numbers expected: an invented gutter on an empty line, and on `abc`", () => {
+    let rows = screen("", 0, { width: 9 });
+    rows[0] = " 9 │" + BLOCK + " " + "\x1b[0m" + "    ";
+    expect(defectsOf(rows, "", 0, { width: 9 })).toContain("D7 the row shows ` 9 │`, not the line ``");
+    rows = screen("abc", 0, { width: 9 });
+    rows[0] = " 9 │" + BLOCK + "a" + "\x1b[0m" + "bc    ";
+    expect(defectsOf(rows, "abc", 0, { width: 9 })).toContain("D7 the row shows ` 9 │abc`, not the line `abc`");
+  });
+
+  /** The row after its gutter's bar — the styles and the cursor kept. */
+  const afterBar = (row: string): string => row.slice(row.indexOf("│") + 1);
+
+  test("line numbers expected: the wrong number", () => {
+    const rows = screen("abc", 0, { width: 9, lineNumbers: true });
+    expect(stripAnsi(rows[0]!).startsWith(" 1 │")).toBe(true);
+    rows[0] = " 9 │" + afterBar(rows[0]!);
+    expect(defectsOf(rows, "abc", 0, { width: 9, lineNumbers: true })).toContain("D8 the row shows the gutter ` 9 │`, not ` 1 │`");
+  });
+
+  test("line numbers expected: no gutter at all, the cursor kept", () => {
+    const rows = screen("abc", 0, { width: 9, lineNumbers: true });
+    rows[0] = afterBar(rows[0]!);
+    expect(stripAnsi(rows[0]!).startsWith("\x1b")).toBe(false);
+    expect(defectsOf(rows, "abc", 0, { width: 9, lineNumbers: true })).toContain("D8 the row shows no gutter; ` 1 │` is expected");
+  });
+
+  test("line numbers expected: the gutter one cell narrow", () => {
+    const rows = screen("abc", 0, { width: 9, lineNumbers: true });
+    rows[0] = "1 │" + afterBar(rows[0]!);
+    expect(defectsOf(rows, "abc", 0, { width: 9, lineNumbers: true })).toContain("D8 the row shows no gutter; ` 1 │` is expected");
+  });
+
+  test("a wrapped continuation row shows a number where ` ~ ` belongs", () => {
+    const options = { wrap: true, lineNumbers: true, width: 7 };
+    const rows = screen("ab 《cd", 0, options);
+    rows[1] = " 1 │" + stripAnsi(rows[1]!).slice(4);
+    expect(defectsOf(rows, "ab 《cd", 0, options)).toContain("D8 the row shows the gutter ` 1 │`, not `  ~ `");
+  });
+
+  test("a wrapped continuation row with no gutter at all", () => {
+    const options = { wrap: true, lineNumbers: true, width: 7 };
+    const rows = screen("ab 《cd", 0, options);
+    // The gutter of a continuation row ends with `~ `, not with a bar.
+    rows[2] = rows[2]!.slice(rows[2]!.indexOf("~") + 2);
+    expect(defectsOf(rows, "ab 《cd", 0, options)).toContain("D8 the row shows no gutter; `  ~ ` is expected");
+  });
+
+  test("the gutter grows with the number of lines: a hundred and twenty lines make it five cells", () => {
+    const options = { lineNumbers: true, width: 12, lines: 120 };
+    const rows = screen("abc", 0, options);
+    expect(stripAnsi(rows[0]!).startsWith("   1 │")).toBe(true);
+    expect(defectsOf(rows, "abc", 0, options)).toEqual([]);
+    // A gutter four cells wide, as for a buffer of fewer lines.
+    const narrow = [...rows];
+    narrow[0] = "  1 │" + afterBar(rows[0]!);
+    expect(defectsOf(narrow, "abc", 0, options)).toContain("D8 the row shows no gutter; `   1 │` is expected");
+  });
+
+  test("a later row of the buffer without its gutter", () => {
+    const rows = screen("abc", 0, { lineNumbers: true });
+    const second = rows.findIndex(row => stripAnsi(row).endsWith("│line 2") || stripAnsi(row).includes("line 2"));
+    expect(stripAnsi(rows[second]!).startsWith(" 2 │")).toBe(true);
+    rows[second] = stripAnsi(rows[second]!).slice(4);
+    expect(defectsOf(rows, "abc", 0, { lineNumbers: true })).toContain("D8 the row shows no gutter; one is expected");
+  });
+});
+
+describe("#379 — the checks on content that looks like a gutter (controls)", () => {
+  test("without line numbers: a line that begins like a gutter is text", () => {
+    for (const line of [" 1 │abc", "~ x", "12│x", "  ~ ", " 9 │"]) {
+      for (let column = 0; column <= line.length; column++) {
+        expect(defectsOf(screen(line, column), line, column), `${JSON.stringify(line)} col ${column}`).toEqual([]);
+      }
+    }
+  });
+
+  test("with line numbers: the gutter, then a line that begins like another gutter", () => {
+    for (const line of [" 1 │abc", "~ x", "  ~ "]) {
+      expect(defectsOf(screen(line, 0, { lineNumbers: true }), line, 0, { lineNumbers: true }), JSON.stringify(line)).toEqual([]);
+    }
   });
 });
