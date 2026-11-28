@@ -422,7 +422,11 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
     const other = liveNonDaemon();
     const pid = other.pid!;
     try {
-      await withStaleSocketAndLock(pid, (fixture) => startUnlessKept(fixture, pid), "taken");
+      // With lsof the witness is conclusive: nobody holds the stale file, whatever the lock says.
+      // (Where lsof is not installed the first attempt is "not known" too, and the file is kept, as below.)
+      if (HAS_LSOF) {
+        await withStaleSocketAndLock(pid, (fixture) => startUnlessKept(fixture, pid), "taken");
+      }
       // Without lsof nothing can tell a process that got the pid later from the daemon that
       // wrote the lock: no clock and no command line is a safe mark. The file is then kept.
       await withStaleSocketAndLock(pid, (fixture) => withoutLsof(() => startUnlessKept(fixture, pid)), "kept");

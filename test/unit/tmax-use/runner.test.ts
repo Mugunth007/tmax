@@ -179,17 +179,20 @@ describe('#380 — the sweep never writes into the default socket folder', () =>
   });
 
   // The folders need not exist: `socketRoot` only looks at the names.
-  test('a private socket that sits IN the default socket folder: the sweep writes anywhere else, never there', () => {
-    const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
-    const spellings = [join(defaultRoot, 'private', 's'), join(defaultRoot, 's'), join(defaultRoot, '..', `tmax-${process.getuid ?? 501}`, 's')];
+  test('a private socket that sits IN the default socket folder, under any spelling of it: the sweep writes anywhere else, never there', () => {
+    const uid = process.getuid?.() ?? 501;
+    const defaultRoot = `/tmp/tmax-${uid}`;
+    const spellings = [join(defaultRoot, 'private', 's'), join(defaultRoot, 's'), join(defaultRoot, '..', `tmax-${uid}`, 's')];
     // On macOS /tmp is a link: the real name is another spelling of the same folder.
-    if (realpathSync('/tmp') !== '/tmp') spellings.push(join(realpathSync('/tmp'), `tmax-${process.getuid ?? 501}`, 's'));
+    if (realpathSync('/tmp') !== '/tmp') spellings.push(join(realpathSync('/tmp'), `tmax-${uid}`, 's'));
+    expect(spellings.length).toBe(realpathSync('/tmp') !== '/tmp' ? 4 : 3);
     for (const privateSocket of spellings) {
+      // The spelling really is inside the default socket folder (so the test is not vacuous).
+      expect(isInDefaultSocketFolder(dirname(privateSocket))).toBe(true);
       process.env.TMAX_SOCKET = privateSocket;
       const root = socketRoot();
       expect(isInDefaultSocketFolder(root)).toBe(false);
       expect(fitsASocketName(root)).toBe(true);
     }
   });
-
 });

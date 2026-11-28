@@ -21,8 +21,12 @@
  *      lock that is missing, unreadable, written for another socket, or
  *      whose pid is dead gives no reason.
  *
- *   Every answer is one of three: a holder is seen, nobody holds the
- *   socket, or it is not known. "Not known" never removes a file.
+ *   The answer of the two together is one of three: a holder is seen,
+ *   nobody is KNOWN to hold the socket, or it is not known. "Not known"
+ *   never removes a file. When lsof cannot answer and no lock with a live
+ *   pid is there, nobody is known to hold the socket, and the file may be
+ *   removed — that is the limit of the second witness: a daemon that lost
+ *   its lock too is not seen without lsof.
  *
  *   Two callers: `TmaxServer.removeRefusedSocket` (a daemon that starts on
  *   a path where a socket file already exists) and the `tmax --stop`

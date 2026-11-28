@@ -40,9 +40,12 @@ Four guards, each checked by a test that fails without it:
    that got the number later from the daemon that wrote the lock (no
    clock and no command line is a safe mark); a lock that is missing,
    unreadable, written for another socket, or without a live pid gives no
-   reason to keep it. Every answer is "a holder", "nobody" or "not
-   known", and "not known" keeps the file. The file is removed only if it
-   is still the file that was examined. `tmax --stop` asks the same
+   reason to keep it. The answer is "a holder", "nobody is known to
+   hold the socket" or "not known", and "not known" keeps the file. When
+   lsof cannot answer and no lock with a live pid is there, nobody is
+   known to hold the socket: a daemon that lost its lock too is not seen
+   without lsof. The file is removed only if it is still the file that
+   was examined. `tmax --stop` asks the same
    question before it removes a socket that refused two connections.
 2. **Every child of a test run has a socket that is not the default
    one.** `scripts/run-unit-tests.ts` makes a private `TMAX_SOCKET`
