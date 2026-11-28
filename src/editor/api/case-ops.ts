@@ -21,6 +21,7 @@ import { Either } from "../../utils/task-either.ts";
 import { validateArgsCount, validateBufferExists } from "../../utils/validation.ts";
 import { createBufferError, AppError } from "../../error/types.ts";
 import { isWordChar, findWordEnd } from "./text-utils.ts";
+import { characterUnitsOf, columnAfterChars, columnBeforeChars, unitEndOf } from "../../core/character-units.ts";
 
 /**
  * Create case/transposition primitive API functions.
@@ -83,13 +84,16 @@ export function createCaseOps(
     let range: { startLine: number; startCol: number; endLine: number; endCol: number } | null = null;
 
     if (col >= 1 && col <= lineText.length && lineText.length >= 2) {
-      // Same-line transpose: swap lineText[col-1] with lineText[col].
+      // Same-line transpose: swap the character before the cursor with the
+      // character at it (#381: a CHARACTER is a whole unit — an emoji, a
+      // base with its marks — never one UTF-16 code unit).
       // When the cursor is at end-of-line (col === lineText.length), swap the
-      // last two chars of the line (Emacs allows this).
-      const a = col - 1;
-      const b = col < lineText.length ? col : col - 1;
+      // last two characters of the line (Emacs allows this).
+      const previous = col < lineText.length ? col : columnBeforeChars(lineText, col, 1);
+      const a = columnBeforeChars(lineText, previous, 1);
+      const b = columnAfterChars(lineText, a, 1);
       if (a !== b) {
-        range = { startLine: line, startCol: a, endLine: line, endCol: b + 1 };
+        range = { startLine: line, startCol: a, endLine: line, endCol: b };
       }
     }
 
@@ -118,22 +122,26 @@ export function createCaseOps(
       return Either.left(createBufferError('InvalidOperation', `Failed to get transpose span: ${textResult.left}`));
     }
     const span = textResult.right;
-    if (span.length !== 2) {
+    // The unit before the cursor, the unit at it (the span is whole units:
+    // the buffer rounds a range to them).
+    const units = characterUnitsOf(span);
+    if (units.length !== 2) {
       return Either.right(createNil());
     }
-    const swapped = span[1]! + span[0]!;
+    const swapped = units[1]! + units[0]!;
     const replaceResult = buffer!.replace({ start, end }, swapped);
     if (Either.isLeft(replaceResult)) {
       return Either.left(createBufferError('InvalidOperation', `Failed to transpose: ${replaceResult.left}`));
     }
     setCurrentBuffer(replaceResult.right);
 
-    // Advance point to land one past the start char (i.e. on the second char
-    // of the now-swapped pair). For same-line this is column `col+1` clamped;
-    // for cross-line this is column 1 of the current line.
+    // Advance point to the end of the swapped pair — right after the second
+    // character of it in the new text. For same-line this is the end of the
+    // range (the pair has the same characters, the other way round); for
+    // cross-line this is column 1 of the current line.
     if (range.startLine === range.endLine) {
       setCursorLine(range.startLine);
-      setCursorColumn(Math.min(range.endCol, lines[line]!.length));
+      setCursorColumn(range.endCol);
     } else {
       setCursorLine(range.endLine);
       setCursorColumn(1);
@@ -205,8 +213,10 @@ export function createCaseOps(
     setCurrentBuffer(replaceResult.right);
 
     // Land point after the transformed word (Emacs: repeated M-u walks words).
+    // #381: a word that ends inside a character (a keycap after a digit)
+    // ends where that character ends — the range took it whole.
     setCursorLine(line);
-    setCursorColumn(wordEndCol);
+    setCursorColumn(wordEndCol < lineText.length ? unitEndOf(lineText, wordEndCol) : wordEndCol);
 
     return Either.right(createString(transformed));
   };

@@ -15,6 +15,7 @@
 import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createList, createNumber, createNil } from "../../tlisp/values.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
+import { characterUnitsOf, unitStartOf } from "../../core/character-units.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
 import {
@@ -445,8 +446,8 @@ export function createJumpOps(
       return Either.left(bufferValidation.left);
     }
 
-    const target = (charArg.value as string)[0];
-    if (!target) {
+    const target = charArg.value as string;
+    if (target.length === 0) {
       return Either.right(createNil());
     }
 
@@ -460,24 +461,40 @@ export function createJumpOps(
     }
 
     const line = lineResult.right;
+    // #381: the line is walked CHARACTER by character (whole units), never
+    // UTF-16 code unit by code unit — so f😀 finds the emoji and never a
+    // half of one, and `till` stops on the character before the target, not
+    // inside it. The target is a key: a character that begins with it is a
+    // match (f👍 stops on 👍 with a skin tone too, as it did on the half).
+    const cursor = unitStartOf(line, getCursorColumn());
     let seen = 0;
     let foundColumn = -1;
     if (backward) {
-      for (let i = Math.min(getCursorColumn() - 1, line.length - 1); i >= 0; i--) {
-        if (line[i] === target) {
+      const before = characterUnitsOf(line.slice(0, cursor));
+      let column = cursor;
+      for (let i = before.length - 1; i >= 0; i--) {
+        column -= before[i]!.length;
+        if (before[i]!.startsWith(target)) {
           seen++;
           if (seen === count) {
-            foundColumn = till ? Math.min(i + 1, line.length) : i;
+            // `till`: after the target — the start of the character that
+            // follows it, which is the cursor's column when none does.
+            foundColumn = till ? (i + 1 < before.length ? column + before[i]!.length : cursor) : column;
             break;
           }
         }
       }
     } else {
-      for (let i = Math.max(0, getCursorColumn() + 1); i < line.length; i++) {
-        if (line[i] === target) {
+      const after = characterUnitsOf(line.slice(cursor));
+      let column = cursor;
+      for (let i = 1; i < after.length; i++) {
+        column += after[i - 1]!.length;
+        if (after[i]!.startsWith(target)) {
           seen++;
           if (seen === count) {
-            foundColumn = till ? Math.max(0, i - 1) : i;
+            // `till`: on the character before the target — the cursor's
+            // column when the target is the first character after it.
+            foundColumn = till ? (i > 1 ? column - after[i - 1]!.length : cursor) : column;
             break;
           }
         }
