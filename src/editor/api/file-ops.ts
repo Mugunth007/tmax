@@ -12,6 +12,7 @@ import { createValidationError } from "../../error/types.ts";
 import { AppError } from "../../error/types.ts";
 import { isAsyncMode } from "../../tlisp/async.ts";
 import { runModel, setModelField, type EditorModelAccess } from "./state-context.ts";
+import { withoutLoneHalves } from "../../core/character-units.ts";
 
 /**
  * T-Lisp function implementation that returns Either for error handling
@@ -85,7 +86,10 @@ export function createFileOps(
     }
 
     const path = expandHomePath(pathArg.value as string);
-    const content = contentArg.value as string;
+    // #381: a file never receives half a character (a lone surrogate half
+    // becomes U+FFFD, the visible replacement character) — the same rule as
+    // the editor's save.
+    const content = withoutLoneHalves(contentArg.value as string);
 
     if (isAsyncMode(context)) {
       // Async write goes through the REAL fs (fs.promises), consistent with

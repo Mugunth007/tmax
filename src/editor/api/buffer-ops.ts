@@ -7,7 +7,7 @@ import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createNil, createNumber, createString, createBoolean, createList, createSymbol } from "../../tlisp/values.ts";
 import { TextBufferImpl } from "../../core/buffer.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
-import { columnAfterChars, unitEndOf } from "../../core/character-units.ts";
+import { columnAfterChars, unitEndOf, withoutLoneHalves } from "../../core/character-units.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
 import {
@@ -413,7 +413,8 @@ export function createBufferOps(
       setCursorColumn(Either.isRight(lineNow) ? unitEndOf(lineNow.right, column) : column);
     }
 
-    return Either.right(createString(text));
+    // #381: the text as the buffer took it (half a character never enters it).
+    return Either.right(createString(withoutLoneHalves(text)));
   });
 
   // #207 (RFC-027 §UI): append-at-end for streaming consumers. Unlike

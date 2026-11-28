@@ -10,7 +10,7 @@
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
 import type { TextBuffer } from "./contracts/buffer.ts";
 import { Either } from "../utils/task-either.ts";
-import { unitEndOf, unitStartOf } from "./character-units.ts";
+import { unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
 
 /**
  * Re-export so existing `import { BufferError } from "./buffer.ts"` callers
@@ -170,6 +170,8 @@ export class TextBufferImpl implements TextBuffer {
    * Create a new text buffer
    */
   static create(content = ""): TextBufferImpl {
+    // #381: half a character never enters the buffer.
+    content = withoutLoneHalves(content);
     const gapBuffer = GapBufferEngine.create(content);
     const lines = TextBufferImpl.splitLines(content);
     const offsets = TextBufferImpl.computeOffsets(lines);
@@ -230,6 +232,9 @@ export class TextBufferImpl implements TextBuffer {
       return offsetResult;
     }
 
+    // #381: half a character never enters the buffer — the gap buffer and
+    // the line cache read the same whole text.
+    text = withoutLoneHalves(text);
     const newGapBuffer = this.gapBuffer.insert(offsetResult.right, text);
     if (Either.isLeft(newGapBuffer)) {
       return Either.left(`Insert failed: ${newGapBuffer.left}`);

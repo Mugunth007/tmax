@@ -15,6 +15,7 @@ import { createEditorRuntimeCaches } from "./runtime/caches.ts";
 import type { EditorRuntimeCaches } from "./runtime/caches.ts";
 import type { EditorState, Window, HighlightSpan, MinibufferRenderView, JsonValue } from "../core/contracts/editor.ts";
 import type { TextBuffer } from "../core/contracts/buffer.ts";
+import { loneHalfCount, withoutLoneHalves } from "../core/character-units.ts";
 import type { WorkspaceState, BufferMetadata } from "../core/contracts/workspace.ts";
 import { createString, createList, createNil, createNumber, createBoolean, createHashmap, createPromise } from "../tlisp/values.ts";
 import type { TerminalIO } from "../core/contracts/terminal.ts";
@@ -3167,9 +3168,21 @@ export class Editor {
       return;
     }
 
+    // #381: a file never receives half a character. The buffer holds none
+    // (TextBufferImpl), so this is the door's own guard: a lone surrogate
+    // half in the text becomes U+FFFD, the visible replacement character,
+    // and the save says so — where the runtime's encoder did the same by
+    // accident and said nothing.
+    const content = withoutLoneHalves(contentResult.right);
+    const brokenHalves = loneHalfCount(contentResult.right);
+    if (brokenHalves > 0) {
+      const brokenMsg = `${brokenHalves} broken character${brokenHalves === 1 ? "" : "s"} (a lone surrogate half) written as U+FFFD`;
+      this.logMessage(brokenMsg, 'warn');
+    }
+
     const commandId = globalThis.crypto.randomUUID();
     const completion = this.trackCommand(commandId);
-    this.applyUpdate({ type: "SaveFile", commandId, owner: "saveFile", filename: saveFilename, content: contentResult.right });
+    this.applyUpdate({ type: "SaveFile", commandId, owner: "saveFile", filename: saveFilename, content });
     const outcome = await completion;
     if (outcome.status === "failed") {
       // SaveFileFailed reducer already recorded the failure status; mirror the

@@ -158,3 +158,30 @@ export function joinsCharacterBefore(line: string, column: number, key: string):
   const joined = characterUnitsOf(before + key).at(-1) ?? key;
   return joined.length > key.length;
 }
+
+// ── broken characters ─────────────────────────────────────────────────────
+// A lone surrogate half is half of an emoji and nothing that can be drawn.
+// No editing command makes one (the rules above); a script can
+// (`(substring "😀" 0 1)`). A buffer and a file never hold one: what enters
+// them has each lone half replaced by U+FFFD, the visible replacement
+// character — on purpose, where before the runtime's encoder did the same
+// to a file by accident and said nothing.
+
+/** A high half not followed by a low one, or a low half not preceded by a high one. */
+const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/** Does TEXT hold a surrogate at all? (The cheap first question: a lone half cannot exist without one.) */
+export function hasSurrogate(text: string): boolean {
+  return /[\ud800-\udfff]/.test(text);
+}
+
+/** The number of lone surrogate halves in TEXT. */
+export function loneHalfCount(text: string): number {
+  if (!hasSurrogate(text)) return 0;
+  return (text.match(LONE_HALF) ?? []).length;
+}
+
+/** TEXT with every lone surrogate half replaced by U+FFFD; TEXT itself when it holds none. */
+export function withoutLoneHalves(text: string): string {
+  return loneHalfCount(text) === 0 ? text : text.replace(LONE_HALF, "\uFFFD");
+}
