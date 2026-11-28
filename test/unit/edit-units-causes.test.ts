@@ -7,7 +7,7 @@
  * cursor that would stand inside a character — and what it answers now.
  *   12. A command read a slice of UTF-16 units and wrote it back over the
  *      range the buffer rounds to whole units (v ~ U u; `.` after ~ and r).
- *  13. The text changed under the cursor (:​%s) and the column stayed.
+ *  13. The text changed under the cursor (%s) and the column stayed.
  *  14. f and t compared one code unit at a time; transpose-chars swapped two.
  *
  * Before the fixes (main 4e73b8a8, these very tests): 141 tests, 120 FAIL,
@@ -611,6 +611,92 @@ describe("#381 cause 14 — f, t and transpose-chars walk characters", () => {
     tl("(transpose-chars)");
     // z and the blank after it are swapped; the accented letter did not move.
     expect(line0()).toBe(`x ye${cp(0x301)} z`);
+  });
+});
+
+describe("#381 cause 15 — the word scans walk characters", () => {
+  // A character of the word class by its first code point: a keycap (1 + its
+  // selector + its cap), a letter with a combining accent. The scans read
+  // one UTF-16 unit at a time, so a word stopped at the accent of its last
+  // letter (dw left the blank after the word) or at the selector of a keycap.
+  const ACCENT = "e" + cp(0x301);
+  const KEYCAP = "1" + cp(0xfe0f) + cp(0x20e3);
+
+  /** Type KEYS on LINE with the cursor at column AT; return the line and the cursor. */
+  const on = async (line: string, at: number, ...keys: string[]): Promise<{ line: string; column: number }> => {
+    editor.createBuffer(`cause-words-${++bufferCount}`, line);
+    editor.getInterpreter().execute(`(cursor-move 0 ${at})`);
+    await press(...keys);
+    const seen = { line: line0(), column: column() };
+    for (let i = 0; i < 3 && editor.getState().mode !== "normal"; i++) await editor.handleKey("Escape");
+    return seen;
+  };
+
+  test("dw eats the blank after a word whose last letter carries an accent", async () => {
+    expect(await on("cafe au lait", 0, "d", "w")).toEqual({ line: "au lait", column: 0 });
+    expect(await on(`caf${ACCENT} au lait`, 0, "d", "w")).toEqual({ line: "au lait", column: 0 });
+    expect(await on("caf" + ACCENT + " au lait", 0, "d", "w")).toEqual({ line: "au lait", column: 0 });
+  });
+
+  test("cw, dw and de on a word that holds a keycap", async () => {
+    expect(await on("apb c", 0, "d", "w")).toEqual({ line: "c", column: 0 });
+    expect(await on(`a${KEYCAP}b c`, 0, "d", "w")).toEqual({ line: "c", column: 0 });
+    expect(await on("apb c", 0, "c", "w", "z", "Escape")).toEqual({ line: "z c", column: 1 });
+    expect(await on(`a${KEYCAP}b c`, 0, "c", "w", "z", "Escape")).toEqual({ line: "z c", column: 1 });
+    expect(await on("apb c", 0, "d", "e")).toEqual({ line: " c", column: 0 });
+    expect(await on(`a${KEYCAP}b c`, 0, "d", "e")).toEqual({ line: " c", column: 0 });
+  });
+
+  test("the motions w, b, e over a word that holds a keycap or an accented letter", async () => {
+    // e: the end of the word is its last letter
+    expect((await on("apb c", 0, "e")).column).toBe(2);
+    expect((await on(`a${KEYCAP}b c`, 0, "e")).column).toBe(1 + KEYCAP.length);
+    expect((await on(`caf${ACCENT} au`, 0, "e")).column).toBe(3);
+    // w: the start of the next word
+    expect((await on("apb c", 0, "w")).column).toBe(4);
+    expect((await on(`a${KEYCAP}b c`, 0, "w")).column).toBe(1 + KEYCAP.length + 2);
+    // b: the start of the word
+    expect((await on("apb c", 3, "b")).column).toBe(0);
+    expect((await on(`a${KEYCAP}b c`, 1 + KEYCAP.length + 1, "b")).column).toBe(0);
+    // W and B: a blank-delimited WORD
+    expect((await on(`a${KEYCAP}b c`, 0, "W")).column).toBe(1 + KEYCAP.length + 2);
+    expect((await on(`x ${KEYCAP} y`, 4 + KEYCAP.length, "B")).column).toBe(2);
+  });
+
+  test("aw and iw around an accented letter, and around a keycap", async () => {
+    expect((await on("x e y", 2, "d", "a", "w")).line).toBe("x y");
+    expect((await on(`x ${ACCENT} y`, 2, "d", "a", "w")).line).toBe("x y");
+    expect((await on("x 1 y", 2, "d", "a", "w")).line).toBe("x y");
+    expect((await on(`x ${KEYCAP} y`, 2, "d", "a", "w")).line).toBe("x y");
+    expect((await on(`x ${ACCENT} y`, 2, "v", "i", "w", "d")).line).toBe("x  y");
+    expect((await on(`x ${KEYCAP} y`, 2, "v", "i", "w", "d")).line).toBe("x  y");
+  });
+
+  test("yw then p, and the visual e motion, on a word with an accented last letter", async () => {
+    const yanked = await on(`caf${ACCENT} au`, 0, "y", "w", "p");
+    // yw takes the word without the blank after it (as on cafe); p pastes after the first character.
+    expect(yanked.line).toBe(`ccaf${ACCENT}af${ACCENT} au`);
+    expect((await on("cafe au", 0, "y", "w", "p")).line).toBe("ccafeafe au");
+    expect((await on("cafe au", 0, "v", "e", "d")).line).toBe(" au");
+    expect((await on(`caf${ACCENT} au`, 0, "v", "e", "d")).line).toBe(" au");
+  });
+});
+
+describe("#381 cause 16 — C-a does not take the digit of a keycap for a number", () => {
+  test("a keycap stays; a number still counts", async () => {
+    const KEYCAP = "1" + cp(0xfe0f) + cp(0x20e3);
+    open(KEYCAP, 0);
+    await press("C-a");
+    expect(line0()).toBe(`a${KEYCAP}b c`);
+    expect(String(editor.getState().statusMessage ?? "")).toMatch(/No number/i);
+    // the number after it is found
+    open(KEYCAP, 0);
+    editor.getInterpreter().execute('(buffer-replace-range 0 5 0 5 " 41")');
+    await press("C-a");
+    expect(line0()).toBe(`a${KEYCAP}b 42 c`);
+    open("x", 0);
+    await press("C-a");
+    expect(line0()).toBe("axb c");
   });
 });
 

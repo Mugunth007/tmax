@@ -12,7 +12,7 @@ import { snapToVisibleColumn, wikiDisplayActive, type WikiDisplayGate } from "..
 import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import { Either } from "../../utils/task-either.ts";
-import { columnAfterChars, columnBeforeChars, joinsCharacterBefore } from "../../core/character-units.ts";
+import { columnAfterChars, columnBeforeChars, joinsCharacterBefore, unitEndAfter, unitStartOf } from "../../core/character-units.ts";
 import {
   validateArgsCount,
   validateArgType,
@@ -121,27 +121,38 @@ export function createCursorOps(
     const text = lines[line]!;
     const isDigit = (c: string | undefined): boolean => !!c && c >= '0' && c <= '9';
 
-    let i = col;
-    if (i < 0) i = 0;
-    if (!isDigit(text[i])) {
-      // Cursor not on a digit — scan forward for the first digit.
-      while (i < text.length && !isDigit(text[i])) {
-        i++;
+    // #381: digits that are part of a longer character (the 1 of a keycap
+    // 1️⃣, a digit with a combining mark) are not a number: a range never
+    // cuts a character, so replacing them would replace the whole character.
+    // The scan goes on past such a character.
+    let from = Math.max(0, col);
+    let digitStart = 0;
+    let end = 0;
+    for (;;) {
+      let i = from;
+      if (!isDigit(text[i])) {
+        // Not on a digit — scan forward for the first digit.
+        while (i < text.length && !isDigit(text[i])) {
+          i++;
+        }
+        if (i >= text.length) {
+          return Either.right(createNil()); // no number on the rest of the line
+        }
+      } else {
+        // On a digit — back up to the first digit of this run.
+        while (i > 0 && isDigit(text[i - 1])) {
+          i--;
+        }
       }
-      if (i >= text.length) {
-        return Either.right(createNil()); // no number on the rest of the line
-      }
-    } else {
-      // Cursor on a digit — back up to the first digit of this run.
-      while (i > 0 && isDigit(text[i - 1]!)) {
-        i--;
-      }
-    }
 
-    const digitStart = i;
-    let end = digitStart;
-    while (end < text.length && isDigit(text[end])) {
-      end++;
+      digitStart = i;
+      end = digitStart;
+      while (end < text.length && isDigit(text[end])) {
+        end++;
+      }
+      const unitEnd = unitEndAfter(text, unitStartOf(text, end - 1));
+      if (unitStartOf(text, digitStart) === digitStart && unitEnd === end) break;
+      from = unitEnd;
     }
 
     // A leading '-' belongs to the number only when preceded by a non-digit.

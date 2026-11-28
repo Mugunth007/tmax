@@ -592,7 +592,10 @@ describe("#381 the motions land on whole units", () => {
       test(`${motion} — ${unit.name}`, async () => {
         const found: string[] = [];
         for (const i of POSITIONS) {
-          for (const count of COUNTED_MOTIONS.has(motion) ? COUNTS : [1]) {
+          // For a unit of the word class only one step is run: where a second
+          // step lands depends on the words of the line, which differ then.
+          const counted = COUNTED_MOTIONS.has(motion) && !(wordUnit && WORD_MOTIONS.has(motion));
+          for (const count of counted ? COUNTS : [1]) {
             const index = land(i, count);
             if (index === undefined) continue;
             const seen = await run(line, i, keys(motion, i, count));
