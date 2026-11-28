@@ -33,7 +33,8 @@
  * Recorded on 2026-11-29, before any fix. A CASE is one command at one
  * cursor position with one count, on one unit.
  *   tests .......... 471: 289 pass, 182 FAIL
- *   cases .......... 334 FAIL, on the 8 units of more than one UTF-16 unit
+ *   cases .......... 1 910 ran, 334 FAIL — on the 8 units of more than one
+ *                    UTF-16 unit
  *                    (the one-unit units 中, 《 and % fail nothing)
  *   what the 334 cases show (a case can show several):
  *     a lone surrogate half left in the text ........ 100
@@ -309,6 +310,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  console.log(`#381 edit-units: ${casesRun} cases ran.`);
   fixture.dispose();
 });
 
@@ -355,8 +357,12 @@ const settle = async (): Promise<void> => {
   await editor.handleKey("Escape");
 };
 
+/** How many cases the matrix ran (printed at the end, for the record). */
+let casesRun = 0;
+
 /** Run one case. */
 const run = async (line: string, i: number, keys: readonly string[]): Promise<Seen> => {
+  casesRun += 1;
   openCase(line, i);
   await press(keys);
   const seen = read();

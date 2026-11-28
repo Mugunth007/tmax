@@ -17,9 +17,12 @@
  * base, then the modifier. Each is text; the buffer ends with the same code
  * points in the same order.
  *
- * Before the fix (commit f20defef, the end of step 3): the 42 tests of the
- * five modes and of the predicate FAIL; the 14 tests of the T-Lisp escaping
- * pass (it was already right, and stays as its guard).
+ * Before the fix (main 4e73b8a8, with these very tests and the predicate's
+ * module alone, not yet used): 68 tests, 45 FAIL, 23 pass. Those that
+ * passed: the predicate itself (the module under test is the fix), the
+ * T-Lisp string literal (it was already right, and stays as its guard),
+ * and the guards that the named keys keep their meaning and that é and 中
+ * reach the terminal (they did).
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";

@@ -5,9 +5,10 @@
  * The matrix says what is wrong; this file says WHERE. Each test names the
  * primitive that computed "one character" as one UTF-16 code unit — or the
  * cursor that would stand inside a character — and what it answers now.
- * Before the fixes (main 4e73b8a8): 110 tests, 104 FAIL, 6 pass. The tests
- * that passed are the guards: a range between two units is not widened
- * (cause 2), `~` on a unit of no case (cause 10).
+ * Before the fixes (main 4e73b8a8, these very tests): 124 tests, 110 FAIL,
+ * 14 pass. Those that passed are the guards (a range between two units is
+ * not widened, `~` on a unit of no case) and the tests of typing that the
+ * runtime's joiners already let through (cause 11, the first key).
  *
  * The line of every case: `a` + the unit + `b c`. The units of the line are
  * five: a, the unit, b, a blank, c. A COLUMN is where the cursor stands,
@@ -27,6 +28,9 @@
  *      unit earlier.
  *   9. dh — COUNT characters back were COUNT UTF-16 units back.
  *  10. `~` — the case of one UTF-16 code unit was changed.
+ *  11. After typing a joiner the cursor went back inside what was typed
+ *      (found when typing was opened, step 4).
+ * (The scans the T-Lisp commands ask are tested at the end.)
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
