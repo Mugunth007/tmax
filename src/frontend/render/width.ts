@@ -202,6 +202,15 @@ export function tokenizeRow(row: string): RowToken[] {
   return tokens;
 }
 
+/** The first character unit of TEXT (empty text: ""). */
+export function firstUnitOf(text: string): string {
+  if (text === "") return "";
+  const first = String.fromCodePoint(text.codePointAt(0)!);
+  if (first.length === text.length) return text;
+  const next = text.codePointAt(first.length)!;
+  return standsAlone(text.codePointAt(0)!) && standsAlone(next) ? first : (graphemesOf(text)[0] ?? first);
+}
+
 /** Is this escape sequence the SGR reset (it ends every style this renderer writes)? */
 export function isSgrReset(token: RowToken): boolean {
   return token.text === "\x1b[0m" || token.text === "\x1b[m";

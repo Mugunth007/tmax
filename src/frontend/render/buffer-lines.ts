@@ -15,7 +15,7 @@ import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
-  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow, unitStartOf, unitEndOf,
+  cursorCellOf, cursorUnitWidth, firstUnitOf, isSgrReset, tokenizeRow, unitStartOf, unitEndOf,
   type RowToken,
 } from "./width.ts";
 
@@ -704,8 +704,17 @@ function wrapLine(rawLine: string, width: number): string[] {
     }
     // #334 audit r3: a double-width char (CJK/emoji) in a one-column pane
     // fits NOTHING — without this the loop never advances. Emit the single
-    // code point (the renderer clips it) so wrapping always makes progress.
-    if (chunk.length === 0) chunk = Array.from(remaining)[0] ?? "";
+    // CHARACTER (the renderer clips it) so wrapping always makes progress.
+    // #379: the character UNIT, not the first code point. A unit of several
+    // code points that is wider than the row (U+1100 + U+AC00: one unit of
+    // four cells) was cut in two, and its second half was lost from the
+    // screen. The text goes on after the whole unit.
+    if (chunk.length === 0) {
+      chunk = firstUnitOf(remaining);
+      rows.push(chunk);
+      remaining = remaining.slice(chunk.length);
+      continue;
+    }
     rows.push(chunk);
     remaining = sliceFromVisualOffset(remaining, stringWidth(chunk));
   }
@@ -839,7 +848,11 @@ function renderSingleWindowWrapped(
       const gutter = (wr === 0)
         ? renderGutterLine(logicalLine, cursorLine, totalLines, gutterCfg, isCurrentLine, foldState)
         : renderEmptyGutter(totalLines, gutterCfg);
-      const rowText = fitToWidth(wrappedRows[wr]!, cw);
+      // #379: a unit wider than the row is clipped, and nothing of the row is
+      // left to fit — the row is still a row of the content width (it was
+      // emitted empty, and the line under it was drawn short).
+      const fitted = fitToWidth(wrappedRows[wr]!, cw);
+      const rowText = fitted === "" ? " ".repeat(cw) : fitted;
       const onCursorRow = isCurrentLine && wr === cursorWrapRow;
       // ANSI variant: chat rows carry SGR faces; the naive walker split
       // inside escape sequences and crashed the client on live-appended

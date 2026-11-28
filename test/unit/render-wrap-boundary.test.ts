@@ -144,51 +144,75 @@ describe("#379 — a character unit wider than its row", () => {
   // fits no row, fell back to its FIRST CODE POINT and went on after that
   // one: a unit of two code points was cut in two, and its second half was
   // gone from the screen (`a` + U+1100 + `가` + `z` in rows of three cells
-  // showed `a`, then `ᄀ` alone, then `z`).
-  // THE RULE: a unit is never cut. One wider than the row has a row of its
-  // own, whole — that row is longer than the width; nothing else can be
-  // done with it — and the text goes on after it.
+  // showed `a`, then `ᄀ` alone under the cursor, then `z`).
+  //
+  // THE RULES: a unit is never cut, and a row is never longer than the
+  // width. A unit wider than its row cannot satisfy both and be shown; it
+  // has a row of its own, where it is clipped (as a plain wide character in
+  // a one-cell row always was — main's answer), and the text goes on after
+  // the WHOLE unit. The cursor on it shows on that row's blank.
+  // (Shown overflowing its row, or a visible mark in its place, would be
+  // another design: FOR THE USER.)
   const strip = (row: string): string => stripAnsi(row);
   const cursor = (row: string): string | undefined => CURSOR_CELL.exec(row)?.[1];
+  const UNIT = "ᄀ가"; // LEADING JAMO + a precomposed syllable: one unit of four cells
 
-  test("a unit of four cells in rows of three: whole on its own row, and nothing lost", () => {
-    const line = "aᄀ가z"; // a + LEADING JAMO + a precomposed syllable: one unit of four cells
-    expect(Bun.stringWidth([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)][1]!.segment)).toBe(4);
-    const rows = screen(line, 0, 3, false);
-    expect(rows.slice(0, 3).map(row => strip(row!))).toEqual(["a  ", "ᄀ가", "z  "]);
-    expect(Bun.stringWidth(strip(rows[1]!))).toBe(4); // longer than the content width: the unit cannot be cut
-    expect(rows.slice(0, 3).map(row => strip(row!)).join("").replace(/ +/g, "")).toBe(line);
+  test("one unit, four cells: in rows of four it has its row, whole", () => {
+    expect([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(`a${UNIT}z`)].map(p => p.segment)).toEqual(["a", UNIT, "z"]);
+    expect(Bun.stringWidth(UNIT)).toBe(4);
+    const rows = screen(`a${UNIT}z`, 99, 4, false);
+    expect(rows.slice(0, 2).map(row => strip(row!))).toEqual(["a   ", UNIT]);
+  });
+
+  test("in rows of three: never cut, the row stays three cells, and the text goes on after the whole unit", () => {
+    const rows = screen(`a${UNIT}z`, 99, 3, false);
+    expect(rows.slice(0, 3).map(row => strip(row!))).toEqual(["a  ", "   ", "z  "]);
+    for (const row of rows.slice(0, 3)) expect(Bun.stringWidth(strip(row!))).toBe(3);
+    // The unit's row is one row: what follows is not pushed or lost.
+    expect(strip(rows[3]!)).toBe("sec");
   });
 
   test("with line numbers: the same, the continuation gutter on the unit's row", () => {
-    const rows = screen("aᄀ가z", 0, 3 + gutter(true), true);
-    expect(strip(rows[0]!)).toBe(" 1 │a  ");
-    expect(strip(rows[1]!)).toBe("  ~ ᄀ가");
-    expect(strip(rows[2]!)).toBe("  ~ z  ");
+    const rows = screen(`a${UNIT}z`, 99, 3 + gutter(true), true);
+    // `  ~ ` is the continuation gutter (four cells); then three of padding.
+    expect(rows.slice(0, 3).map(row => strip(row!))).toEqual([" 1 │a  ", "  ~    ", "  ~ z  "]);
+    for (const row of rows.slice(0, 3)) expect(Bun.stringWidth(strip(row!))).toBe(7);
   });
 
-  test("the cursor on that unit: the block is the whole unit", () => {
+  test("the cursor on that unit: on the blank of its row; never on half of it", () => {
     for (const column of [1, 2]) {
-      const rows = screen("aᄀ가z", column, 3, false);
+      const rows = screen(`a${UNIT}z`, column, 3, false);
       expect(cursor(rows[0]!)).toBeUndefined();
-      expect(cursor(rows[1]!)).toBe("ᄀ가");
+      expect(cursor(rows[1]!)).toBe(" ");
+      expect(strip(rows[1]!)).not.toContain("ᄀ");
       expect(strip(rows[2]!)).toBe("z  ");
     }
     // The character after it.
-    const rows = screen("aᄀ가z", 3, 3, false);
+    const rows = screen(`a${UNIT}z`, 3, 3, false);
+    expect(cursor(rows[1]!)).toBeUndefined();
     expect(cursor(rows[2]!)).toBe("z");
   });
 
   test("the hardware cursor under wrap: the unit's row and cell", () => {
-    expect(getWrappedCursorRow(screenState("aᄀ가z", 1), 6, 3)).toBe(1);
-    expect(getWrappedCursorColumn(screenState("aᄀ가z", 1), 3)).toBe(0);
+    expect(getWrappedCursorRow(screenState(`a${UNIT}z`, 1), 6, 3)).toBe(1);
+    expect(getWrappedCursorColumn(screenState(`a${UNIT}z`, 1), 3)).toBe(0);
+    expect(getWrappedCursorRow(screenState(`a${UNIT}z`, 3), 6, 3)).toBe(2);
   });
 
-  test("kept: a plain wide character in a row of one cell has its row, whole", () => {
+  test("kept: a plain wide character in a row of one cell — clipped, and the text goes on", () => {
     const rows = screen("中x", 0, 1, false);
-    expect(rows.slice(0, 2).map(row => strip(row!))).toEqual(["中", "x"]);
-    const family = screen("\u{1F468}‍\u{1F469}x", 0, 1, false);
-    expect(strip(family[0]!)).toBe("\u{1F468}‍\u{1F469}");
-    expect(strip(family[1]!)).toBe("x");
+    expect(rows.slice(0, 2).map(row => strip(row!))).toEqual([" ", "x"]);
+    const family = screen("\u{1F468}\u200D\u{1F469}x", 0, 1, false);
+    expect(family.slice(0, 2).map(row => strip(row!))).toEqual([" ", "x"]);
+  });
+
+  test("the clipped row is padded: it was emitted empty, with the cursor elsewhere", () => {
+    // Before (on main too, for any character too wide for its row): the row
+    // had no padding at all — zero cells without a gutter, the gutter alone
+    // with one — and the client drew the line under it short.
+    for (const [line, width, lineNumbers] of [["中中x", 1, false], ["中中x", 1, true], [`a${UNIT}z`, 3, false], [`a${UNIT}z`, 3, true]] as const) {
+      const rows = screen(line, 99, width + gutter(lineNumbers), lineNumbers);
+      for (const row of rows.slice(0, rows.length - 1)) expect(Bun.stringWidth(strip(row!)), `${JSON.stringify(line)} width ${width}`).toBe(width + gutter(lineNumbers));
+    }
   });
 });
