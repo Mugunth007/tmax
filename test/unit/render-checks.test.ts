@@ -129,8 +129,9 @@ describe("#379 — the checks on a cursor at the wrong place", () => {
 describe("#379 — the checks on broken text", () => {
   test("a combining mark apart from its base, away from the cursor", () => {
     const rows = screen("éx", 2).map(withoutCursor);
+    // The mark has moved onto a blank: the row does not show the line.
     rows[0] = "e ́x" + " ".repeat(17) + BLOCK + " \x1b[0m";
-    expect(defectsOf(rows, "éx", 2)).toContain("D6 a combining mark apart from its base");
+    expect(defectsOf(rows, "éx", 2)).toContain("D7 the row shows `e ́x`, not the line `éx`");
   });
 
   test("the row does not show the line the buffer holds: a character is missing", () => {
@@ -614,5 +615,40 @@ describe("#379 — the checks on the ghost's row under wrap", () => {
     const other = screen("ab《cdef", 0, options);
     other[1] = other[1]!.replace("f", "x");
     expect(defectsOf(other, "ab《cdef", 0, options).some(k => k.startsWith("D7"))).toBe(true);
+  });
+});
+
+describe("#379 — the checks on a combining mark and its base (round 6)", () => {
+  // Round 6: D6 called every mark that follows a blank "apart from its
+  // base". The runtime's segmenter makes a blank and the mark after it ONE
+  // unit, so a correct screen (`a`, a blank with its mark, `b`) was reported.
+  // A mark that loses its base across rows leaves a row that ends inside a
+  // unit: D7 names that (the line is compared in whole units).
+
+  test("control: a blank with a combining mark is one unit — a correct screen", () => {
+    const line = "a \u0301b";
+    expect([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)].map(p => p.segment)).toEqual(["a", " \u0301", "b"]);
+    for (let column = 0; column <= line.length + 1; column++) {
+      for (const options of [{}, { wrap: true, width: 3 }, { ghost: true }, { lineNumbers: true }]) {
+        expect(defectsOf(screen(line, column, options), line, column, options), `col ${column} ${JSON.stringify(options)}`).toEqual([]);
+      }
+    }
+  });
+
+  test("kept: a mark split from its base across two rows is named", () => {
+    // `ab` + mark + `c` in rows of two cells: `ab`+mark | `c`. A screen that
+    // puts the mark at the start of the second row still reads as the line —
+    // only the units tell that the mark has lost its base.
+    const line = "ab\u0301c";
+    const options = { wrap: true, width: 2 };
+    const rows = screen(line, 0, options);
+    expect(rows.slice(0, 2).map(row => stripAnsi(row!))).toEqual(["ab\u0301", "c "]);
+    expect(defectsOf(rows, line, 0, options)).toEqual([]);
+    const wrong = [...rows];
+    wrong[0] = stripAnsi(rows[0]!).replace("ab\u0301", "ab");
+    wrong[1] = "\u0301" + stripAnsi(rows[1]!);
+    expect(wrong.slice(0, 2).map(row => stripAnsi(row).trimEnd()).join("")).toBe(line);
+    // It reads as the line; its units do not: the first row ends inside one.
+    expect(defectsOf(wrong, line, 0, options)).toContain(`D7 the row shows \`ab\`, not the line \`ab\u0301c\``);
   });
 });
