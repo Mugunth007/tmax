@@ -178,28 +178,29 @@ describe("#214 claude normalization (recorded stream-json fixtures)", () => {
     e(editor, "(fikra/thread/fikra-thread-turn-begin)");
     // Spawn a REAL long-running process through the module's own process
     // plumbing (make-process + sentinel), then abort it.
+    // Instrument the sentinel's DISPATCH COMPLETION (grade r2 F1): the
+    // test passes a wrapper as :sentinel — the machinery calls it with
+    // (pid exit-code) exactly when the real sentinel would run; the wrapper
+    // calls the MODULE's own sentinel first, then writes a marker file. The
+    // marker therefore proves the module sentinel RAN TO COMPLETION — no
+    // timer inference at all.
+    const marker = join(tmpdir(), `claude-sentinel-${process.pid}-${Date.now()}.marker`);
+    e(editor, `(defun test-claude-sentinel-wrapper (pid exit-code)
+                 (progn
+                   (fikra-backend-claude-sentinel pid exit-code)
+                   (write-file-content "${marker}" (concat (number-to-string pid) ":" (number-to-string exit-code)))))`);
     const pid = e(editor, `(make-process :command '("/bin/sleep" "30")
                              :cwd "/tmp"
                              :filter "fikra-backend-claude-filter"
-                             :sentinel "fikra-backend-claude-sentinel")`);
+                             :sentinel "test-claude-sentinel-wrapper")`);
     expect(Number(pid.value)).toBeGreaterThan(0);
     // Wire the module's abort to this pid: set its process handle, abort.
     e(editor, `(fikra/backend-claude/fikra-backend-claude-adopt-process ${Number(pid.value)})`);
     expect(String(e(editor, "(fikra/backend-claude/fikra-backend-claude-abort)").value)).toBe("true");
-    // Wait for the SENTINEL to have RUN, not a fixed sleep (grade r1 F2).
-    // The sentinel is a NO-OP on this path BY DESIGN (abort cleared the
-    // process slot, so the exit is 'superseded), so it leaves no module
-    // state to poll. Its dispatch completion is bounded by three facts:
-    // (a) the child is reaped when Bun's `proc.exited` resolves — poll
-    //     kill(pid, 0) until ESRCH from THIS test;
-    // (b) the machinery then waits its 150 ms exit grace
-    //     (src/editor/tlisp-api.ts, the sentinel chain comment);
-    // (c) the sentinel eval itself dispatches synchronously after that.
-    // So: pid-reap + 250 ms covers (b)+(c) with margin; then the invariant
-    // is asserted and RE-ASSERTED across a 500 ms stability window (an
-    // active continuous check, not a final glance — a second append by a
-    // broken sentinel inside the window fails the test).
-    const { readFileSync } = await import("node:fs");
+    // Wait for the marker (the sentinel's dispatch COMPLETED — the wrapper
+    // wrote it after the module sentinel returned), then assert. The poll
+    // FAILS the test if the sentinel never dispatches within the deadline.
+    const { readFileSync, existsSync, rmSync } = await import("node:fs");
     const turnEnds = () => {
       const logPath = String(e(editor, "(fikra/thread/fikra-thread-log-path)").value);
       return readFileSync(logPath, "utf8").trimEnd().split("\n")
@@ -207,12 +208,12 @@ describe("#214 claude normalization (recorded stream-json fixtures)", () => {
     };
     {
       const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        try { process.kill(Number(pid.value), 0); } catch { break; } // reaped
+      while (Date.now() < deadline && !existsSync(marker)) {
         await new Promise((r) => setTimeout(r, 25));
       }
+      expect(existsSync(marker)).toBe(true); // sentinel dispatched, or FAIL
+      rmSync(marker, { force: true });
     }
-    await new Promise((r) => setTimeout(r, 250)); // the 150 ms grace + dispatch
     expect(String(e(editor, "(fikra/thread/fikra-thread-status)").value)).toBe("interrupted");
     expect(turnEnds()).toBe(1);
     for (let i = 0; i < 20; i++) { // 500 ms stability window, re-asserted
