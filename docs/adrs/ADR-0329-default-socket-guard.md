@@ -16,7 +16,10 @@ Three ways to lose the file were found in the code:
 1. `TmaxServer.acquireSocket` called a socket file "stale" when its
    `ping` got no answer within 500 ms, and removed it. A busy daemon
    (a long eval, a save, a loaded machine) lost its socket to the next
-   tmax started on the same path.
+   tmax started on the same path. It also called the file stale when
+   the connection was refused — and a live daemon whose accept queue is
+   full refuses the next connection (measured on macOS: 128 waiting
+   connections, then `ECONNREFUSED`).
 2. A test run without `TMAX_SOCKET` builds its servers on the default
    socket (17 test files: `new TmaxServer(undefined, true, …)`).
 3. `TmaxInstance.launch()` without a socket path evaluates
@@ -26,10 +29,14 @@ Three ways to lose the file were found in the code:
 
 Four guards, each checked by a test that fails without it:
 
-1. **A socket is stale only when nothing accepts a connection on it.**
-   The probe of `TmaxServer` treats an accepted connection as a live
-   server, whatever the speed of its answer. It never removes such a
-   file.
+1. **A socket file is removed only when nobody holds it.** The probe of
+   `TmaxServer` treats an accepted connection as a live server, whatever
+   the speed of its answer. After a refused connection it removes the
+   file only when `lsof` names no holder of the socket — or, when `lsof`
+   cannot answer, when no live daemon holds the lock beside the socket
+   (the pid must be alive and its command line must be a tmax daemon's,
+   so a stale lock does not block a start). The file is removed only if
+   it is still the file that was examined.
 2. **Every child of a test run has a socket that is not the default
    one.** `scripts/run-unit-tests.ts` makes a private `TMAX_SOCKET`
    when the caller set none, and refuses a run whose `TMAX_SOCKET`
@@ -43,8 +50,10 @@ Four guards, each checked by a test that fails without it:
 4. **No test tool chooses the default socket by itself.** The launcher
    and the sweep command take the path from `src/core/socket-path.ts`
    (BUG-30). `TmaxInstance.launch()` and `connect()` refuse the default
-   socket unless `TMAX_SOCKET` names it. The tmax-use sweep puts its
-   per-run folder beside the private socket, not in the default folder.
+   socket unless `TMAX_SOCKET` names it — judged on the file
+   (`namesCanonicalSocket`), so another spelling of its path is refused
+   too. The tmax-use sweep puts its per-run folder (made with `mkdtemp`)
+   beside the private socket, not in the default folder.
 
 The guards read the default socket file with `stat` only. Tests that
 need a "default socket" use a stand-in: the default path of a uid that
@@ -52,8 +61,13 @@ has no account (`SUDO_UID`), never the user's path.
 
 ## Consequences
 
-- A daemon that is slow keeps its socket: the next tmax on the same
-  path fails with "Daemon already running" instead of taking the name.
+- A daemon that is slow, or whose accept queue is full, keeps its
+  socket: the next tmax on the same path fails with "Daemon already
+  running" instead of taking the name.
+- A refused socket file is examined with `lsof` (one process start, on
+  the stale-cleanup path only). Where `lsof` is not installed, the lock
+  of a live daemon is the witness; a listener that is not a tmax and
+  holds no lock can still have its refused socket file removed there.
 - A run of `bun run test:unit` without `TMAX_SOCKET` can no longer
   reach the user's editor through the wrapper's children. A direct
   `bun test` can still start a server on the default socket when

@@ -4,9 +4,9 @@
  *   var interpolation, discovery, headed-mode decision). No daemon spawns.
  */
 import { afterEach, describe, test, expect } from 'bun:test';
-import { discoverTargets, isolatedSocketPath, RunnerOptions } from '../../../tmax-use/test/runner.ts';
+import { discoverTargets, isolatedSocketPath, removeRunFolder, socketRoot, RunnerOptions } from '../../../tmax-use/test/runner.ts';
 import { resolveHeadedMode, isCI } from '../../../tmax-use/test/headed.ts';
-import { promises as fs, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
+import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
 
@@ -76,25 +76,66 @@ describe('#380 — the sweep never writes into the default socket folder', () =>
     else process.env.TMAX_SOCKET = savedSocket;
   });
 
-  test('with TMAX_SOCKET set, the per-run folder sits beside that socket, not under /tmp/tmax-<uid>', () => {
+  // Every test gives `isolatedSocketPath` a private folder as its root: the
+  // function makes a real folder, and the default folder (/tmp/tmax-<uid>)
+  // is the one of the user's running editor.
+  test('socketRoot: beside TMAX_SOCKET when it is set; /tmp/tmax-<uid> otherwise (a string, nothing is made)', () => {
+    const uid = process.getuid?.() ?? 501;
+    delete process.env.TMAX_SOCKET;
+    expect(socketRoot()).toBe(`/tmp/tmax-${uid}`);
+    process.env.TMAX_SOCKET = '/private/elsewhere/s';
+    expect(socketRoot()).toBe('/private/elsewhere');
+  });
+
+  test('with a private root, the per-run folder is a NEW folder beside the private socket, short enough for macOS', async () => {
     // Shaped like `mktemp -d`, the private folder the standing rule asks for.
     const privateDir = mkdtempSync(join(tmpdir(), 'tmp.'));
     try {
-      process.env.TMAX_SOCKET = join(privateDir, 's');
-      const socketPath = isolatedSocketPath();
-      expect(dirname(socketPath).startsWith(privateDir + '/tmax-use-')).toBe(true);
+      const socketPath = isolatedSocketPath(privateDir);
+      expect(dirname(dirname(socketPath))).toBe(privateDir);
+      expect(dirname(socketPath).startsWith(join(privateDir, 'tmax-use-'))).toBe(true);
       expect(basename(socketPath)).toBe('server');
       // Short enough for a Unix socket on macOS (the kernel cuts the name past ~100 characters).
       expect(socketPath.length).toBeLessThan(100);
+      await removeRunFolder(socketPath);
+      expect(existsSync(dirname(socketPath))).toBe(false);
+      expect(existsSync(privateDir)).toBe(true);
     } finally {
       rmSync(privateDir, { recursive: true, force: true });
     }
   });
 
-  test('without TMAX_SOCKET, the per-run folder stays under /tmp/tmax-<uid> (unchanged)', () => {
-    delete process.env.TMAX_SOCKET;
-    const uid = process.getuid?.() ?? 501;
-    const socketPath = isolatedSocketPath();
-    expect(socketPath).toMatch(new RegExp(`^/tmp/tmax-${uid}/tmax-use-[0-9]+-[0-9]+-[0-9]+/server$`));
+  test('each launch gets its own folder: a folder made before, and the socket beside it, are never reused or removed', async () => {
+    const privateDir = mkdtempSync(join(tmpdir(), 'tmp.'));
+    try {
+      process.env.TMAX_SOCKET = join(privateDir, 's');
+      writeFileSync(process.env.TMAX_SOCKET, 'the private socket of the caller');
+      const callersFolder = join(privateDir, 'tmax-use-<pid>-0');
+      mkdirSync(callersFolder);
+      writeFileSync(join(callersFolder, 'keep.txt'), 'the caller had this folder');
+
+      const first = isolatedSocketPath();
+      const second = isolatedSocketPath();
+      expect(first).not.toBe(second);
+      for (const socketPath of [first, second]) {
+        expect(dirname(dirname(socketPath))).toBe(privateDir);
+        await removeRunFolder(socketPath);
+      }
+      expect(readFileSync(process.env.TMAX_SOCKET, 'utf8')).toBe('the private socket of the caller');
+      expect(readFileSync(join(callersFolder, 'keep.txt'), 'utf8')).toBe('the caller had this folder');
+    } finally {
+      rmSync(privateDir, { recursive: true, force: true });
+    }
+  });
+
+  test('socketRoot follows TMAX_SOCKET, so with it set nothing lands under /tmp/tmax-<uid>', () => {
+    const privateDir = mkdtempSync(join(tmpdir(), 'tmp.'));
+    try {
+      process.env.TMAX_SOCKET = join(privateDir, 's');
+      expect(socketRoot()).toBe(privateDir);
+      expect(socketRoot()).not.toBe(`/tmp/tmax-${process.getuid?.() ?? 501}`);
+    } finally {
+      rmSync(privateDir, { recursive: true, force: true });
+    }
   });
 });

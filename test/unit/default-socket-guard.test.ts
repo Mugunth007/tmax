@@ -17,14 +17,20 @@
  *   3. the server never removes a socket file on which something accepts a
  *      connection (`TmaxServer.acquireSocket`);
  *   4. the launcher and `TmaxInstance` no longer fall back to the default
- *      socket by themselves.
+ *      socket by themselves, under any spelling of its path.
+ *
+ *   Guard 3 has a second half. A refused connection does not make a socket
+ *   file stale: a live daemon whose accept queue is full refuses connections
+ *   too (measured on macOS: 128 waiting, then ECONNREFUSED). So the server
+ *   removes a refused file only when nobody holds it: lsof names no holder,
+ *   or — when lsof cannot answer — no live daemon holds the lock beside it.
  *
  *   Every child process here gets a private HOME and TMPDIR.
  */
 
 import { describe, test, expect } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import Net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -37,6 +43,11 @@ import { describeSocketFileChange, readSocketFileState } from "../fixtures/defau
 
 const REPO = join(import.meta.dir, "..", "..");
 const BUN = process.execPath;
+
+/** Where `ps` is on this machine (for the tests that hide `lsof` from the server). */
+const PS = spawnSync("which", ["ps"], { encoding: "utf8" }).stdout.trim();
+/** Whether the server can ask lsof here (it is not installed everywhere). */
+const HAS_LSOF = !spawnSync("lsof", ["-v"]).error;
 
 /** A uid that has no account: its default socket path is the stand-in. */
 const STANDIN_UID = "4294967294";
@@ -71,6 +82,22 @@ const privateDirs = (): { home: string; tmp: string; socket: string } => {
     /* no git config to copy: the scratch tests do not use git */
   }
   return { home, tmp: mkdtempSync(join(tmpdir(), "tmax-380-tmp-")), socket: join(mkdtempSync(join(tmpdir(), "tmax-380-sock-")), "s") };
+};
+
+/** Make the stand-in the default socket of THIS process for `body`: no
+ *  TMAX_SOCKET, and the uid of the stand-in; both are put back afterwards. */
+const withDefaultAtStandIn = async <T>(body: () => Promise<T>): Promise<T> => {
+  const saved = { socket: process.env.TMAX_SOCKET, sudo: process.env.SUDO_UID };
+  delete process.env.TMAX_SOCKET;
+  process.env.SUDO_UID = STANDIN_UID;
+  try {
+    return await body();
+  } finally {
+    if (saved.socket === undefined) delete process.env.TMAX_SOCKET;
+    else process.env.TMAX_SOCKET = saved.socket;
+    if (saved.sudo === undefined) delete process.env.SUDO_UID;
+    else process.env.SUDO_UID = saved.sudo;
+  }
 };
 
 type Run = { status: number | null; output: string };
@@ -145,20 +172,6 @@ describe("#380 — guard 4: the launcher and TmaxInstance never choose the defau
 });
 
 describe("#380 — guard 3: the server leaves alone a socket on which something accepts a connection", () => {
-  /** Set the two environment keys for `body`, then put them back. */
-  const withDefaultAtStandIn = async <T>(body: () => Promise<T>): Promise<T> => {
-    const saved = { socket: process.env.TMAX_SOCKET, sudo: process.env.SUDO_UID };
-    delete process.env.TMAX_SOCKET;
-    process.env.SUDO_UID = STANDIN_UID;
-    try {
-      return await body();
-    } finally {
-      if (saved.socket === undefined) delete process.env.TMAX_SOCKET;
-      else process.env.TMAX_SOCKET = saved.socket;
-      if (saved.sudo === undefined) delete process.env.SUDO_UID;
-      else process.env.SUDO_UID = saved.sudo;
-    }
-  };
 
   test("a server that accepts the connection and answers nothing keeps its socket file", async () => {
     await withDefaultAtStandIn(async () => {
@@ -214,6 +227,210 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
   }, 60_000);
 });
 
+describe("#380 — guard 3, second half: a refused connection does not make a socket file stale", () => {
+
+  type FullListener = { child: ChildProcess; held: Net.Socket[]; refused: boolean; folder: string };
+
+  /**
+   * A listener at `path` whose accept queue is full. A child listens with
+   * backlog 1 and then blocks its loop, so it never accepts. This process
+   * holds the connections open until the kernel's queue is full (128 on
+   * macOS); the next connection is refused. The script sits at
+   * `<folder>/src/main.ts`, a path the sweep's daemon rule knows, so a lock
+   * naming the child's pid reads like the lock of a real daemon.
+   */
+  const saturatedListener = async (path: string): Promise<FullListener> => {
+    const folder = mkdtempSync(join(tmpdir(), "tmax-380-full-"));
+    const script = join(folder, "src", "main.ts");
+    mkdirSync(dirname(script), { recursive: true });
+    writeFileSync(
+      script,
+      [
+        'import Net from "node:net";',
+        "const server = Net.createServer(() => {});",
+        'server.listen({ path: process.argv[2], backlog: 1 }, () => {',
+        '  console.log("ready");',
+        "  const end = Date.now() + 60000;",
+        "  while (Date.now() < end) {}",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    const child = spawn(BUN, [script, path], { stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (String(chunk).includes("ready")) resolve();
+      });
+      child.once("exit", () => reject(new Error("the full-queue listener exited before it listened")));
+      child.once("error", reject);
+    });
+    const held: Net.Socket[] = [];
+    let refused = false;
+    for (let i = 0; i < 2000 && !refused; i++) {
+      const outcome = await new Promise<"connected" | "refused">((resolve) => {
+        const socket = new Net.Socket();
+        const timer = setTimeout(() => {
+          socket.destroy();
+          resolve("refused");
+        }, 2000);
+        socket.once("connect", () => {
+          clearTimeout(timer);
+          held.push(socket);
+          resolve("connected");
+        });
+        socket.once("error", () => {
+          clearTimeout(timer);
+          resolve("refused");
+        });
+        socket.connect(path);
+      });
+      refused = outcome === "refused";
+    }
+    return { child, held, refused, folder };
+  };
+
+  const closeSaturated = (full: FullListener): void => {
+    for (const socket of full.held) socket.destroy();
+    full.child.kill("SIGKILL");
+    rmSync(full.folder, { recursive: true, force: true });
+  };
+
+  /** The lock file a daemon writes beside its socket, for `pid`. */
+  const plantLock = (pid: number): void => {
+    writeFileSync(
+      `${STANDIN}.lock`,
+      JSON.stringify({ pid, socketPath: STANDIN, startedAt: new Date().toISOString(), cwd: REPO }),
+    );
+  };
+
+  /** A live child of this test whose command line is not a tmax daemon's. */
+  const liveNonDaemon = (): ChildProcess => {
+    const child = spawn(BUN, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
+    child.unref();
+    return child;
+  };
+
+  /**
+   * Hide `lsof` from the server and leave it only `ps`: PATH is a folder
+   * that holds a link to `ps` and nothing else. The server then has to
+   * judge a refused socket by the lock beside it.
+   */
+  const withoutLsof = async <T>(body: () => Promise<T>): Promise<T> => {
+    const folder = mkdtempSync(join(tmpdir(), "tmax-380-ps-"));
+    symlinkSync(PS, join(folder, "ps"));
+    const savedPath = process.env.PATH;
+    process.env.PATH = folder;
+    try {
+      return await body();
+    } finally {
+      process.env.PATH = savedPath;
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+
+  /** Start a server on the default socket (the stand-in) with `fixture`'s editor. */
+  const startOnStandIn = async (editor: ConstructorParameters<typeof TmaxServer>[2]): Promise<TmaxServer> => {
+    const server = new TmaxServer(undefined, true, editor, undefined, true);
+    expect(server.getSocketPath()).toBe(STANDIN);
+    await server.startSocket();
+    return server;
+  };
+
+  test.skipIf(!HAS_LSOF)("a daemon whose accept queue is full refuses connections: lsof sees it, and its socket file is not taken", async () => {
+    await withDefaultAtStandIn(async () => {
+      rmSync(STANDIN_DIR, { recursive: true, force: true });
+      mkdirSync(STANDIN_DIR, { recursive: true });
+      const full = await saturatedListener(STANDIN);
+      try {
+        // The state of this test: a LIVE listener that refuses a connection.
+        if (process.platform === "darwin") expect(full.refused).toBe(true);
+        const before = standInIdentity();
+        const fixture = await createEditorFixture();
+        try {
+          const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+          await expect(server.startSocket()).rejects.toThrow(/already running/);
+          expect(standInIdentity()).toBe(before);
+          expect(existsSync(`${STANDIN}.lock`)).toBe(false);
+          destroyRejectedServer(server);
+        } finally {
+          fixture.dispose();
+        }
+      } finally {
+        closeSaturated(full);
+        rmSync(STANDIN_DIR, { recursive: true, force: true });
+      }
+    });
+  }, 90_000);
+
+  test("with a full accept queue and lsof missing: the lock of a live daemon keeps its socket file", async () => {
+    await withDefaultAtStandIn(async () => {
+      rmSync(STANDIN_DIR, { recursive: true, force: true });
+      mkdirSync(STANDIN_DIR, { recursive: true });
+      const full = await saturatedListener(STANDIN);
+      let fixture: Awaited<ReturnType<typeof createEditorFixture>> | undefined;
+      try {
+        plantLock(full.child.pid!);
+        const before = standInIdentity();
+        const lockBefore = readFileSync(`${STANDIN}.lock`, "utf8");
+        fixture = await createEditorFixture();
+        await withoutLsof(async () => {
+          const server = new TmaxServer(undefined, true, fixture!.editor, undefined, true);
+          await expect(server.startSocket()).rejects.toThrow(/already running/);
+          expect(standInIdentity()).toBe(before);
+          expect(readFileSync(`${STANDIN}.lock`, "utf8")).toBe(lockBefore);
+          destroyRejectedServer(server);
+        });
+      } finally {
+        fixture?.dispose();
+        closeSaturated(full);
+        rmSync(STANDIN_DIR, { recursive: true, force: true });
+      }
+    });
+  }, 90_000);
+
+  test("a stale socket file with a stale lock (dead pid) is still taken, lsof missing or not", async () => {
+    await withDefaultAtStandIn(async () => {
+      await withStandInFile(async () => {
+        plantLock(spawnSync(BUN, ["-e", ""]).pid!); // a process that has exited
+        const before = standInIdentity();
+        const fixture = await createEditorFixture();
+        let server: TmaxServer | null = null;
+        try {
+          await withoutLsof(async () => {
+            server = await startOnStandIn(fixture.editor);
+          });
+          expect(standInIdentity()).not.toBe(before);
+        } finally {
+          await forceShutdown(server);
+          fixture.dispose();
+        }
+      });
+    });
+  }, 90_000);
+
+  test("a stale socket file whose lock names a live process that is not a daemon is still taken", async () => {
+    await withDefaultAtStandIn(async () => {
+      await withStandInFile(async () => {
+        const other = liveNonDaemon();
+        plantLock(other.pid!);
+        const before = standInIdentity();
+        const fixture = await createEditorFixture();
+        let server: TmaxServer | null = null;
+        try {
+          await withoutLsof(async () => {
+            server = await startOnStandIn(fixture.editor);
+          });
+          expect(standInIdentity()).not.toBe(before);
+        } finally {
+          await forceShutdown(server);
+          fixture.dispose();
+          other.kill("SIGKILL");
+        }
+      });
+    });
+  }, 90_000);
+});
+
 describe("#380 — guards 1 and 2: the wrapper and the test file itself", () => {
   /** Write a scratch test file into `dir` and return its path. */
   const scratch = (dir: string, name: string, body: string): string => {
@@ -262,6 +479,28 @@ test("toucher", () => {
         const probe = join(dirs.tmp, "probe.txt");
         const file = scratch(dirs.tmp, "quiet.test.ts", QUIET);
         const r = runBun(["scripts/run-unit-tests.ts", file], { ...baseEnv(dirs), TMAX_SOCKET: STANDIN, PROBE_OUT: probe }, 120_000);
+        expect(r.status).toBe(1);
+        expect(r.output).toContain("TMAX_SOCKET names the default socket");
+        expect(existsSync(probe)).toBe(false);
+        expect(standInIdentity()).toBe(before);
+      });
+    } finally {
+      removePrivateDirs(dirs);
+    }
+  }, 120_000);
+
+  test("the wrapper refuses the default socket under another spelling of its path", async () => {
+    const dirs = privateDirs();
+    try {
+      await withStandInFile(async () => {
+        const before = standInIdentity();
+        const probe = join(dirs.tmp, "probe.txt");
+        const file = scratch(dirs.tmp, "quiet.test.ts", QUIET);
+        const r = runBun(
+          ["scripts/run-unit-tests.ts", file],
+          { ...baseEnv(dirs), TMAX_SOCKET: `${STANDIN_DIR}/./server`, PROBE_OUT: probe },
+          120_000,
+        );
         expect(r.status).toBe(1);
         expect(r.output).toContain("TMAX_SOCKET names the default socket");
         expect(existsSync(probe)).toBe(false);

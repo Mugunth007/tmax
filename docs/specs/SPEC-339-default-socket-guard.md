@@ -34,6 +34,10 @@ under Completion criteria):
   stale and removed it. A daemon that is busy for half a second (a long
   eval, a save, a machine under load) lost its socket to the next tmax
   that started on the same path, and the new one took the name.
+- **A refused connection removed it too.** A live daemon whose accept
+  queue is full refuses the next connection (measured on macOS: 128
+  waiting connections, then `ECONNREFUSED`). The old code took a refused
+  connection as the proof that the file was stale.
 - **17 test files build a server on the default socket** when
   `TMAX_SOCKET` is not set (`new TmaxServer(undefined, true, …)`). With
   the defect above, a run without `TMAX_SOCKET` can remove the socket
@@ -73,17 +77,26 @@ has one fails and names the file.
       that does not exist (`SUDO_UID`), never the user's path.
 - [ ] `TmaxServer.startSocket()` leaves a socket file in place when a
       server on it accepts the connection, also when it answers later
-      than 500 ms; it still removes a file on which nothing listens.
+      than 500 ms.
+- [ ] After a refused connection it removes the file only when nobody
+      holds it: `lsof` names no holder or, when `lsof` cannot answer, no
+      live daemon holds the lock beside the socket. It still removes a
+      file nobody holds, with a stale lock or with a lock whose pid
+      another process took.
 - [ ] The launcher and the sweep command take the default path from
       `src/core/socket-path.ts`.
 - [ ] `TmaxInstance.launch()` and `connect()` refuse to work on the
-      default socket when neither a socket path nor `TMAX_SOCKET` is
-      given: nothing is evaluated on it, nothing removed.
+      default socket when `TMAX_SOCKET` does not name it, under any
+      spelling of its path (`/./`, `..`, a link to its folder, the real
+      name of `/tmp`): nothing is evaluated on it, nothing removed. The
+      wrapper refuses such a `TMAX_SOCKET` too.
 - [ ] The end-to-end sweep puts its per-run folder beside the private
-      socket when `TMAX_SOCKET` is set.
-- [ ] `tmax --stop` says "Daemon stopped" only when the identified pid
-      is gone; a daemon that still runs without its socket file gets the
-      warning row and exit 1.
+      socket when `TMAX_SOCKET` is set. The folder is made with
+      `mkdtemp`, so the sweep only ever removes a folder it made, and a
+      launch that fails removes it.
+- [ ] `tmax --stop` says "Daemon stopped" only when no daemon runs under
+      the identified pid; a daemon that still runs without its socket
+      file gets the warning row and exit 1.
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

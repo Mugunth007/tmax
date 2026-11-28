@@ -83,13 +83,16 @@ if (!process.env.TMAX_LOG_PATH) {
 // fixture or a child process that removed the file or bound another socket
 // under its name fails THIS file, so a parallel run names the culprit.
 // Read-only: nothing here opens, removes or binds the socket.
-const defaultSocketBefore = readSocketFileState(canonicalSocketPath());
+// The path is taken once, here: a test that changes SUDO_UID and does not
+// put it back must not move the guard to another file.
+const DEFAULT_SOCKET = canonicalSocketPath();
+const defaultSocketBefore = readSocketFileState(DEFAULT_SOCKET);
 
 afterAll(() => {
   const change = describeSocketFileChange(
-    canonicalSocketPath(),
+    DEFAULT_SOCKET,
     defaultSocketBefore,
-    readSocketFileState(canonicalSocketPath()),
+    readSocketFileState(DEFAULT_SOCKET),
   );
   if (change) {
     throw new Error(

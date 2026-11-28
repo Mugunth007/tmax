@@ -100,10 +100,16 @@ describe("#276 — the 8-row output matrix", () => {
     expect(rpc).toBe(true);
   });
 
-  test("4b) #380 — socket file gone but the identified pid ALIVE → the socket-lost warning, exit 1 (never 'Daemon stopped')", async () => {
+  test("4b) #380 — socket file gone but the identified daemon ALIVE → the socket-lost warning, exit 1 (never 'Daemon stopped')", async () => {
     const o = await run({ socketGone: () => true, pidAlive: () => true });
     expect(row(o)).toEqual({ stream: "stderr", line: STOP_LINES.socketLost });
     expect(o.exitCode).toBe(1);
+  });
+
+  test("4c) #380 — socket file gone, the pid alive but no longer a daemon (exited, or reused by another process) → 'Daemon stopped', exit 0", async () => {
+    const o = await run({ socketGone: () => true, pidAlive: () => true, cmdline: () => "some other program" });
+    expect(row(o)).toEqual({ stream: "stdout", line: STOP_LINES.stopped });
+    expect(o.exitCode).toBe(0);
   });
 
   test("5) survives + verification triple passes + SIGTERM works → '(SIGTERM)', exit 0", async () => {
