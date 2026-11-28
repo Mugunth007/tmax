@@ -838,18 +838,35 @@ export class TmaxServer {
   }
 
   /**
-   * Check if a live daemon is already listening at our socket path.
-   * Returns true if a live daemon responded to a ping.
+   * Is a server listening on this.socketPath? #380: a server is there as
+   * soon as it ACCEPTS the connection. An answer that comes later than the
+   * probe's 500 ms (a busy daemon, a loaded machine) is a slow server, not a
+   * stale socket file — the caller must leave the file alone. Only a
+   * connection that nothing accepts (refused) says "stale".
    */
   private async probeDaemon(): Promise<boolean> {
     return new Promise((resolve) => {
       const socket = new Socket();
-      const timer = setTimeout(() => { socket.destroy(); resolve(false); }, 500);
-      socket.connect(this.socketPath, () => {
+      let accepted = false;
+      let settled = false;
+      const finish = (live: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(live);
+      };
+      const timer = setTimeout(() => finish(accepted), 500);
+      socket.on('connect', () => {
+        accepted = true;
         socket.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: {} }) + '\n');
       });
-      socket.on('data', () => { clearTimeout(timer); socket.destroy(); resolve(true); });
-      socket.on('error', () => { clearTimeout(timer); resolve(false); });
+      socket.on('data', () => finish(true));
+      // Before the connection: nothing listens (stale). After it: the server
+      // closed without answering — still a server (live).
+      socket.on('error', () => finish(accepted));
+      socket.on('end', () => finish(accepted));
+      socket.connect(this.socketPath);
     });
   }
 
@@ -867,7 +884,7 @@ export class TmaxServer {
       if (await this.probeDaemon()) {
         throw new Error(`Daemon already running at ${this.socketPath}`);
       }
-      // Stale socket — safe to remove
+      // Stale socket (nothing accepts a connection on it) — safe to remove
       removeFile(this.socketPath);
     }
 
