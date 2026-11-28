@@ -19,7 +19,7 @@
 import { describe, test, expect } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState } from "../../src/core/contracts/editor.ts";
-import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
+import { renderBufferLines, getWrappedCursorRow, getWrappedCursorColumn } from "../../src/frontend/render/buffer-lines.ts";
 
 const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 const cells = (text: string): number => Bun.stringWidth(text);
@@ -28,6 +28,19 @@ const cursorCell = (row: string): { text: string; at: number } | undefined => {
   const m = CURSOR_CELL.exec(row);
   return m ? { text: m[1]!, at: cells(stripAnsi(row.slice(0, m.index))) } : undefined;
 };
+
+function screenState(line: string, column: number, lineNumbers = false): EditorState {
+  return {
+    currentBuffer: TextBufferImpl.create(line + "\nsecond"),
+    cursorPosition: { line: 0, column },
+    mode: "insert",
+    statusMessage: "",
+    viewportTop: 0,
+    config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: lineNumbers, relativeLineNumbers: false, wordWrap: false },
+    commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental",
+    activeMinorModes: ["visual-line"],
+  } as unknown as EditorState;
+}
 
 function screen(line: string, column: number, width: number, lineNumbers: boolean): string[] {
   const state = {
@@ -124,4 +137,58 @@ describe("#379 member 7 — the block cursor at the end of a row that is exactly
       expect(cursorCell(rows[0]!)).toEqual({ text: "中", at: gutter(lineNumbers) + 1 });
     });
   }
+});
+
+describe("#379 — a character unit wider than its row", () => {
+  // Found by PROBE/grader-pack.ts (round 4). The wrap, meeting a unit that
+  // fits no row, fell back to its FIRST CODE POINT and went on after that
+  // one: a unit of two code points was cut in two, and its second half was
+  // gone from the screen (`a` + U+1100 + `가` + `z` in rows of three cells
+  // showed `a`, then `ᄀ` alone, then `z`).
+  // THE RULE: a unit is never cut. One wider than the row has a row of its
+  // own, whole — that row is longer than the width; nothing else can be
+  // done with it — and the text goes on after it.
+  const strip = (row: string): string => stripAnsi(row);
+  const cursor = (row: string): string | undefined => CURSOR_CELL.exec(row)?.[1];
+
+  test("a unit of four cells in rows of three: whole on its own row, and nothing lost", () => {
+    const line = "aᄀ가z"; // a + LEADING JAMO + a precomposed syllable: one unit of four cells
+    expect(Bun.stringWidth([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line)][1]!.segment)).toBe(4);
+    const rows = screen(line, 0, 3, false);
+    expect(rows.slice(0, 3).map(row => strip(row!))).toEqual(["a  ", "ᄀ가", "z  "]);
+    expect(Bun.stringWidth(strip(rows[1]!))).toBe(4); // longer than the content width: the unit cannot be cut
+    expect(rows.slice(0, 3).map(row => strip(row!)).join("").replace(/ +/g, "")).toBe(line);
+  });
+
+  test("with line numbers: the same, the continuation gutter on the unit's row", () => {
+    const rows = screen("aᄀ가z", 0, 3 + gutter(true), true);
+    expect(strip(rows[0]!)).toBe(" 1 │a  ");
+    expect(strip(rows[1]!)).toBe("  ~ ᄀ가");
+    expect(strip(rows[2]!)).toBe("  ~ z  ");
+  });
+
+  test("the cursor on that unit: the block is the whole unit", () => {
+    for (const column of [1, 2]) {
+      const rows = screen("aᄀ가z", column, 3, false);
+      expect(cursor(rows[0]!)).toBeUndefined();
+      expect(cursor(rows[1]!)).toBe("ᄀ가");
+      expect(strip(rows[2]!)).toBe("z  ");
+    }
+    // The character after it.
+    const rows = screen("aᄀ가z", 3, 3, false);
+    expect(cursor(rows[2]!)).toBe("z");
+  });
+
+  test("the hardware cursor under wrap: the unit's row and cell", () => {
+    expect(getWrappedCursorRow(screenState("aᄀ가z", 1), 6, 3)).toBe(1);
+    expect(getWrappedCursorColumn(screenState("aᄀ가z", 1), 3)).toBe(0);
+  });
+
+  test("kept: a plain wide character in a row of one cell has its row, whole", () => {
+    const rows = screen("中x", 0, 1, false);
+    expect(rows.slice(0, 2).map(row => strip(row!))).toEqual(["中", "x"]);
+    const family = screen("\u{1F468}‍\u{1F469}x", 0, 1, false);
+    expect(strip(family[0]!)).toBe("\u{1F468}‍\u{1F469}");
+    expect(strip(family[1]!)).toBe("x");
+  });
 });
