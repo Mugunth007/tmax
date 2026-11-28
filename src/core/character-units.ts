@@ -144,3 +144,17 @@ export function columnBeforeChars(line: string, column: number, count: number): 
   return at;
 }
 
+/** Does KEY, put at COLUMN of LINE, complete the character before it instead
+ *  of starting a new one? A combining mark, a zero-width joiner, an emoji
+ *  modifier, a variation selector, the second flag of a pair do: alone they
+ *  are a character, after a base they are part of it. Asked by the replace
+ *  mode (R): such a key must not overwrite the NEXT character. */
+export function joinsCharacterBefore(line: string, column: number, key: string): boolean {
+  const at = Math.min(column, line.length);
+  if (at <= 0 || key.length === 0) return false;
+  // The character before the cursor, alone with the key: enough for the
+  // runtime to say whether they are one.
+  const before = line.slice(unitStartOf(line, at - 1), at);
+  const joined = characterUnitsOf(before + key).at(-1) ?? key;
+  return joined.length > key.length;
+}
