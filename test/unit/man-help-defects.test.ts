@@ -127,7 +127,7 @@ describe("item J, W3: Enter in a man page follows a reference (man-follow)", () 
     expect(status(ed)).not.toContain("No man-page reference");
   });
 
-  test("red first: anywhere on the line, not only under the reference", { timeout: 30_000 }, async () => {
+  test("red first: anywhere on the line, not only under the reference", { timeout: 60_000 }, async () => {
     const ed = await manEditor();
     const { line, name } = referenceLine(ed);
     const width = Array.from(lines(ed)[line]!).length;
@@ -139,7 +139,7 @@ describe("item J, W3: Enter in a man page follows a reference (man-follow)", () 
       await ed.handleKey("q"); // back to the buffer man was opened from…
       executeTlisp(ed, '(man "ls")');
     }
-  }, 60_000);
+  });
 
   test("red first: Enter on a line without a reference says so and stays", { timeout: 30_000 }, async () => {
     const ed = await manEditor();
