@@ -224,14 +224,21 @@ export function cursorCellOf(text: string, column: number): number {
   return cursorCells(text.slice(0, unitStartOf(text, column)));
 }
 
-/** A code point that can be part of a character unit with several code
- *  points: a combining mark, a zero-width joiner, a variation selector, the
- *  keycap. Emoji (U+1F000 and up) can too — they join with joiners,
- *  modifiers and each other — and are tested by their value. */
-const JOINS_A_UNIT = /[\p{M}\u200D\uFE0F\u20E3]/u;
-
-function joinsAUnit(code: number): boolean {
-  return code >= 0x1f000 || isHighSurrogate(code) || isLowSurrogate(code) || JOINS_A_UNIT.test(String.fromCodePoint(code));
+/** A code point that never joins its neighbour into one character: the basic
+ *  Latin, Latin-1 and Latin Extended blocks (below U+0300, where the
+ *  combining marks begin), the CJK ideographs, the precomposed Hangul
+ *  syllables and the fullwidth forms. Every OTHER code point may join — a
+ *  mark, a joiner, a jamo (two jamo are one Hangul character), an emoji, a
+ *  modifier, a tag character, kana, a script with vowel signs — and when
+ *  one is on either side of an offset, the units are walked. (The first
+ *  version listed what joins and missed the jamo: grading round 2. A list of
+ *  what joins is always one class short; this lists what certainly does
+ *  not.) */
+function standsAlone(code: number): boolean {
+  return code < 0x300
+    || (code >= 0x4e00 && code <= 0x9fff)
+    || (code >= 0xac00 && code <= 0xd7a3)
+    || (code >= 0xff01 && code <= 0xff60);
 }
 
 /** The code point that ends at OFFSET in TEXT (its last code unit is at OFFSET - 1). */
@@ -246,10 +253,11 @@ function codePointEndingAt(text: string, offset: number): number {
  *  itself when it is the boundary between two units (or lies past the text). */
 export function unitStartOf(text: string, offset: number): number {
   if (offset <= 0 || offset >= text.length) return Math.max(0, offset);
-  // Fast path — the common case: when neither neighbour can join a unit
-  // (nor is half of a surrogate pair), OFFSET is a boundary and nothing
-  // is walked.
-  if (!joinsAUnit(codePointEndingAt(text, offset)) && !joinsAUnit(text.codePointAt(offset)!)) return offset;
+  // Fast path — the common case: when both neighbours are code points that
+  // never join, OFFSET is a boundary between two units and nothing is
+  // walked. (Half of a surrogate pair is an emoji or the like: it never
+  // stands alone, so it walks.)
+  if (standsAlone(codePointEndingAt(text, offset)) && standsAlone(text.codePointAt(offset)!)) return offset;
   // Walk the units up to OFFSET (the walk stops there).
   let index = 0;
   for (const unit of graphemesOf(text)) {

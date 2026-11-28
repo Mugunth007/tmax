@@ -214,8 +214,8 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
   const UNITS: [string, string, number][] = [
     ["Hangul: a leading and a vowel jamo", "\u1100\u1161", 2],
     ["Hangul: leading, vowel and final jamo", "\u1100\u1161\u11A8", 3],
-    ["Hangul: a syllable and a final jamo", "\uAC01\u11A8", 3],
-    ["Hangul: a leading jamo and a syllable", "\u1100\uAC00", 3],
+    ["Hangul: a syllable and a final jamo", "\uAC01\u11A8", 2],
+    ["Hangul: a leading jamo and a syllable", "\u1100\uAC00", 2],
     ["a Devanagari conjunct", "\u0915\u094D\u0937", 3],
     ["Devanagari with a vowel sign", "\u0915\u093E", 2],
     ["Arabic with its marks", "\u0628\u0651\u064E", 3],
