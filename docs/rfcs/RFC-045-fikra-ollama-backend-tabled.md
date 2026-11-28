@@ -35,7 +35,7 @@ The test (`test/unit/fikra-backend-ollama.test.ts`, **4,865 lines**, 25 describe
 
 ## 3. What is not finished or not verified
 
-I did not verify each of the 210 defuns against its describe block one by one; the table above maps capability AREAS, from the export list and the describe titles. Whether the revert action (`SPC a C-r`) works live against a real editing session was not tested here. The interaction between this backend and the claude backend (fikra/backend-claude, which remains in the default run) beyond the shared thread/adapter modules was not audited.
+I did not verify each of the 170 defuns against its describe block one by one; the table above maps capability AREAS, from the export list and the describe titles. Whether the revert action (`SPC a C-r`) works live against a real editing session was not tested here. The interaction between this backend and the claude backend (fikra/backend-claude, which remains in the default run) beyond the shared thread/adapter modules was not audited.
 
 ## 4. What it costs today
 
