@@ -20,7 +20,7 @@ const WIDTH = 20;
 const BLOCK = "\x1b[38;5;16m\x1b[48;5;231m";
 const GHOST = "gh";
 
-interface Options { lineNumbers?: boolean; wrap?: boolean; width?: number; ghost?: boolean; lines?: number }
+interface Options { lineNumbers?: boolean; wrap?: boolean; width?: number; ghost?: boolean; lines?: number; highlight?: [number, number] }
 
 /** The buffer the screens are drawn from: the line, then `lines - 1` more. */
 const bufferText = (line: string, lines = 2): string => [line, ...Array.from({ length: lines - 1 }, (_, i) => `line ${i + 2}`)].join("\n");
@@ -44,7 +44,7 @@ function screen(line: string, column: number, options: Options = {}): string[] {
     (state as { ghostText?: string }).ghostText = GHOST;
     (state as { ghostAnchor?: { line: number; column: number } }).ghostAnchor = { line: 0, column };
   }
-  return renderBufferLines(state, options.width ?? WIDTH, 6);
+  return renderBufferLines(state, options.width ?? WIDTH, 6, options.highlight ? [[{ start: options.highlight[0], end: options.highlight[1], style: { fg: "#56b6c2" } }]] : undefined);
 }
 
 /** What the checks are told the screen must show — from the fixture, never from the row. */
@@ -481,5 +481,138 @@ describe("#379 — the checks on content that looks like a gutter (controls)", (
     for (const line of [" 1 │abc", "~ x", "  ~ "]) {
       expect(defectsOf(screen(line, 0, { lineNumbers: true }), line, 0, { lineNumbers: true }), JSON.stringify(line)).toEqual([]);
     }
+  });
+});
+
+// ── grading round 5 ──────────────────────────────────────────────────────────
+// Round 5: the checker took any dim-italic text off a row before looking at
+// it, without asking whether it was the ghost the screen should show. A
+// screen with `XX` for `gh` passed.
+// THE RULE (the renderer's, kept): the ghost is drawn on the cursor's row,
+// just before the cursor's character, cut to what fits beside it in whole
+// units; it is not drawn when its first unit does not fit.
+
+describe("#379 — the checks on the ghost text", () => {
+  const ghostStyle = (text: string): string => `\x1b[2m\x1b[3m${text}\x1b[0m`;
+  const plain = (row: string): string => stripAnsi(row);
+  const GHOST = "gh";
+
+  test("controls: the ghost as the renderer draws it, where it fits and where it does not", () => {
+    // (A line wider than its row is cut with dots — a row these checks do not
+    // model — so only lines that fit their row are asked about.)
+    for (const options of [
+      { ghost: true, width: 10 }, { ghost: true, width: 3 }, { ghost: true, width: 20 },
+      { ghost: true, width: 10, lineNumbers: true }, { ghost: true, width: 7, wrap: true }, { ghost: true, width: 10, highlight: [0, 1] as [number, number] },
+    ]) {
+      for (const line of ["abc", "x😀y", "ab《cd", "e\u0301x", "中中中中", ""]) {
+        if (Bun.stringWidth(line) > (options.width ?? WIDTH) - (options.lineNumbers ? 4 : 0)) continue;
+        for (let column = 0; column <= line.length + 1; column++) {
+          expect(defectsOf(screen(line, column, options), line, column, options), `${JSON.stringify(line)} col ${column} ${JSON.stringify(options)}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+  test("another text in the ghost's place", () => {
+    const options = { ghost: true, width: 10 };
+    const rows = screen("abc", 0, options);
+    expect(plain(rows[0]!).startsWith(GHOST)).toBe(true);
+    rows[0] = rows[0]!.replace(ghostStyle(GHOST), ghostStyle("XX"));
+    expect(defectsOf(rows, "abc", 0, options)).toContain("D9 the ghost shown is `XX`, not `gh`");
+  });
+
+  test("no ghost, where one is expected", () => {
+    const options = { ghost: true, width: 10 };
+    const rows = screen("abc", 0, options);
+    rows[0] = rows[0]!.replace(ghostStyle(GHOST), "");
+    expect(defectsOf(rows, "abc", 0, options)).toContain("D9 no ghost is shown; `gh` is expected");
+  });
+
+  test("the ghost twice", () => {
+    const options = { ghost: true, width: 10 };
+    const rows = screen("abc", 0, options);
+    rows[0] = rows[0]!.replace(ghostStyle(GHOST), ghostStyle(GHOST) + ghostStyle(GHOST));
+    expect(defectsOf(rows, "abc", 0, options)).toContain("D9 the ghost is shown twice");
+  });
+
+  test("the ghost after the cursor's character instead of before it", () => {
+    const options = { ghost: true, width: 10 };
+    const rows = screen("abc", 0, options);
+    rows[0] = rows[0]!.replace(ghostStyle(GHOST), "").replace("\x1b[0mbc", "\x1b[0m" + ghostStyle(GHOST) + "bc");
+    expect(defectsOf(rows, "abc", 0, options).some(k => k.startsWith("D9 the ghost is at "))).toBe(true);
+  });
+
+  test("the ghost on another row", () => {
+    const options = { ghost: true, width: 10 };
+    const rows = screen("abc", 0, options);
+    rows[0] = rows[0]!.replace(ghostStyle(GHOST), "");
+    rows[1] = ghostStyle(GHOST) + rows[1]!;
+    expect(defectsOf(rows, "abc", 0, options).some(k => k.startsWith("D9"))).toBe(true);
+  });
+
+  test("a ghost where none is expected", () => {
+    const rows = screen("abc", 0, { width: 10 });
+    rows[0] = ghostStyle(GHOST) + rows[0]!.replace("\x1b[0mbc", "\x1b[0m" + " ".repeat(2) + "bc");
+    expect(defectsOf(rows, "abc", 0, { width: 10 })).toContain("D9 a ghost is shown; none is expected");
+  });
+
+  test("not cut to what fits beside the cursor", () => {
+    // Width 5, `abcd`, the cursor on `d` (column 3): one cell beside the cursor, so `g`.
+    const options = { ghost: true, width: 5 };
+    const rows = screen("abcd", 3, options);
+    expect(plain(rows[0]!).startsWith("abcg")).toBe(true);
+    expect(defectsOf(rows, "abcd", 3, options)).toEqual([]);
+    // `gh` in that one cell (the row is then too long as well).
+    const wrong = [...rows];
+    wrong[0] = "abc" + ghostStyle("gh") + BLOCK + "d" + "\x1b[0m";
+    expect(defectsOf(wrong, "abcd", 3, options)).toContain("D9 the ghost shown is `gh`, not `g`");
+  });
+
+  test("a wide character of the ghost that does not fit is not drawn — and it is never shown anyway", () => {
+    // Width 5, `abcd`, the cursor on `d`: one cell beside the cursor; the ghost is `中`.
+    const expectation = { line: "abcd", column: 3, ghost: "中" };
+    const draw = (ghost: string | undefined): string[] => {
+      const state = {
+        currentBuffer: TextBufferImpl.create("abcd\nsecond"), cursorPosition: { line: 0, column: 3 }, mode: "normal", statusMessage: "", viewportTop: 0,
+        config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false },
+        commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental", activeMinorModes: [],
+      } as unknown as EditorState;
+      if (ghost) { (state as { ghostText?: string }).ghostText = ghost; (state as { ghostAnchor?: object }).ghostAnchor = { line: 0, column: 3 }; }
+      return renderBufferLines(state, 5, 6);
+    };
+    const kinds = (rows: string[]): string[] => scanScreen(rows, 5, expectation, false).map(d => d.kind.replace(/ \(row \d+\)$/, ""));
+    expect(kinds(draw("中"))).toEqual([]);
+    // The character shown anyway, before the cursor.
+    const shown = draw(undefined);
+    shown[0] = "abc" + ghostStyle("中") + shown[0]!.slice(shown[0]!.indexOf("\x1b[38;5;16m"));
+    expect(kinds(shown)).toContain("D9 a ghost is shown (`中`), where nothing fits beside the cursor");
+  });
+});
+
+describe("#379 — the checks on the ghost's row under wrap", () => {
+  // The ghost takes cells of its row, and as many cells of that row's tail go
+  // off it while it shows (the renderer's design, #248; the same without
+  // wrap). The wrapped rows were laid out before the ghost: what went off the
+  // ghost's row is not carried to the next one. The check accepts a loss of
+  // up to the ghost's own width after the ghost's row, and names more.
+  const options = { wrap: true, ghost: true, width: 7 };
+
+  test("the row's tail went off with the ghost, up to the ghost's width: correct", () => {
+    // `ab《cde` | `f`; the cursor at column 0: the ghost takes the first two cells, `de` goes off.
+    const rows = screen("ab《cdef", 0, options);
+    expect(stripAnsi(rows[0]!).startsWith("ghab《c")).toBe(true);
+    expect(stripAnsi(rows[1]!)).toBe("f      ");
+    expect(defectsOf(rows, "ab《cdef", 0, options)).toEqual([]);
+  });
+
+  test("more than the ghost's width lost", () => {
+    // `de` went off with the ghost (its width), and `f` as well: one cell too many.
+    const rows = screen("ab《cdef", 0, options);
+    rows[1] = " ".repeat(7);
+    expect(defectsOf(rows, "ab《cdef", 0, options).some(k => k.startsWith("D7"))).toBe(true);
+    // A letter in the place of the text that should follow.
+    const other = screen("ab《cdef", 0, options);
+    other[1] = other[1]!.replace("f", "x");
+    expect(defectsOf(other, "ab《cdef", 0, options).some(k => k.startsWith("D7"))).toBe(true);
   });
 });
