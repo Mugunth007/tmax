@@ -122,3 +122,27 @@ describe("#379 — where a unit starts: the function's contract", () => {
     expect(checked).toBeGreaterThan(20000);
   });
 });
+
+describe("#379 — a row cut with dots is exactly the width", () => {
+  // Found while fixing the hardware cursor (round 5). When a wide character
+  // does not fit before the three dots, the cut leaves a cell empty, and
+  // nothing filled it: the row was one cell short of the width (two for an
+  // emoji sequence that needs both of the last two cells) — without a
+  // highlight; with one, the caller padded it, so one line gave two rows.
+  test("fitToWidth fills what a dropped wide character left", async () => {
+    const { fitToWidth } = await import("../../src/frontend/render/width.ts");
+    const FAMILY = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+    for (const width of [6, 7, 10, 16, 20, 41]) {
+      for (const line of [FAMILY.repeat(12), "中".repeat(30), "ab中".repeat(9), "x".repeat(60)]) {
+        const row = fitToWidth(line, width);
+        expect(Bun.stringWidth(row), `${JSON.stringify(line.slice(0, 8))}… in ${width}`).toBe(width);
+        // A line wider than the row ends in the dots (and, at most, the one
+        // blank a dropped wide character left); a line that fits is padded.
+        if (Bun.stringWidth(line) > width) expect(row.endsWith("...") || row.endsWith("... "), `${JSON.stringify(row.slice(-6))}`).toBe(true);
+      }
+    }
+    // What is shown before the dots is whole characters.
+    expect(fitToWidth(FAMILY.repeat(12), 20).startsWith(FAMILY.repeat(8))).toBe(true);
+    expect(fitToWidth("ab中".repeat(9), 10)).toBe("ab中ab..." + " ");
+  });
+});

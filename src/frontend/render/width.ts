@@ -117,7 +117,10 @@ export function fitToWidth(text: string, width: number): string {
   const sw = stringWidth(text);
   if (sw <= width) return text + " ".repeat(width - sw);
   if (width <= 3) return sliceToVisualWidth(text, width);
-  return sliceToVisualWidth(text, width - 3) + "...";
+  // #379: the cut leaves a cell empty when a wide character does not fit
+  // before the dots; the row is still exactly `width` cells.
+  const shown = sliceToVisualWidth(text, width - 3);
+  return shown + "..." + " ".repeat(width - 3 - stringWidth(shown));
 }
 
 export function padAnsiToWidth(text: string, width: number): string {
