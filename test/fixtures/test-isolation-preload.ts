@@ -29,6 +29,8 @@ import { afterAll } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { canonicalSocketPath } from "../../src/core/socket-path.ts";
+import { describeSocketFileChange, readSocketFileState } from "./default-socket-guard.ts";
 
 const PREFIX = "tmax-test-env-";
 
@@ -73,3 +75,27 @@ if (!process.env.TMAX_LOG_PATH) {
     rmSync(dir, { recursive: true, force: true });
   });
 }
+
+// ── #380: this file must not touch the default socket ──────────────────────
+// `/tmp/tmax-<uid>/server` belongs to the editor the user is running. The
+// file's identity (device, inode, creation time) is read here, before any
+// test code runs, and again after the last test of this file. A test, a
+// fixture or a child process that removed the file or bound another socket
+// under its name fails THIS file, so a parallel run names the culprit.
+// Read-only: nothing here opens, removes or binds the socket.
+const defaultSocketBefore = readSocketFileState(canonicalSocketPath());
+
+afterAll(() => {
+  const change = describeSocketFileChange(
+    canonicalSocketPath(),
+    defaultSocketBefore,
+    readSocketFileState(canonicalSocketPath()),
+  );
+  if (change) {
+    throw new Error(
+      `the default socket changed while this test file ran: ${change}. ` +
+        `A test, a fixture or a child process of this file touched the socket of the user's running editor (#380). ` +
+        `Every socket a test uses must come from TMAX_SOCKET, testSocketPath() or a private temp folder.`,
+    );
+  }
+});

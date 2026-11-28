@@ -3,7 +3,9 @@
  * @description Unit tests for TmaxInstance.launch/connect/close. Uses mocked
  *   InstanceDeps so no real daemon is spawned.
  */
-import { describe, test, expect } from 'bun:test';
+import { afterEach, describe, test, expect } from 'bun:test';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readSocketFileState } from '../../fixtures/default-socket-guard.ts';
 import { TmaxInstance, InstanceOptions } from '../../../tmax-use/src/instance.ts';
 import { Frame } from '../../../tmax-use/src/frame.ts';
 import { TmaxUseError } from '../../../tmax-use/src/errors.ts';
@@ -135,5 +137,91 @@ describe('TmaxInstance.frame + close', () => {
     } finally {
       if (existsSync(socketPath)) unlinkSync(socketPath);
     }
+  });
+});
+
+// #380: `/tmp/tmax-<uid>/server` is the socket of the user's running editor.
+// launch() evaluates `(editor-quit)` on its socket and removes the file, so
+// neither launch() nor connect() may fall back to it by accident. The tests
+// use a STAND-IN: the default path of a uid that has no account (SUDO_UID is
+// the one hook resolveUid offers), never the user's path.
+describe('#380 — TmaxInstance never works on the default socket unless TMAX_SOCKET says so', () => {
+  const STANDIN_UID = '4294967294';
+  const STANDIN_DIR = `/tmp/tmax-${STANDIN_UID}`;
+  const STANDIN = `${STANDIN_DIR}/server`;
+  const saved = { socket: process.env.TMAX_SOCKET, sudo: process.env.SUDO_UID };
+
+  /** Put a stand-in file at the default path of STANDIN_UID and return its identity. */
+  const plantStandIn = (): string => {
+    mkdirSync(STANDIN_DIR, { recursive: true });
+    writeFileSync(STANDIN, 'stand-in for the socket of the user\'s editor\n');
+    return (readSocketFileState(STANDIN) as { identity: string }).identity;
+  };
+
+  afterEach(() => {
+    if (saved.socket === undefined) delete process.env.TMAX_SOCKET;
+    else process.env.TMAX_SOCKET = saved.socket;
+    if (saved.sudo === undefined) delete process.env.SUDO_UID;
+    else process.env.SUDO_UID = saved.sudo;
+    rmSync(STANDIN_DIR, { recursive: true, force: true });
+  });
+
+  test('launch() with no socket path and no TMAX_SOCKET refuses: nothing is asked to quit, nothing removed', async () => {
+    delete process.env.TMAX_SOCKET;
+    process.env.SUDO_UID = STANDIN_UID;
+    const before = plantStandIn();
+    let stopCalls = 0;
+    let spawnCalls = 0;
+    let clientCalls = 0;
+    const r = await TmaxInstance.launch(
+      {},
+      {
+        spawnDaemon: () => { spawnCalls++; return TaskEither.right(fakeChild()); },
+        stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
+        makeClient: () => { clientCalls++; return fakeClient().client; },
+      },
+    ).run();
+    expect(Either.isLeft(r)).toBe(true);
+    if (Either.isLeft(r)) {
+      expect(r.left._tag).toBe('DaemonNotResponsive');
+      if (r.left._tag === 'DaemonNotResponsive') expect(r.left.socketPath).toBe(STANDIN);
+      expect(r.left.message).toContain('#380');
+    }
+    // The old launch asked whatever answered on the socket to quit, waited,
+    // then removed the file and the lock beside it.
+    expect(stopCalls).toBe(0);
+    expect(spawnCalls).toBe(0);
+    expect(clientCalls).toBe(0);
+    expect(readSocketFileState(STANDIN)).toEqual({ kind: 'present', identity: before });
+  });
+
+  test('connect() with no socket path and no TMAX_SOCKET refuses before any evaluation', async () => {
+    delete process.env.TMAX_SOCKET;
+    process.env.SUDO_UID = STANDIN_UID;
+    plantStandIn();
+    const { calls, client } = fakeClient();
+    const r = await TmaxInstance.connect({}, { makeClient: () => client }).run();
+    expect(Either.isLeft(r)).toBe(true);
+    if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
+    // On the default socket every evaluation is a key press in the user's editor.
+    expect(calls).toEqual([]);
+  });
+
+  test('an explicit socket path elsewhere is not the default socket: launch() goes on as before', async () => {
+    delete process.env.TMAX_SOCKET;
+    process.env.SUDO_UID = STANDIN_UID;
+    let stopCalls = 0;
+    const r = await TmaxInstance.launch(
+      { socketPath: '/tmp/test-launch-not-default.socket' },
+      {
+        // The spawn fails at once: the test is about which socket was chosen.
+        spawnDaemon: () => TaskEither.left<TmaxUseError, ChildProcessWithoutNullStreams>(TmaxUseError.subprocessFailed('stop here', 'none')),
+        stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
+        makeClient: () => fakeClient().client,
+      },
+    ).run();
+    expect(Either.isLeft(r)).toBe(true);
+    if (Either.isLeft(r)) expect(r.left.message).not.toContain('#380');
+    expect(stopCalls).toBe(1);
   });
 });

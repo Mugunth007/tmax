@@ -1,0 +1,89 @@
+# SPEC-339 — Test runs never touch the default socket (#380)
+
+## Goal
+
+The socket `/tmp/tmax-<uid>/server` belongs to the editor the user is
+running. A test run removed that file twice on 2026-11-28 (the folder's
+modification time was the minute a full unit suite started), although the
+run carried a private `TMAX_SOCKET`. After that, `tmax <file>` starts a
+second editor and `tmax --stop` reaches nothing, until the editor is
+restarted.
+
+This change makes the damage impossible from four sides, and names the
+file when it still happens:
+
+1. Every child of the test wrapper has a socket that is not the default
+   one, even when the caller set none.
+2. A test file that removes, replaces or creates the default socket file
+   fails, and so does the whole run.
+3. The server never removes a socket file on which something accepts a
+   connection (it used to remove it when the answer was slower than
+   500 ms).
+4. The test launcher `TmaxInstance` and the end-to-end sweep no longer
+   use the default socket, or the default folder, unless `TMAX_SOCKET`
+   says so.
+
+## What was found
+
+Read in the code and shown by tests that fail on main (each one is listed
+under Completion criteria):
+
+- **A slow answer removed the socket.** `TmaxServer.acquireSocket`
+  (`src/server/server.ts`) probes a socket file that already exists with
+  a `ping`. When no byte came back within 500 ms it called the file
+  stale and removed it. A daemon that is busy for half a second (a long
+  eval, a save, a machine under load) lost its socket to the next tmax
+  that started on the same path, and the new one took the name.
+- **17 test files build a server on the default socket** when
+  `TMAX_SOCKET` is not set (`new TmaxServer(undefined, true, …)`). With
+  the defect above, a run without `TMAX_SOCKET` can remove the socket
+  of a live editor.
+- **The launcher built the default path by itself**
+  (`src/cli/launcher.ts`: `userInfo().uid`, ignoring `SUDO_UID`), against
+  the rule of BUG-30 that every site takes the path from
+  `src/core/socket-path.ts`. The sweep command (`src/server/sweep.ts`
+  `main`) does the same.
+- **`TmaxInstance.launch()` without a socket path** evaluates
+  `(editor-quit)` on the default socket, then removes the file and the
+  lock beside it — the default socket whenever `TMAX_SOCKET` is not set.
+- **The end-to-end sweep wrote into the default folder**
+  (`/tmp/tmax-<uid>/tmax-use-<id>/`) whatever `TMAX_SOCKET` said. The
+  issue saw the folder change at 14:28 and 17:48 while it ran.
+- **`tmax --stop` said "Daemon stopped"** when only the socket file was
+  gone.
+
+Not found: a step of the full unit suite that touches the default socket
+while `TMAX_SOCKET` is set. With the guards of this change in place, a
+full run on this branch produced no such step. From now on a run that
+has one fails and names the file.
+
+## Completion criteria
+
+- [ ] `scripts/run-unit-tests.ts` refuses a run whose `TMAX_SOCKET` is
+      the default socket (exit 1), and gives a private `TMAX_SOCKET` to
+      its children when the caller set none.
+- [ ] `scripts/run-unit-tests.ts` fails (exit 1) when the default socket
+      file changed during the run.
+- [ ] A test file after which the default socket file was removed,
+      replaced or created fails itself (`test-isolation-preload.ts`), so
+      a parallel run names the file.
+- [ ] A stand-in test: a child test file that removes a stand-in file at
+      the default path fails and the wrapper fails; a child that does
+      not touch it passes. The stand-in is the default path of a uid
+      that does not exist (`SUDO_UID`), never the user's path.
+- [ ] `TmaxServer.startSocket()` leaves a socket file in place when a
+      server on it accepts the connection, also when it answers later
+      than 500 ms; it still removes a file on which nothing listens.
+- [ ] The launcher and the sweep command take the default path from
+      `src/core/socket-path.ts`.
+- [ ] `TmaxInstance.launch()` and `connect()` refuse to work on the
+      default socket when neither a socket path nor `TMAX_SOCKET` is
+      given: nothing is evaluated on it, nothing removed.
+- [ ] The end-to-end sweep puts its per-run folder beside the private
+      socket when `TMAX_SOCKET` is set.
+- [ ] `tmax --stop` says "Daemon stopped" only when the identified pid
+      is gone; a daemon that still runs without its socket file gets the
+      warning row and exit 1.
+- [ ] Typecheck passes for the four projects.
+- [ ] Full unit suite: the failures are exactly the known set of #345
+      (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

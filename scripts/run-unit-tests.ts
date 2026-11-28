@@ -45,6 +45,8 @@ const INACTIVITY_TIMEOUT_MS = 120_000;
 import { readdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { canonicalSocketPath } from "../src/core/socket-path.ts";
+import { describeSocketFileChange, readSocketFileState, type SocketFileState } from "../test/fixtures/default-socket-guard.ts";
 
 // Keep cross-file contention low enough that test-local 20s/60s deadlines
 // remain meaningful on loaded developer machines. Five files still amortize
@@ -106,6 +108,46 @@ function sweepStaleRunDirs(): void {
 
 /** The current batch's run directory, if one is live (for signal cleanup). */
 let currentRunDir: string | undefined;
+
+// ── #380: the default socket is the user's live editor ──────────────────────
+// `/tmp/tmax-<uid>/server` belongs to the editor the user is running. A test
+// run must never remove it, never bind it and never talk to it: every child
+// of this wrapper therefore carries a TMAX_SOCKET that is not the default
+// one (the caller's private path, or one made here when the caller set none),
+// and the wrapper reads the default socket's identity before and after the
+// run. A change fails the run, whatever the tests said.
+const defaultSocketBefore: SocketFileState = readSocketFileState(canonicalSocketPath());
+
+/** Fail (exit 1) when the run points its children at the default socket. */
+const refuseDefaultSocket = (): void => {
+  if (process.env.TMAX_SOCKET && process.env.TMAX_SOCKET === canonicalSocketPath()) {
+    process.stderr.write(
+      `run-unit-tests: TMAX_SOCKET names the default socket (${canonicalSocketPath()}) — the socket of the user's running editor. Give the run a private socket.\n`,
+    );
+    process.exit(1);
+  }
+};
+
+/** A private TMAX_SOCKET for every child when the caller set none. Named
+ *  like a run directory, so the stale sweep above removes it when a killed
+ *  wrapper leaves it behind. */
+const privateSocketDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), `${RUN_DIR_PREFIX}${process.pid}-socket-`));
+  process.env.TMAX_SOCKET = join(dir, "s");
+  return dir;
+};
+
+/** Exit with `code`, or 1 when the default socket changed during the run. */
+const exitGuarded = (code: number): never => {
+  const change = describeSocketFileChange(canonicalSocketPath(), defaultSocketBefore, readSocketFileState(canonicalSocketPath()));
+  if (change) {
+    process.stderr.write(
+      `\nrun-unit-tests: FAILED — ${change} while this run was going: a test, a fixture or a child process touched the default socket (#380). ` +
+      `The failing test file in this output names the culprit. (If you started or stopped your own tmax during the run, that is the cause instead.)\n`,
+    );
+  }
+  process.exit(change ? 1 : code);
+};
 
 /** Create this run's private temp directory and remember it for cleanup. */
 function makeRunDir(): string {
@@ -306,19 +348,27 @@ function runBatch(args: string[], index: number, total: number): Promise<number>
 // failure instead of stopping at the first (so the sweep sees the whole cluster).
 const CONTINUE = process.env.TMAX_UNIT_CONTINUE === "1" || process.argv.includes("--continue");
 
+// #380: a run without TMAX_SOCKET gets a private socket here, so no child
+// of this wrapper can reach the default socket, whichever file it runs.
+refuseDefaultSocket();
+const madeSocketDir = process.env.TMAX_SOCKET ? undefined : privateSocketDir();
+process.on("exit", () => {
+  if (madeSocketDir) rmSync(madeSocketDir, { recursive: true, force: true });
+});
+
 const batches = buildTestBatches();
 const failedBatches: number[] = [];
 for (let i = 0; i < batches.length; i++) {
   const code = await runBatch(batches[i]!, i, batches.length);
   if (code !== 0) {
-    if (!CONTINUE) process.exit(code);
+    if (!CONTINUE) exitGuarded(code);
     failedBatches.push(i + 1);
     process.stderr.write(`run-unit-tests: batch ${i + 1}/${batches.length} FAILED (code ${code}); continuing (--continue).\n`);
   }
 }
 if (failedBatches.length === 0) {
   process.stdout.write(`\nrun-unit-tests: ${batches.length} batches passed\n`);
-  process.exit(0);
+  exitGuarded(0);
 }
 process.stderr.write(`\nrun-unit-tests: ${failedBatches.length}/${batches.length} batches failed: ${failedBatches.join(", ")}\n`);
-process.exit(1);
+exitGuarded(1);

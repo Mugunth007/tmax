@@ -303,3 +303,13 @@ fields; explicit-path emitters for events. A lint over "defvars read
 inside filter-called functions" was considered and DEFERRED — static
 analysis of T-Lisp call graphs is its own project (recorded with this
 issue).
+
+## Testing: the default socket belongs to the user's editor — stand in with `SUDO_UID` (#380, ADR-0329)
+
+`/tmp/tmax-<uid>/server` is the socket of the tmax the USER is running. A test run removed it twice on 2026-11-28. `TmaxServer.acquireSocket` used to call a socket file stale when its ping got no answer in 500 ms and to REMOVE it — a busy daemon lost its socket to the next start on the same path.
+
+**Rules:**
+1. Every test command carries a private `TMAX_SOCKET`, `TMPDIR` and `HOME` (standing rule). `scripts/run-unit-tests.ts` now makes a private socket when none is set, refuses one that names the default socket, and fails the run when the default socket file changed.
+2. To test "the default socket", never use the real path: set `SUDO_UID` to a uid that has no account (for example `4294967294`); `resolveUid()` then makes the default path `/tmp/tmax-<that uid>/server`, where a stand-in file can be planted. An empty `TMAX_SOCKET` is not enough: more than 15 test files build a server on the default path when it is unset.
+3. Compare a socket file by device, inode AND creation time: a file created right after another was removed often gets the same inode number back.
+4. The unit wrapper lists `test/unit/` one level deep: the 34 test files in its subfolders (`syntax/`, `steep/`, `oolong/`, `tmax-use/`) do not run in `bun run test:unit`.

@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from "bun:test";
-import { defaultSocketPath, resolveUid } from "../../src/core/socket-path.ts";
+import { canonicalSocketPath, defaultSocketPath, resolveUid } from "../../src/core/socket-path.ts";
 
 describe("socket-path (BUG-30)", () => {
   const origSocket = process.env.TMAX_SOCKET;
@@ -23,6 +23,16 @@ describe("socket-path (BUG-30)", () => {
     process.env.SUDO_UID = "1000";
     expect(resolveUid()).toBe("1000");
     expect(defaultSocketPath()).toBe("/tmp/tmax-1000/server");
+  });
+
+  // #380: the canonical path is the socket of the user's running editor,
+  // whatever TMAX_SOCKET says — the test guards read it, and only it.
+  test("canonicalSocketPath ignores TMAX_SOCKET and follows SUDO_UID", () => {
+    process.env.TMAX_SOCKET = "/custom/sock";
+    process.env.SUDO_UID = "1000";
+    expect(canonicalSocketPath()).toBe("/tmp/tmax-1000/server");
+    delete process.env.TMAX_SOCKET;
+    expect(defaultSocketPath()).toBe(canonicalSocketPath());
   });
 
   test("falls back to userInfo().uid when SUDO_UID unset", () => {
