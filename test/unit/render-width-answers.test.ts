@@ -85,3 +85,40 @@ describe("#379 member 9 — string-display-width gives the same answer (markdown
     } finally { fixture.dispose(); }
   }, 30000);
 });
+
+describe("#379 — where a unit starts: the function's contract", () => {
+  // The runtime joins CR and LF into one character (UAX #29 GB3). A buffer
+  // line never holds a line feed — lines are split at newlines — but the
+  // shortcut of unitStartOf must not claim otherwise (grading round 3).
+  test("a carriage return and a line feed are one unit", async () => {
+    const { unitStartOf } = await import("../../src/frontend/render/width.ts");
+    const parts = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment("\r\n")].map(p => p.segment);
+    expect(parts).toEqual(["\r\n"]);
+    expect(unitStartOf("\r\n", 1)).toBe(0);
+    expect(unitStartOf("a\r\nb", 2)).toBe(1);
+    expect(unitStartOf("a\r\nb", 3)).toBe(3);
+  });
+
+  test("every offset the runtime's segmenter calls inside a unit is answered with the unit's start", async () => {
+    const { unitStartOf } = await import("../../src/frontend/render/width.ts");
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    // Random strings over an alphabet that mixes every kind of joiner with plain characters.
+    const alphabet = ["a", "Z", " ", "中", "가", "ᄀ", "ᅡ", "ᆨ", "e", "́", "̣", "‍", "\u{1F600}", "\u{1F44D}", "\u{1F3FB}", "\u{1F1E6}", "\u{1F1E7}", "️", "⃣", "क", "्", "ष", "\r", "\n", "!", "\u{E0067}", "\u{1F3F4}", "Ａ", "か", "゙", "ー"];
+    let seed = 20261128;
+    const next = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const startsOf = (text: string): number[] => { const out = []; let i = 0; for (const part of segmenter.segment(text)) { out.push(i); i += part.segment.length; } return out; };
+    let checked = 0;
+    for (let round = 0; round < 3000; round++) {
+      const text = Array.from({ length: 1 + next(9) }, () => alphabet[next(alphabet.length)]!).join("");
+      const starts = startsOf(text);
+      for (let offset = 0; offset <= text.length; offset++) {
+        // The start of the unit that holds OFFSET: the last unit start at or
+        // before it. At the end of the text, or on a boundary, OFFSET itself.
+        const expected = offset === text.length || starts.includes(offset) ? offset : starts.filter(s => s <= offset).at(-1)!;
+        expect(unitStartOf(text, offset), `${JSON.stringify(text)} offset ${offset}`).toBe(expected);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(20000);
+  });
+});

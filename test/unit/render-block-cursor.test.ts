@@ -414,3 +414,104 @@ describe("#379 — a tab is one cell for the cursor, as before", () => {
     expect(getCursorScreenOffset(state(line, 4, { lineNumbers: true }), 3, 20).col).toBe(4 + 4);
   });
 });
+
+describe("#379 — a highlight that begins or ends inside a character unit (grading round 3)", () => {
+  // A highlight is applied at offsets. An offset can fall inside a unit —
+  // between a base and its mark, between the halves of a pair, inside a ZWJ
+  // sequence — and the row was then styled in the middle of a character:
+  // `e`, a reset, the mark. The block cursor held `e` alone.
+  // THE RULE: a style boundary never falls inside a unit. It moves to the
+  // unit's end, so a unit keeps the style of its first character.
+  const FAMILY = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+  const CYAN = { fg: "#56b6c2" };
+  const styled = (text: string): string => `\x1b[38;2;86;182;194m${text}\x1b[0m`;
+  function rowSpans(line: string, column: number, spans: [number, number][], options: Options = {}, width = 20): string {
+    const screen = renderBufferLines(state(line, column, options), width, 3, [spans.map(([start, end]) => ({ start, end, style: CYAN }))]);
+    return screen[0]!;
+  }
+
+  test("e+mark x, the highlight on the base only; the cursor on it and inside it", () => {
+    for (const column of [0, 1]) {
+      const r = rowSpans("éx", column, [[0, 1]]);
+      expect(cursorCell(r), `column ${column}`).toEqual({ text: "é", at: 0 });
+      // The unit is one: no reset between the base and its mark.
+      expect(r).toMatch(/\x1b\[38;5;16m\x1b\[48;5;231mé\x1b\[0m/);
+      expectIntact(r);
+    }
+  });
+
+  test("e+mark x, the highlight starting at the mark: the unit keeps the style of its first character", () => {
+    const r = rowSpans("éx", 0, [[1, 3]]);
+    // The base is not styled, so the unit is not: the highlight begins after it.
+    expect(stripAnsi(r)).toBe("éx".padEnd(20));
+    expect(r.replace(/\x1b/g, "ESC")).toMatch(/ESC\[38;5;16mESC\[48;5;231méESC\[0mESC\[38;2;86;182;194mxESC\[0m/);
+    expect(cursorCell(r)).toEqual({ text: "é", at: 0 });
+  });
+
+  test("the cursor after the unit, on a styled neighbour", () => {
+    const r = rowSpans("éxy", 2, [[2, 3]]);
+    expect(cursorCell(r)).toEqual({ text: "x", at: 1 });
+    expect(stripAnsi(r)).toBe("éxy".padEnd(20));
+  });
+
+  test("an emoji: a span that ends between the halves of the pair", () => {
+    for (const spans of [[[0, 2], [2, 4]], [[0, 1], [1, 2], [2, 3]], [[1, 2]]] as [number, number][][]) {
+      const r = rowSpans("x😀y", 1, spans);
+      expect(cursorCell(r), JSON.stringify(spans)).toEqual({ text: "😀", at: 1 });
+      expect(r).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+      // The emoji is styled once, whole, or not at all: never `x`, a code, half of it.
+      expect(r.replace(/\x1b/g, "ESC"), JSON.stringify(spans)).not.toMatch(/ESC\[0m[\ud800-\udbff](?![\udc00-\udfff])/);
+      expectIntact(r);
+    }
+  });
+
+  test("a ZWJ sequence: spans that cut it in two and in three", () => {
+    const line = `a${FAMILY}z`;
+    for (const spans of [[[1, 3], [3, 9]], [[1, 4], [4, 6], [6, 10]], [[2, 5]], [[0, 6]]] as [number, number][][]) {
+      const r = rowSpans(line, 3, spans);
+      expect(cursorCell(r), JSON.stringify(spans)).toEqual({ text: FAMILY, at: 1 });
+      expect(stripAnsi(r)).toBe(line.padEnd(20));
+      expectIntact(r);
+      // No reset between two emoji of the sequence.
+      expect(r.includes(`‍\x1b[0m`) || r.includes(`\x1b[0m\x1b[38;2;86;182;194m‍`)).toBe(false);
+    }
+  });
+
+  test("Hangul written as jamo, a span on the leading jamo only", () => {
+    const unit = "가";
+    const r = rowSpans(`a${unit}z`, 2, [[1, 2]]);
+    expect(cursorCell(r)).toEqual({ text: unit, at: 1 });
+    expect(r).toMatch(/48;5;231m가\x1b\[0m/);
+  });
+
+  test("the ghost text before the unit, on the highlighted row", () => {
+    const r = rowSpans("éx", 1, [[0, 1]], { ghost: "gh" });
+    expect(stripAnsi(r).startsWith("ghéx")).toBe(true);
+    expect(cursorCell(r)).toEqual({ text: "é", at: 2 });
+    expectIntact(r);
+  });
+
+  test("at the right edge: the row is cut after the whole unit", () => {
+    // Content width 5: `ab`, the unit, two dots. The cursor on the unit.
+    const r = rowSpans("abécd", 2, [[2, 3]], {}, 5);
+    expect(stripAnsi(r)).toBe("abé..");
+    expect(cursorCell(r)).toEqual({ text: "é", at: 2 });
+    expect(cells(stripAnsi(r))).toBe(5);
+  });
+
+  test("wrapped: the unit starts a row with its highlight", () => {
+    const screen = renderBufferLines(state("ab écd", 4, { wrap: true }), 3, 6, [[{ start: 3, end: 4, style: CYAN }]]);
+    expect(screen.slice(0, 3).map(r => stripAnsi(r!))).toEqual(["ab ", "éc", "d  "]);
+    expect(CURSOR_CELL.exec(screen[1]!)?.[1]).toBe("é");
+    expect(getWrappedCursorRow(state("ab écd", 4, { wrap: true }), 6, 3)).toBe(1);
+  });
+
+  test("through captureFrame, where flash spans are merged with the syntax spans", async () => {
+    const { captureFrame } = await import("../../src/render/capture-frame.ts");
+    const s = state("éx", 0) as EditorState & { flashSpans?: unknown };
+    (s as { flashSpans?: unknown }).flashSpans = [{ start: 0, end: 1, kind: "yank" }];
+    const row = captureFrame(s, 20, 6)[0]!;
+    expect(row).toMatch(/\x1b\[38;5;16m\x1b\[48;5;231mé\x1b\[0m/);
+    expect(row).not.toMatch(/e\x1b\[0m/);
+  });
+});

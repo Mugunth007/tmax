@@ -344,3 +344,35 @@ describe("#379 — the checks on wrong screens of other kinds (round 2)", () => 
     expect(defectsOf(rows, "x😀y", 1)).toContain("D3 two cursor blocks on the screen");
   });
 });
+
+describe("#379 — the checks on an empty line that shows something (round 3)", () => {
+  // Round 3: a width-5 screen — a correctly styled cursor blank, then `abc ` —
+  // was accepted for an empty expected line: the check returned before it had
+  // looked at the rest of the row.
+  const EMPTY_WIDTH = 5;
+  const blockBlank = (after: string): string => BLOCK + " " + "\x1b[0m" + after;
+
+  test("the cursor's blank, then text: the row is not padding", () => {
+    const rows = screen("", 0, { width: EMPTY_WIDTH });
+    rows[0] = blockBlank("abc ");
+    expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH })).toContain("D7 the row shows `abc`, not the line ``");
+  });
+
+  test("a letter at each other cell of the row", () => {
+    for (let cell = 1; cell < EMPTY_WIDTH; cell++) {
+      const rows = screen("", 0, { width: EMPTY_WIDTH });
+      rows[0] = BLOCK + " " + "\x1b[0m" + " ".repeat(cell - 1) + "X" + " ".repeat(EMPTY_WIDTH - cell - 1);
+      expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH }), `cell ${cell}`).toContain("D7 the row shows `X`, not the line ``");
+    }
+  });
+
+  test("controls: an empty row is padding, with line numbers, with the ghost, with a later buffer line", () => {
+    for (const lineNumbers of [false, true]) {
+      expect(defectsOf(screen("", 0, { width: EMPTY_WIDTH, lineNumbers }), "", 0, { width: EMPTY_WIDTH, lineNumbers })).toEqual([]);
+      // The ghost sits before the cursor's blank.
+      expect(defectsOf(screen("", 0, { width: EMPTY_WIDTH, ghost: true }), "", 0, { width: EMPTY_WIDTH, ghost: true })).toEqual([]);
+    }
+    // The block itself is not text: it is the cursor on the first blank.
+    expect(defectsOf(screen("", 0, { width: EMPTY_WIDTH }), "", 0, { width: EMPTY_WIDTH })).toEqual([]);
+  });
+});
