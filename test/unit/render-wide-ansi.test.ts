@@ -79,6 +79,7 @@ import { describe, test, expect } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
+import { scanRow, type Defect, type Family as FamilyType } from "../helpers/row-defects.ts";
 
 /** `e` + COMBINING ACUTE ACCENT (U+0301) + `x`, written with escapes: no editor
  *  may normalize it to the precomposed `é` (U+00E9), which is one character. */
@@ -156,58 +157,11 @@ function highlightOf(s: MatrixState, leadMatrix: boolean): HighlightSpan[][] | u
 }
 
 // ── the checks ────────────────────────────────────────────────────────────
+// The checks themselves are in test/helpers/row-defects.ts, where they can be
+// tested on deliberately broken rows (test/unit/render-checks.test.ts).
 
-type Family = "A" | "B" | "C";
-interface Defect { family: Family; kind: string; row: number; text: string; }
+type Family = FamilyType;
 interface Finding { state: MatrixState; defects: Defect[]; }
-
-const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
-const showEsc = (row: string): string => JSON.stringify(row.replace(/\x1b/g, "ESC"));
-
-/** The block cursor as the dark theme paints it: its face, the cell, then the reset. */
-const CURSOR_CELL = /\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/g;
-
-function startsWithMark(text: string): boolean {
-  // A Unicode mark (combining, enclosing, spacing): it never stands alone.
-  return text.length > 0 && /^\p{M}/u.test(text);
-}
-
-function hasLoneSurrogate(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    const high = c >= 0xd800 && c <= 0xdbff;
-    const low = c >= 0xdc00 && c <= 0xdfff;
-    if (!high && !low) continue;
-    const next = text.charCodeAt(i + 1);
-    const prev = text.charCodeAt(i - 1);
-    if (high && !(next >= 0xdc00 && next <= 0xdfff)) return true;
-    if (low && !(prev >= 0xd800 && prev <= 0xdbff)) return true;
-    i++; // the pair is one character
-  }
-  return false;
-}
-
-/** The lead's four checks (D1 to D4) and the two added ones (D5, D6), on one row. */
-function scanRow(row: string, r: number, rowCount: number, width: number, leadChecksOnly: boolean): Defect[] {
-  const out: Defect[] = [];
-  const add = (family: Family, kind: string): void => {
-    out.push({ family, kind: `${kind} (row ${r})`, row: r, text: showEsc(row.slice(0, 110)) });
-  };
-  if (/(^|[^\x1b])\[[0-9;]+m/.test(row)) add("A", "D1 a colour code is printed as text");
-  if (/\x1b[^\[\]]/.test(row)) add("A", "D2 an ESC that starts no sequence");
-  for (const m of row.matchAll(CURSOR_CELL)) {
-    if (m[1]!.includes("\x1b") || m[1] === "") add("A", "D3 the cursor cell holds no character or an ESC");
-    if (leadChecksOnly) continue;
-    if (startsWithMark(m[1]!)) add("A", "D6 the cursor cell holds a combining mark apart from its base");
-    if (startsWithMark(row.slice(m.index + m[0].length))) add("A", "D6 a combining mark follows the cursor cell, apart from its base");
-  }
-  if (!leadChecksOnly && hasLoneSurrogate(row)) add("A", "D5 a surrogate pair is cut");
-  const w = Bun.stringWidth(stripAnsi(row));
-  if (r < rowCount - 1 && w !== width && !row.includes("~")) {
-    add(w > width ? "B" : "C", `D4 the row is ${w} cells, not ${width}`);
-  }
-  return out;
-}
 
 /** Everything the matrix finds in one state; an error of the renderer counts as family A. */
 function renderState(s: MatrixState, leadMatrix: boolean): Defect[] {
