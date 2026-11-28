@@ -46,10 +46,11 @@ I did not verify each of the 210 defuns against its describe block one by one; t
 ## 5. How to run its test on purpose
 
 ```
-TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$(mktemp -d) bun run test:tabled
+H=$(mktemp -d); cp ~/.gitconfig "$H"/.gitconfig
+TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$H bun run test:tabled
 ```
 
-(The private environment is the suite's standing rule.) What happens today: the wrapper runs only this file through its force-exit harness; on this machine the run is long (it exceeded 300 s when timed alone under load) and it is the suite's heaviest single file.
+(The private environment — socket, TMPDIR, and a HOME with ~/.gitconfig copied in — is the suite's standing rule: a run without a private TMAX_SOCKET removes the live editor's socket.) What happens today, measured 2026-11-28 on this machine: the wrapper runs only this file through its force-exit harness and it **completes — 187 tests, 551 s, 0 fail, exit 0**. The "exceeds 300 s" figure in §4 is the TIMING sweep's own per-file cap (a sweep artifact), not a property of the file; it remains the suite's heaviest single file either way.
 
 ## 6. What has to be decided before work resumes — questions for the user
 
