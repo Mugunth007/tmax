@@ -27,7 +27,8 @@ const PROJECT_ROOT = realpathSync(join(new URL('..', import.meta.url).pathname, 
 export const DEFAULT_SERVER_PATH = join(PROJECT_ROOT, 'src', 'server', 'server.ts');
 
 export interface InstanceOptions {
-  /** Socket path the daemon will listen on. Defaults to defaultSocketPath(). */
+  /** Socket path the daemon will listen on. Defaults to `TMAX_SOCKET`;
+   *  without it the default socket is refused (#380). */
   readonly socketPath?: string;
   /** Override the daemon script (defaults to src/server/server.ts). */
   readonly serverPath?: string;
@@ -122,7 +123,9 @@ export class TmaxInstance {
 
   /** Spawn a fresh daemon and wait for it to be responsive. */
   static launch(opts: InstanceOptions = {}, deps?: Partial<InstanceDeps>): TaskEither<TmaxUseError, TmaxInstance> {
-    const socketPath = opts.socketPath ?? defaultSocketPath();
+    const guarded = instanceSocketPath(opts);
+    if (Either.isLeft(guarded)) return leftT<TmaxInstance>(guarded.left);
+    const socketPath = guarded.right;
     const serverPath = opts.serverPath ?? DEFAULT_SERVER_PATH;
     const cwd = opts.cwd ?? PROJECT_ROOT;
     // BUG-61: isolate the daemon's workspace per instance so it does NOT
@@ -186,7 +189,9 @@ export class TmaxInstance {
 
   /** Attach to an already-running daemon. Verifies `(+ 1 1)` responds. */
   static connect(opts: InstanceOptions = {}, deps?: Partial<InstanceDeps>): TaskEither<TmaxUseError, TmaxInstance> {
-    const socketPath = opts.socketPath ?? defaultSocketPath();
+    const guarded = instanceSocketPath(opts);
+    if (Either.isLeft(guarded)) return leftT<TmaxInstance>(guarded.left);
+    const socketPath = guarded.right;
     const cwd = opts.cwd ?? PROJECT_ROOT;
     const fullDeps: InstanceDeps = {
       spawnDaemon: deps?.spawnDaemon ?? spawnDaemonReal,
@@ -220,5 +225,26 @@ export class TmaxInstance {
 }
 
 /** Default socket path — delegates to the shared src/core/socket-path.ts (BUG-30). */
-import { defaultSocketPath } from "../../src/core/socket-path.ts";
+import { canonicalSocketPath, defaultSocketPath } from "../../src/core/socket-path.ts";
 export { defaultSocketPath };
+
+/**
+ * #380 — the socket an instance works on, or an error when that is the
+ * default socket (`/tmp/tmax-<uid>/server`) and `TMAX_SOCKET` did not say
+ * so. The default socket belongs to the editor the user is running:
+ * `launch` evaluates `(editor-quit)` on its socket and removes the file,
+ * so nothing may point it there by accident. Only `TMAX_SOCKET` names
+ * that socket on purpose.
+ */
+function instanceSocketPath(opts: InstanceOptions): Either<TmaxUseError, string> {
+  const socketPath = opts.socketPath ?? defaultSocketPath();
+  if (socketPath !== canonicalSocketPath() || process.env.TMAX_SOCKET === socketPath) {
+    return Either.right<string, TmaxUseError>(socketPath);
+  }
+  return Either.left<TmaxUseError, string>(
+    TmaxUseError.daemonNotResponsive(
+      socketPath,
+      'refused: that is the socket of the user\'s running editor — pass socketPath or set TMAX_SOCKET (#380)',
+    ),
+  );
+}

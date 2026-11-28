@@ -28,6 +28,8 @@
 
 import { resolve, isAbsolute } from 'path';
 import { runAll, RunnerOptions, SuiteResult } from './runner.ts';
+import { canonicalSocketPath } from '../../src/core/socket-path.ts';
+import { describeSocketFileChange, readSocketFileState } from '../../test/fixtures/default-socket-guard.ts';
 import { printTermReporter } from './reporter-term.ts';
 import { writeHtmlReport } from './reporter-html.ts';
 import { writeJUnitReport } from './reporter-junit.ts';
@@ -215,6 +217,12 @@ async function main(): Promise<number> {
     abortSignal: abortController.signal, // BUG-28: cooperative abort on interrupt
   };
 
+  // #380: the default socket (`/tmp/tmax-<uid>/server`) belongs to the
+  // editor the user is running. Its identity is read here, before the sweep,
+  // and again after it; a sweep that removed or replaced the file fails,
+  // whatever its tests said. Read-only: nothing here opens the socket.
+  const defaultSocketBefore = readSocketFileState(canonicalSocketPath());
+
   const suite = await runAll(parsed.patterns, opts);
 
   if (parsed.showTerm && parsed.reporters.has('term')) {
@@ -223,7 +231,18 @@ async function main(): Promise<number> {
 
   await writeReports(suite, parsed);
 
-  return suite.failed === 0 ? 0 : 1;
+  const defaultSocketChange = describeSocketFileChange(
+    canonicalSocketPath(),
+    defaultSocketBefore,
+    readSocketFileState(canonicalSocketPath()),
+  );
+  if (defaultSocketChange) {
+    process.stderr.write(
+      `tmax-use: FAILED — ${defaultSocketChange} while the sweep ran: a playbook, a test or a daemon of the sweep touched the socket of the user's running editor (#380).\n`,
+    );
+  }
+
+  return suite.failed === 0 && !defaultSocketChange ? 0 : 1;
 }
 
 // BUG-28: cooperative-abort on interrupt so the in-flight playbook's cleanup

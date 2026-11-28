@@ -122,11 +122,20 @@ let socketCounter = 0;
  * Generate an isolated socket path per daemon launch so concurrent playbook
  * runs and stale user daemons cannot collide. Format mirrors the project
  * convention `/tmp/tmax-<uid>/...` but lives in a per-run subdir.
+ *
+ * #380: `/tmp/tmax-<uid>/` is also the folder of the default socket — the
+ * one of the user's running editor. When TMAX_SOCKET names another socket,
+ * the per-run subdir sits beside THAT socket, and the sweep never writes
+ * into the default folder.
  */
-function isolatedSocketPath(): string {
-  const uid = process.getuid?.() ?? 501;
-  const id = `${process.pid}-${Date.now()}-${socketCounter++}`;
-  return `/tmp/tmax-${uid}/tmax-use-${id}/server`;
+export function isolatedSocketPath(): string {
+  const privateRoot = process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : undefined;
+  // Under a private root the folder need only be unique in THAT folder (pid
+  // and counter), and a short name keeps the socket path under the ~100
+  // characters macOS allows; the shared default folder also takes the time.
+  const id = privateRoot ? `${process.pid}-${socketCounter++}` : `${process.pid}-${Date.now()}-${socketCounter++}`;
+  const root = privateRoot ?? `/tmp/tmax-${process.getuid?.() ?? 501}`;
+  return join(root, `tmax-use-${id}`, 'server');
 }
 
 /**
