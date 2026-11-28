@@ -26,6 +26,7 @@ import { describe, test, expect } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { renderBufferLines, getCursorScreenOffset } from "../../src/frontend/render/buffer-lines.ts";
+import { renderMinibuffer } from "../../src/frontend/render/minibuffer.ts";
 
 const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 const showEsc = (row: string): string => row.replace(/\x1b/g, "ESC");
@@ -175,19 +176,93 @@ describe("#379 member 3 — a base character and its combining marks are one uni
     expectIntact(r);
   });
 
-  test("the cursor between the base and its mark (column 1): the block is on the next unit, and the mark stays with its base", () => {
-    // The cell of column 1 is cell 1 (the mark adds no width): the unit that
-    // starts there is `x`. `e` + mark is painted together before it.
+  test("the cursor between the base and its mark (column 1): the block covers the base and its mark", () => {
+    // CORRECTED (grading round 1): this test used to ask for the block on
+    // the NEXT unit, `x`. Rule 2 of #379 says a column inside a character
+    // unit is that unit: the block covers `e` + mark, whole.
     const r = row(`${E_MARK}x`, 1);
-    expect(cursorCell(r)?.text).toBe("x"); // before: the combining mark alone
-    expect(showEsc(r)).not.toMatch(/48;5;231ḿ/);
-    expect(stripAnsi(r)).toBe(stripAnsi(row(`${E_MARK}x`, 2))); // the same cells as without the cursor on them
+    expect(cursorCell(r)).toEqual({ text: E_MARK, at: 0 });
+    expectIntact(r);
+    // The same cells as with the cursor at column 0.
+    expect(stripAnsi(r)).toBe(stripAnsi(row(`${E_MARK}x`, 0)));
   });
 
-  test("several marks on one base", () => {
+  test("several marks on one base: every column inside the unit is the unit", () => {
     const unit = "q\u0301\u0323"; // q + two combining marks
-    expect(cursorCell(row(`${unit}z`, 0))?.text).toBe(unit);
-    expect(cursorCell(row(`${unit}z`, 1))?.text).toBe("z");
+    expect(cursorCell(row(`${unit}z`, 0))).toEqual({ text: unit, at: 0 });
+    expect(cursorCell(row(`${unit}z`, 1))).toEqual({ text: unit, at: 0 });
+    expect(cursorCell(row(`${unit}z`, 2))).toEqual({ text: unit, at: 0 });
+    expect(cursorCell(row(`${unit}z`, 3))?.text).toBe("z");
+  });
+});
+
+describe("#379 — a column inside a character unit is that unit (rule 2), everywhere the cursor is drawn", () => {
+  // Found by grading round 1: the cursor cell rounded only inside a
+  // surrogate pair. A column between two emoji of a ZWJ sequence, or inside
+  // a flag, a keycap or an emoji with its skin tone, put the block on the
+  // NEXT character.
+  const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+  const UNITS: [string, string, number][] = [
+    ["a ZWJ sequence", FAMILY, 5],
+    ["an emoji with its skin tone", "\u{1F44D}\u{1F3FB}", 2],
+    ["a flag (two regional indicators)", "\u{1F1E6}\u{1F1E7}", 2],
+    ["a keycap", "1\uFE0F\u20E3", 3],
+    ["a base with its mark", "e\u0301", 2],
+  ];
+
+  for (const [label, unit, length] of UNITS) {
+    test(`${label}: every column inside it, the block is the whole unit`, () => {
+      // The unit follows one character, so its cell is 1.
+      for (let column = 1; column < 1 + length; column++) {
+        expect(cursorCell(row(`a${unit}z`, column)), `column ${column}`).toEqual({ text: unit, at: 1 });
+      }
+      // Before the unit: the character before it. After it: the one after.
+      expect(cursorCell(row(`a${unit}z`, 0))?.text).toBe("a");
+      expect(cursorCell(row(`a${unit}z`, 1 + length))?.text).toBe("z");
+    });
+  }
+
+  test("with line numbers: the gutter is added", () => {
+    expect(cursorCell(row(`a${FAMILY}z`, 3, { lineNumbers: true }))).toEqual({ text: FAMILY, at: 1 + 4 });
+  });
+
+  test("the hardware cursor column: the cell where the unit starts", () => {
+    expect(getCursorScreenOffset(state(`a${FAMILY}z`, 3), 3, 20).col).toBe(1);
+    expect(getCursorScreenOffset(state("e\u0301x", 1), 3, 20).col).toBe(0);
+    expect(getCursorScreenOffset(state("\u{1F1E6}\u{1F1E7}x", 1), 3, 20).col).toBe(0);
+    expect(getCursorScreenOffset(state(`a${FAMILY}z`, 3, { lineNumbers: true }), 3, 20).col).toBe(1 + 4);
+  });
+
+  test("wrapped: a unit that starts a row, the cursor inside it", () => {
+    // Content width 3: `ab ` | e+mark `c` | `d  `. Column 3 is between e and its mark.
+    const line = `abe\u0301cd`;
+    const rows = renderBufferLines(state(line, 3, { wrap: true }), 3, 6);
+    expect(rows.slice(0, 3).map(r => stripAnsi(r!))).toEqual(["ab ", "e\u0301c", "d  "]);
+    expect(CURSOR_CELL.exec(rows[0]!)?.[1]).toBeUndefined();
+    expect(CURSOR_CELL.exec(rows[1]!)?.[1]).toBe("e\u0301");
+    expect(CURSOR_CELL.exec(rows[2]!)?.[1]).toBeUndefined();
+    expect(getCursorScreenOffset(state(line, 3, { wrap: true }), 3, 6)).toEqual({ row: 1, col: 0 });
+  });
+
+  test("wrapped: a wide unit past the first row, the cursor inside it", () => {
+    // Content width 3: `ab ` | the family | `z  `. Column 3 is inside the family.
+    const line = `ab${FAMILY}z`;
+    const rows = renderBufferLines(state(line, 3, { wrap: true }), 3, 6);
+    expect(CURSOR_CELL.exec(rows[1]!)?.[1]).toBe(FAMILY);
+    expect(getCursorScreenOffset(state(line, 3, { wrap: true }), 3, 6)).toEqual({ row: 1, col: 0 });
+  });
+
+  test("the ghost text is spliced before the whole unit", () => {
+    const r = row(`a${FAMILY}z`, 3, { ghost: "gh" });
+    expect(stripAnsi(r).startsWith("agh" + FAMILY + "z")).toBe(true);
+    expect(cursorCell(r)).toEqual({ text: FAMILY, at: 3 });
+  });
+
+  test("the minibuffer's cursor column", () => {
+    const rendered = renderMinibuffer({ prompt: "M-x ", input: `a${FAMILY}z`, inputPoint: 3, rows: [], message: "" }, 20);
+    expect(rendered.cursorColumn).toBe(4 + 1);
+    const mark = renderMinibuffer({ prompt: "M-x ", input: "e\u0301x", inputPoint: 1, rows: [], message: "" }, 20);
+    expect(mark.cursorColumn).toBe(4);
   });
 });
 
