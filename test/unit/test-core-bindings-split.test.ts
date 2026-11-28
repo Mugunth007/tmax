@@ -76,22 +76,6 @@ describe("Core Binding Files Loading", () => {
     expect(commandEscapeMapping!.mode).toBe("command");
   });
 
-  test("should load all four binding modes", async () => {
-    await editor.start();
-
-    const keyMappings = editor.getKeyMappings();
-
-    const hMappings = keyMappings.get("h"); // From normal.tlisp
-    const escapeInsertMappings = keyMappings.get("Escape")?.find(m => m.mode === "insert");
-    const escapeVisualMappings = keyMappings.get("Escape")?.find(m => m.mode === "visual");
-    const escapeCommandMappings = keyMappings.get("Escape")?.find(m => m.mode === "command");
-
-    expect(hMappings).toBeDefined();
-    expect(escapeInsertMappings).toBeDefined();
-    expect(escapeVisualMappings).toBeDefined();
-    expect(escapeCommandMappings).toBeDefined();
-  });
-
   test("should handle missing binding files gracefully", async () => {
     const mockFileSystemMissing = new MockFileSystem();
     const missingFixture = await createEditorFixture({ terminal: mockTerminal, filesystem: mockFileSystemMissing });
