@@ -158,8 +158,10 @@ loop instead of one interpreter round-trip per candidate (~6µs each)."
     (let ((input (hashmap-get session "input")))
       (let ((point (hashmap-get session "input-point")))
         (if (> point 0)
+          ;; #381: Backspace takes the whole character before the point —
+          ;; an emoji, a base with its mark — never one UTF-16 code unit.
           (let ((updated (concat
-                          (substring input 0 (- point 1))
+                          (substring input 0 (column-before-chars input point 1))
                           (substring input point (length input)))))
             (minibuffer-set-input updated))
           (vertico-publish))))))
@@ -168,9 +170,12 @@ loop instead of one interpreter round-trip per candidate (~6µs each)."
   (let ((session (minibuffer-state-get)))
     (let ((point (hashmap-get session "input-point")))
       (let ((input (hashmap-get session "input")))
+        ;; #381: the point moves one CHARACTER left or right.
         (minibuffer-replace-session
           (hashmap-set session "input-point"
-            (max 0 (min (length input) (+ point delta)))))))))
+            (if (< delta 0)
+              (column-before-chars input point 1)
+              (column-after-chars input point 1))))))))
 
 (defun minibuffer-history-previous ()
   (let ((session (minibuffer-state-get)))

@@ -7,6 +7,7 @@
  */
 
 import type { EditorDispatchPort } from "./editor-dispatch-port.ts";
+import { isTextKey } from "./text-key.ts";
 
 /** Map normalized key names to the bytes a PTY expects. */
 function keyToPtyBytes(normalizedKey: string, rawKey: string): string | null {
@@ -44,11 +45,8 @@ function keyToPtyBytes(normalizedKey: string, rawKey: string): string | null {
     case "C-g": return "\x07";
     case "C-v": return "\x16";
     default:
-      // Single printable char → send as-is
-      if (rawKey.length === 1) {
-        const cc = rawKey.charCodeAt(0);
-        if (cc >= 32 && cc !== 127) return rawKey;
-      }
+      // Text → send as it is (#381: an emoji is text too, not one UTF-16 unit only)
+      if (isTextKey(rawKey, normalizedKey)) return rawKey;
       // Other Ctrl combos: C-x where x is a-z → control byte 1-26
       if (normalizedKey.length === 3 && normalizedKey.startsWith("C-")) {
         const ch = normalizedKey[2]!.toLowerCase();

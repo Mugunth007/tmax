@@ -109,7 +109,7 @@ indent-tabs-mode (per-buffer, minor-mode) takes precedence when active → liter
           (progn
             ;; #381: the character before the cursor may be several UTF-16
             ;; code units (an emoji, e with its accent): start where it starts.
-            (buffer-delete-range line (column-before-chars line column 1) line column)
+            (buffer-delete-range line (column-before-chars (buffer-line line) column 1) line column)
             t))
         ((> line 0)
           (progn
@@ -121,7 +121,7 @@ indent-tabs-mode (per-buffer, minor-mode) takes precedence when active → liter
   "Vim a: enter insert mode after the cursor — after the WHOLE character
 there (#381: an emoji is several UTF-16 code units)."
   (progn
-    (cursor-move (cursor-line) (column-after-chars (cursor-line) (cursor-column) 1))
+    (cursor-move (cursor-line) (column-after-chars (buffer-line (cursor-line)) (cursor-column) 1))
     (editor-set-mode "insert")
     t))
 

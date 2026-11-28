@@ -10,6 +10,7 @@
 import type { EditorDispatchPort } from "./editor-dispatch-port.ts";
 import { resolveMapping } from "../key-resolution.ts";
 import { log } from "../../utils/logger.ts";
+import { isTextKey } from "./text-key.ts";
 
 export async function handleReplaceMode(editor: EditorDispatchPort, key: string, normalizedKey: string): Promise<void> {
   const handlerLog = log.module('handlers').fn('handleReplaceMode');
@@ -28,7 +29,8 @@ export async function handleReplaceMode(editor: EditorDispatchPort, key: string,
     return;
   }
 
-  if (key.length === 1 && key >= " " && key <= "~") {
+  // #381: text is whatever isTextKey says — é, 中, an emoji — not ASCII only.
+  if (isTextKey(key, normalizedKey)) {
     const escapedKey = editor.escapeKeyForTLisp(key);
     editor.executeCommand(`(vim-replace-mode-insert-char "${escapedKey}")`);
     return;

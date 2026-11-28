@@ -17,6 +17,9 @@
 # (an earlier landing's unfrozen addition; +1 file line, 438 -> 439).
 # r154: 439 -> 440 — http-cancel (abort an in-flight http-request: the ollama backend
 # cancels an interrupted or replaced turn's stream at the transport).
+# #381: 450 -> 453 — column-after-chars / column-before-chars / char-joins-before (the
+# character scans of the editing layer: where a character ends, for the motions,
+# the counts and the replace mode — one character is what the terminal draws as one).
 add-hook
 append-file
 aref
@@ -103,11 +106,14 @@ change-inner-word
 change-line
 change-to-line-end
 change-word
+char-joins-before
 clear-messages
 client-launch-dir
 clipboard-available?
 clipboard-get
 clipboard-set
+column-after-chars
+column-before-chars
 comint-buffer-p
 comint-history-next
 comint-history-prev

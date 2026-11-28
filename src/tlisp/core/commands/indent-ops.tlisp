@@ -42,7 +42,7 @@ advance the cursor by COUNT (vim semantics for ~)."
         (let ((len (length text)))
           ;; #381: COUNT characters, not COUNT UTF-16 code units — the accent
           ;; of e + accent goes with the e.
-          (let ((end (min (column-after-chars line col count) len)))
+          (let ((end (min (column-after-chars text col count) len)))
             (let ((slice (substring text col end)))
               (let ((out (string-toggle-case slice)))
                 (progn

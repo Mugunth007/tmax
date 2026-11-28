@@ -401,7 +401,7 @@ operator's own cursor positioning."
       ((string= motion "W")  (progn (word-next-WORD count)     (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
       ((string= motion "b")  (progn (word-previous count)      (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
       ((string= motion "B")  (progn (word-previous-WORD count) (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
-      ((string= motion "h")  (progn (cursor-move sl (column-before-chars sl sc count)) (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
+      ((string= motion "h")  (progn (cursor-move sl (column-before-chars (buffer-line sl) sc count)) (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
       ((string= motion "0")  (progn (line-first-column)        (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
       ((string= motion "^")  (progn (line-first-non-blank)     (vim-region-exclusive sl sc (cursor-line) (cursor-column))))
       ((string= motion "_")  (progn (line-first-non-blank)     (vim-region-exclusive sl sc (cursor-line) (cursor-column))))

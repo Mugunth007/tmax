@@ -32,7 +32,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { Editor } from "../../src/editor/editor.ts";
-import { createEditorFixture, type EditorFixture } from "../helpers/editor-fixture.ts";
+import { createEditorFixture, expectRight, type EditorFixture } from "../helpers/editor-fixture.ts";
 
 const cp = (code: number): string => String.fromCodePoint(code);
 
@@ -83,6 +83,8 @@ const press = async (...keys: string[]): Promise<void> => {
 };
 
 const line0 = (): string => tl("(buffer-line 0)");
+const loneHalvesOf = (text: string): number =>
+  (text.match(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g) ?? []).length;
 const column = (): number => Number(tl("(cursor-column)"));
 
 describe("#381 cause 1 — cursor-move kept a column inside a unit", () => {
@@ -110,32 +112,32 @@ describe("#381 cause 2 — the buffer's ranges take whole units", () => {
       const buffer = TextBufferImpl.create(line);
       // [1, 2) — the first UTF-16 unit of the unit.
       const deleted = buffer.delete({ start: { line: 0, column: 1 }, end: { line: 0, column: 2 } });
-      expect(deleted.right.getContent().right).toBe("ab c");
+      expect(expectRight(expectRight(deleted).getContent())).toBe("ab c");
     });
 
     test(`delete of a range that starts inside ${unit.name} takes the whole unit`, () => {
       const buffer = TextBufferImpl.create(line);
       // [2, end) — the rest of the unit after its first UTF-16 unit.
       const deleted = buffer.delete({ start: { line: 0, column: 2 }, end: { line: 0, column: end } });
-      expect(deleted.right.getContent().right).toBe("ab c");
+      expect(expectRight(expectRight(deleted).getContent())).toBe("ab c");
     });
 
     test(`getText of a range inside ${unit.name} reads the whole unit`, () => {
       const buffer = TextBufferImpl.create(line);
-      expect(buffer.getText({ start: { line: 0, column: 1 }, end: { line: 0, column: 2 } }).right).toBe(unit.text);
+      expect(expectRight(buffer.getText({ start: { line: 0, column: 1 }, end: { line: 0, column: 2 } }))).toBe(unit.text);
     });
 
     test(`replace of a range inside ${unit.name} replaces the whole unit`, () => {
       const buffer = TextBufferImpl.create(line);
       const replaced = buffer.replace({ start: { line: 0, column: 1 }, end: { line: 0, column: 2 } }, "z");
-      expect(replaced.right.getContent().right).toBe("azb c");
+      expect(expectRight(expectRight(replaced).getContent())).toBe("azb c");
     });
 
     test(`a range between two units is not widened (${unit.name})`, () => {
       const buffer = TextBufferImpl.create(line);
       // [0, 1) is `a` alone; [end, end + 1) is `b` alone.
-      expect(buffer.delete({ start: { line: 0, column: 0 }, end: { line: 0, column: 1 } }).right.getContent().right).toBe(`${unit.text}b c`);
-      expect(buffer.delete({ start: { line: 0, column: end }, end: { line: 0, column: end + 1 } }).right.getContent().right).toBe(`a${unit.text} c`);
+      expect(expectRight(expectRight(buffer.delete({ start: { line: 0, column: 0 }, end: { line: 0, column: 1 } })).getContent())).toBe(`${unit.text}b c`);
+      expect(expectRight(expectRight(buffer.delete({ start: { line: 0, column: end }, end: { line: 0, column: end + 1 } })).getContent())).toBe(`a${unit.text} c`);
     });
 
     test(`the T-Lisp range primitives never cut ${unit.name}`, () => {
@@ -354,35 +356,165 @@ describe("#381 cause 10 — `~` changes the case of the whole character", () => 
   });
 });
 
-describe("#381 — the two scan primitives the T-Lisp motions ask", () => {
+describe("#381 cause 11 — after typing, the cursor goes on when the typed text joins the text after it", () => {
+  // A joiner typed before an emoji completes BOTH its neighbours: the typed
+  // emoji, the joiner and the emoji after it are one character, and the
+  // column right after the joiner is inside it. The cursor rule of cause 1
+  // reads an inside column as the character's START — so after the second
+  // key of a family emoji typed before another family emoji the cursor went
+  // back before the first key, and every key after it was inserted there:
+  // the family came out reversed. After an insert the cursor goes ON
+  // instead: to the end of the character the typed text joined. What is
+  // typed lands in the order it was typed.
+  const FAMILY = "👨‍👩‍👧";
+  const JOINER = cp(0x200d);
+  const boundaries = (line: string): number[] => {
+    const columns = [0];
+    let column = 0;
+    for (const unit of Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(line), (part) => part.segment)) {
+      column += unit.length;
+      columns.push(column);
+    }
+    return columns;
+  };
+
+  test("a joiner typed before an emoji: the cursor goes past the glued character", async () => {
+    // a, the cursor, the family, b.
+    open(FAMILY, 1);
+    await press("i", "👨", "Escape");
+    expect(line0()).toBe(`a👨${FAMILY}b c`);
+    expect(column()).toBe(3);
+    open(FAMILY, 1);
+    await press("i", "👨", JOINER, "Escape");
+    // The typed emoji, the joiner and the family (it begins with the same
+    // emoji): ONE character of 11 UTF-16 units.
+    expect(line0()).toBe(`a👨${JOINER}${FAMILY}b c`);
+    expect(column()).toBe(12);
+  });
+
+  test("the whole family typed before the family lands in the order it was typed", async () => {
+    open(FAMILY, 1);
+    await press("i", ...Array.from(FAMILY), "Escape");
+    expect(line0()).toBe(`a👨${JOINER}${FAMILY}👩${JOINER}👧b c`);
+    expect(loneHalvesOf(line0())).toBe(0);
+    expect(column()).toBe(line0().indexOf("b"));
+  });
+
+  test("the cursor is on the boundary of a character after every key", async () => {
+    open(FAMILY, 1);
+    await press("i");
+    let typed = "";
+    for (const key of [...Array.from(FAMILY), ...Array.from("🇯🇵")]) {
+      await press(key);
+      typed += key;
+      expect(boundaries(line0()), `after ${JSON.stringify(typed)}`).toContain(column());
+    }
+    await press("Escape");
+  });
+
+  test("a flag typed before the same flag: two regional pairs, each one character", async () => {
+    open("🇯🇵", 1);
+    await press("i", "🇯", "🇵", "Escape");
+    // The typed 🇯 pairs with the 🇯 after it; the two 🇵 pair.
+    expect(line0()).toBe("a🇯🇯🇵🇵b c");
+    expect(column()).toBe(9);
+  });
+
+  test("a letter with an accent typed before the same letter: two characters", async () => {
+    const accent = "e" + cp(0x301);
+    open(accent, 1);
+    await press("i", "e", cp(0x301), "Escape");
+    expect(line0()).toBe(`ae${cp(0x301)}${accent}b c`);
+    expect(column()).toBe(3);
+  });
+
+  test("R mode: the emoji typed replaces the character; its joiner and the next emoji complete it", async () => {
+    open(FAMILY, 1);
+    await press("R", "👨", JOINER, "👩", "Escape");
+    // 👨 replaces the family; the joiner and 👩 join the emoji typed.
+    expect(line0()).toBe(`a👨${JOINER}👩b c`);
+    expect(column()).toBe(6);
+  });
+});
+
+describe("#381 — the scan primitives the T-Lisp commands ask", () => {
+  const L = "(buffer-line 0)";
+  const family = "👨\u200d👩\u200d👧";
+
   test("column-after-chars: the column COUNT characters after a column", () => {
-    open("👨‍👩‍👧", 0);
+    open(family, 0);
     // The family is 8 UTF-16 units: a is column 0, the family 1 to 8, b 9,
     // the blank 10, c 11, the end of the line 12.
-    expect(tl("(column-after-chars 0 0 1)")).toBe("1");
-    expect(tl("(column-after-chars 0 1 1)")).toBe("9");
-    expect(tl("(column-after-chars 0 0 2)")).toBe("9");
-    expect(tl("(column-after-chars 0 0 4)")).toBe("11");
-    expect(tl("(column-after-chars 0 0 9)")).toBe("12"); // stops at the end of the line
-    expect(tl("(column-after-chars 0 2 1)")).toBe("9"); // a column inside the unit is that unit's
+    expect(tl(`(column-after-chars ${L} 0 1)`)).toBe("1");
+    expect(tl(`(column-after-chars ${L} 1 1)`)).toBe("9");
+    expect(tl(`(column-after-chars ${L} 0 2)`)).toBe("9");
+    expect(tl(`(column-after-chars ${L} 0 4)`)).toBe("11");
+    expect(tl(`(column-after-chars ${L} 0 9)`)).toBe("12"); // stops at the end of the text
+    expect(tl(`(column-after-chars ${L} 2 1)`)).toBe("9"); // a column inside the unit is that unit's
+    expect(tl(`(column-after-chars ${L} 0 0)`)).toBe("0"); // no character
   });
 
   test("column-before-chars: the column COUNT characters before a column", () => {
-    open("👨‍👩‍👧", 0);
-    expect(tl("(column-before-chars 0 9 1)")).toBe("1");
-    expect(tl("(column-before-chars 0 9 2)")).toBe("0");
-    expect(tl("(column-before-chars 0 12 4)")).toBe("1");
-    expect(tl("(column-before-chars 0 12 9)")).toBe("0"); // stops at column 0
-    expect(tl("(column-before-chars 0 5 1)")).toBe("0"); // a column inside the unit is that unit's start
+    open(family, 0);
+    expect(tl(`(column-before-chars ${L} 9 1)`)).toBe("1");
+    expect(tl(`(column-before-chars ${L} 9 2)`)).toBe("0");
+    expect(tl(`(column-before-chars ${L} 12 4)`)).toBe("1");
+    expect(tl(`(column-before-chars ${L} 12 9)`)).toBe("0"); // stops at column 0
+    expect(tl(`(column-before-chars ${L} 5 1)`)).toBe("0"); // a column inside the unit is that unit's start
   });
 
-  test("a blank line and a column past the end", () => {
+  test("any text, not only a line of the buffer: a minibuffer's input", () => {
+    expect(tl(`(column-after-chars "a${family}b" 0 2)`)).toBe("9");
+    expect(tl(`(column-before-chars "a${family}b" 9 1)`)).toBe("1");
+    expect(tl(`(column-before-chars "xé" 2 1)`)).toBe("1");
+  });
+
+  test("an empty text and a column past the end", () => {
     editor.createBuffer("cause-blank", "\nsecond");
-    expect(tl("(column-after-chars 0 0 1)")).toBe("0");
-    expect(tl("(column-before-chars 0 0 1)")).toBe("0");
-    expect(tl("(column-after-chars 1 2 1)")).toBe("3");
-    expect(tl("(column-before-chars 1 2 1)")).toBe("1");
-    expect(tl("(column-after-chars 1 11 1)")).toBe("6"); // a column past the end is the end
-    expect(tl("(column-before-chars 1 11 1)")).toBe("5");
+    expect(tl(`(column-after-chars ${L} 0 1)`)).toBe("0");
+    expect(tl(`(column-before-chars ${L} 0 1)`)).toBe("0");
+    expect(tl(`(column-after-chars (buffer-line 1) 2 1)`)).toBe("3");
+    expect(tl(`(column-before-chars (buffer-line 1) 2 1)`)).toBe("1");
+    expect(tl(`(column-after-chars (buffer-line 1) 11 1)`)).toBe("6"); // a column past the end is the end
+    expect(tl(`(column-before-chars (buffer-line 1) 11 1)`)).toBe("5");
+    expect(tl(`(column-before-chars (buffer-line 1) 11 3)`)).toBe("3");
+  });
+
+  test("a wrong argument is refused, typed", () => {
+    expect(tl(`(condition-case nil (progn (column-after-chars 0 0 1) "no") (error (e) "yes"))`)).toBe("yes");
+    expect(tl(`(condition-case nil (progn (column-before-chars "a" "b" 1) "no") (error (e) "yes"))`)).toBe("yes");
+    expect(tl(`(condition-case nil (progn (column-after-chars "a" 0) "no") (error (e) "yes"))`)).toBe("yes");
+  });
+
+  test("char-joins-before: does a key complete the character before the cursor?", () => {
+    const joins = (text: string, column: number, key: string): string => {
+      // the source of a T-Lisp string: no quote, no backslash, no control character in these keys
+      expect(key).not.toMatch(/["\\\x00-\x1f]/);
+      expect(text).not.toMatch(/["\\\x00-\x1f]/);
+      return tl(`(if (char-joins-before "${text}" ${column} "${key}") "yes" "no")`);
+    };
+    // A mark, a joiner, a modifier, a variation selector, the second flag: they complete.
+    expect(joins("e", 1, cp(0x301))).toBe("yes");
+    expect(joins("a", 1, cp(0x200d))).toBe("yes");
+    expect(joins("a" + cp(0x200d), 2, "b")).toBe("no"); // after a joiner, a letter is a new character
+    expect(joins("👍", 2, cp(0x1f3fd))).toBe("yes");
+    // A repeated modifier stays in the cluster: the runtime's answer, and
+    // the rule is the runtime's.
+    expect(joins("👍" + cp(0x1f3fd), 4, cp(0x1f3fd))).toBe("yes");
+    expect(joins("1", 1, cp(0xfe0f))).toBe("yes");
+    expect(joins("1" + cp(0xfe0f), 2, cp(0x20e3))).toBe("yes");
+    expect(joins("🇯", 2, "🇵")).toBe("yes");
+    expect(joins("🇯🇵", 4, "🇵")).toBe("no"); // the third flag starts a new one
+    // A letter, an emoji, a blank: they do not.
+    expect(joins("e", 1, "a")).toBe("no");
+    expect(joins("e", 1, "😀")).toBe("no");
+    expect(joins("ab", 2, " ")).toBe("no");
+    expect(joins("ab", 2, cp(0x301) + "x".slice(0, 0))).toBe("yes"); // a mark joins, even at the end of the text
+    // Nothing before the cursor: nothing to complete.
+    expect(joins("ab", 0, cp(0x301))).toBe("no");
+    expect(joins("", 0, cp(0x301))).toBe("no");
+    expect(joins("ab", 2, "")).toBe("no");
+    // A column past the end is the end.
+    expect(joins("e", 9, cp(0x301))).toBe("yes");
   });
 });

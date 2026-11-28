@@ -8,6 +8,7 @@ import { resolveMapping } from "../key-resolution.ts";
 import { isTruthy } from "../../tlisp/values.ts";
 import type { TLispValue } from "../../tlisp/types.ts";
 import { log } from "../../utils/logger.ts";
+import { isTextKey } from "./text-key.ts";
 
 const isTruthyResult = (result: any): boolean => {
   if (!result || result._tag !== "Right") return false;
@@ -70,11 +71,10 @@ export async function handleInsertMode(editor: EditorDispatchPort, key: string, 
     });
   }
 
-  // Handle printable characters in insert mode (#142: accept any printable
-  // char including Unicode — was ASCII-only `key <= "~"` which rejected é, 中,
-  // emoji, etc.)
-  const charCode = key.length === 1 ? key.charCodeAt(0) : 0;
-  if (key.length === 1 && charCode >= 32 && charCode !== 127) {
+  // Handle text in insert mode (#142: any printable character, not ASCII
+  // only; #381: not ONE UTF-16 code unit only — an emoji is two, and every
+  // key of a joined sequence is text). isTextKey says what text is.
+  if (isTextKey(key, normalizedKey)) {
     // Clear the splash screen on first keystroke (like vim's intro). The logic
     // lives in T-Lisp (buffers.tlisp::clear-splash-if-present); the handler is a
     // thin router and does no buffer mutation inline.

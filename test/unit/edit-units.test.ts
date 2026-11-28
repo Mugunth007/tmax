@@ -92,6 +92,19 @@ const boundariesOf = (line: string): number[] => {
 
 const cp = (code: number): string => String.fromCodePoint(code);
 
+/** The rule of typing, on a line: each key goes in at the cursor, and the
+ *  cursor is then the first boundary at or after the end of that key. */
+const typeKeys = (line: string, cursor: number, keys: readonly string[]): { text: string; cursor: number } => {
+  let text = line;
+  let at = cursor;
+  for (const key of keys) {
+    text = text.slice(0, at) + key + text.slice(at);
+    const end = at + key.length;
+    at = boundariesOf(text).find((boundary) => boundary >= end) ?? text.length;
+  }
+  return { text, cursor: at };
+};
+
 /** The units of the matrix. `name` is for the test titles. */
 const UNITS: ReadonlyArray<{ name: string; text: string }> = [
   { name: "emoji 😀", text: "😀" },
@@ -440,7 +453,16 @@ describe("#381 the commands", () => {
         const seen = await run(line, i, keys("insert type", i, 1));
         const typed = unitsOf(unit.text);
         const label = `${unit.name}, insert type ${POSITION_NAMES[i]}: `;
-        const expectation: Expectation = { units: [...lineUnits.slice(0, i), ...typed, ...lineUnits.slice(i)], cursor: i + typed.length, label };
+        // The rule of typing, key by key: the key goes in at the cursor, and
+        // the cursor is then the first boundary AT OR AFTER the end of what
+        // was typed — it never goes back over it. Typed before a letter, a
+        // blank, a different unit, the text is the plain insertion. Typed
+        // right before the same unit, a joiner or a flag half completes
+        // BOTH its neighbours (the runtime's rule), the cursor goes past
+        // the character that results, and the keys after it follow there.
+        const after = typeKeys(line, boundariesOf(line)[i]!, keys("insert type", i, 1).slice(1, -1));
+        const cursor = boundariesOf(after.text).indexOf(after.cursor);
+        const expectation: Expectation = { units: unitsOf(after.text), cursor, label };
         for (const defect of defects(line, expectation, seen)) found.push(defect);
       }
       expect(found).toEqual([]);

@@ -1171,6 +1171,18 @@ Return current cursor column number (0-indexed).
 Find the decimal number at or after @var{column} on @var{line}, expanding back to the start of the digit run and including a leading @code{-} only when preceded by a non-digit.  Returns @code{(start-col end-col-exclusive text)}, or nil when no number is found.
 @end deffn
 
+@deffn Function column-after-chars text column count
+Return the column @var{count} characters after @var{column} of @var{text}: the end of the @var{count}th character that starts at or after it, stopping at the end of @var{text}.  A character is what the terminal draws as one (@code{😀}, a family emoji, @code{e} with a combining accent, @code{中}): never one UTF-16 code unit.  A column inside a character is that character's start.  @var{text} is a line of the buffer (@code{(buffer-line (cursor-line))}) or any string.
+@end deffn
+
+@deffn Function column-before-chars text column count
+Return the column @var{count} characters before @var{column} of @var{text}: the start of the @var{count}th character that ends at or before it, stopping at column 0.  The start of the character before the cursor is @code{(column-before-chars text column 1)}.
+@end deffn
+
+@deffn Function char-joins-before text column key
+Return @code{t} when @var{key}, put at @var{column} of @var{text}, completes the character before it instead of starting a new one: a combining mark, a zero-width joiner, an emoji modifier, a variation selector, the second half of a flag.  The replace mode (@kbd{R}) asks it, so that such a key never overwrites the next character.
+@end deffn
+
 @node Editor API --- Text Editing
 @chapter Editor API --- Text Editing
 

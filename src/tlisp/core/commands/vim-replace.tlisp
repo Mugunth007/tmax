@@ -37,7 +37,7 @@ column TO of LINE."
   (let ((n 0))
     (let ((col from))
       (while (< col to)
-        (setq col (column-after-chars line col 1))
+        (setq col (column-after-chars (buffer-line line) col 1))
         (setq n (+ n 1))))
     n))
 
@@ -57,7 +57,7 @@ characters on the line. r<Enter> splits the line (vim semantics)."
                 ;; #381: a character is what the terminal draws as one. The
                 ;; COUNT characters are COUNT of those, never COUNT UTF-16
                 ;; code units, and each goes whole.
-                (let ((end-col (min (column-after-chars line col requested-count) len)))
+                (let ((end-col (min (column-after-chars text col requested-count) len)))
                   (if (<= end-col col)
                     (progn (editor-set-status "") t)
                     (let ((n (if (string= key "Enter") 1 (vim-replace-count-chars line col end-col))))
@@ -99,20 +99,25 @@ char is one replacement, the bookend closes on Escape."
 
 (defun vim-replace-mode-insert-char (ch)
   "Handle one printable char in R mode. Overwrite the WHOLE character at the
-cursor (#381) and advance past it; at EOL it appends."
+cursor (#381) and advance past it; at EOL it appends. A key that completes
+the character before the cursor — a combining mark, a joiner, an emoji
+modifier, the second flag of a pair — is added to it and overwrites nothing."
   (let ((line (cursor-line)))
     (let ((col (cursor-column)))
       (let ((text (buffer-line line)))
         (let ((len (length text)))
-          (if (>= col len)
-            (progn
-              (buffer-insert ch)
-              (cursor-move line (column-after-chars line col 1)))
-            (let ((after (column-after-chars line col 1)))
-              (progn
-                (buffer-replace-range line col line after ch)
-                ;; in the NEW text: right after the typed character
-                (cursor-move line (+ col (length ch)))))))))))
+          (cond
+            ;; buffer-insert leaves the cursor right after the typed key
+            ((and (> col 0) (char-joins-before text col ch))
+              (buffer-insert ch))
+            ((>= col len)
+              (buffer-insert ch))
+            (t
+              (let ((after (column-after-chars text col 1)))
+                (progn
+                  (buffer-replace-range line col line after ch)
+                  ;; in the NEW text: right after the typed character
+                  (cursor-move line (+ col (length ch))))))))))))
 
 (key-bind "R" "(vim-replace-mode-enter)" "normal")
 

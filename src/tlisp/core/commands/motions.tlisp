@@ -544,8 +544,8 @@ char AFTER the boundary. Returns nil if none."
 (defun cursor-step-column (dir)
   "The column one character from the cursor, in direction DIR (-1 left, 1 right)."
   (if (> dir 0)
-    (column-after-chars (cursor-line) (cursor-column) 1)
-    (column-before-chars (cursor-line) (cursor-column) 1)))
+    (column-after-chars (buffer-line (cursor-line)) (cursor-column) 1)
+    (column-before-chars (buffer-line (cursor-line)) (cursor-column) 1)))
 
 (defun cursor-move-visible (dir)
   "Move one display-VISIBLE character in direction DIR per vim-count step (#333)."

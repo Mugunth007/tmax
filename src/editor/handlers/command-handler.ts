@@ -6,6 +6,8 @@
 import type { EditorDispatchPort } from "./editor-dispatch-port.ts";
 import { resolveMapping } from "../key-resolution.ts";
 import { log } from "../../utils/logger.ts";
+import { isTextKey } from "./text-key.ts";
+import { columnBeforeChars } from "../../core/character-units.ts";
 
 // #147: Command-line history (Up/Down navigation).
 const commandHistory: string[] = [];
@@ -40,14 +42,18 @@ export async function handleCommandMode(editor: EditorDispatchPort, key: string,
     });
   }
 
-  if (key.length === 1 && key >= " " && key <= "~") {
+  // #381: text is whatever isTextKey says — é, 中, an emoji (a file name) —
+  // not ASCII only.
+  if (isTextKey(key, normalizedKey)) {
     // Add character to command line
     editor.applyUpdate({ type: "AppendCommandLine", char: key });
     return; // Don't process this key further
   } else if (normalizedKey === "Backspace") {
-    // Remove last character from command line
+    // Remove the last CHARACTER from the command line (#381: whole, never one
+    // UTF-16 code unit of an emoji or of e + accent).
     const model = editor.getModel();
-    editor.applyUpdate({ type: "SetCommandLine", value: model.commandLine.slice(0, -1) });
+    const line = model.commandLine;
+    editor.applyUpdate({ type: "SetCommandLine", value: line.slice(0, columnBeforeChars(line, line.length, 1)) });
     return; // Don't process this key further
   } else if (normalizedKey === "Escape") {
     editor.applyUpdate({ type: "SetMode", mode: "normal" });

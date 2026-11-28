@@ -12,7 +12,7 @@ import { snapToVisibleColumn, wikiDisplayActive, type WikiDisplayGate } from "..
 import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import { Either } from "../../utils/task-either.ts";
-import { columnAfterChars, columnBeforeChars } from "../../core/character-units.ts";
+import { columnAfterChars, columnBeforeChars, joinsCharacterBefore } from "../../core/character-units.ts";
 import {
   validateArgsCount,
   validateArgType,
@@ -259,22 +259,28 @@ export function createCursorOps(
    * 中, an emoji with its sequence, a base with its marks). COUNT UTF-16
    * code units are not COUNT characters, and T-Lisp has no way to learn
    * where a character ends — `length`, `substring` and `string-char-at`
-   * count code units. These two answer the question the motions ask: where
-   * is the column COUNT characters after (before) LINE COL. The walk stops
-   * at the end of the line (at column 0). A column inside a character is
-   * that character's start.
-   * Usage: (column-after-chars LINE COL COUNT) → number
-   *        (column-before-chars LINE COL COUNT) → number
+   * count code units. These two answer the question the commands ask: where
+   * is the column COUNT characters after (before) column COL of TEXT — a
+   * line of the buffer, a minibuffer's input. The walk stops at the end of
+   * the text (at column 0). A column inside a character is that character's
+   * start; a column past the end of the text is its end.
+   * Usage: (column-after-chars TEXT COL COUNT) → number
+   *        (column-before-chars TEXT COL COUNT) → number
    */
-  const columnOfChars = (name: string, step: (line: string, column: number, count: number) => number) =>
+  const columnOfChars = (name: string, step: (text: string, column: number, count: number) => number) =>
     (args: TLispValue[]): Either<AppError, TLispValue> => {
       const argsValidation = validateArgsCount(args, 3, name);
       if (Either.isLeft(argsValidation)) {
         return Either.left(argsValidation.left);
       }
 
+      const textArg = args[0]!;
+      const textValidation = validateArgType(textArg, "string", 0, name);
+      if (Either.isLeft(textValidation)) {
+        return Either.left(textValidation.left);
+      }
       const numbers: number[] = [];
-      for (let i = 0; i < 3; i++) {
+      for (let i = 1; i < 3; i++) {
         const arg = args[i]!;
         const validation = validateArgType(arg, "number", i, name);
         if (Either.isLeft(validation)) {
@@ -283,20 +289,39 @@ export function createCursorOps(
         numbers.push(arg.value as number);
       }
 
-      const line = numbers[0]!;
-      const column = numbers[1]!;
-      const count = numbers[2]!;
-      const currentBuffer = getCurrentBuffer();
-      const bufferValidation = validateBufferExists(currentBuffer);
-      if (Either.isLeft(bufferValidation)) {
-        return Either.left(bufferValidation.left);
-      }
-      const lineResult = currentBuffer!.getLine(line);
-      const text = Either.isRight(lineResult) ? lineResult.right : "";
-      return Either.right(createNumber(step(text, column, Math.max(0, count))));
+      return Either.right(createNumber(step(textArg.value as string, numbers[0]!, Math.max(0, numbers[1]!))));
     };
 
   api.set("column-after-chars", columnOfChars("column-after-chars", columnAfterChars));
+  api.set("column-before-chars", columnOfChars("column-before-chars", columnBeforeChars));
+
+  /**
+   * char-joins-before - #381 factual scan. Does KEY, put at column COL of
+   * TEXT, complete the character before it (a combining mark, a joiner, a
+   * modifier, the second flag of a pair) instead of starting a new one?
+   * T-Lisp cannot know: what makes one character is the runtime's answer.
+   * The replace mode asks it, so that the modifier of an emoji never
+   * overwrites the next character.
+   * Usage: (char-joins-before TEXT COL KEY) → t | nil
+   */
+  api.set("char-joins-before", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    const name = "char-joins-before";
+    const argsValidation = validateArgsCount(args, 3, name);
+    if (Either.isLeft(argsValidation)) {
+      return Either.left(argsValidation.left);
+    }
+    const strings: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const arg = args[i]!;
+      const type = i === 1 ? "number" : "string";
+      const validation = validateArgType(arg, type, i, name);
+      if (Either.isLeft(validation)) {
+        return Either.left(validation.left);
+      }
+      strings.push(arg.value as string);
+    }
+    return Either.right(createBoolean(joinsCharacterBefore(strings[0]!, Number(strings[1]), strings[2]!)));
+  });
   api.set("column-before-chars", columnOfChars("column-before-chars", columnBeforeChars));
 
   api.set("cursor-move", (args: TLispValue[]): Either<AppError, TLispValue> => {
