@@ -115,3 +115,113 @@ export function padAnsiToWidth(text: string, width: number): string {
   if (sw >= width) return text;
   return text + " ".repeat(width - sw);
 }
+
+// ── #379: the units of a rendered row ─────────────────────────────────────
+// A rendered row is text with escape sequences in it. Three rules of the
+// render path work on such a row — where the block cursor goes, where the
+// ghost text is spliced in, where a row is cut — and all three must never
+// split an escape sequence, a surrogate pair, or a base character from its
+// combining marks. They share this one reading of a row: a list of TOKENS.
+
+/** One token of a rendered row. An escape sequence takes no cell; a unit is
+ *  one character as the terminal draws it (a wide character, an emoji with
+ *  its sequence, a base with its marks). `index` is the token's offset in the
+ *  row string, `cell` the screen cell it starts at. */
+export interface RowToken {
+  kind: "escape" | "unit";
+  text: string;
+  index: number;
+  cell: number;
+  width: number;
+}
+
+const graphemeSegmenter: Intl.Segmenter | undefined =
+  typeof Intl === "object" && Intl !== null && typeof (Intl as { Segmenter?: unknown }).Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : undefined;
+
+/** The units of TEXT, which holds no escape sequence: graphemes when the
+ *  runtime can find them, code points otherwise (Bun before 1.4). */
+function graphemesOf(text: string): string[] {
+  if (graphemeSegmenter) return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
+  return Array.from(text);
+}
+
+/** The end of the escape sequence that starts at row[i] (the index after its last byte). */
+function escapeEnd(row: string, i: number): number {
+  const next = row.charCodeAt(i + 1);
+  if (next === 0x5b /* [ */) {
+    // CSI: parameters and intermediates, then a final byte 0x40–0x7E.
+    let j = i + 2;
+    while (j < row.length && !(row.charCodeAt(j) >= 0x40 && row.charCodeAt(j) <= 0x7e)) j++;
+    return Math.min(row.length, j + 1);
+  }
+  if (next === 0x5d /* ] */) {
+    // OSC: until BEL, or ESC \.
+    for (let j = i + 2; j < row.length; j++) {
+      if (row.charCodeAt(j) === 0x07) return j + 1;
+      if (row.charCodeAt(j) === 0x1b && row.charCodeAt(j + 1) === 0x5c) return j + 2;
+    }
+    return row.length;
+  }
+  // Any other two-byte sequence.
+  return i + 2;
+}
+
+/** Read a rendered row as tokens: its escape sequences and its character units. */
+export function tokenizeRow(row: string): RowToken[] {
+  const tokens: RowToken[] = [];
+  let index = 0;
+  let cell = 0;
+  while (index < row.length) {
+    if (row.charCodeAt(index) === 0x1b) {
+      const end = escapeEnd(row, index);
+      tokens.push({ kind: "escape", text: row.slice(index, end), index, cell, width: 0 });
+      index = end;
+      continue;
+    }
+    // The run of plain text up to the next escape.
+    let runEnd = row.indexOf("\x1b", index);
+    if (runEnd === -1) runEnd = row.length;
+    for (const unit of graphemesOf(row.slice(index, runEnd))) {
+      tokens.push({ kind: "unit", text: unit, index, cell, width: stringWidth(unit) });
+      index += unit.length;
+      cell += tokens[tokens.length - 1]!.width;
+    }
+  }
+  return tokens;
+}
+
+/** Is this escape sequence the SGR reset (it ends every style this renderer writes)? */
+export function isSgrReset(token: RowToken): boolean {
+  return token.text === "\x1b[0m" || token.text === "\x1b[m";
+}
+
+/** The screen cell of a cursor at COLUMN of TEXT: the visible width of the
+ *  text before it (#379 rule 1: a cursor position is the cell where the next
+ *  character starts; the buffer's column counts characters, a cell counts
+ *  terminal columns). Column is clamped to the text. */
+export function cursorCellOf(text: string, column: number): number {
+  if (column <= 0) return 0;
+  if (column >= text.length) {
+    // At or past the end of the text: the width of the text, then one blank
+    // cell per position beyond it (a plain line gives the column itself).
+    return stringWidth(text) + (column - text.length);
+  }
+  let end = column;
+  // A column between the two halves of a surrogate pair is inside one
+  // character: the cursor is taken to the start of that character, where the
+  // block then covers the whole unit (rule 2).
+  if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+    end -= 1;
+  }
+  return stringWidth(text.slice(0, end));
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}

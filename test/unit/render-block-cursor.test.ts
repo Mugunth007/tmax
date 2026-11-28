@@ -1,0 +1,269 @@
+/**
+ * @file render-block-cursor.test.ts
+ * @description #378 / #379 — the block cursor function (members 1 to 5 of #379).
+ *
+ * THE RULE (#379, "one rule for a cursor column that is inside or at the
+ * end of a wide character"; it is the rule the tests of #328 expect):
+ *
+ *   1. A cursor position is the cell where the NEXT character starts. Its
+ *      screen cell is the visible width of the text before the cursor's
+ *      column. (The buffer's column counts characters; a cell counts
+ *      columns of the terminal. They differ as soon as a wide character
+ *      is before the cursor: after `- 《` the column is 3, the cell is 4.)
+ *   2. The block cursor paints the CHARACTER UNIT that starts at that
+ *      cell, whole: both cells of a wide character, a surrogate pair, a
+ *      base with its combining marks. A cell that falls inside a wide unit
+ *      (a caller that passes such a cell) puts the block ON that unit.
+ *   3. When no unit starts at the cell (the cursor is past the end of the
+ *      row), a block is appended on a blank cell, and nothing of the row is
+ *      painted over. The first byte of the row is never painted over.
+ *
+ * Driven through `renderBufferLines` (the function itself is not exported).
+ * The cursor's block is the dark theme's cursor face: 38;5;16 on 48;5;231,
+ * closed by a reset.
+ */
+import { describe, test, expect } from "bun:test";
+import { TextBufferImpl } from "../../src/core/buffer.ts";
+import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
+import { renderBufferLines, getCursorScreenOffset } from "../../src/frontend/render/buffer-lines.ts";
+
+const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+const showEsc = (row: string): string => row.replace(/\x1b/g, "ESC");
+const cells = (text: string): number => Bun.stringWidth(text);
+
+/** The cursor face, the cell, then the reset. */
+const CURSOR_CELL = /\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/;
+
+/** Where the block cursor is on a row: the text of its cell and the cell it starts at. */
+function cursorCell(row: string): { text: string; at: number } | undefined {
+  const m = CURSOR_CELL.exec(row);
+  if (!m) return undefined;
+  return { text: m[1]!, at: cells(stripAnsi(row.slice(0, m.index))) };
+}
+
+interface Options { lineNumbers?: boolean; highlight?: [number, number]; wrap?: boolean; ghost?: string }
+
+function state(line: string, column: number, options: Options = {}): EditorState {
+  const s = {
+    currentBuffer: TextBufferImpl.create(line + "\nsecond"),
+    cursorPosition: { line: 0, column },
+    mode: "insert",
+    statusMessage: "",
+    viewportTop: 0,
+    config: {
+      theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100,
+      showLineNumbers: !!options.lineNumbers, relativeLineNumbers: false, wordWrap: !!options.wrap,
+    },
+    commandLine: "",
+    mxCommand: "",
+    currentFilename: "note.md",
+    currentMajorMode: "fundamental",
+    activeMinorModes: options.wrap ? ["visual-line"] : [],
+  } as unknown as EditorState;
+  if (options.ghost) {
+    (s as { ghostText?: string }).ghostText = options.ghost;
+    (s as { ghostAnchor?: { line: number; column: number } }).ghostAnchor = { line: 0, column };
+  }
+  return s;
+}
+
+function spans(line: string, options: Options): HighlightSpan[][] | undefined {
+  if (!options.highlight) return undefined;
+  const [from, to] = options.highlight;
+  // The highlight is given in CHARACTERS, as the syntax highlighter does.
+  const start = Array.from(line).slice(0, from).join("").length;
+  const end = Array.from(line).slice(0, to).join("").length;
+  return [[{ start, end, style: { fg: "#56b6c2" } }]];
+}
+
+/** The first row of the screen, with the cursor on it. */
+function row(line: string, column: number, options: Options = {}, width = 20): string {
+  return renderBufferLines(state(line, column, options), width, 3, spans(line, options))[0]!;
+}
+
+function expectIntact(rowText: string): void {
+  // No colour code printed as text, no ESC that starts no sequence, no half of a surrogate pair.
+  expect(/(^|[^\x1b])\[[0-9;]+m/.test(rowText)).toBe(false);
+  expect(/\x1b[^\[\]]/.test(rowText)).toBe(false);
+  expect(rowText).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+}
+
+describe("#378 member 1 — a cursor column at the right half of a wide cell", () => {
+  test("x中y, the cursor after 中 (column 2): the block is on y, the character at the cursor", () => {
+    const r = row("x中y", 2);
+    const cell = cursorCell(r);
+    expect(cell?.text).toBe("y"); // before: "x", the character BEFORE the wide one
+    expect(cell?.at).toBe(3);
+    expectIntact(r);
+  });
+
+  test("a中b, the cursor after 中 (column 2): the block is on b", () => {
+    expect(cursorCell(row("a中b", 2))?.text).toBe("b");
+  });
+
+  test("- 《 with a highlight on `- `, the cursor after 《 (column 3): the block is the blank after 《", () => {
+    // The user's case: `- 《` typed in a list, the row begins with a colour code.
+    const r = row("- 《", 3, { highlight: [0, 2] });
+    const cell = cursorCell(r);
+    expect(cell?.text).toBe(" "); // before: the ESC of the colour code
+    expect(cell?.at).toBe(4);
+    expect(showEsc(r)).toContain("ESC[38;2;86;182;194m- ESC[0m《"); // the row is intact
+    expectIntact(r);
+  });
+
+  test("the same with line numbers: the gutter of the row is intact", () => {
+    const r = row("- 《", 3, { highlight: [0, 2], lineNumbers: true });
+    expect(stripAnsi(r).startsWith(" 1 │- 《")).toBe(true); // before: the gutter was overpainted
+    expect(cursorCell(r)?.at).toBe(4 + 4);
+    expectIntact(r);
+  });
+
+  test("a row that starts with a colour code, then `- ` and a wide character: the cursor at every column 0 to 6", () => {
+    for (const wide of ["《", "中"]) {
+      for (let col = 0; col <= 6; col++) {
+        for (const lineNumbers of [false, true]) {
+          const r = row(`- ${wide}`, col, { highlight: [0, 2], lineNumbers });
+          const cell = cursorCell(r);
+          expect(cell, `${wide} col ${col}`).toBeDefined();
+          expect(cell!.text.includes("\x1b"), `${wide} col ${col}: ESC inside the cursor cell`).toBe(false);
+          expect(cell!.text, `${wide} col ${col}: the cursor cell holds nothing`).not.toBe("");
+          expectIntact(r);
+          expect(cells(stripAnsi(r)), `${wide} col ${col}: the row is ${cells(stripAnsi(r))} cells`).toBe(20);
+        }
+      }
+    }
+  });
+});
+
+describe("#379 member 2 — the cursor on an emoji: the surrogate pair is one character", () => {
+  test("x😀y, the cursor before the emoji (column 1): the cell holds the whole emoji", () => {
+    const r = row("x😀y", 1);
+    expect(cursorCell(r)?.text).toBe("😀"); // before: the high half alone
+    expectIntact(r);
+    expect(stripAnsi(r)).toBe("x😀y".padEnd(20));
+  });
+
+  test("😀x, the cursor at column 0: the cell holds the whole emoji", () => {
+    expect(cursorCell(row("😀x", 0))?.text).toBe("😀");
+  });
+
+  test("x😀y, the cursor after the emoji (column 3): the block is on y", () => {
+    const cell = cursorCell(row("x😀y", 3));
+    expect(cell?.text).toBe("y");
+    expect(cell?.at).toBe(3);
+  });
+
+  test("a column between the two halves of a surrogate pair (column 2) is inside the emoji: the block covers the emoji", () => {
+    // One character: the cursor cannot stand in the middle of it. Rule 2.
+    const cell = cursorCell(row("x😀y", 2));
+    expect(cell?.text).toBe("😀");
+    expect(cell?.at).toBe(1);
+  });
+
+  test("a ZWJ sequence is one character", () => {
+    const family = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+    expect(cursorCell(row(`x${family}y`, 1))?.text).toBe(family);
+  });
+});
+
+describe("#379 member 3 — a base character and its combining marks are one unit", () => {
+  const E_MARK = "e\u0301"; // e + COMBINING ACUTE ACCENT
+
+  test("the cursor on the base (column 0): the cell holds the base and its mark", () => {
+    const r = row(`${E_MARK}x`, 0);
+    expect(cursorCell(r)?.text).toBe(E_MARK); // before: the mark followed the reset, apart from its base
+    expectIntact(r);
+  });
+
+  test("the cursor between the base and its mark (column 1): the block is on the next unit, and the mark stays with its base", () => {
+    // The cell of column 1 is cell 1 (the mark adds no width): the unit that
+    // starts there is `x`. `e` + mark is painted together before it.
+    const r = row(`${E_MARK}x`, 1);
+    expect(cursorCell(r)?.text).toBe("x"); // before: the combining mark alone
+    expect(showEsc(r)).not.toMatch(/48;5;231ḿ/);
+    expect(stripAnsi(r)).toBe(stripAnsi(row(`${E_MARK}x`, 2))); // the same cells as without the cursor on them
+  });
+
+  test("several marks on one base", () => {
+    const unit = "q\u0301\u0323"; // q + two combining marks
+    expect(cursorCell(row(`${unit}z`, 0))?.text).toBe(unit);
+    expect(cursorCell(row(`${unit}z`, 1))?.text).toBe("z");
+  });
+});
+
+describe("#379 member 4 — the block cursor on a wide character covers both of its cells", () => {
+  test("中a, the cursor on 中: the cell is 中, the row keeps its width", () => {
+    const plain = row("中a", 5);
+    const r = row("中a", 0);
+    expect(cursorCell(r)?.text).toBe("中");
+    expect(cells(stripAnsi(r))).toBe(20);
+    expect(stripAnsi(r)).toBe(stripAnsi(plain)); // both cells of 中 are still there
+  });
+
+  test("《 alone: the block is the whole row's content", () => {
+    expect(stripAnsi(row("《", 0)).startsWith("《")).toBe(true);
+  });
+});
+
+describe("#379 member 4 — when no position is found, the block is appended", () => {
+  test("a cursor past the truncated row: the first byte of the row is not painted over; the block is the last cell", () => {
+    const line = "abcdefghijklmnopqrstuvwxyz";
+    const without = stripAnsi(renderBufferLines(state(line, 1), 10, 3)[0]!);
+    const r = row(line, 26, {}, 10);
+    const cell = cursorCell(r);
+    expect(stripAnsi(r).startsWith(without)).toBe(true); // before: the block replaced the first character
+    expect(cell?.text).toBe(" ");
+    expect(cell?.at).toBe(cells(without));
+  });
+
+  test("a cursor past the end of a row that has room: the block is on the padding after the text", () => {
+    const cell = cursorCell(row("ab", 2));
+    expect(cell?.text).toBe(" ");
+    expect(cell?.at).toBe(2);
+    expect(cells(stripAnsi(row("ab", 2)))).toBe(20);
+  });
+});
+
+describe("the cursor function keeps what it had", () => {
+  test("a highlighted row keeps its colour to the right of the cursor", () => {
+    const r = row("- 《", 0, { highlight: [0, 2] });
+    expect(showEsc(r)).toMatch(/48;5;231m-ESC\[0mESC\[38;2;86;182;194m ESC\[0m《/);
+  });
+
+  test("plain ASCII is unchanged: the block is on the character at the cursor", () => {
+    for (let col = 0; col < 5; col++) {
+      const cell = cursorCell(row("hello", col));
+      expect(cell?.text).toBe("hello"[col]);
+      expect(cell?.at).toBe(col);
+    }
+    expect(stripAnsi(row("hello", 1))).toBe("hello".padEnd(20));
+  });
+
+  test("an empty row: the block is the first cell", () => {
+    const cell = cursorCell(row("", 0));
+    expect(cell?.text).toBe(" ");
+    expect(cell?.at).toBe(0);
+  });
+});
+
+describe("#379 — the hardware cursor column follows the same rule", () => {
+  test("after a wide character the column is a cell, not a character count", () => {
+    // Column 2 of x中y is cell 3.
+    expect(getCursorScreenOffset(state("x中y", 2), 3, 20).col).toBe(3);
+    expect(getCursorScreenOffset(state("x😀y", 3), 3, 20).col).toBe(3);
+    // A column inside the surrogate pair is the emoji's own cell.
+    expect(getCursorScreenOffset(state("x😀y", 2), 3, 20).col).toBe(1);
+    expect(getCursorScreenOffset(state("éx", 1), 3, 20).col).toBe(1); // the mark adds no width
+    // At the end of `- 《` (the user's case).
+    expect(getCursorScreenOffset(state("- 《", 3), 3, 20).col).toBe(4);
+  });
+
+  test("with line numbers the gutter is added", () => {
+    expect(getCursorScreenOffset(state("x中y", 2, { lineNumbers: true }), 3, 20).col).toBe(4 + 3);
+  });
+
+  test("plain ASCII is unchanged", () => {
+    expect(getCursorScreenOffset(state("hello", 2), 3, 20)).toEqual({ row: 0, col: 2 });
+    expect(getCursorScreenOffset(state("hello", 5), 3, 20).col).toBe(5);
+  });
+});

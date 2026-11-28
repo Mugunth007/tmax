@@ -13,7 +13,11 @@ import { computeLayout, renderSeparators, type WindowCell } from "./window-layou
 import { wikiDisplayActive, transformWikiLine } from "./wiki-display.ts";
 import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
-import { charWidth, stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth } from "./width.ts";
+import {
+  stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
+  cursorCellOf, isSgrReset, tokenizeRow,
+  type RowToken,
+} from "./width.ts";
 
 function getLineCount(state: EditorState): number {
   const result = state.currentBuffer?.getLineCount();
@@ -305,6 +309,9 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   const viewportLeft = getVisibleViewportLeft(state, Math.max(1, contentWidth - gw));
   const row = Math.max(0, Math.min(bufferHeight - 1, state.cursorPosition.line - viewportTop));
   let cursorColumn = state.cursorPosition.column;
+  // The text the cursor's line is rendered from (the display text when the
+  // wiki-link transform below changes it): the cell is measured on it.
+  let lineText = getLine(state, state.cursorPosition.line) ?? "";
   // SPEC-119: when the wiki-link display transform is active, the rendered
   // line is shorter than the buffer line — map the cursor column into
   // display coordinates (delimiters are zero-width; visible text maps 1:1).
@@ -326,10 +333,15 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
         makeWikiLinkResolver(buffer, state.currentFilename),
       );
       const t = transformWikiLine(line.right, spans[state.cursorPosition.line]);
-      if (t.changed) cursorColumn = t.mapCol(cursorColumn);
+      if (t.changed) {
+        cursorColumn = t.mapCol(cursorColumn);
+        lineText = t.text;
+      }
     }
   }
-  const col = gw + Math.max(0, cursorColumn - viewportLeft);
+  // #379 rule 1: the same screen cell the block cursor is painted at — the
+  // visible width of the line before the cursor, not its character count.
+  const col = gw + Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft);
   return { row, col };
 }
 
@@ -386,65 +398,50 @@ function isMarkdownHeading(line: string): boolean {
   return count >= 1 && count <= 6 && line[count] === " ";
 }
 
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const CURSOR_FACE = { fg: "black", bg: "white" } as const;
 
-function renderWithBlockCursor(text: string, cursorCol: number): string {
-  if (cursorCol < 0) return text;
-  if (cursorCol >= stringWidth(text)) {
-    return text + style(" ", { fg: "black", bg: "white" });
-  }
-  let visiblePos = 0;
-  let i = 0;
-  while (i < text.length) {
-    if (visiblePos === cursorCol) break;
-    visiblePos += charWidth(text[i]!);
-    i++;
-  }
-  const before = text.slice(0, i);
-  const ch = text[i]!;
-  const after = text.slice(i + 1);
-  return before + style(ch, { fg: "black", bg: "white" }) + after;
-}
-
-function renderWithBlockCursorAnsi(text: string, cursorCol: number): string {
-  if (cursorCol < 0) return text;
-  const stripped = text.replace(ANSI_RE, "");
-  if (cursorCol >= stringWidth(stripped)) {
-    return text + style(" ", { fg: "black", bg: "white" });
-  }
-  // Walk through text tracking visual column position. Active SGR state is
-  // accumulated (a full reset empties it): the cursor's own style ends with
-  // a reset, so WITHOUT re-emitting the active state the remainder of a
-  // highlighted line lost its colors — the cursor line rendered plain right
-  // of the cursor cell, which read as "no syntax highlighting" on the
-  // cursor's line (#335 follow-up, caught live in the demo tab).
-  let visiblePos = 0;
-  let i = 0;
-  let splitPoint = 0;
+/**
+ * Paint the block cursor on a rendered row (#378, #379 members 1 to 4).
+ *
+ * THE RULE (#379; it is the rule the tests of #328 expect):
+ *   1. A cursor position is the cell where the NEXT character starts. Its
+ *      screen cell is the visible width of the text before the cursor's
+ *      column; the callers convert the column (`cursorCellOf`). CURSOR_CELL
+ *      is that screen cell, relative to the row.
+ *   2. The block paints the CHARACTER UNIT that starts at that cell, whole:
+ *      both cells of a wide character, a surrogate pair, a base with its
+ *      combining marks. A cell that falls inside a wide unit (a caller that
+ *      passes such a cell) puts the block ON that unit.
+ *   3. When no unit starts at or covers the cell (the cursor is past the end
+ *      of the row), a block is appended on a blank cell and nothing of the
+ *      row is painted over.
+ *
+ * The row is read as tokens (`tokenizeRow`), so no escape sequence, no
+ * surrogate pair and no base+marks unit is ever split. The SGR state that
+ * is active at the cursor is re-emitted after the cursor's own style (which
+ * ends with a reset): without it the rest of a highlighted line lost its
+ * colours — the cursor line rendered plain to the right of the cursor
+ * (#335 follow-up, caught live in the demo tab).
+ */
+function renderWithBlockCursorAnsi(text: string, cursorCell: number): string {
+  if (cursorCell < 0) return text;
+  let unit: RowToken | undefined;
   let activeSgr = "";
-  while (i < text.length) {
-    if (text[i] === "\x1b") {
-      const end = text.indexOf("m", i);
-      if (end === -1) break;
-      const seq = text.slice(i, end + 1);
-      activeSgr = seq === "\x1b[0m" ? "" : activeSgr + seq;
-      i = end + 1;
+  for (const token of tokenizeRow(text)) {
+    if (token.kind === "escape") {
+      activeSgr = isSgrReset(token) ? "" : activeSgr + token.text;
       continue;
     }
-    if (visiblePos === cursorCol) {
-      splitPoint = i;
+    // The first unit that covers the cursor's cell.
+    if (token.cell + token.width > cursorCell) {
+      unit = token;
       break;
     }
-    visiblePos += charWidth(text[i]!);
-    i++;
   }
-  if (visiblePos < cursorCol) {
-    return text + style(" ", { fg: "black", bg: "white" });
-  }
-  const before = text.slice(0, splitPoint);
-  const ch = text[splitPoint]!;
-  const after = text.slice(splitPoint + 1);
-  return before + style(ch, { fg: "black", bg: "white" }) + activeSgr + after;
+  if (!unit) return text + style(" ", CURSOR_FACE);
+  const before = text.slice(0, unit.index);
+  const after = text.slice(unit.index + unit.text.length);
+  return before + style(unit.text, CURSOR_FACE) + activeSgr + after;
 }
 
 function renderSingleWindow(
@@ -534,7 +531,11 @@ function renderSingleWindow(
       }
     }
 
-    const effectiveCursorCol = isCurrentLine ? Math.max(0, displayCursor - viewportLeft) : -1;
+    // #379 rule 1: the cursor's SCREEN CELL (the visible width of the text
+    // before the column), then the horizontal scroll, which is in cells too.
+    const effectiveCursorCol = isCurrentLine
+      ? Math.max(0, cursorCellOf(displayLine, displayCursor) - viewportLeft)
+      : -1;
 
     if (displaySpans && displaySpans.length > 0) {
       if (viewportLeft > 0) {
