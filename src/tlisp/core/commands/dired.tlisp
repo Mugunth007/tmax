@@ -25,7 +25,7 @@
 ;; that was current when dired was opened.
 
 (major-mode-register "dired" '() nil '() '())
-(major-mode-doc "dired" "Directory editor (RFC-041 #360 phase 1): vim-motion file management over a read-only listing.")
+(major-mode-doc "dired" "Directory editor (RFC-041 #360 phase 1): vim-motion file management over a read-only listing. j and k move, l or Enter opens, h goes up, q leaves; d marks an entry for deletion, u unmarks, x shows the plan (y asks the question: yes deletes, Enter on the empty input cancels), g reads the directory again, + makes a directory, R renames, C copies. A mark belongs to the entry: when the entry is replaced under the same name, the mark is dropped by the next g (x refuses the replacement) — mark the replacement again to delete it.")
 
 (defvar dired-return-buffer nil
   "The buffer to restore on q (set when dired opens from another buffer).")

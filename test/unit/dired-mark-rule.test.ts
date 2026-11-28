@@ -267,8 +267,10 @@ describe("#370: the rule is written down (the mode's documentation and the manua
     const info = readFileSync(join(ROOT, "docs/tmax/tmax.info"), "utf8");
     for (const [name, text] of [["texinfo", texinfo], ["info", info]] as const) {
       expect(text, name).toMatch(name === "texinfo" ? /^@node Dired$/m : /^File: .*Node: Dired/m);
-      expect(text, name).toMatch(/replaced under the same name/);
-      expect(text, name).toMatch(/mark is dropped/);
+      // The rule in one sentence; makeinfo re-wraps a paragraph's lines,
+      // so the words are compared with the line breaks folded.
+      const words = text.replace(/\s+/g, " ");
+      expect(words, name).toMatch(/when the entry is replaced under the same name, the mark is dropped/);
     }
   });
 
@@ -278,11 +280,13 @@ describe("#370: the rule is written down (the mode's documentation and the manua
     executeTlisp(ed, "(info)");
     await ed.handleKey("i");
     expect(ed.getState().mode).toBe("mx");
-    const rows = (ed.getState().minibufferView?.rows ?? []).map(row => row.segments.map(s => s.text).join(""));
-    expect(rows).toContain("Dired"); // the node's title, among the manual's nodes
+    // The prompt lists the manual's nodes (its first rows); with the name
+    // typed, the node is among the candidates.
     executeTlisp(ed, '(minibuffer-set-input "Dired")');
+    const rows = (ed.getState().minibufferView?.rows ?? []).map(row => row.segments.map(s => s.text).join(""));
+    expect(rows.some(row => row.trim() === "Dired")).toBe(true);
     executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
     expect(str(ed, "(buffer-line 0)")).toContain("Node: Dired");
-    expect(str(ed, "(buffer-text)")).toContain("replaced under the same name");
+    expect(str(ed, "(buffer-text)").replace(/\s+/g, " ")).toContain("when the entry is replaced under the same name, the mark is dropped");
   });
 });

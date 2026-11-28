@@ -73,7 +73,8 @@ This manual describes tmax version @value{VERSION}.
 * Search and Replace::          Finding and replacing text.
 * Kill Ring::                   Emacs-style clipboard history.
 * Buffer Management::           Working with multiple buffers.
-* Configuration::               Customizing tmax with init files.
+* Dired::                        Managing the files of a directory.
+* Configuration::              Customizing tmax with init files.
 * Plugin System::               Extending tmax with plugins.
 * Frontends::                   TUI, Ink, and Steep frontends.
 * Troubleshooting::             Common problems and their solutions.
@@ -1332,6 +1333,81 @@ A gap buffer maintains a gap (empty space) at the cursor position,
 making insertions and deletions at the cursor O(1) operations.  Moving
 the cursor moves the gap, which is an O(n) operation where n is the
 distance moved.
+
+@c ============================================================
+@node Dired
+@chapter Dired
+@cindex dired
+@cindex directory editor
+
+@dfn{Dired} lists a directory in the read-only buffer @code{*Dired*},
+one entry a line, and manages the entries with vim-motion keys.  Open
+it with @kbd{SPC p d} (the project root), with the command line
+@code{:dired} (with a directory name: that directory), or with
+@kbd{M-x dired}.
+
+@table @kbd
+@item j
+Move down an entry.
+@item k
+Move up an entry.
+@item l
+Open the entry: a file in a buffer, a directory in its own listing.
+@key{RET} and @kbd{o} do the same.
+@item h
+Go up to the parent directory.
+@item g
+Read the directory again.
+@item d
+Mark the entry for deletion (a @code{D} before its name) and move down.
+@item u
+Take the mark off the entry and move down.
+@item x
+Show the plan for the marked entries, in the buffer
+@code{*Dired-Delete-Plan*}.
+@item +
+Make a directory.
+@item R
+Rename the entry.
+@item C
+Copy the entry.
+@item q
+Close the listing and return to the previous buffer.
+@end table
+
+@section A mark belongs to the entry
+
+A mark is put on an entry, not on its name or on its line: @kbd{d}
+records which entry it is (its kind, its device and its inode number).
+
+The rule: when the entry is replaced under the same name, the
+mark is dropped.  Another file, another directory, a file where a
+directory was, a link put in its place: none of them inherits the
+mark.  After @kbd{g} the replacement is listed without a @code{D}; to delete it,
+mark it again.  Until then the listing is a snapshot and still shows
+the old @code{D}, but @kbd{x} refuses the entry: the replacement is
+not deleted.
+
+An entry that was not replaced keeps its mark, also when only its
+content changed.  An entry that was removed takes its mark with it.
+
+@section Deleting marked entries
+
+@kbd{x} deletes nothing by itself.  It shows the plan, the entries
+with their marks.  In the plan buffer:
+
+@table @kbd
+@item y
+Ask the question.  It opens with an empty input.  @key{RET} on the
+empty input cancels; the word @code{yes} deletes the planned entries.
+@item n
+@itemx q
+@itemx @key{ESC}
+Leave the plan.  Nothing is deleted and the marks stay.
+@end table
+
+The root directory, the home directory and the working directory are
+never deleted.
 
 @c ============================================================
 @node Configuration
