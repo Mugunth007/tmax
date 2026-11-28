@@ -1,5 +1,5 @@
 (defmodule editor/commands/motions
-  (export vim-begin-find vim-find-pending-p vim-reset-find-pending vim-opposite-direction vim-move-to-position vim-find-target-with vim-dispatch-find-target vim-repeat-find vim-repeat-find-reverse vim-match-bracket paragraph-previous paragraph-next scroll-cursor-top scroll-cursor-center scroll-cursor-bottom scroll-column-left scroll-column-right scroll-cursor-start scroll-cursor-end vim-gg vim-G vim-window-top vim-window-middle vim-window-bottom vim-scroll-line-down vim-scroll-line-up vim-sentence-next vim-sentence-previous vim-section-next vim-section-previous vim-section-end-next vim-section-end-previous cursor-skip-hidden cursor-move-visible)
+  (export cursor-step-column vim-begin-find vim-find-pending-p vim-reset-find-pending vim-opposite-direction vim-move-to-position vim-find-target-with vim-dispatch-find-target vim-repeat-find vim-repeat-find-reverse vim-match-bracket paragraph-previous paragraph-next scroll-cursor-top scroll-cursor-center scroll-cursor-bottom scroll-column-left scroll-column-right scroll-cursor-start scroll-cursor-end vim-gg vim-G vim-window-top vim-window-middle vim-window-bottom vim-scroll-line-down vim-scroll-line-up vim-sentence-next vim-sentence-previous vim-section-next vim-section-previous vim-section-end-next vim-section-end-previous cursor-skip-hidden cursor-move-visible)
 
 ;; motions.tlisp -- Vim motions and find-char state owned by T-Lisp
 
@@ -537,12 +537,22 @@ char AFTER the boundary. Returns nil if none."
 ;; count to RAW columns and skipping once lands 3l elsewhere than lll (the
 ;; hidden zone eats visible steps). Move one column per count step, skipping
 ;; zero-width zones after EACH step — 3l === l l l exactly.
+;; #381: one step is one CHARACTER — what the terminal draws as one (an
+;; emoji, a base with its marks: several UTF-16 code units). The scan
+;; primitives say where the next or the previous character starts; a step
+;; of one code unit would stop inside it.
+(defun cursor-step-column (dir)
+  "The column one character from the cursor, in direction DIR (-1 left, 1 right)."
+  (if (> dir 0)
+    (column-after-chars (cursor-line) (cursor-column) 1)
+    (column-before-chars (cursor-line) (cursor-column) 1)))
+
 (defun cursor-move-visible (dir)
-  "Move one display-VISIBLE column in direction DIR per vim-count step (#333)."
+  "Move one display-VISIBLE character in direction DIR per vim-count step (#333)."
   (let ((n (vim-count-consume 1)))
     (let ((i 0))
       (while (< i n)
-        (cursor-move (cursor-line) (+ (cursor-column) dir))
+        (cursor-move (cursor-line) (cursor-step-column dir))
         (cursor-skip-hidden dir)
         (set! i (+ i 1))))))
 

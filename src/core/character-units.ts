@@ -122,9 +122,10 @@ export function firstUnitOf(text: string): string {
 
 /** The column COUNT characters after COLUMN, stopping at the end of the line:
  *  the end of the COUNTth unit that starts at or after COLUMN. A column
- *  inside a unit counts as that unit's start. */
+ *  inside a unit is that unit's start (where the cursor would stand); a
+ *  column past the end of the line is its end. */
 export function columnAfterChars(line: string, column: number, count: number): number {
-  let at = unitStartOf(line, column);
+  let at = Math.min(unitStartOf(line, column), line.length);
   for (let i = 0; i < count && at < line.length; i++) {
     at = unitEndAfter(line, at);
   }
@@ -133,12 +134,13 @@ export function columnAfterChars(line: string, column: number, count: number): n
 
 /** The column COUNT characters before COLUMN, stopping at column 0: the
  *  start of the COUNTth unit that ends at or before COLUMN. A column inside
- *  a unit is that unit's start, which is also where one character back
- *  from it lands. */
+ *  a unit is that unit's start — the step begins there; a column past the
+ *  end of the line is its end. */
 export function columnBeforeChars(line: string, column: number, count: number): number {
-  let at = unitStartOf(line, column);
+  let at = Math.min(unitStartOf(line, column), line.length);
   for (let i = 0; i < count && at > 0; i++) {
     at = unitStartOf(line, at - 1);
   }
   return at;
 }
+

@@ -12,6 +12,7 @@ import { snapToVisibleColumn, wikiDisplayActive, type WikiDisplayGate } from "..
 import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import { Either } from "../../utils/task-either.ts";
+import { columnAfterChars, columnBeforeChars } from "../../core/character-units.ts";
 import {
   validateArgsCount,
   validateArgType,
@@ -251,6 +252,52 @@ export function createCursorOps(
     const snapped = snapToVisibleColumn(lineResult.right, spans[line] ?? undefined, col, dir);
     return Either.right(createNumber(snapped));
   });
+
+  /**
+   * column-after-chars / column-before-chars - #381 factual character scans.
+   * One character is what the terminal draws as one (#379, #381: a letter,
+   * 中, an emoji with its sequence, a base with its marks). COUNT UTF-16
+   * code units are not COUNT characters, and T-Lisp has no way to learn
+   * where a character ends — `length`, `substring` and `string-char-at`
+   * count code units. These two answer the question the motions ask: where
+   * is the column COUNT characters after (before) LINE COL. The walk stops
+   * at the end of the line (at column 0). A column inside a character is
+   * that character's start.
+   * Usage: (column-after-chars LINE COL COUNT) → number
+   *        (column-before-chars LINE COL COUNT) → number
+   */
+  const columnOfChars = (name: string, step: (line: string, column: number, count: number) => number) =>
+    (args: TLispValue[]): Either<AppError, TLispValue> => {
+      const argsValidation = validateArgsCount(args, 3, name);
+      if (Either.isLeft(argsValidation)) {
+        return Either.left(argsValidation.left);
+      }
+
+      const numbers: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const arg = args[i]!;
+        const validation = validateArgType(arg, "number", i, name);
+        if (Either.isLeft(validation)) {
+          return Either.left(validation.left);
+        }
+        numbers.push(arg.value as number);
+      }
+
+      const line = numbers[0]!;
+      const column = numbers[1]!;
+      const count = numbers[2]!;
+      const currentBuffer = getCurrentBuffer();
+      const bufferValidation = validateBufferExists(currentBuffer);
+      if (Either.isLeft(bufferValidation)) {
+        return Either.left(bufferValidation.left);
+      }
+      const lineResult = currentBuffer!.getLine(line);
+      const text = Either.isRight(lineResult) ? lineResult.right : "";
+      return Either.right(createNumber(step(text, column, Math.max(0, count))));
+    };
+
+  api.set("column-after-chars", columnOfChars("column-after-chars", columnAfterChars));
+  api.set("column-before-chars", columnOfChars("column-before-chars", columnBeforeChars));
 
   api.set("cursor-move", (args: TLispValue[]): Either<AppError, TLispValue> => {
     const argsValidation = validateArgsCount(args, 2, "cursor-move");

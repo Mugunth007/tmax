@@ -139,10 +139,10 @@
 (key-bind "k" "(cursor-move (- (cursor-line) (vim-count-consume 1)) (cursor-column))" "normal")
 (key-bind "l" "(cursor-move-visible 1)" "normal")
 
-(key-bind "Left" "(progn (cursor-move (cursor-line) (- (cursor-column) 1)) (cursor-skip-hidden -1))" "normal")
+(key-bind "Left" "(progn (cursor-move (cursor-line) (cursor-step-column -1)) (cursor-skip-hidden -1))" "normal")
 (key-bind "Down" "(cursor-move (+ (cursor-line) 1) (cursor-column))" "normal")
 (key-bind "Up" "(cursor-move (- (cursor-line) 1) (cursor-column))" "normal")
-(key-bind "Right" "(progn (cursor-move (cursor-line) (+ (cursor-column) 1)) (cursor-skip-hidden 1))" "normal")
+(key-bind "Right" "(progn (cursor-move (cursor-line) (cursor-step-column 1)) (cursor-skip-hidden 1))" "normal")
 
 ;; =================================================================
 ;; WORD NAVIGATION (count-aware)
