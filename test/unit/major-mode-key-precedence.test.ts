@@ -538,13 +538,18 @@ describe("#368, grading round 2: a count typed before a key of a mode does not s
     expect(truthy(ed, "(vim-count-active-p)")).toBe(false);
   });
 
-  test("round 2: the count display does not stay after a command that sets no message (3 p at Top)", { timeout: 30_000 }, async () => {
+  test("round 2: the count display does not stay after a command of a mode (3 p at Top)", { timeout: 30_000 }, async () => {
     const ed = await createStartedEditor(TEXT);
     executeTlisp(ed, "(info)");
     executeTlisp(ed, "(cursor-move 1 0)");
     await ed.handleKey("3");
-    await ed.handleKey("p"); // no previous node at Top: no message
-    expect(str(ed, "(editor-status)")).toBe(""); // "Count: 3" is gone
+    await ed.handleKey("p"); // no previous node at Top
+    // "Count: 3" is gone. CORRECTED (HELP2, the user's decision 5): p at the
+    // first node now says so; this used to expect an empty status because p
+    // set no message there. What the test protects is that the count line
+    // does not survive the command.
+    expect(str(ed, "(editor-status)")).toBe("No previous node");
+    expect(str(ed, "(editor-status)")).not.toContain("Count:");
     expect(truthy(ed, "(vim-count-active-p)")).toBe(false);
   });
 
