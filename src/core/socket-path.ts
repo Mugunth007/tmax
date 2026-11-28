@@ -49,17 +49,24 @@ function resolvedPath(path: string): string {
   for (const part of absolute.split("/")) {
     if (part === "" || part === ".") continue;
     if (part === "..") {
-      real = dirname(real);
+      // The parent of what the path REALLY is so far — and that parent is
+      // made real too: a link may have led into a folder that is itself
+      // reached through a link (`/tmp`).
+      real = realpathOrWritten(dirname(real));
       continue;
     }
-    const next: string = `${real === "/" ? "" : real}/${part}`;
-    try {
-      real = realpathSync(next);
-    } catch {
-      real = next;
-    }
+    real = realpathOrWritten(`${real === "/" ? "" : real}/${part}`);
   }
   return real;
+}
+
+/** The real path of what `path` names, or `path` as written when it does not exist. */
+function realpathOrWritten(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /**
