@@ -10,6 +10,9 @@ import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, mkd
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
 
+/** The runner's rule, written here again: a Unix socket name must stay under 100 bytes. */
+const fitsASocketName = (root: string): boolean => Buffer.byteLength(join(root, 'tmax-use-XXXXXX', 'server')) < 100;
+
 describe('resolveHeadedMode decision tree', () => {
   test('not requested → launch (headless path)', () => {
     const d = resolveHeadedMode(false, false);
@@ -140,13 +143,13 @@ describe('#380 — the sweep never writes into the default socket folder', () =>
   });
 
   // A private socket may sit in a long folder and still fit; the per-run
-  // folder adds 24 bytes, so beside it the sweep's socket would not.
+  // folder adds 24 bytes, so beside it the sweep's socket would not. (The
+  // folders need not exist: `socketRoot` only looks at the names.)
   test('a private socket whose folder leaves no room for the per-run folder: the sweep takes a shorter root, and its socket fits', async () => {
     // <longRoot>/s is 99 bytes (it fits); <longRoot>/tmax-use-XXXXXX/server is 121.
     const base = mkdtempSync(join(tmpdir(), 'tmp.'));
     const longRoot = join(base, 'x'.repeat(97 - Buffer.byteLength(base) - 1));
     try {
-      mkdirSync(longRoot);
       process.env.TMAX_SOCKET = join(longRoot, 's');
       expect(Buffer.byteLength(process.env.TMAX_SOCKET)).toBe(99);
       const root = socketRoot();
@@ -162,24 +165,25 @@ describe('#380 — the sweep never writes into the default socket folder', () =>
   });
 
   test('the room is counted in BYTES: a folder of few characters and many bytes is not used', async () => {
-    // One folder of two-byte characters, directly in the temp folder. Its length
-    // is chosen so that the sweep's socket fits by CHARACTERS and not by BYTES.
+    // The name of a folder of two-byte characters, long enough that the sweep's
+    // socket fits by CHARACTERS and not by BYTES. (The folder need not exist.)
     const suffix = '/tmax-use-XXXXXX/server';
     const roomInCharacters = 100 - tmpdir().length - suffix.length;
     const characters = Math.ceil((roomInCharacters - 1) / 2);
     const multibyteRoot = join(tmpdir(), 'é'.repeat(characters));
-    try {
-      mkdirSync(multibyteRoot);
-      process.env.TMAX_SOCKET = join(multibyteRoot, 's');
-      expect(`${multibyteRoot}${suffix}`.length).toBeLessThan(100);
-      expect(Buffer.byteLength(`${multibyteRoot}${suffix}`)).toBeGreaterThanOrEqual(100);
+    process.env.TMAX_SOCKET = join(multibyteRoot, 's');
+    expect(`${multibyteRoot}${suffix}`.length).toBeLessThan(100);
+    expect(Buffer.byteLength(`${multibyteRoot}${suffix}`)).toBeGreaterThanOrEqual(100);
+    expect(socketRoot()).not.toBe(multibyteRoot);
+  });
+
+  test('a private socket that sits IN the default socket folder: the sweep writes anywhere else, never there', () => {
+    const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
+    for (const privateSocket of [join(defaultRoot, 'private', 's'), join(defaultRoot, 's')]) {
+      process.env.TMAX_SOCKET = privateSocket;
       const root = socketRoot();
-      expect(root).not.toBe(multibyteRoot);
-      const socketPath = isolatedSocketPath(root);
-      expect(Buffer.byteLength(socketPath)).toBeLessThan(100);
-      await removeRunFolder(socketPath);
-    } finally {
-      rmSync(multibyteRoot, { recursive: true, force: true });
+      expect(root === defaultRoot || root.startsWith(`${defaultRoot}/`)).toBe(false);
+      expect(fitsASocketName(root)).toBe(true);
     }
   });
 

@@ -80,8 +80,9 @@ describe("#276 — the REAL adapter (no mocks)", () => {
       sockets.push(sock);
       const full = await saturatedListener(sock);
       try {
-        // The state of this test: a live listener that refuses a connection.
-        expect(full.refused).toBe(true);
+        // The state of this test: a live listener that REFUSES a connection (ECONNREFUSED, not a timeout).
+        expect(full.outcome).toBe("refused");
+        expect(full.errorCode).toBe("ECONNREFUSED");
         const deps = realStopDeps(sock);
         expect(deps.socketInUse()).toBe(true);
         const outcome = await runStopSequence(deps);

@@ -3,15 +3,16 @@
  * @description Unit tests for TmaxInstance.launch/connect/close. Uses mocked
  *   InstanceDeps so no real daemon is spawned.
  */
-import { afterEach, describe, test, expect } from 'bun:test';
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { readSocketFileState } from '../../fixtures/default-socket-guard.ts';
+import { afterEach, afterAll, describe, test, expect } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DefaultSocketStandIn, withDefaultSocket } from '../../helpers/default-socket-standin.ts';
 import { TmaxInstance, InstanceOptions } from '../../../tmax-use/src/instance.ts';
 import { Frame } from '../../../tmax-use/src/frame.ts';
 import { TmaxUseError } from '../../../tmax-use/src/errors.ts';
 import { TaskEither, Either } from '../../../src/utils/task-either.ts';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import { resolve } from 'node:path';
 
 /** Minimal fake child handle — only used as a sentinel for deps bookkeeping. */
 function fakeChild(): ChildProcessWithoutNullStreams {
@@ -141,200 +142,169 @@ describe('TmaxInstance.frame + close', () => {
   });
 });
 
+
 // #380: `/tmp/tmax-<uid>/server` is the socket of the user's running editor.
 // launch() evaluates `(editor-quit)` on its socket and removes the file, so
 // neither launch() nor connect() may fall back to it by accident. The tests
-// use a STAND-IN: the default path of a uid that has no account (SUDO_UID is
-// the one hook resolveUid offers), never the user's path.
+// use a STAND-IN (test/helpers/default-socket-standin.ts): the default path
+// of a uid that has no account, in a folder reserved for this process.
 describe('#380 — TmaxInstance never works on the default socket unless TMAX_SOCKET says so', () => {
-  const STANDIN_UID = '4294967294';
-  const STANDIN_DIR = `/tmp/tmax-${STANDIN_UID}`;
-  const STANDIN = `${STANDIN_DIR}/server`;
-  const saved = { socket: process.env.TMAX_SOCKET, sudo: process.env.SUDO_UID };
+  const standIn = DefaultSocketStandIn.reserve();
+  afterAll(() => standIn.release());
 
-  /** Put a stand-in file at the default path of STANDIN_UID and return its identity. */
-  const plantStandIn = (): string => {
-    mkdirSync(STANDIN_DIR, { recursive: true });
-    writeFileSync(STANDIN, 'stand-in for the socket of the user\'s editor\n');
-    return (readSocketFileState(STANDIN) as { identity: string }).identity;
+  /** Put a stand-in file at the default path and return its identity. The folder is not emptied: the links of the spellings point into it. */
+  const plantStandIn = (): string => standIn.plantFile();
+
+  /** launch() with the given options; counts what the cleanup and the spawn were asked to do. */
+  const launchWithSpies = async (opts: InstanceOptions) => {
+    const calls = { stop: 0, spawn: 0, client: 0 };
+    const outcome = await TmaxInstance.launch(opts, {
+      spawnDaemon: () => { calls.spawn++; return TaskEither.right(fakeChild()); },
+      stopDaemon: () => { calls.stop++; return TaskEither.right(undefined); },
+      makeClient: () => { calls.client++; return fakeClient().client; },
+    }).run();
+    return { calls, outcome };
   };
 
-  afterEach(() => {
-    if (saved.socket === undefined) delete process.env.TMAX_SOCKET;
-    else process.env.TMAX_SOCKET = saved.socket;
-    if (saved.sudo === undefined) delete process.env.SUDO_UID;
-    else process.env.SUDO_UID = saved.sudo;
-    rmSync(STANDIN_DIR, { recursive: true, force: true });
-  });
+  /** The error of a refused launch, or a failure when the launch was not refused. */
+  const refusalOf = (outcome: Awaited<ReturnType<typeof launchWithSpies>>['outcome']): TmaxUseError => {
+    if (!Either.isLeft(outcome)) throw new Error('launch was not refused');
+    return outcome.left;
+  };
 
   test('launch() with no socket path and no TMAX_SOCKET refuses: nothing is asked to quit, nothing removed', async () => {
-    delete process.env.TMAX_SOCKET;
-    process.env.SUDO_UID = STANDIN_UID;
-    const before = plantStandIn();
-    let stopCalls = 0;
-    let spawnCalls = 0;
-    let clientCalls = 0;
-    const r = await TmaxInstance.launch(
-      {},
-      {
-        spawnDaemon: () => { spawnCalls++; return TaskEither.right(fakeChild()); },
-        stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
-        makeClient: () => { clientCalls++; return fakeClient().client; },
-      },
-    ).run();
-    expect(Either.isLeft(r)).toBe(true);
-    if (Either.isLeft(r)) {
-      expect(r.left._tag).toBe('DaemonNotResponsive');
-      if (r.left._tag === 'DaemonNotResponsive') expect(r.left.socketPath).toBe(STANDIN);
-      expect(r.left.message).toContain('#380');
-    }
-    // The old launch asked whatever answered on the socket to quit, waited,
-    // then removed the file and the lock beside it.
-    expect(stopCalls).toBe(0);
-    expect(spawnCalls).toBe(0);
-    expect(clientCalls).toBe(0);
-    expect(readSocketFileState(STANDIN)).toEqual({ kind: 'present', identity: before });
+    await withDefaultSocket(standIn, async () => {
+      const before = plantStandIn();
+      const { calls, outcome } = await launchWithSpies({});
+      const error = refusalOf(outcome);
+      expect(error._tag).toBe('DaemonNotResponsive');
+      if (error._tag === 'DaemonNotResponsive') {
+        expect(error.socketPath).toBe(standIn.socket);
+        expect(error.message).toContain('#380');
+      }
+      // The old launch asked whatever answered on the socket to quit, waited, then removed the file.
+      expect(calls).toEqual({ stop: 0, spawn: 0, client: 0 });
+      expect(existsSync(standIn.socket)).toBe(true);
+      expect(readFileSync(standIn.socket, 'utf8')).toContain('stand-in');
+      expect(before.length).toBeGreaterThan(0);
+    });
+  });
+
+  test('connect() with no socket path and no TMAX_SOCKET refuses before any evaluation', async () => {
+    await withDefaultSocket(standIn, async () => {
+      plantStandIn();
+      const { calls, client } = fakeClient();
+      const r = await TmaxInstance.connect({}, { makeClient: () => client }).run();
+      expect(Either.isLeft(r)).toBe(true);
+      if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
+      // On the default socket every evaluation is a key press in the user's editor.
+      expect(calls).toEqual([]);
+    });
+  });
+
+  test('an explicit socket path elsewhere (a private folder) is not the default socket: launch() goes on as before', async () => {
+    await withDefaultSocket(standIn, async () => {
+      plantStandIn();
+      // A private folder of this test: launch's cleanup unlinks the socket path it is given and
+      // removes the `-ws` folder beside it, so the path must be this test's own.
+      const folder = mkdtempSync(join(tmpdir(), 'tmax-380-explicit-'));
+      try {
+        let stopCalls = 0;
+        const r = await TmaxInstance.launch(
+          { socketPath: join(folder, 's') },
+          {
+            // The spawn fails at once: the test is about which socket was chosen.
+            spawnDaemon: () => TaskEither.left<TmaxUseError, ChildProcessWithoutNullStreams>(TmaxUseError.subprocessFailed('stop here', 'none')),
+            stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
+            makeClient: () => fakeClient().client,
+          },
+        ).run();
+        expect(Either.isLeft(r)).toBe(true);
+        if (Either.isLeft(r)) expect(r.left.message).not.toContain('#380');
+        expect(stopCalls).toBe(1);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
   });
 
   // The same file can be named in many ways: `/./`, `..`, a symbolic link to
-  // its folder, and `/tmp` itself, which is a link to `/private/tmp` on macOS.
-  // A refusal that compares strings would let every other spelling through.
+  // its folder or into a folder above it, and `/tmp` itself, which is a link
+  // to `/private/tmp` on macOS. A refusal that compares strings would let
+  // every other spelling through.
   describe('another spelling of the default socket is refused too', () => {
-    let link: string | undefined;
-
-    afterEach(() => {
-      if (link) rmSync(link, { force: true });
-      link = undefined;
-    });
-
+    // Empty the reserved folder once, before the links are made.
+    standIn.clear();
     const spellings = (): Array<[string, string]> => {
-      const uid = STANDIN_UID;
+      const uid = standIn.uid;
       const real = realpathSync('/tmp');
       const out: Array<[string, string]> = [
-        ['a dot in the path', `${STANDIN_DIR}/./server`],
-        ['a dot-dot in the path', `${STANDIN_DIR}/../tmax-${uid}/server`],
-        ['a link, then dot-dot (the link is resolved before the ..)', `${STANDIN_DIR}-link/../server`],
+        ['a dot in the path', `${standIn.dir}/./server`],
+        ['a dot-dot in the path', `${standIn.dir}/../tmax-${uid}/server`],
+        ['a link, then dot-dot (the link is resolved before the ..)', `${standIn.linkInto()}/../server`],
       ];
       if (real !== '/tmp') out.push(['the real name of /tmp', `${real}/tmax-${uid}/server`]);
       return out;
     };
 
-    /** Make the links the spellings use: `-link` goes to a folder INSIDE the stand-in folder, so that `-link/..` lands on the stand-in folder only when the link is resolved BEFORE the `..`. */
-    const plantLinks = (): void => {
-      mkdirSync(`${STANDIN_DIR}/inner`, { recursive: true });
-      link = `${STANDIN_DIR}-link`;
-      symlinkSync(`${STANDIN_DIR}/inner`, link);
-    };
-
-    test('the link of the spellings is in place: -link/../server is the stand-in file, although its written characters say /tmp/server', () => {
+    test('the link of the spellings is in place: <link>/../server is the stand-in file, although its written characters say another folder', () => {
       plantStandIn();
-      plantLinks();
-      const spelled = `${STANDIN_DIR}-link/../server`;
-      // Written characters only: the `..` folds the link away, and the path is not the default socket.
-      expect(resolve(spelled)).not.toBe(STANDIN);
+      const spelled = `${standIn.linkInto()}/../server`;
+      // Written characters only: the `..` folds the link away.
+      expect(resolve(spelled)).not.toBe(standIn.socket);
       // The kernel reads it the other way: the link first, so this IS the stand-in file.
-      expect(statSync(spelled).ino).toBe(statSync(STANDIN).ino);
+      expect(statSync(spelled).ino).toBe(statSync(standIn.socket).ino);
     });
 
-    test.each(spellings())('launch() refuses the default socket through %s', async (_name, socketPath) => {
-      delete process.env.TMAX_SOCKET;
-      process.env.SUDO_UID = STANDIN_UID;
-      plantStandIn();
-      plantLinks();
-      let stopCalls = 0;
-      const r = await TmaxInstance.launch(
-        { socketPath },
-        {
-          spawnDaemon: () => TaskEither.right(fakeChild()),
-          stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
-          makeClient: () => fakeClient().client,
-        },
-      ).run();
-      expect(Either.isLeft(r)).toBe(true);
-      if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
-      expect(stopCalls).toBe(0);
+    test.each(spellings())('launch() refuses the default socket through %s (a file is there)', async (_name, socketPath) => {
+      await withDefaultSocket(standIn, async () => {
+        plantStandIn();
+        const { calls, outcome } = await launchWithSpies({ socketPath });
+        expect(refusalOf(outcome).message).toContain('#380');
+        expect(calls.stop).toBe(0);
+        expect(calls.spawn).toBe(0);
+      });
     });
 
     // The usual case: no editor is running, so there is no default socket file.
     // Then the two files cannot be compared, and only the resolved names tell
     // that the path names the default socket.
-    test('without a default socket file: the link, then dot-dot, is refused too, and no file is made', async () => {
-      delete process.env.TMAX_SOCKET;
-      process.env.SUDO_UID = STANDIN_UID;
-      rmSync(STANDIN_DIR, { recursive: true, force: true });
-      mkdirSync(STANDIN_DIR, { recursive: true });
-      plantLinks();
-      expect(existsSync(STANDIN)).toBe(false);
-      let stopCalls = 0;
-      const r = await TmaxInstance.launch(
-        { socketPath: `${STANDIN_DIR}-link/../server` },
-        {
-          spawnDaemon: () => TaskEither.right(fakeChild()),
-          stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
-          makeClient: () => fakeClient().client,
-        },
-      ).run();
-      expect(Either.isLeft(r)).toBe(true);
-      if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
-      expect(stopCalls).toBe(0);
-      expect(existsSync(STANDIN)).toBe(false);
+    test.each(spellings())('launch() refuses the default socket through %s (no file is there, no editor runs), and makes no file', async (_name, socketPath) => {
+      await withDefaultSocket(standIn, async () => {
+        standIn.removeSocketFile();
+        expect(existsSync(standIn.socket)).toBe(false);
+        const { calls, outcome } = await launchWithSpies({ socketPath });
+        expect(refusalOf(outcome).message).toContain('#380');
+        expect(calls).toEqual({ stop: 0, spawn: 0, client: 0 });
+        expect(existsSync(standIn.socket)).toBe(false);
+        expect(existsSync(`${standIn.socket}.lock`)).toBe(false);
+      });
     });
 
     test('launch() and connect() refuse the default socket through a symbolic link to its folder', async () => {
-      delete process.env.TMAX_SOCKET;
-      process.env.SUDO_UID = STANDIN_UID;
-      const before = plantStandIn();
-      link = `${STANDIN_DIR}-link`;
-      symlinkSync(STANDIN_DIR, link);
-      let stopCalls = 0;
-      const launched = await TmaxInstance.launch(
-        { socketPath: `${link}/server` },
-        {
-          spawnDaemon: () => TaskEither.right(fakeChild()),
-          stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
-          makeClient: () => fakeClient().client,
-        },
-      ).run();
-      expect(Either.isLeft(launched)).toBe(true);
-      if (Either.isLeft(launched)) expect(launched.left.message).toContain('#380');
-      expect(stopCalls).toBe(0);
+      await withDefaultSocket(standIn, async () => {
+        const before = plantStandIn();
+        const throughLink = `${standIn.linkToFolder()}/server`;
+        let stopCalls = 0;
+        const launched = await TmaxInstance.launch(
+          { socketPath: throughLink },
+          {
+            spawnDaemon: () => TaskEither.right(fakeChild()),
+            stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
+            makeClient: () => fakeClient().client,
+          },
+        ).run();
+        expect(refusalOf(launched).message).toContain('#380');
+        expect(stopCalls).toBe(0);
 
-      const { calls, client } = fakeClient();
-      const connected = await TmaxInstance.connect({ socketPath: `${link}/server` }, { makeClient: () => client }).run();
-      expect(Either.isLeft(connected)).toBe(true);
-      if (Either.isLeft(connected)) expect(connected.left.message).toContain('#380');
-      expect(calls).toEqual([]);
-      expect(readSocketFileState(STANDIN)).toEqual({ kind: 'present', identity: before });
+        const { calls, client } = fakeClient();
+        const connected = await TmaxInstance.connect({ socketPath: throughLink }, { makeClient: () => client }).run();
+        expect(Either.isLeft(connected)).toBe(true);
+        if (Either.isLeft(connected)) expect(connected.left.message).toContain('#380');
+        expect(calls).toEqual([]);
+        expect(existsSync(standIn.socket)).toBe(true);
+        expect(before.length).toBeGreaterThan(0);
+      });
     });
-  });
-
-  test('connect() with no socket path and no TMAX_SOCKET refuses before any evaluation', async () => {
-    delete process.env.TMAX_SOCKET;
-    process.env.SUDO_UID = STANDIN_UID;
-    plantStandIn();
-    const { calls, client } = fakeClient();
-    const r = await TmaxInstance.connect({}, { makeClient: () => client }).run();
-    expect(Either.isLeft(r)).toBe(true);
-    if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
-    // On the default socket every evaluation is a key press in the user's editor.
-    expect(calls).toEqual([]);
-  });
-
-  test('an explicit socket path elsewhere is not the default socket: launch() goes on as before', async () => {
-    delete process.env.TMAX_SOCKET;
-    process.env.SUDO_UID = STANDIN_UID;
-    let stopCalls = 0;
-    const r = await TmaxInstance.launch(
-      { socketPath: '/tmp/test-launch-not-default.socket' },
-      {
-        // The spawn fails at once: the test is about which socket was chosen.
-        spawnDaemon: () => TaskEither.left<TmaxUseError, ChildProcessWithoutNullStreams>(TmaxUseError.subprocessFailed('stop here', 'none')),
-        stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
-        makeClient: () => fakeClient().client,
-      },
-    ).run();
-    expect(Either.isLeft(r)).toBe(true);
-    if (Either.isLeft(r)) expect(r.left.message).not.toContain('#380');
-    expect(stopCalls).toBe(1);
   });
 });

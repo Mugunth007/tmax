@@ -9,27 +9,45 @@
  *   That is the state in which "the connection was refused" says nothing
  *   about a socket file: it belongs to a running daemon.
  *
- *   Only macOS is known to refuse the next connection. On Linux the queue
- *   holds more (kern.ipc.somaxconn) or the connection waits; tests that
- *   need the refusal check `refused` and are skipped elsewhere.
+ *   Only macOS is known to refuse the next connection. A test that needs
+ *   the state asserts `outcome === "refused"`: a timeout or another error
+ *   is NOT that state.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import Net, { type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import Net, { type Socket } from "node:net";
+
+/** How one attempt to connect ended. Only `ECONNREFUSED` is "refused". */
+export type ConnectionOutcome = "connected" | "refused" | "timeout" | "error";
+
+/** Classify a failed attempt by the error code the socket gave (`undefined`: the attempt timed out). */
+export const classifyFailure = (code: string | undefined): ConnectionOutcome => {
+  if (code === undefined) return "timeout";
+  return code === "ECONNREFUSED" ? "refused" : "error";
+};
 
 export type SaturatedListener = {
   child: ChildProcess;
   /** The connections that fill the queue. */
   held: Socket[];
-  /** Did a connection get refused in the end? (The state the tests need.) */
-  refused: boolean;
+  /**
+   * How the filling ended: "refused" is the state the tests need. "timeout"
+   * and "error" are other failures; `null` means the queue was never full
+   * (2000 connections were accepted).
+   */
+  outcome: Exclude<ConnectionOutcome, "connected"> | null;
+  /** The error code of the last failed attempt. */
+  errorCode: string | undefined;
   folder: string;
 };
 
-/** Start a listener with a full accept queue at `path`. `scriptName` is the file the child runs, under `folder` (a name that is not a tmax daemon's). */
+/**
+ * Start a listener with a full accept queue at `path`. `scriptName` is the
+ * file the child runs, under a private folder.
+ */
 export async function saturatedListener(path: string, scriptName = "listener.ts"): Promise<SaturatedListener> {
   const folder = mkdtempSync(join(tmpdir(), "tmax-380-full-"));
   const script = join(folder, scriptName);
@@ -56,28 +74,33 @@ export async function saturatedListener(path: string, scriptName = "listener.ts"
     child.once("error", reject);
   });
   const held: Socket[] = [];
-  let refused = false;
-  for (let i = 0; i < 2000 && !refused; i++) {
-    const outcome = await new Promise<"connected" | "refused">((resolve) => {
+  let outcome: SaturatedListener["outcome"] = null;
+  let errorCode: string | undefined;
+  for (let i = 0; i < 2000 && outcome === null; i++) {
+    const attempt = await new Promise<{ outcome: ConnectionOutcome; code?: string }>((resolve) => {
       const socket = new Net.Socket();
       const timer = setTimeout(() => {
         socket.destroy();
-        resolve("refused");
+        resolve({ outcome: classifyFailure(undefined) });
       }, 2000);
       socket.once("connect", () => {
         clearTimeout(timer);
         held.push(socket);
-        resolve("connected");
+        resolve({ outcome: "connected" });
       });
-      socket.once("error", () => {
+      socket.once("error", (error) => {
         clearTimeout(timer);
-        resolve("refused");
+        socket.destroy();
+        resolve({ outcome: classifyFailure((error as NodeJS.ErrnoException).code), code: (error as NodeJS.ErrnoException).code });
       });
       socket.connect(path);
     });
-    refused = outcome === "refused";
+    if (attempt.outcome !== "connected") {
+      outcome = attempt.outcome;
+      errorCode = attempt.code;
+    }
   }
-  return { child, held, refused, folder };
+  return { child, held, outcome, errorCode, folder };
 }
 
 /** Stop the listener and remove its script. */

@@ -5,32 +5,31 @@
  *   `/tmp/tmax-<uid>/server` is the socket of the editor the user is
  *   running. On 2026-11-28 two full unit suites removed that file although
  *   they carried a private `TMAX_SOCKET`. These tests pin the four guards,
- *   each against a STAND-IN: the default path of a uid that does not exist
- *   (`SUDO_UID` is the one hook `resolveUid` offers), never the user's path.
- *   The real default socket is only ever read (`stat`) by the guards.
+ *   each against a STAND-IN (test/helpers/default-socket-standin.ts): the
+ *   default path of a uid that has no account, in a folder this test
+ *   process reserved — never the user's path. The real default socket is
+ *   only ever read (`stat`) by the guards.
  *
  *   The guards:
  *   1. the wrapper gives its children a private socket and refuses the
  *      default one (`scripts/run-unit-tests.ts`);
  *   2. a test file after which the default socket file changed fails itself
  *      (`test/fixtures/test-isolation-preload.ts`);
- *   3. the server never removes a socket file on which something accepts a
- *      connection (`TmaxServer.acquireSocket`);
+ *   3. the server never removes a socket file that a process still holds:
+ *      one that accepts a connection, and one that refuses the connection
+ *      while somebody holds it (`src/server/socket-holders.ts`). A refused
+ *      connection does not make a file stale: a live daemon whose accept
+ *      queue is full refuses connections too (measured on macOS: 128
+ *      waiting, then ECONNREFUSED);
  *   4. the launcher and `TmaxInstance` no longer fall back to the default
  *      socket by themselves, under any spelling of its path.
- *
- *   Guard 3 has a second half. A refused connection does not make a socket
- *   file stale: a live daemon whose accept queue is full refuses connections
- *   too (measured on macOS: 128 waiting, then ECONNREFUSED). So the server
- *   removes a refused file only when nobody holds it: lsof names no holder,
- *   or — when lsof cannot answer — no live daemon holds the lock beside it.
  *
  *   Every child process here gets a private HOME and TMPDIR.
  */
 
-import { describe, test, expect } from "bun:test";
+import { afterAll, describe, test, expect } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,39 +39,35 @@ import { TmaxServer } from "../../src/server/server.ts";
 import { createEditorFixture } from "../helpers/editor-fixture.ts";
 import { destroyRejectedServer, forceShutdown } from "../fixtures/server-test-helpers.ts";
 import { describeSocketFileChange, readSocketFileState } from "../fixtures/default-socket-guard.ts";
-import { closeSaturated, saturatedListener, type SaturatedListener } from "../helpers/saturated-listener.ts";
+import { classifyFailure, closeSaturated, saturatedListener, type SaturatedListener } from "../helpers/saturated-listener.ts";
+import { DefaultSocketStandIn, withDefaultSocket } from "../helpers/default-socket-standin.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const BUN = process.execPath;
 
-/** Where `ps` is on this machine (for the tests that hide `lsof` from the server). */
-const PS = spawnSync("which", ["ps"], { encoding: "utf8" }).stdout.trim();
 /** Whether the server can ask lsof here (it is not installed everywhere). */
 const HAS_LSOF = !spawnSync("lsof", ["-v"]).error;
+/** Only macOS is known to refuse the next connection to a full accept queue. */
+const FULL_QUEUE_POSSIBLE = process.platform === "darwin";
 
-/** A uid that has no account: its default socket path is the stand-in. */
-const STANDIN_UID = "4294967294";
-const STANDIN_DIR = `/tmp/tmax-${STANDIN_UID}`;
-const STANDIN = `${STANDIN_DIR}/server`;
+/** The stand-in for the default socket: reserved for this test process alone, removed after the last test. */
+const standIn = DefaultSocketStandIn.reserve();
+afterAll(() => standIn.release());
 
-/** Run `body` with a stand-in FILE at the default path of `STANDIN_UID`. */
+/** Run `body` with a stand-in FILE at the default socket path. */
 const withStandInFile = async <T>(body: () => Promise<T>): Promise<T> => {
-  rmSync(STANDIN_DIR, { recursive: true, force: true });
-  mkdirSync(STANDIN_DIR, { recursive: true });
-  writeFileSync(STANDIN, "stand-in for the socket of the user's editor\n");
+  standIn.clear();
+  standIn.plantFile();
   try {
     return await body();
   } finally {
-    rmSync(STANDIN_DIR, { recursive: true, force: true });
+    standIn.clear();
   }
 };
 
-/** The identity (see `readSocketFileState`) of the stand-in file. */
-const standInIdentity = (): string => {
-  const state = readSocketFileState(STANDIN);
-  if (state.kind !== "present") throw new Error(`the stand-in ${STANDIN} is not there`);
-  return state.identity;
-};
+const standInIdentity = (): string => standIn.identity();
+/** Make the stand-in the default socket of THIS process for `body` (see `withDefaultSocket`). */
+const withDefaultAtStandIn = <T>(body: () => Promise<T>): Promise<T> => withDefaultSocket(standIn, body);
 
 /** A private HOME (with the caller's git config, as the standing rule asks), TMPDIR and socket. */
 const privateDirs = (): { home: string; tmp: string; socket: string } => {
@@ -83,22 +78,6 @@ const privateDirs = (): { home: string; tmp: string; socket: string } => {
     /* no git config to copy: the scratch tests do not use git */
   }
   return { home, tmp: mkdtempSync(join(tmpdir(), "tmax-380-tmp-")), socket: join(mkdtempSync(join(tmpdir(), "tmax-380-sock-")), "s") };
-};
-
-/** Make the stand-in the default socket of THIS process for `body`: no
- *  TMAX_SOCKET, and the uid of the stand-in; both are put back afterwards. */
-const withDefaultAtStandIn = async <T>(body: () => Promise<T>): Promise<T> => {
-  const saved = { socket: process.env.TMAX_SOCKET, sudo: process.env.SUDO_UID };
-  delete process.env.TMAX_SOCKET;
-  process.env.SUDO_UID = STANDIN_UID;
-  try {
-    return await body();
-  } finally {
-    if (saved.socket === undefined) delete process.env.TMAX_SOCKET;
-    else process.env.TMAX_SOCKET = saved.socket;
-    if (saved.sudo === undefined) delete process.env.SUDO_UID;
-    else process.env.SUDO_UID = saved.sudo;
-  }
 };
 
 type Run = { status: number | null; output: string };
@@ -115,7 +94,7 @@ const baseEnv = (dirs: { home: string; tmp: string }): Record<string, string> =>
   PATH: process.env.PATH ?? "",
   HOME: dirs.home,
   TMPDIR: dirs.tmp,
-  SUDO_UID: STANDIN_UID,
+  ...standIn.env(),
 });
 
 /** Remove the three private folders of `privateDirs()`. */
@@ -162,7 +141,7 @@ describe("#380 — guard 4: the launcher and TmaxInstance never choose the defau
           60_000,
         ).output.match(/SOCKET=(.*)/)?.[1]?.trim() ?? "(no output)";
 
-      expect(printSocket(baseEnv(dirs))).toBe(STANDIN);
+      expect(printSocket(baseEnv(dirs))).toBe(standIn.socket);
       expect(printSocket({ ...baseEnv(dirs), TMAX_SOCKET: dirs.socket })).toBe(dirs.socket);
       // This run's own launcher instance follows this run's TMAX_SOCKET.
       expect(__internals.SOCKET).toBe(process.env.TMAX_SOCKET ?? canonicalSocketPath());
@@ -176,14 +155,13 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
 
   test("a server that accepts the connection and answers nothing keeps its socket file", async () => {
     await withDefaultAtStandIn(async () => {
-      rmSync(STANDIN_DIR, { recursive: true, force: true });
-      mkdirSync(STANDIN_DIR, { recursive: true });
+      standIn.clear();
       const slow = Net.createServer((conn) => {
         conn.on("error", () => { /* the probe hangs up: nothing to do */ });
       });
       await new Promise<void>((resolve, reject) => {
         slow.once("error", reject);
-        slow.listen(STANDIN, resolve);
+        slow.listen(standIn.socket, resolve);
       });
       try {
         const before = standInIdentity();
@@ -191,18 +169,18 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
         try {
           // No socket path given: the server goes to the default socket.
           const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-          expect(server.getSocketPath()).toBe(STANDIN);
+          expect(server.getSocketPath()).toBe(standIn.socket);
           await expect(server.startSocket()).rejects.toThrow(/already running/);
-          expect(existsSync(STANDIN)).toBe(true);
+          expect(existsSync(standIn.socket)).toBe(true);
           expect(standInIdentity()).toBe(before);
-          expect(existsSync(`${STANDIN}.lock`)).toBe(false);
+          expect(existsSync(`${standIn.socket}.lock`)).toBe(false);
           destroyRejectedServer(server);
         } finally {
           fixture.dispose();
         }
       } finally {
         await new Promise<void>((resolve) => slow.close(() => resolve()));
-        rmSync(STANDIN_DIR, { recursive: true, force: true });
+        standIn.clear();
       }
     });
   }, 60_000);
@@ -215,7 +193,7 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
         let server: TmaxServer | null = null;
         try {
           server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-          expect(server.getSocketPath()).toBe(STANDIN);
+          expect(server.getSocketPath()).toBe(standIn.socket);
           await server.startSocket();
           // Another file now: the stale one was removed and a socket took its name.
           expect(standInIdentity()).not.toBe(before);
@@ -228,16 +206,50 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
   }, 60_000);
 });
 
-describe("#380 — guard 3, second half: a refused connection does not make a socket file stale", () => {
-  // Only macOS is known to refuse the next connection to a full accept queue;
-  // the state of these tests is exactly that refusal.
-  const fullQueuePossible = process.platform === "darwin";
+describe("#380 — the stand-in and the full-queue listener (the tools of these tests)", () => {
+  test("a reserved stand-in folder is this process's alone: a folder that exists already is never used, and never removed", () => {
+    const parent = mkdtempSync(join(tmpdir(), "tmax-380-reserve-"));
+    try {
+      // What another run, or a crashed one, left under the first name this process would ask for.
+      const taken = join(parent, `tmax-${4294967294 - process.pid}`);
+      mkdirSync(taken);
+      writeFileSync(join(taken, "sentinel"), "not mine");
+      const mine = DefaultSocketStandIn.reserve(parent);
+      try {
+        expect(mine.dir).not.toBe(taken);
+        expect(mine.dir.startsWith(join(parent, "tmax-"))).toBe(true);
+        expect(existsSync(mine.dir)).toBe(true);
+        // The stand-in's children work in the reserved folder alone.
+        mine.clear();
+        mine.plantFile();
+        const state = readSocketFileState(mine.socket);
+        expect(state.kind).toBe("present");
+        if (state.kind === "present") expect(state.identity).toBe(mine.identity());
+      } finally {
+        mine.release();
+      }
+      expect(existsSync(mine.dir)).toBe(false);
+      expect(readFileSync(join(taken, "sentinel"), "utf8")).toBe("not mine");
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 
+  test("a failed connection is 'refused' only for ECONNREFUSED: a timeout and every other error are something else", () => {
+    expect(classifyFailure("ECONNREFUSED")).toBe("refused");
+    expect(classifyFailure(undefined)).toBe("timeout");
+    expect(classifyFailure("ENOENT")).toBe("error");
+    expect(classifyFailure("EACCES")).toBe("error");
+    expect(classifyFailure("ETIMEDOUT")).toBe("error");
+  });
+});
+
+describe("#380 — guard 3, second half: a refused connection does not make a socket file stale", () => {
   /** The lock file a daemon writes beside its socket. */
-  const plantLock = (pid: number, startedAt: string = new Date().toISOString()): void => {
+  const plantLock = (pid: number): void => {
     writeFileSync(
-      `${STANDIN}.lock`,
-      JSON.stringify({ pid, socketPath: STANDIN, startedAt, cwd: REPO }),
+      `${standIn.socket}.lock`,
+      JSON.stringify({ pid, socketPath: standIn.socket, startedAt: new Date().toISOString(), cwd: REPO }),
     );
   };
 
@@ -249,13 +261,12 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
   };
 
   /**
-   * Hide `lsof` from the code under test and leave it only `ps`: PATH is a
-   * folder that holds a link to `ps` and nothing else. A socket that refused
-   * a connection is then judged by the lock beside it.
+   * Hide `lsof` from the code under test: PATH is an empty folder, so no
+   * command can be found. A socket that refused a connection is then judged
+   * by the lock beside it.
    */
   const withoutLsof = async <T>(body: () => Promise<T>): Promise<T> => {
-    const folder = mkdtempSync(join(tmpdir(), "tmax-380-ps-"));
-    symlinkSync(PS, join(folder, "ps"));
+    const folder = mkdtempSync(join(tmpdir(), "tmax-380-nopath-"));
     const savedPath = process.env.PATH;
     process.env.PATH = folder;
     try {
@@ -266,36 +277,39 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
     }
   };
 
-  /** A stand-in folder with the listener's socket in it, and an editor, for one test. */
+  /**
+   * A reserved stand-in folder with a full-queue listener's socket in it,
+   * and an editor. The listener must have REFUSED a connection (ECONNREFUSED):
+   * that is the state the tests need, and nothing less is accepted.
+   */
   const withFullQueueListener = async (
     plant: (full: SaturatedListener) => Promise<void>,
     body: (full: SaturatedListener, fixture: Awaited<ReturnType<typeof createEditorFixture>>) => Promise<void>,
   ): Promise<void> => {
     await withDefaultAtStandIn(async () => {
-      rmSync(STANDIN_DIR, { recursive: true, force: true });
-      mkdirSync(STANDIN_DIR, { recursive: true });
-      const full = await saturatedListener(STANDIN);
+      standIn.clear();
+      const full = await saturatedListener(standIn.socket);
       let fixture: Awaited<ReturnType<typeof createEditorFixture>> | undefined;
       try {
-        // The state of these tests: a LIVE listener that refuses a connection.
-        expect(full.refused).toBe(true);
+        expect(full.outcome).toBe("refused");
+        expect(full.errorCode).toBe("ECONNREFUSED");
         await plant(full);
         fixture = await createEditorFixture();
         await body(full, fixture);
       } finally {
         fixture?.dispose();
         closeSaturated(full);
-        rmSync(STANDIN_DIR, { recursive: true, force: true });
+        standIn.clear();
       }
     });
   };
 
   /** `startSocket()` on the default socket (the stand-in) must refuse, and the file must be the same. */
-  const startMustBeRefused = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>, lockBefore?: string): Promise<void> => {
+  const startMustBeRefused = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>): Promise<void> => {
     const before = standInIdentity();
     const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
     try {
-      expect(server.getSocketPath()).toBe(STANDIN);
+      expect(server.getSocketPath()).toBe(standIn.socket);
       await expect(server.startSocket()).rejects.toThrow(/already running/);
     } finally {
       // Also when the start was NOT refused: that server now listens on the stand-in, and
@@ -303,103 +317,112 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
       destroyRejectedServer(server);
     }
     expect(standInIdentity()).toBe(before);
-    if (lockBefore !== undefined) expect(readFileSync(`${STANDIN}.lock`, "utf8")).toBe(lockBefore);
-    expect(existsSync(`${STANDIN}-ws`)).toBe(false);
+    expect(existsSync(`${standIn.socket}-ws`)).toBe(false);
   };
 
-  test.skipIf(!HAS_LSOF || !fullQueuePossible)(
+  /** Start a server on the stand-in and return it: the caller shuts it down. */
+  const startOnStandIn = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>): Promise<TmaxServer> => {
+    const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+    expect(server.getSocketPath()).toBe(standIn.socket);
+    await server.startSocket();
+    return server;
+  };
+
+  /** Start a server on the stand-in, or null when the start was refused — the error must then say that a daemon is already running and name `pid`. */
+  const startUnlessKept = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>, pid: number): Promise<TmaxServer | null> => {
+    const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+    try {
+      await server.startSocket();
+      return server;
+    } catch (error) {
+      destroyRejectedServer(server);
+      expect(String(error)).toContain("already running");
+      expect(String(error)).toContain(String(pid));
+      return null;
+    }
+  };
+
+  /**
+   * A stand-in file, a lock beside it that names `pid`, an editor, and one
+   * attempt to start a server on the stand-in. `expected` says what must
+   * happen: the stale file is taken, or it is kept because the lock's pid
+   * is alive.
+   */
+  const withStaleSocketAndLock = async (
+    pid: number,
+    attempt: (fixture: Awaited<ReturnType<typeof createEditorFixture>>) => Promise<TmaxServer | null>,
+    expected: "taken" | "kept",
+  ): Promise<void> => {
+    await withDefaultAtStandIn(async () => {
+      await withStandInFile(async () => {
+        plantLock(pid);
+        const before = standInIdentity();
+        const fixture = await createEditorFixture();
+        let server: TmaxServer | null = null;
+        try {
+          server = await attempt(fixture);
+          if (expected === "taken") {
+            expect(server).not.toBeNull();
+            expect(standInIdentity()).not.toBe(before);
+          } else {
+            expect(server).toBeNull();
+            expect(standInIdentity()).toBe(before);
+            expect(existsSync(`${standIn.socket}.lock`)).toBe(true);
+          }
+        } finally {
+          await forceShutdown(server);
+          fixture.dispose();
+        }
+      });
+    });
+  };
+
+  test.skipIf(!HAS_LSOF || !FULL_QUEUE_POSSIBLE)(
     "a daemon whose accept queue is full refuses connections: lsof sees it, and its socket file is not taken",
     async () => {
       await withFullQueueListener(async () => {}, async (_full, fixture) => {
         await startMustBeRefused(fixture);
-        expect(existsSync(`${STANDIN}.lock`)).toBe(false);
+        expect(existsSync(`${standIn.socket}.lock`)).toBe(false);
       });
     },
     90_000,
   );
 
-  test.skipIf(!fullQueuePossible)(
-    "with a full accept queue and lsof missing: the daemon that wrote the lock keeps its socket file, whatever its command line",
+  test.skipIf(!FULL_QUEUE_POSSIBLE)(
+    "with a full accept queue and lsof missing: the lock beside the socket names a live pid, and the socket file is not taken",
     async () => {
       await withFullQueueListener(
-        // A daemon's lock for the listener. Its script is not named like a tmax daemon: the
-        // witness is the age of the process against the age of the lock, not its name.
+        // What a daemon writes before it listens: a lock with its own pid.
         async (full) => plantLock(full.child.pid!),
         async (full, fixture) => {
-          const lockBefore = readFileSync(`${STANDIN}.lock`, "utf8");
-          await withoutLsof(() => startMustBeRefused(fixture, lockBefore));
+          const lockBefore = readFileSync(`${standIn.socket}.lock`, "utf8");
+          await withoutLsof(async () => startMustBeRefused(fixture));
+          expect(readFileSync(`${standIn.socket}.lock`, "utf8")).toBe(lockBefore);
+          expect(full.outcome).toBe("refused");
         },
       );
     },
     90_000,
   );
 
-  test("a stale socket file with a stale lock (a pid that has exited) is still taken, lsof missing or not", async () => {
-    await withDefaultAtStandIn(async () => {
-      await withStandInFile(async () => {
-        plantLock(spawnSync(BUN, ["-e", ""]).pid!);
-        const before = standInIdentity();
-        const fixture = await createEditorFixture();
-        let server: TmaxServer | null = null;
-        try {
-          await withoutLsof(async () => {
-            server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-            expect(server.getSocketPath()).toBe(STANDIN);
-            await server.startSocket();
-          });
-          expect(standInIdentity()).not.toBe(before);
-        } finally {
-          await forceShutdown(server);
-          fixture.dispose();
-        }
-      });
-    });
-  }, 90_000);
+  test("a stale socket file with a lock whose pid is DEAD is taken, lsof missing or not", async () => {
+    const deadPid = spawnSync(BUN, ["-e", ""], { stdio: "ignore" }).pid!;
+    await withStaleSocketAndLock(deadPid, startOnStandIn, "taken");
+    await withStaleSocketAndLock(deadPid, (fixture) => withoutLsof(() => startOnStandIn(fixture)), "taken");
+  }, 120_000);
 
-  test("a stale socket file is still taken with lsof present, whatever its lock says", async () => {
-    await withDefaultAtStandIn(async () => {
-      await withStandInFile(async () => {
-        const other = liveNonDaemon();
-        plantLock(other.pid!);
-        const before = standInIdentity();
-        const fixture = await createEditorFixture();
-        let server: TmaxServer | null = null;
-        try {
-          server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-          await server.startSocket();
-          expect(standInIdentity()).not.toBe(before);
-        } finally {
-          await forceShutdown(server);
-          fixture.dispose();
-          other.kill("SIGKILL");
-        }
-      });
-    });
-  }, 90_000);
-
-  test("with lsof missing, a stale socket whose lock names a pid that was used AGAIN (the process is younger than the lock) is still taken", async () => {
-    await withDefaultAtStandIn(async () => {
-      await withStandInFile(async () => {
-        const other = liveNonDaemon();
-        // The lock was written an hour ago; the process with that pid started just now.
-        plantLock(other.pid!, new Date(Date.now() - 3600_000).toISOString());
-        const before = standInIdentity();
-        const fixture = await createEditorFixture();
-        let server: TmaxServer | null = null;
-        try {
-          await withoutLsof(async () => {
-            server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-            await server.startSocket();
-          });
-          expect(standInIdentity()).not.toBe(before);
-        } finally {
-          await forceShutdown(server);
-          fixture.dispose();
-          other.kill("SIGKILL");
-        }
-      });
-    });
-  }, 90_000);
+  test("a stale socket file with a lock whose pid is ALIVE: taken when lsof sees nobody; KEPT when lsof cannot answer", async () => {
+    const other = liveNonDaemon();
+    const pid = other.pid!;
+    try {
+      await withStaleSocketAndLock(pid, (fixture) => startUnlessKept(fixture, pid), "taken");
+      // Without lsof nothing can tell a process that got the pid later from the daemon that
+      // wrote the lock: no clock and no command line is a safe mark. The file is then kept.
+      await withStaleSocketAndLock(pid, (fixture) => withoutLsof(() => startUnlessKept(fixture, pid)), "kept");
+    } finally {
+      other.kill("SIGKILL");
+    }
+  }, 180_000);
 });
 
 describe("#380 — guards 1 and 2: the wrapper and the test file itself", () => {
@@ -420,7 +443,7 @@ test("quiet", () => {
   const TOUCHER = `import { test } from "bun:test";
 import { unlinkSync } from "node:fs";
 test("toucher", () => {
-  try { unlinkSync(${JSON.stringify(STANDIN)}); } catch { /* already gone */ }
+  try { unlinkSync(${JSON.stringify(standIn.socket)}); } catch { /* already gone */ }
 });
 `;
 
@@ -434,7 +457,7 @@ test("toucher", () => {
         const r = runBun(["scripts/run-unit-tests.ts", file], { ...baseEnv(dirs), PROBE_OUT: probe }, 120_000);
         expect(r.status).toBe(0);
         expect(readFileSync(probe, "utf8")).toMatch(/^TMAX_SOCKET=\/.+\n$/);
-        expect(readFileSync(probe, "utf8")).not.toContain(STANDIN);
+        expect(readFileSync(probe, "utf8")).not.toContain(standIn.socket);
         expect(standInIdentity()).toBe(before);
       });
     } finally {
@@ -449,7 +472,7 @@ test("toucher", () => {
         const before = standInIdentity();
         const probe = join(dirs.tmp, "probe.txt");
         const file = scratch(dirs.tmp, "quiet.test.ts", QUIET);
-        const r = runBun(["scripts/run-unit-tests.ts", file], { ...baseEnv(dirs), TMAX_SOCKET: STANDIN, PROBE_OUT: probe }, 120_000);
+        const r = runBun(["scripts/run-unit-tests.ts", file], { ...baseEnv(dirs), TMAX_SOCKET: standIn.socket, PROBE_OUT: probe }, 120_000);
         expect(r.status).toBe(1);
         expect(r.output).toContain("TMAX_SOCKET names the default socket");
         expect(existsSync(probe)).toBe(false);
@@ -469,7 +492,7 @@ test("toucher", () => {
         const file = scratch(dirs.tmp, "quiet.test.ts", QUIET);
         const r = runBun(
           ["scripts/run-unit-tests.ts", file],
-          { ...baseEnv(dirs), TMAX_SOCKET: `${STANDIN_DIR}/./server`, PROBE_OUT: probe },
+          { ...baseEnv(dirs), TMAX_SOCKET: `${standIn.dir}/./server`, PROBE_OUT: probe },
           120_000,
         );
         expect(r.status).toBe(1);
@@ -488,9 +511,9 @@ test("toucher", () => {
       await withStandInFile(async () => {
         const file = scratch(dirs.tmp, "toucher.test.ts", TOUCHER);
         const r = runBun(["test", "--timeout", "20000", file], { ...baseEnv(dirs), TMAX_SOCKET: dirs.socket }, 120_000);
-        expect(existsSync(STANDIN)).toBe(false);
+        expect(existsSync(standIn.socket)).toBe(false);
         expect(r.status).not.toBe(0);
-        expect(r.output).toContain(`the socket file of ${STANDIN} was removed`);
+        expect(r.output).toContain(`the socket file of ${standIn.socket} was removed`);
         expect(r.output).toContain("#380");
       });
     } finally {
@@ -504,10 +527,10 @@ test("toucher", () => {
       await withStandInFile(async () => {
         const file = scratch(dirs.tmp, "toucher.test.ts", TOUCHER);
         const r = runBun(["scripts/run-unit-tests.ts", file], { ...baseEnv(dirs), TMAX_SOCKET: dirs.socket }, 120_000);
-        expect(existsSync(STANDIN)).toBe(false);
+        expect(existsSync(standIn.socket)).toBe(false);
         expect(r.status).toBe(1);
         expect(r.output).toContain("touched the default socket");
-        expect(r.output).toContain(`the socket file of ${STANDIN} was removed`);
+        expect(r.output).toContain(`the socket file of ${standIn.socket} was removed`);
       });
     } finally {
       removePrivateDirs(dirs);
