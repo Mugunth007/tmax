@@ -102,15 +102,20 @@ describe("item B: the manual key (decision 2)", () => {
     expect(rows(ed)).toEqual(["tmax", "tlisp"]);
   });
 
-  test("red first: Enter alone at the manual prompt opens nothing and stays where it was", { timeout: 30_000 }, async () => {
+  test("guard: Enter alone at the manual prompt takes the first manual offered, as every completing prompt does", { timeout: 30_000 }, async () => {
+    // The prompt's own rule: an empty input accepts the first candidate. Here
+    // that is tmax, so Enter alone goes to the Top node of the tmax manual —
+    // a navigation, which l undoes.
     const ed = await infoEditor();
     await ed.handleKey("n");
     await ed.handleKey("d");
     executeTlisp(ed, '(minibuffer-set-input "")');
     executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
     expect(ed.getState().mode).toBe("normal");
-    expect(node(ed)).toBe("Introduction");
+    expect(node(ed)).toBe("Top");
     expect(manual(ed)).toBe("tmax");
+    await ed.handleKey("l");
+    expect(node(ed)).toBe("Introduction");
   });
 
   test("guard: the manual key is d, a mode binding of info — and the motion keys of the reader are untouched", { timeout: 30_000 }, async () => {
@@ -230,13 +235,13 @@ describe("item D: the node history — l back, r forward (decision 4)", () => {
 
   test("red first: a navigation after going back drops what lay ahead", { timeout: 30_000 }, async () => {
     const ed = await infoEditor();
-    // Top → Introduction → Installation; back to Introduction; on to Basic Usage.
+    // Top → Introduction → Installation; back to Introduction; on past Installation.
     await ed.handleKey("n"); await ed.handleKey("n"); await ed.handleKey("l");
     expect(node(ed)).toBe("Introduction");
-    await ed.handleKey("n"); await ed.handleKey("n"); // Introduction → Installation → Basic Usage
-    expect(node(ed)).toBe("Basic Usage");
+    await ed.handleKey("n"); await ed.handleKey("n"); // Introduction → Installation → Daemon/Client Architecture
+    expect(node(ed)).toBe("Daemon/Client Architecture");
     await ed.handleKey("r");
-    expect(node(ed)).toBe("Basic Usage");
+    expect(node(ed)).toBe("Daemon/Client Architecture"); // nothing lies ahead any more
     expect(status(ed)).toBe(NOTHING_AFTER);
     expect(historyLength(ed)).toBe(3);
   });

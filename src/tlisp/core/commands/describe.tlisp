@@ -1,7 +1,9 @@
 (defmodule editor/commands/describe
   (export describe-to-help describe-function describe-mode describe-variable describe-key describe-function-at-point describe-variable-at-point describe-key-at-point describe-binding-line apropos apropos-documentation apropos-run apropos-documentation-run cheatsheet helpgrep helpgrep-run helpgrep-jump help-follow help-next-ref help-prev-ref help-back help-forward help-bury help-detect-references help-history-push describe-function-table describe-variable-table info info-next info-prev info-up info-top info-bury info-menu info-goto-node info--render-node info--menu-accept
           info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept
-          info-manual-name info-history-length)
+          info-manual-name info-history-length
+          info-follow info-follow-target info-line-target info-back info-forward info-open-manual info--show
+          info-manual-table info--manual-accept)
 
 ;; describe.tlisp --- SPEC-083 Emacs-style self-documentation.
 ;;
@@ -486,11 +488,16 @@ until *Info* was entered from another buffer.")
 opened (#375): q puts it back.")
 (defvar info-buffer-name "*Info*")
 
+
 (defun info--render-node (node-name)
-  "Render NODE-NAME from info-nodes into *Info* (read-only, major-mode 'info')."
+  "Render NODE-NAME of the open manual (info-nodes) into *Info* (read-only,
+major-mode 'info'). Returns t when the node was shown, nil when the open
+manual has no such node (and says so)."
   (let ((node (hashmap-get info-nodes node-name)))
     (if (nilp node)
-      (message (concat "Info: node '" node-name "' not found"))
+      (progn
+        (message (concat "Info: node '" node-name "' not found"))
+        nil)
       (progn
         (setq info-current-node node-name)
         (unless (member info-buffer-name (buffer-list))
@@ -513,47 +520,119 @@ opened (#375): q puts it back.")
         (major-mode-set "info")
         (cursor-move 0 0)
         (editor-set-mode "normal")
-        info-buffer-name))))
+        t))))
+
+(defun info--show (manual node)
+  "Show NODE of MANUAL (a name of info-manuals) in *Info*, without touching
+the history. Returns t when the node was shown; nil, with a message, when
+the manual is not installed or has no such node — and then nothing changes."
+  (let ((nodes (if (and info-manual (string= manual info-manual)) info-nodes (info-manual-nodes manual))))
+    (cond
+      ((nilp (hashmap-get nodes "Top"))
+       (progn
+         (message (concat "info: the " manual " manual is not installed"))
+         nil))
+      ((nilp (hashmap-get nodes node))
+       (progn
+         (message (concat "Info: node '" node "' not found"))
+         nil))
+      (t
+       (progn
+         (setq info-manual manual)
+         (setq info-nodes nodes)
+         (info--render-node node))))))
+
+(defun info--visit (manual node)
+  "Show NODE of MANUAL as a NAVIGATION (HELP2, decision 4): the node shown
+now is recorded in the history, and nothing lies ahead of it any more (a
+new navigation drops the nodes l had left behind). Returns t when the node
+was shown; a node that is not shown records nothing."
+  (let ((from (list info-manual info-current-node)))
+    (if (info--show manual node)
+      (progn
+        (when (not (string= (nth 1 from) ""))
+          (setq info-history (cons from info-history))
+          (setq info-history-forward (list)))
+        t)
+      nil)))
+
+(defun info--history-show (entry)
+  "Show a history entry — a (manual node) list — WITHOUT recording.
+Returns t when the node was shown."
+  (info--show (nth 0 entry) (nth 1 entry)))
+
+(defun info-back ()
+  "Go back one node in the history (l in info-mode): the node that was shown
+before the current one, across manuals. The node left now can be reached
+again with r. At the start of the history, says so."
+  (interactive)
+  (let ((entry (nth 0 info-history)))
+    (if entry
+      ;; The node left is taken BEFORE the next one is shown.
+      (let ((left (list info-manual info-current-node)))
+        (when (info--history-show entry)
+          (setq info-history (cdr info-history))
+          (setq info-history-forward (cons left info-history-forward))
+          t))
+      (message "Nothing before this in the history"))))
+
+(defun info-forward ()
+  "Go forward one node in the history (r in info-mode): the node that was
+current before l was pressed. At the end of the history, says so."
+  (interactive)
+  (let ((entry (nth 0 info-history-forward)))
+    (if entry
+      (let ((left (list info-manual info-current-node)))
+        (when (info--history-show entry)
+          (setq info-history-forward (cdr info-history-forward))
+          (setq info-history (cons left info-history))
+          t))
+      (message "Nothing after this in the history"))))
 
 (defun info-next ()
-  "Navigate to the Next node. Bound to n in info-mode."
+  "Navigate to the Next node of the same level (n in info-mode). At the last
+node, says so and stays."
   (interactive)
   (let ((node (hashmap-get info-nodes info-current-node)))
-    (when node
-      (let ((next (hashmap-get node "next")))
-        (when (and next (not (string= next "")))
-          (info--render-node next))))))
+    (let ((next (if node (hashmap-get node "next") nil)))
+      (if (and next (not (string= next "")))
+        (info--visit info-manual next)
+        (message "No next node")))))
 
 (defun info-prev ()
-  "Navigate to the Previous node. Bound to p in info-mode."
+  "Navigate to the Previous node of the same level (p in info-mode). At the
+first node, says so and stays."
   (interactive)
   (let ((node (hashmap-get info-nodes info-current-node)))
-    (when node
-      (let ((prev (hashmap-get node "prev")))
-        (when (and prev (not (string= prev "")))
-          (info--render-node prev))))))
+    (let ((prev (if node (hashmap-get node "prev") nil)))
+      (if (and prev (not (string= prev "")))
+        (info--visit info-manual prev)
+        (message "No previous node")))))
 
 (defun info-up ()
-  "Navigate to the Up node. Bound to u in info-mode."
+  "Navigate to the Up node (u in info-mode)."
   (interactive)
   (let ((node (hashmap-get info-nodes info-current-node)))
     (when node
       (let ((up (hashmap-get node "up")))
         (when (and up (not (string= up "")) (not (string= up "(dir)")))
-          (info--render-node up))))))
+          (info--visit info-manual up))))))
 
 (defun info-top ()
-  "Navigate to the Top node. Bound to t in info-mode."
+  "Navigate to the Top node (t in info-mode)."
   (interactive)
-  (info--render-node "Top"))
+  (info--visit info-manual "Top"))
 
 (defun info-bury ()
-  "Leave the manual (q in info-mode): bury *Info* and show the buffer that
-was shown when the manual was opened, or *scratch* when that buffer is
-gone. Returns the buried name."
+  "Leave the manual (q, or Escape, in info-mode): bury *Info* and show the
+buffer that was shown when the manual was opened, or *scratch* when that
+buffer is gone. The node history of this visit is cleared (HELP2, decision
+6). Returns the buried name."
   (interactive)
   ;; The origin is kept (see help-bury).
-  (funcall "bury-buffer-and-switch" info-buffer-name info-return-id info-return-cursor))
+  (let ((buried (funcall "bury-buffer-and-switch" info-buffer-name info-return-id info-return-cursor)))
+    (info--history-clear)
+    buried))
 
 (defun info-menu-links ()
   "The menu items of the current node as (display target) lists, in menu
@@ -613,14 +692,14 @@ info-mode). The prompt offers the items of the node's '* Menu:' section."
           "info--menu-accept")))))
 
 (defun info--menu-accept (name)
-  "Accept-function for info-menu: show the node NAME."
+  "Accept-function for info-menu: show the node NAME (a navigation)."
   (when (and name (not (string= name "")))
-    (info--render-node name)))
+    (info--visit info-manual name)))
 
 (defun info--goto-accept (name)
   "Accept-function for info-goto-node: show the node NAME, or the Index
-node when NAME is empty."
-  (info--render-node (if (string= name "") "Index" name)))
+node when NAME is empty (a navigation)."
+  (info--visit info-manual (if (string= name "") "Index" name)))
 
 (defun info-goto-node ()
   "Prompt for a node of the manual and show it (i in info-mode). The
@@ -636,6 +715,50 @@ manual's index."
     "info-node-history"
     "info--goto-accept"))
 
+;; ── Following a reference (HELP2, decision 3) ────────────────────────
+
+(defun info-line-target (line)
+  "The target of the first reference on LINE — a menu item ('* Name::' or
+'* Name: Node.') or a cross-reference ('*Note Name::' or '*Note Name:
+Node.') — or nil when the line holds none. The '* Menu:' heading is not one."
+  (let ((links (info-parse-links (or line ""))))
+    (if (or (nilp links) (= (length links) 0))
+      nil
+      (nth 2 (nth 0 links)))))
+
+(defun info--target-parts (target)
+  "A target of the form '(manual)Node' as a (manual node) list; any other
+target is a node of the open manual."
+  (if (and (string-prefix-p "(" target) (string-contains-p ")" target))
+    (let ((halves (string-split target ")")))
+      (list
+        (substring (nth 0 halves) 1 (length (nth 0 halves)))
+        (string-trim (nth 1 halves))))
+    (list info-manual target)))
+
+(defun info-follow-target (target)
+  "Follow TARGET as a navigation: a node of the open manual, or a
+'(manual)Node' reference into another manual. The period that ends a
+cross-reference's target is not part of the name. Returns t when a node
+was shown."
+  (let ((parts (info--target-parts target)))
+    (let ((shown (info--visit (nth 0 parts) (nth 1 parts))))
+      (if (or shown (not (string-suffix-p "." (nth 1 parts))))
+        shown
+        (let ((name (nth 1 parts)))
+          (info--visit (nth 0 parts) (substring name 0 (- (length name) 1))))))))
+
+(defun info-follow ()
+  "Follow the reference under the cursor (Enter in info-mode): on a
+'* Item::' menu line or on a '*Note' reference line, open that node — of
+the open manual, or of the manual a '(manual)Node' target names. On a
+line without a reference, says so and stays."
+  (interactive)
+  (let ((target (info-line-target (buffer-line (cursor-line)))))
+    (if (nilp target)
+      (message "No reference on this line")
+      (info-follow-target target))))
+
 ;; ── The manuals the reader can open ───────────────────────────────────
 
 (defvar info-manuals (list "tmax" "tlisp")
@@ -650,22 +773,22 @@ file is not installed."
 (defun info (&optional manual)
   "Open a manual in *Info* at its Top node. With MANUAL — a name of
 info-manuals, \"tmax\" or \"tlisp\" — open that manual; with none, the tmax
-manual. An unknown name, or a manual whose file is not installed, gives a
-message and opens nothing. M-x / :info discoverable."
+manual. Opened from inside *Info*, it is a navigation (the node shown is
+kept in the history); opened from another buffer, it starts a visit with
+an empty history. An unknown name, or a manual whose file is not
+installed, gives a message and opens nothing. M-x / :info discoverable."
   (interactive)
   (let ((name (if manual manual "tmax")))
     (cond
       ((not (member name info-manuals))
         (message (concat "info: no manual named '" name "' (manuals: "
           (string-join ", " info-manuals) ")")))
+      ((string= (buffer-current) info-buffer-name)
+        (info--visit name "Top"))
       (t
-        (let ((nodes (info-manual-nodes name)))
-          (if (not (hashmap-get nodes "Top"))
-            (message (concat "info: the " name " manual is not installed (no "
-              name ".info in " (helpgrep-docs-dir) ")"))
-            (progn
-              (setq info-nodes nodes)
-              (info--render-node "Top"))))))))
+        (progn
+          (info--history-clear)
+          (info--show name "Top"))))))
 
 (defun info-tlisp ()
   "Open the T-Lisp manual in *Info* at its Top node (the tlisp manual).
@@ -673,15 +796,55 @@ M-x discoverable; (info \"tlisp\") does the same."
   (interactive)
   (info "tlisp"))
 
-;; ── The reader's state, for tests and for whoever asks (HELP2: the
-;; functions that write it follow) ────────────────────────────────────
-(defvar info-manual "tmax"
-  "The manual open in *Info*: a name of info-manuals.")
+;; ── The manual key (HELP2, decision 2) ───────────────────────────────
+
+(defun info-manual-table (input action)
+  "Completion table of d in info-mode: the manuals the reader can open."
+  (if (string= action "metadata")
+    (hashmap "category" "plain")
+    (mapcar
+      (lambda (name) (info-candidate name name))
+      info-manuals)))
+
+(defun info--manual-accept (name)
+  "Accept-function for info-manual: open the manual NAME at its Top node
+(a navigation). An empty answer opens nothing."
+  (when (and name (not (string= name "")))
+    (info--visit name "Top")))
+
+(defun info-open-manual ()
+  "Ask which manual to open, with completion, and open it at its Top node
+(d in info-mode; in Emacs info, d goes to the directory of manuals). The
+manuals are info-manuals: tmax and tlisp."
+  (interactive)
+  (completing-read
+    "Manual: "
+    "info-manual-table"
+    nil
+    nil
+    ""
+    "info-manual-history"
+    "info--manual-accept"))
+
+;; ── The reader's state, for tests and for whoever asks ───────────────
+
+(defvar info-manual nil
+  "The manual whose nodes are loaded in info-nodes: a name of info-manuals,
+or nil until a manual is opened. (Not to be confused with the command of
+the manual key, info-open-manual: T-Lisp has one namespace for functions
+and variables.)")
 (defvar info-history (list)
-  "The nodes visited before the current one, the latest first: each is a
-(manual node) list.")
-(defvar info-history-pos 0
-  "Where the cursor stands in info-history: 0 is the node before the current one.")
+  "The nodes shown before the current one, the latest first: each is a
+(manual node) list. l walks back through them.")
+(defvar info-history-forward (list)
+  "The nodes l left behind, the latest first: each is a (manual node)
+list. r walks forward through them; a new navigation empties it.")
+
+(defun info--history-clear ()
+  "Empty the node history (q leaves the manual; a visit starts)."
+  (setq info-history (list))
+  (setq info-history-forward (list))
+  nil)
 
 (defun info-manual-name ()
   "The manual open in *Info* (a name of info-manuals)."
@@ -692,7 +855,7 @@ M-x discoverable; (info \"tlisp\") does the same."
   (length info-history))
 
 (major-mode-register "info" '() nil)
-(major-mode-doc "info" "Info reader (the buffer is read-only) — n next node, p previous node, u up, t Top; m picks a menu item, i picks a node (Enter alone: the Index); q leaves. RET does not follow a reference.")
+(major-mode-doc "info" "Info reader (the buffer is read-only) — n next node, p previous node, u up, t Top; Enter follows the reference under the cursor (a menu item, a cross-reference); l and r walk the node history back and forward; m picks a menu item, i picks a node (Enter alone: the Index); d asks which manual to open (tmax or tlisp); q or Escape leaves.")
 (key-bind "n" "(info-next)" "normal" "info")
 (key-bind "p" "(info-prev)" "normal" "info")
 (key-bind "u" "(info-up)" "normal" "info")
@@ -700,6 +863,13 @@ M-x discoverable; (info \"tlisp\") does the same."
 (key-bind "m" "(info-menu)" "normal" "info")
 (key-bind "i" "(info-goto-node)" "normal" "info")
 (key-bind "q" "(info-bury)" "normal" "info")
+(key-bind "Enter" "(info-follow)" "normal" "info")
+(key-bind "l" "(info-back)" "normal" "info")
+(key-bind "r" "(info-forward)" "normal" "info")
+;; HELP2, decision 2: the manual key. One line, so it is easy to change.
+(key-bind "d" "(info-open-manual)" "normal" "info")
+;; HELP2, decision 1: Escape leaves the reader, as q does.
+(key-bind "Escape" "(info-bury)" "normal" "info")
 
 ;; ── Cheatsheet (SPEC-109, #176) ──────────────────────────────────────
 (defun cheatsheet ()
