@@ -42,8 +42,10 @@ dirname is already \"/\" — no double slash (codex r1 finding 4)."
 (defun file-ops-yes-no-table (input action)
   "Completion table offering yes/no for file-ops confirmation prompts.
 \"no\" is the FIRST candidate — Enter on empty input selects it and
-CANCELS; \"yes\" must be typed. Every destructive confirm in the family
-(delete-file, delete-directory, dired's x) shares this table."
+CANCELS; \"yes\" must be typed. (Not what the destructive confirms use
+today: delete-file, delete-directory and dired's x are free-form prompts
+that open with an EMPTY input — HELP2, the user's decision 7 — where
+Enter on the empty input cancels.)"
   (if (string= action "metadata")
     (hashmap "category" "plain")
     (list
@@ -123,14 +125,16 @@ to a protected tree (coach r3: the same canonical guard
 delete-directory applies, so a symlink to $HOME or the cwd is refused
 here too, before any prompt). Coach r10: the prompt is FREE-FORM
 (read-from-minibuffer) — only the exact string \"yes\" authorizes;
-completion must not turn \"y\" into \"yes\"."
+completion must not turn \"y\" into \"yes\". The question opens with an
+EMPTY input, as in Emacs yes-or-no-p (HELP2, the user's decision 7):
+Enter on the empty input cancels."
   (if (file-ops-destructive-p path)
     (message (concat "delete-file: refusing to delete protected path " path))
     (progn
       (setq delete-file-pending-path path)
       (read-from-minibuffer
     (concat "Delete " path "? Type yes to confirm: ")
-    "no"
+    ""
     "file-ops-history"
     "delete-file-do"))))
 
@@ -398,12 +402,14 @@ non-directory operand reports visibly instead of crashing on read-dir
 (defun delete-directory-open-confirm (path kind prompt)
   "Prime the pending PATH/KIND and open the literal confirm (ADR-0168;
 coach r10: free-form input — only the exact string \"yes\"
-authorizes; completion must not turn \"y\" into \"yes\")."
+authorizes; completion must not turn \"y\" into \"yes\"). The question
+opens with an EMPTY input, as in Emacs yes-or-no-p (HELP2, the user's
+decision 7): Enter on the empty input cancels."
   (setq delete-directory-pending-path path)
   (setq delete-directory-pending-kind kind)
   (read-from-minibuffer
     (concat prompt "Type yes to confirm: ")
-    "no"
+    ""
     "file-ops-history"
     "delete-directory-confirm-accept"))
 

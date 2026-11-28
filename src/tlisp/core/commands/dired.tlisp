@@ -455,10 +455,15 @@ buffer). It says what to type, and it is short enough that the question
 AND the typed yes fit one 40-column minibuffer line (the renderer cuts
 prompt+input to one terminal line — the long names live in the plan
 buffer, never here). Only the exact word \"yes\" authorizes; any other
-answer is refused with a message that says so."
+answer is refused with a message that says so.
+
+The question opens with an EMPTY input, as in Emacs yes-or-no-p (HELP2,
+the user's decision 7, #372): Enter on the empty input cancels, and the
+user types yes to confirm. Before, the answer `no` was already typed in
+it, and typing y gave `noy`."
   (read-from-minibuffer
     (concat "Delete " (number-to-string (length dired-pending-deletions)) " shown entries? Type yes: ")
-    "no"
+    ""
     "file-ops-history"
     "dired-execute-accept"))
 

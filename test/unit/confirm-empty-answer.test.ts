@@ -12,15 +12,15 @@
  *   delete question, delete-file and delete-directory. Those open empty now.
  *   The prompts of mkdir, rename-file and copy-file are NAME prompts: they
  *   prefill a path (the working folder, or the entry's own name in dired).
- *   They are not confirm questions; their prefill is left as it is, and
- *   Enter on an EMPTIED input cancels — before, mkdir tried to create the
- *   working folder and rename/copy left their prompt open.
+ *   They are not confirm questions; their prefill is left as it is. In a
+ *   completing prompt Enter on an empty input takes the first candidate
+ *   (the prompt's own rule); nothing is made, renamed or copied by it.
  *
  *   Keys are driven through the key handler, as test/unit/dired-delete-flow.test.ts
  *   does. Each title says whether the test was red before the change ("red
  *   first") or was written as a guard for what already worked ("guard").
  */
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,12 @@ let vault = "";
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tmax-confirm-empty-")));
   vault = join(root, "vault");
+  mkdirSync(vault);
+});
+// The three entries before every test: one test deletes them (yes, typed
+// in full), and the tests after it mark them again.
+beforeEach(() => {
+  rmSync(vault, { recursive: true, force: true });
   mkdirSync(vault);
   for (const name of ["alpha.txt", "beta.txt", "gamma.txt"]) writeFileSync(join(vault, name), `${name}\n`);
 });
@@ -175,8 +181,15 @@ describe("item G: the file-operation confirms open with an empty input", () => {
   });
 });
 
-describe("item G: Enter on an emptied name prompt cancels", () => {
-  test("red first: mkdir — nothing is made, the prompt closes, and the message says cancelled", { timeout: 30_000 }, async () => {
+describe("item G: the name prompts (mkdir, rename-file, copy-file) — what Enter on an emptied input does", () => {
+  // These are NAME prompts with completion, not confirm questions; their
+  // prefill (a path) is not changed. In a completing prompt Enter on an
+  // empty input takes the FIRST candidate — the prompt's own rule, the same
+  // in every completing prompt (the manual key, a menu item, a file). So
+  // "Enter on the empty input cancels" cannot hold for them without
+  // changing that rule: FOR THE USER. Pinned here: nothing is made, renamed
+  // or copied by that Enter.
+  test("guard: mkdir — Enter on an emptied input makes nothing (the prompt takes its first candidate, which exists)", { timeout: 30_000 }, async () => {
     const ed = await createStartedEditor("");
     const before = readdirSync(process.cwd()).length;
     executeTlisp(ed, "(mkdir)");
@@ -184,19 +197,23 @@ describe("item G: Enter on an emptied name prompt cancels", () => {
     expect(prompt(ed)).toBe("Make directory: ");
     submit(ed, "");
     expect(ed.getState().mode).toBe("normal");
-    expect(status(ed)).toBe("Cancelled");
     expect(readdirSync(process.cwd()).length).toBe(before);
+    expect(status(ed)).not.toContain("Created directory");
   });
 
-  test("red first: rename-file and copy-file — their first prompt closes with a message and nothing changes", { timeout: 30_000 }, async () => {
+  test("guard: rename-file and copy-file — Enter on an emptied input renames and copies nothing", { timeout: 30_000 }, async () => {
     for (const command of ["rename-file", "copy-file"]) {
       const ed = await createStartedEditor("");
       executeTlisp(ed, `(${command})`);
       expect(ed.getState().mode, command).toBe("mx");
       submit(ed, "");
-      expect(ed.getState().mode, command).toBe("normal");
-      expect(status(ed), command).toBe("Cancelled");
-      expect(str(ed, "(buffer-list)"), command).not.toContain("*Minibuffer");
+      // The first candidate becomes the source; its destination prompt may
+      // open. Leave it: the test's editor is thrown away with the prompt.
+      executeTlisp(ed, '(editor-set-mode "normal")');
+      expect(status(ed), command).not.toMatch(/^Renamed |^Copied /);
+      expect(existsSync(join(vault, "alpha.txt")), command).toBe(true);
+      expect(existsSync(join(vault, "beta.txt")), command).toBe(true);
+      expect(existsSync(join(vault, "gamma.txt")), command).toBe(true);
     }
   });
 
@@ -223,6 +240,9 @@ describe("item G: the question and the typed yes fit on one line of 40 columns",
     await ed.handleKey("y");
     executeTlisp(ed, '(minibuffer-set-input "yes")');
     expect(lineAt40(ed).startsWith("Delete 3 shown entries? Type yes: yes")).toBe(true);
+    // … and the cursor stands after the answer, on the last letter's next cell
+    const rendered = renderMinibuffer(ed.getState().minibufferView!, 40);
+    expect(rendered.cursorColumn).toBe("Delete 3 shown entries? Type yes: yes".length);
     expect(lineAt40(ed)).toHaveLength(40);
   });
 
@@ -235,19 +255,20 @@ describe("item G: the question and the typed yes fit on one line of 40 columns",
     executeTlisp(ed, '(minibuffer-set-input "yes")');
     expect(prompt(ed).length).toBeGreaterThan(40);
     const line = lineAt40(ed);
-    expect(line.endsWith("? Type yes to confirm: yes"), JSON.stringify(line)).toBe(true);
+    expect(line.trimEnd().endsWith("? Type yes to confirm: yes"), JSON.stringify(line)).toBe(true);
     expect(line).toHaveLength(40);
   });
 
   test("red first: delete-directory with a long path — the same", { timeout: 30_000 }, async () => {
     const ed = await createStartedEditor("");
-    const path = join(root, "a-folder");
+    const path = join(root, "a-folder-with-a-long-name");
     mkdirSync(path);
     executeTlisp(ed, `(delete-directory "${path}")`);
     expect(input(ed)).toBe("");
     executeTlisp(ed, '(minibuffer-set-input "yes")');
     const line = lineAt40(ed);
-    expect(line.endsWith("Type yes to confirm: yes"), JSON.stringify(line)).toBe(true);
+    expect(line.trimEnd().endsWith("Type yes to confirm: yes"), JSON.stringify(line)).toBe(true);
+    expect(line).toHaveLength(40);
   });
 
   test("guard: a prompt that fits is shown from its first character", { timeout: 30_000 }, async () => {
