@@ -189,3 +189,55 @@ describe("#379 member 6 — what the ghost row kept", () => {
     expect(render(line, 30, { ghost: "gh" }, 10)).toBe(render(line, 30, { ghost: "gh" }, 10, false));
   });
 });
+
+describe("#379 member 6 — the ghost text under wrap", () => {
+  // Found by the checker's ghost check (round 5). With the wrap minor mode on,
+  // the renderer returned before the ghost was spliced in: the ghost text was
+  // never drawn under wrap — on main too.
+  function wrapped(line: string, column: number, ghost: string, width: number): string[] {
+    const s = {
+      currentBuffer: TextBufferImpl.create(line + "\nsecond"),
+      cursorPosition: { line: 0, column },
+      mode: "insert", statusMessage: "", viewportTop: 0,
+      config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false },
+      commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental",
+      activeMinorModes: ["visual-line"],
+      ghostText: ghost, ghostAnchor: { line: 0, column },
+    } as unknown as EditorState;
+    return renderBufferLines(s, width, 6);
+  }
+
+  test("a short line: the ghost is before the cursor's character, as without wrap", () => {
+    // The ghost takes two cells; the block follows it on the cursor's unit.
+    const cases: [string, number, string, number][] = [
+      ["ab", 0, "a", 2], ["ab", 2, " ", 4], ["- 《", 3, " ", 6], ["x😀y", 1, "😀", 3],
+    ];
+    for (const [line, column, unit, at] of cases) {
+      const rows = wrapped(line, column, "gh", 20);
+      expectWholeRow(rows[0]!, 20);
+      // After the text that precedes the cursor, the ghost; then the block.
+      expect(stripAnsi(rows[0]!).startsWith(Array.from(line).slice(0, column).join("") + "gh")).toBe(true);
+      expect(cursorCell(rows[0]!), `${JSON.stringify(line)} col ${column}`).toEqual({ text: unit, at });
+    }
+  });
+
+  test("a wrapped line: the ghost is on the cursor's row", () => {
+    // Width 7: `ab ` | `《cd ` | `ef gh` | `ij`; the cursor on `e` (column 7).
+    const rows = wrapped("ab 《cd ef gh ij", 7, "gh", 7);
+    expect(rows.slice(0, 4).map(row => stripAnsi(row!))).toEqual(["ab     ", "《cd   ", "ghef gh", "ij     "]);
+    expect(cursorCell(rows[2]!)).toEqual({ text: "e", at: 2 });
+    expect(rows.slice(0, 4).every(row => cells(stripAnsi(row)) === 7)).toBe(true);
+  });
+
+  test("kept under wrap: the right edge and a row that is exactly full", () => {
+    // Nine characters in a row of nine: the cursor is on the last; nothing beside it.
+    const full = wrapped("abcdefghi", 9, "gh", 9);
+    expect(stripAnsi(full[0]!)).toBe("abcdefghi");
+    expect(cursorCell(full[0]!)).toEqual({ text: "i", at: 8 });
+    // Four wide characters in a row of ten: one cell beside the cursor.
+    const edge = wrapped("中中中中", 4, "gh", 10);
+    expectWholeRow(edge[0]!, 10);
+    expect(stripAnsi(edge[0]!).startsWith("中中中中g")).toBe(true);
+    expect(cursorCell(edge[0]!)).toEqual({ text: " ", at: 9 });
+  });
+});

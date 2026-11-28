@@ -510,6 +510,22 @@ function renderWithBlockCursorAnsi(text: string, cursorCell: number): string {
   return before + style(unit.text, CURSOR_FACE) + activeSgr + after;
 }
 
+/** RFC-029 §8.8: the ghost renders AT THE CURSOR — spliced into the
+ *  cursor's row at the cursor's screen cell, dim italic, clipped to the
+ *  row's width (#379 member 6: on the row's tokens, by renderWithGhost, so
+ *  it lands where the cursor's character starts and never cuts a colour
+ *  code). Only while the cursor sits at its recorded anchor (r39), only in
+ *  the single-window path. CURSOR_ROW is the cursor's row in ROWS. */
+function spliceGhost(rows: string[], state: EditorState, width: number, cursorRow: number): void {
+  if (state.ghostText
+      && state.ghostAnchor
+      && state.ghostAnchor.line === state.cursorPosition.line
+      && state.ghostAnchor.column === state.cursorPosition.column
+      && cursorRow >= 0 && cursorRow < rows.length) {
+    rows[cursorRow] = renderWithGhost(rows[cursorRow]!, state.ghostText, width);
+  }
+}
+
 /** The codes `style(unit, CURSOR_FACE)` opens with: they mark the cursor's unit in a row. */
 const CURSOR_FACE_OPEN = style("", CURSOR_FACE).slice(0, -"\x1b[0m".length);
 
@@ -935,7 +951,10 @@ export function renderBufferLines(
     const cw = Math.max(1, width - gw);
 
     if (wordWrap) {
-      return renderSingleWindowWrapped(
+      // #379 member 6: the ghost is drawn under wrap too (spliceGhost, as
+      // below). Before, this return came before the splice: with the wrap
+      // minor mode on, the ghost text was never drawn.
+      const rows = renderSingleWindowWrapped(
         state.currentBuffer!,
         state.cursorPosition.line,
         state.cursorPosition.column,
@@ -949,6 +968,8 @@ export function renderBufferLines(
         state.foldRanges,
         wikiDisp,
       );
+      spliceGhost(rows, state, width, getWrappedCursorRow(state, height, width));
+      return rows;
     }
 
     const rows = renderSingleWindow(
@@ -966,24 +987,7 @@ export function renderBufferLines(
       state.foldRanges,
       wikiDisp,
     );
-    // RFC-029 §8.8: the ghost renders AT THE CURSOR — spliced into the
-    // cursor's row at the cursor's screen cell, dim italic, clipped to the
-    // row's width. (Appending after the row's padding pushed it off-screen at
-    // wide terminals — live catch.)
-    // §8.8: the ghost renders ONLY while the cursor sits at its recorded
-    // anchor (r39: movement otherwise displayed the suggestion at a spot it
-    // was not computed for). #379 member 6: the splice is made on the row's
-    // tokens (renderWithGhost), so it lands where the cursor's character
-    // starts — after a whole wide character — and never cuts a colour code.
-    if (state.ghostText
-        && state.ghostAnchor
-        && state.ghostAnchor.line === state.cursorPosition.line
-        && state.ghostAnchor.column === state.cursorPosition.column) {
-      const cursorRow = state.cursorPosition.line - getVisibleViewportTop(state, height);
-      if (cursorRow >= 0 && cursorRow < rows.length) {
-        rows[cursorRow] = renderWithGhost(rows[cursorRow]!, state.ghostText, width);
-      }
-    }
+    spliceGhost(rows, state, width, state.cursorPosition.line - getVisibleViewportTop(state, height));
     return rows;
   }
 
