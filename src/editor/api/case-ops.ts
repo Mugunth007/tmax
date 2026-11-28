@@ -91,8 +91,8 @@ export function createCaseOps(
       // last two characters of the line (Emacs allows this).
       const previous = col < lineText.length ? col : columnBeforeChars(lineText, col, 1);
       const a = columnBeforeChars(lineText, previous, 1);
-      const b = columnAfterChars(lineText, a, 1);
-      if (a !== b) {
+      const b = columnAfterChars(lineText, previous, 1);
+      if (a !== previous) {
         range = { startLine: line, startCol: a, endLine: line, endCol: b };
       }
     }
