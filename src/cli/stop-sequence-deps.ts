@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, unlinkSync } from "node:fs";
 import { TmaxClient } from "../client/rpc-client.ts";
+import { socketInUse } from "../server/socket-holders.ts";
 import type { StopDeps } from "./stop-sequence.ts";
 
 export function realStopDeps(socket: string): StopDeps {
@@ -72,6 +73,7 @@ export function realStopDeps(socket: string): StopDeps {
       }
     },
     socketGone: () => !existsSync(socket),
+    socketInUse: () => socketInUse(socket).inUse,
     pidsOnSocket: () => {
       // -a INTERSECTS the selections (codex r5): -t -U <path> ORs by
       // default — every OTHER Unix-socket owner on the system appeared

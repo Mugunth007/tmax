@@ -32,6 +32,10 @@ export interface StopDeps {
    *  thrown error (a DIFFERENT failure — timeouts/permissions never
    *  confirm staleness), or "accepted". */
   recheckRefusal(): Promise<"refused" | "accepted">;
+  /** #380: does a process still hold the socket? Asked before a socket
+   *  that refused two connections is removed: a daemon whose accept queue
+   *  is full refuses both, and its file must stay. */
+  socketInUse(): boolean;
   socketGone(): boolean;
   /** lsof -t -U on the socket: the pids, or null when lsof is unusable. */
   pidsOnSocket(): string[] | null;
@@ -63,6 +67,7 @@ export const STOP_LINES = {
   embedded: "embedded tmax session running (not stopped) — --stop targets daemons only",
   unresponsive: "server unresponsive — not signaling, socket left in place",
   socketLost: "Warning: daemon still running — its socket file was removed by another process (daemon not stopped)",
+  stopUnknown: "Warning: could not tell whether the daemon is still running — its socket file was removed by another process (not stopped)",
   ownerChanged: "socket owner changed or pid reused — not signaling",
 } as const;
 
@@ -103,6 +108,10 @@ export async function runStopSequence(deps: StopDeps): Promise<StopOutcome> {
       return out("stderr", STOP_LINES.unresponsive);
     }
     if (recheckErr === "refused") {
+      // #380: two refusals do not prove that the socket is stale. A daemon
+      // whose accept queue is full refuses both. The file is removed only
+      // when nobody holds it; else the socket stays and nothing is signaled.
+      if (deps.socketInUse()) return out("stderr", STOP_LINES.unresponsive);
       // The unlink can FAIL (permissions) — report it, never claim
       // success on a live socket (codex r2 c3).
       if (!deps.unlinkSocket()) return out("stderr", STOP_LINES.ownerChanged);
@@ -135,14 +144,15 @@ export async function runStopSequence(deps: StopDeps): Promise<StopOutcome> {
     // remove the file while the daemon lives (a test run did it twice on
     // 2026-11-28): the daemon then still runs, cut off from every client.
     // "Daemon stopped" is said only when no daemon runs under the identified
-    // pid any more: the pid must be alive AND still be the tmax daemon. (A
-    // pid that has exited but is not reaped yet, or that another process has
-    // taken, is not a running daemon.)
+    // pid any more: the pid is gone, or it now belongs to a process whose
+    // command line is not a tmax daemon's (a pid that exited but is not
+    // reaped yet, or that another process took). A command line that cannot
+    // be read is no such proof: the answer is then "could not tell".
     const pid = String(identity.pid);
-    const daemonStillThere = deps.pidAlive(pid) && deps.isDaemonCmdline(deps.cmdline(pid) ?? "");
-    return daemonStillThere
-      ? out("stderr", STOP_LINES.socketLost)
-      : out("stdout", STOP_LINES.stopped);
+    const command = deps.cmdline(pid);
+    const daemonStillThere = deps.pidAlive(pid) && (command === null || command === "" || deps.isDaemonCmdline(command));
+    if (!daemonStillThere) return out("stdout", STOP_LINES.stopped);
+    return out("stderr", command === null || command === "" ? STOP_LINES.stopUnknown : STOP_LINES.socketLost);
   }
 
   // 5) Survives → revalidate: identity + exactly-one lsof pid + cmdline
