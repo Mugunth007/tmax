@@ -12,7 +12,7 @@
 
 ## 2. What exists today (read from the code)
 
-The source is `src/tlisp/core/fikra/backend-ollama.tlisp` — **3,632 lines**, module `fikra/backend-ollama`, 210 defuns, 16 exported names. It is NOT loaded at startup: a grep of src/ finds exactly one reference outside the file itself — the key binding `src/tlisp/core/fikra/mode.tlisp:148`:
+The source is `src/tlisp/core/fikra/backend-ollama.tlisp` — **3,632 lines**, module `fikra/backend-ollama`, 170 defuns (plus 38 defvars), 34 exported names. It is NOT loaded at startup: a grep of src/ finds exactly one reference outside the file itself — the key binding `src/tlisp/core/fikra/mode.tlisp:148`:
 
 ```lisp
 (key-bind "SPC a C-r" "(progn (require-module fikra/backend-ollama) (fikra/backend-ollama/fikra-ollama-revert-latest-action))" "normal")
