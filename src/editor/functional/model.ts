@@ -222,6 +222,8 @@ function cloneWindow(w: NonNullable<EditorState["windows"]>[number]): NonNullabl
 export function cursorOnCharacterBoundary(model: EditorModel, position: Position): Position {
   const buffer = model.currentBuffer;
   if (buffer === undefined || position.column <= 0) return { ...position };
+  // A stand-in that is not a buffer of lines has no character to read.
+  if (typeof buffer.getLine !== "function") return { ...position };
   const line = buffer.getLine(position.line);
   if (Either.isLeft(line)) return { ...position };
   const text = line.right;
