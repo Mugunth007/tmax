@@ -7,7 +7,7 @@ import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createNil, createNumber, createString, createBoolean, createList, createSymbol } from "../../tlisp/values.ts";
 import { TextBufferImpl } from "../../core/buffer.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
-import { columnAfterChars } from "../../core/character-units.ts";
+import { columnAfterChars, unitEndOf } from "../../core/character-units.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
 import {
@@ -402,8 +402,15 @@ export function createBufferOps(
       setCursorLine(getCursorLine() + newLines.length - 1);
       setCursorColumn(newLines[newLines.length - 1]!.length);
     } else {
-      // Single-line insert: advance column by text length
-      setCursorColumn(getCursorColumn() + text.length);
+      // Single-line insert: advance column by text length.
+      // #381: that column can fall INSIDE a character — when the typed text
+      // completes the character after it (a zero-width joiner typed before
+      // an emoji glues the typed emoji, the joiner and that emoji into one).
+      // The cursor then goes ON, to where that character ends. Going back to
+      // the character's start would put the next key BEFORE what was typed.
+      const column = getCursorColumn() + text.length;
+      const lineNow = insertResult.right.getLine(getCursorLine());
+      setCursorColumn(Either.isRight(lineNow) ? unitEndOf(lineNow.right, column) : column);
     }
 
     return Either.right(createString(text));
