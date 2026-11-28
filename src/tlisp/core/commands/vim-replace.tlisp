@@ -31,36 +31,48 @@ vim-replace-apply via the handler's pending-state route."
     (editor-set-status "r")
     t))
 
+(defun vim-replace-count-chars (line from to)
+  "How many characters (#381: whole units) stand from column FROM up to
+column TO of LINE."
+  (let ((n 0))
+    (let ((col from))
+      (while (< col to)
+        (setq col (column-after-chars line col 1))
+        (setq n (+ n 1))))
+    n))
+
 (defun vim-replace-apply (key)
-  "Apply r{char}: replace COUNT chars at cursor with KEY. Cursor lands on
+  "Apply r{char}: replace COUNT characters at cursor with KEY. Cursor lands on
 the last replaced char. Cancel on Escape/C-g. Clamp COUNT to the remaining
-chars on the line. r<Enter> splits the line (vim semantics)."
-  (progn
-    (let ((requested-count vim-replace-char-count))
-      (vim-replace-reset)
-      (if (or (string= key "Escape") (string= key "C-g"))
-        (progn (editor-set-status "") t)
-        (let ((ch (vim-replace-key-to-char key)))
-          (let ((line (cursor-line)))
-            (let ((col (cursor-column)))
-              (let ((text (buffer-line line)))
-                (let ((len (length text)))
-                  (let ((remaining (- len col)))
-                    (if (<= remaining 0)
-                      (progn (editor-set-status "") t)
-                      (let ((n (min requested-count remaining)))
-                        (let ((end-col (+ col n)))
-                          (let ((replacement (string-repeat ch n)))
-                            (progn
-                              (undo-begin)
-                              (buffer-replace-range line col line end-col replacement)
-                              (if (string= key "Enter")
-                                (cursor-move (+ line 1) 0)
-                                (cursor-move line (- end-col 1)))
-                              (undo-commit (concat "r" key))
-                              (vim-record-change (concat "r" key) n)
-                              (editor-set-status "")
-                              t)))))))))))))))
+characters on the line. r<Enter> splits the line (vim semantics)."
+  (let ((requested-count vim-replace-char-count))
+    (vim-replace-reset)
+    (if (or (string= key "Escape") (string= key "C-g"))
+      (progn (editor-set-status "") t)
+      (let ((ch (vim-replace-key-to-char key)))
+        (let ((line (cursor-line)))
+          (let ((col (cursor-column)))
+            (let ((text (buffer-line line)))
+              (let ((len (length text)))
+                ;; #381: a character is what the terminal draws as one. The
+                ;; COUNT characters are COUNT of those, never COUNT UTF-16
+                ;; code units, and each goes whole.
+                (let ((end-col (min (column-after-chars line col requested-count) len)))
+                  (if (<= end-col col)
+                    (progn (editor-set-status "") t)
+                    (let ((n (if (string= key "Enter") 1 (vim-replace-count-chars line col end-col))))
+                      (let ((replacement (string-repeat ch n)))
+                        (progn
+                          (undo-begin)
+                          (buffer-replace-range line col line end-col replacement)
+                          (if (string= key "Enter")
+                            (cursor-move (+ line 1) 0)
+                            ;; the cursor on the LAST replaced character
+                            (cursor-move line (+ col (* (- n 1) (length ch)))))
+                          (undo-commit (concat "r" key))
+                          (vim-record-change (concat "r" key) n)
+                          (editor-set-status "")
+                          t)))))))))))))
 
 (defun vim-replace-key-to-char (key)
   "Translate special key names (Enter, Tab, Space) into their literal chars.
@@ -86,8 +98,8 @@ char is one replacement, the bookend closes on Escape."
     t))
 
 (defun vim-replace-mode-insert-char (ch)
-  "Handle one printable char in R mode. Overwrite if the cursor is not
-at EOL; otherwise insert (append). Cursor advances one column."
+  "Handle one printable char in R mode. Overwrite the WHOLE character at the
+cursor (#381) and advance past it; at EOL it appends."
   (let ((line (cursor-line)))
     (let ((col (cursor-column)))
       (let ((text (buffer-line line)))
@@ -95,10 +107,12 @@ at EOL; otherwise insert (append). Cursor advances one column."
           (if (>= col len)
             (progn
               (buffer-insert ch)
-              (cursor-move line (+ col 1)))
-            (progn
-              (buffer-replace-range line col line (+ col 1) ch)
-              (cursor-move line (+ col 1)))))))))
+              (cursor-move line (column-after-chars line col 1)))
+            (let ((after (column-after-chars line col 1)))
+              (progn
+                (buffer-replace-range line col line after ch)
+                ;; in the NEW text: right after the typed character
+                (cursor-move line (+ col (length ch)))))))))))
 
 (key-bind "R" "(vim-replace-mode-enter)" "normal")
 

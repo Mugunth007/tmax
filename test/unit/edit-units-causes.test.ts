@@ -266,7 +266,7 @@ describe("#381 cause 7 — r and R mode count characters", () => {
     test(`2r on the last two characters when ${unit.name} is one of them`, async () => {
       // `2r` with one character left: one character is replaced.
       const end = 1 + unit.text.length;
-      open(unit.text, 4);
+      open(unit.text, end + 2);
       await press("2", "r", "z");
       expect(line0()).toBe(`a${unit.text}b z`);
       expect(column()).toBe(end + 2);
@@ -276,7 +276,7 @@ describe("#381 cause 7 — r and R mode count characters", () => {
       const end = 1 + unit.text.length;
       open(unit.text, 1);
       await press("R", "z", "y", "Escape");
-      expect(line0()).toBe("azyc");
+      expect(line0()).toBe("azy c");
       expect(column()).toBe(3);
     });
 
@@ -325,12 +325,12 @@ describe("#381 cause 9 — dh takes COUNT characters before the cursor", () => {
     });
 
     test(`dh with a count from further right counts ${unit.name} as one character`, async () => {
-      // x, y, the unit, a, b: from the blank after `b`, 3dh takes a, the unit and y.
+      // x, y, the unit, a, b: from the blank after `b`, 3dh takes b, a and the unit.
       bufferCount += 1;
       editor.createBuffer(`cause-${bufferCount}`, `xy${unit.text}ab c`);
       editor.getInterpreter().execute(`(cursor-move 0 ${4 + unit.text.length})`);
       await press("3", "d", "h");
-      expect(line0(), unit.name).toBe("xb c");
+      expect(line0(), unit.name).toBe("xy c");
     });
   }
 });
@@ -373,7 +373,7 @@ describe("#381 — the two scan primitives the T-Lisp motions ask", () => {
     expect(tl("(column-before-chars 0 9 2)")).toBe("0");
     expect(tl("(column-before-chars 0 12 4)")).toBe("1");
     expect(tl("(column-before-chars 0 12 9)")).toBe("0"); // stops at column 0
-    expect(tl("(column-before-chars 0 5 1)")).toBe("1"); // a column inside the unit is that unit's
+    expect(tl("(column-before-chars 0 5 1)")).toBe("0"); // a column inside the unit is that unit's start
   });
 
   test("a blank line and a column past the end", () => {
