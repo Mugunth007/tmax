@@ -7,7 +7,7 @@
  *   mismatches under sudo.
  */
 import { realpathSync, statSync } from "fs";
-import { basename, dirname, resolve } from "path";
+import { dirname, isAbsolute } from "path";
 import { userInfo } from "os";
 
 /**
@@ -37,26 +37,29 @@ export function defaultSocketPath(): string {
 }
 
 /**
- * The one file `path` names, with every symbolic link resolved: the first
- * existing folder is made real and the missing rest is appended. `/tmp` is
- * a link to `/private/tmp` on macOS, and `/./` or a `..` in a path must not
- * hide a file.
+ * The one file `path` names, with every symbolic link resolved — one
+ * component at a time, as the kernel does it: a link is resolved BEFORE a
+ * later `..` is applied, so `/tmp/link/../x` is `<target of link>/../x`.
+ * (Folding `..` on the written characters first would send that path to
+ * another place.) A component that does not exist is kept as written.
  */
 function resolvedPath(path: string): string {
-  let ancestor = resolve(path);
-  const tail: string[] = [];
-  for (;;) {
+  const absolute = isAbsolute(path) ? path : `${process.cwd()}/${path}`;
+  let real = "/";
+  for (const part of absolute.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      real = dirname(real);
+      continue;
+    }
+    const next: string = `${real === "/" ? "" : real}/${part}`;
     try {
-      const real = realpathSync(ancestor);
-      return tail.length === 0 ? real : `${real}/${tail.join("/")}`;
+      real = realpathSync(next);
     } catch {
-      const parent = dirname(ancestor);
-      // The root itself cannot be resolved: nothing better is known.
-      if (parent === ancestor) return resolve(path);
-      tail.unshift(basename(ancestor));
-      ancestor = parent;
+      real = next;
     }
   }
+  return real;
 }
 
 /**

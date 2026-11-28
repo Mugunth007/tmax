@@ -17,6 +17,7 @@
 
 import { spawn } from 'child_process';
 import { promises as fs, existsSync, mkdirSync, mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
 import { join, dirname, isAbsolute, resolve as pathResolve } from 'path';
 import { pathToFileURL } from 'url';
 import { TaskEither, Either, TaskEitherUtils } from '../../src/utils/task-either.ts';
@@ -116,13 +117,33 @@ const DEFAULT_HEIGHT = 24;
 /** Default project root (resolved from this file's location). */
 const DEFAULT_PROJECT_ROOT = pathResolve(new URL('..', import.meta.url).pathname, '..');
 
+/** What a per-run folder adds to its root: `mkdtemp` keeps the six X's unique. */
+const RUN_FOLDER_SUFFIX = join("tmax-use-XXXXXX", "server");
+/** The kernel of macOS cuts a Unix socket name past about 100 bytes; a longer one binds another name, silently. */
+const MAX_SOCKET_BYTES = 100;
+
+const fitsASocket = (root: string): boolean => Buffer.byteLength(join(root, RUN_FOLDER_SUFFIX)) < MAX_SOCKET_BYTES;
+
 /**
  * The folder the sweep puts its per-run folders in (#380): beside the socket
  * TMAX_SOCKET names, or — without TMAX_SOCKET — the project's convention
  * `/tmp/tmax-<uid>/`, which is also the folder of the default socket.
+ *
+ * A folder that would make the socket name too long is not used: the sweep
+ * then takes the temp folder, and failing that `/tmp` — never the default
+ * socket folder on that way.
  */
 export function socketRoot(): string {
-  return process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : `/tmp/tmax-${process.getuid?.() ?? 501}`;
+  const beside = process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : undefined;
+  const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
+  const candidates = beside ? [beside, tmpdir(), "/tmp"] : [defaultRoot];
+  const root = candidates.find(fitsASocket);
+  if (root === undefined) {
+    throw new Error(
+      `tmax-use: no folder was found in which a socket name stays under ${MAX_SOCKET_BYTES} bytes (looked at: ${candidates.join(", ")}). Give TMAX_SOCKET a shorter path.`,
+    );
+  }
+  return root;
 }
 
 /**
