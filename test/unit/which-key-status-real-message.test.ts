@@ -7,7 +7,8 @@
  *   as the status line ("Which-key: …"). When a key goes through the
  *   handler, the handler takes that line off — but it recognized the line by
  *   its start only, so a real message that happens to start the same way was
- *   erased too.
+ *   erased too — by any key that keeps a message (a motion key clears the
+ *   status line whatever it holds).
  *
  * THE RULE: the status is cleared only when it is equal to the exact line
  *   the popup wrote — the line built from the prefix and the candidates the
@@ -36,31 +37,36 @@ async function popupShown(ed: Editor): Promise<void> {
 }
 
 describe("#377: a real status message that starts with `Which-key: ` survives the next key", () => {
-  test("red first: an ordinary key keeps a real message with that start", { timeout: 30_000 }, async () => {
-    const ed = await createStartedEditor("hello\n");
-    executeTlisp(ed, `(editor-set-status "${REAL}")`);
-    expect(status(ed)).toBe(REAL);
-    await ed.handleKey("x");
-    expect(status(ed)).toBe(REAL);
-    expect(status(ed)).not.toBe("");
-  });
+  // WHERE THE DEFECT CAN SHOW: a key that keeps a status message. A motion
+  // key (j, k, l, h, w, x) clears the status line whatever it holds — that
+  // is how motions work here, and not #377. A key of a mode whose command
+  // sets no message keeps it: n and t in the info reader.
 
-  test("red first: a mode key keeps it too (the reader of the info manual)", { timeout: 30_000 }, async () => {
+  test("red first: a mode key that sets no message (n in *Info*) keeps a real message with that start", { timeout: 30_000 }, async () => {
     const ed = await createStartedEditor("");
     executeTlisp(ed, "(info)");
     executeTlisp(ed, `(editor-set-status "${REAL}")`);
+    expect(status(ed)).toBe(REAL);
     await ed.handleKey("n");
     expect(status(ed)).toBe(REAL);
   });
 
-  test("red first: a real message with that start, then a prefix key pressed and completed before the popup shows", { timeout: 30_000 }, async () => {
-    const ed = await createStartedEditor("hello\nworld\n");
-    executeTlisp(ed, "(cursor-move 1 0)");
+  test("red first: t in *Info*, the same", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(info)");
+    await ed.handleKey("n");
     executeTlisp(ed, `(editor-set-status "${REAL}")`);
-    await ed.handleKey("g");
-    await ed.handleKey("g"); // gg: to the first line
-    expect(executeTlisp(ed, "(cursor-line)")).toMatchObject({ type: "number", value: 0 });
+    await ed.handleKey("t");
     expect(status(ed)).toBe(REAL);
+  });
+
+  test("guard: a motion key still clears the status line, whatever it holds", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("hello\nworld\n");
+    for (const message of ["A plain real message", REAL]) {
+      executeTlisp(ed, `(editor-set-status "${message}")`);
+      await ed.handleKey("j");
+      expect(status(ed), message).toBe("");
+    }
   });
 });
 

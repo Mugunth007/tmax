@@ -43,6 +43,14 @@ const DIGIT_KEYS = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 /** The start of the status line the which-key popup writes while it shows. */
 const WHICH_KEY_STATUS_PREFIX = "Which-key: ";
 
+/** #377: per editor, the last line the which-key popup wrote on the status
+ *  line. The status is taken off only when it is exactly that line. It is
+ *  remembered, not rebuilt from the current prefix: while a sequence is
+ *  typed, the status can still hold the line an EARLIER popup of the same
+ *  sequence wrote (`SPC`'s line when `d` follows before the next popup
+ *  fires). */
+const whichKeyStatusWritten = new WeakMap<object, string>();
+
 /** What keymap-inner-lookup returns when an inner keymap has a PREFIX for a
  *  key (the marker keymaps.tlisp uses for an intermediate prefix). */
 const PREFIX_MARKER = "..prefix..";
@@ -323,7 +331,9 @@ export async function handleNormalMode(editor: EditorDispatchPort, key: string, 
       const size = editor.getTerminal().getSize();
       editor.applyUpdate({ type: "SetWhichKeyActive", active: true });
       editor.applyUpdate({ type: "SetWhichKeyPopup", popup: computeWhichKeyPopup(bindings, lookupKey, size.width, Math.max(1, size.height - 4), prefixLabel(lookupKey)) });
-      editor.applyUpdate({ type: "SetStatusMessage", message: whichKeyStatus(bindings, lookupKey) });
+      const line = whichKeyStatus(bindings, lookupKey);
+      whichKeyStatusWritten.set(editor, line);
+      editor.applyUpdate({ type: "SetStatusMessage", message: line });
     });
     return;
   }
@@ -496,20 +506,19 @@ function recordSequence(exec: (cmd: string) => any, escape: (s: string) => strin
 }
 
 function clearWhichKey(editor: EditorDispatchPort, wk: any): void {
+  // #377: the status is cleared only when it is THE EXACT LINE THE POPUP
+  // WROTE. It was cleared whenever it STARTED with "Which-key: ", which also
+  // erased a real message that happens to start that way (a build that
+  // finished, a command's report) — by any key that keeps a message.
+  const written = whichKeyStatusWritten.get(editor);
+  if (written !== undefined && editor.getModel().statusMessage === written) {
+    editor.applyUpdate({ type: "SetStatusMessage", message: "" });
+  }
   wk?.deactivate();
   editor.applyUpdate({ type: "SetWhichKeyActive", active: false });
   editor.applyUpdate({ type: "SetWhichKeyPrefix", prefix: "" });
   editor.applyUpdate({ type: "SetWhichKeyBindings", bindings: [] });
   editor.applyUpdate({ type: "SetWhichKeyPopup", popup: null });
-  // #372: while the popup showed, its callback put the candidate list on
-  // the status line. A sequence that is completed takes the popup off, and
-  // must take that line off too — a command that sets no message of its
-  // own (dired) otherwise left "Which-key: ..." as its status. A message
-  // that is not the which-key line (the command's own, or a real one that
-  // landed meanwhile) is kept.
-  if ((editor.getModel().statusMessage ?? "").startsWith(WHICH_KEY_STATUS_PREFIX)) {
-    editor.applyUpdate({ type: "SetStatusMessage", message: "" });
-  }
 }
 
 async function executeCommand(editor: EditorDispatchPort, tLispCmd: string): Promise<void> {
@@ -539,7 +548,9 @@ function schedulePrefixPopup(
     const size = editor.getTerminal().getSize();
     editor.applyUpdate({ type: "SetWhichKeyActive", active: true });
     editor.applyUpdate({ type: "SetWhichKeyPopup", popup: computeWhichKeyPopup(bindings, prefix, size.width, Math.max(1, size.height - 4), prefixLabel(prefix)) });
-    editor.applyUpdate({ type: "SetStatusMessage", message: whichKeyStatus(bindings, prefix) });
+    const line = whichKeyStatus(bindings, prefix);
+    whichKeyStatusWritten.set(editor, line);
+    editor.applyUpdate({ type: "SetStatusMessage", message: line });
   });
 }
 
