@@ -125,18 +125,20 @@ const MAX_SOCKET_BYTES = 100;
 const fitsASocket = (root: string): boolean => Buffer.byteLength(join(root, RUN_FOLDER_SUFFIX)) < MAX_SOCKET_BYTES;
 
 /**
- * The folder the sweep puts its per-run folders in (#380): beside the socket
- * TMAX_SOCKET names, or — without TMAX_SOCKET — the project's convention
- * `/tmp/tmax-<uid>/`, which is also the folder of the default socket.
+ * The folder the sweep puts its per-run folders in (#380).
  *
- * A folder that would make the socket name too long is not used: the sweep
- * then takes the temp folder, and failing that `/tmp` — never the default
- * socket folder on that way.
+ * - Without `TMAX_SOCKET`: the project's convention `/tmp/tmax-<uid>/`.
+ * - With `TMAX_SOCKET`: beside that socket — but only when the socket name
+ *   of the per-run folder fits (counted in bytes), and never in the folder
+ *   of the default socket, which is the one of the user's running editor.
+ *   Else the temp folder, and failing that `/tmp`.
  */
 export function socketRoot(): string {
-  const beside = process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : undefined;
   const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
-  const candidates = beside ? [beside, tmpdir(), "/tmp"] : [defaultRoot];
+  const privateSocket = process.env.TMAX_SOCKET;
+  if (!privateSocket) return defaultRoot;
+  const inDefaultFolder = (root: string): boolean => root === defaultRoot || root.startsWith(`${defaultRoot}/`);
+  const candidates = [dirname(privateSocket), tmpdir(), "/tmp"].filter((root) => !inDefaultFolder(root));
   const root = candidates.find(fitsASocket);
   if (root === undefined) {
     throw new Error(

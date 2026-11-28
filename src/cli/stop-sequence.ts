@@ -66,8 +66,8 @@ export const STOP_LINES = {
   survived: "Warning: daemon did not stop",
   embedded: "embedded tmax session running (not stopped) — --stop targets daemons only",
   unresponsive: "server unresponsive — not signaling, socket left in place",
-  socketLost: "Warning: daemon still running — its socket file was removed by another process (daemon not stopped)",
-  stopUnknown: "Warning: could not tell whether the daemon is still running — its socket file was removed by another process (not stopped)",
+  socketLost: "Warning: daemon still running — its socket file is gone (daemon not stopped)",
+  stopUnknown: "Warning: could not tell whether the daemon is still running — its socket file is gone (daemon not stopped)",
   ownerChanged: "socket owner changed or pid reused — not signaling",
 } as const;
 
