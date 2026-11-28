@@ -27,6 +27,8 @@ import type { TextBuffer } from "../../core/contracts/buffer.ts";
 import type { Position, Range } from "../../core/contracts/primitives.ts";
 import type { EditorSessionState } from "./domain-state.ts";
 import { createEditorSessionState } from "./domain-state.ts";
+import { unitStartOf } from "../../core/character-units.ts";
+import { Either } from "../../utils/task-either.ts";
 
 /**
  * Editor mode union (mirrors the `mode` field on the public `EditorState`).
@@ -201,6 +203,30 @@ export function initialModel(options?: { readonly initFilePath?: string }): Edit
 
 function cloneWindow(w: NonNullable<EditorState["windows"]>[number]): NonNullable<EditorState["windows"]>[number] {
   return { ...w };
+}
+
+/**
+ * #381: a cursor never stands inside a character unit. One character is what
+ * the terminal draws as one (the rule of the render family, #379 — read by
+ * `src/core/character-units.ts`), so a column that falls between the two
+ * halves of a surrogate pair, between a base and its mark or inside an emoji
+ * sequence is the START of that unit: the unit the cursor is on.
+ *
+ * This is the ONE rule of where the cursor may stand. Every write of the
+ * cursor position goes through it: the reducer (`SetCursorPosition`, a
+ * state that comes from outside) and the editor's side-effectful cursor
+ * setters, which write the model directly. A column at 0 or at and past the
+ * end of its line is a boundary; a line that is not in the buffer is left
+ * as it is.
+ */
+export function cursorOnCharacterBoundary(model: EditorModel, position: Position): Position {
+  const buffer = model.currentBuffer;
+  if (buffer === undefined || position.column <= 0) return { ...position };
+  const line = buffer.getLine(position.line);
+  if (Either.isLeft(line)) return { ...position };
+  const text = line.right;
+  if (position.column >= text.length) return { ...position };
+  return { ...position, column: unitStartOf(text, position.column) };
 }
 
 /**

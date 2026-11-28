@@ -104,7 +104,7 @@ import { createModuleLoader } from "../tlisp/module-loader.ts";
 import type { ModuleExportRecord } from "../tlisp/module-registry.ts";
 import { createWhichKeyState, DEFAULT_WHICH_KEY_TIMEOUT, type WhichKeyHandle } from "./utils/which-key-state.ts";
 import type { EditorModel, Msg, Cmd, EditorRuntime } from "./functional/index.ts";
-import { initialModel, modelToEditorState, editorStateToModelPatch, update } from "./functional/index.ts";
+import { initialModel, modelToEditorState, editorStateToModelPatch, update, cursorOnCharacterBoundary } from "./functional/index.ts";
 import type { AppError } from "../error/types.ts";
 import { createValidationError } from "../error/types.ts";
 
@@ -504,7 +504,11 @@ export class Editor {
       },
       setCursorLine: (v: number) => {
         // Update both global and current window cursor position (US-3.2.1)
-        editor.model.cursorPosition.line = v;
+        // #381: the column the cursor keeps may fall inside a unit on the
+        // new line — it lands on a character boundary.
+        const snapped = cursorOnCharacterBoundary(editor.model, { ...editor.model.cursorPosition, line: v });
+        editor.model.cursorPosition.line = snapped.line;
+        editor.model.cursorPosition.column = snapped.column;
         const windows = editor.model.windows;
         if (windows && windows.length > 0) {
           const currentWindow = windows[editor.model.currentWindowIndex ?? 0];
@@ -515,12 +519,14 @@ export class Editor {
       },
       setCursorColumn: (v: number) => {
         // Update both global and current window cursor position (US-3.2.1)
-        editor.model.cursorPosition.column = v;
+        // #381: a column inside a character unit is that unit's start.
+        const column = cursorOnCharacterBoundary(editor.model, { ...editor.model.cursorPosition, column: v }).column;
+        editor.model.cursorPosition.column = column;
         const windows = editor.model.windows;
         if (windows && windows.length > 0) {
           const currentWindow = windows[editor.model.currentWindowIndex ?? 0];
           if (currentWindow) {
-            currentWindow.cursorColumn = v;
+            currentWindow.cursorColumn = column;
           }
         }
       },

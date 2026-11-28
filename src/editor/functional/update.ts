@@ -12,6 +12,7 @@
 
 import type { Window, Tab, HighlightSpan } from "../../core/contracts/editor.ts";
 import { State } from "../../utils/state.ts";
+import { cursorOnCharacterBoundary } from "./model.ts";
 import type { EditorModel } from "./model.ts";
 import type { Msg } from "./messages.ts";
 import type { Cmd } from "./cmd.ts";
@@ -67,7 +68,7 @@ export function update(model: EditorModel, msg: Msg): UpdateResult {
       return { model: patch(model, { lastCommand: msg.command }), cmds: noCmds };
 
     case "SetCursorPosition":
-      return { model: patch(model, { cursorPosition: { ...msg.position } }), cmds: noCmds };
+      return { model: patch(model, { cursorPosition: cursorOnCharacterBoundary(model, msg.position) }), cmds: noCmds };
     case "SetViewport":
       return { model: patch(model, { viewportTop: msg.top, viewportLeft: msg.left }), cmds: noCmds };
     case "SetViewportTop":
@@ -141,8 +142,13 @@ export function update(model: EditorModel, msg: Msg): UpdateResult {
     case "SetConfig":
       return { model: patch(model, { config: { ...msg.config, keyBindings: { ...msg.config.keyBindings } } }), cmds: noCmds };
 
-    case "SetEditorStateExternal":
-      return { model: patch(model, { ...msg.patch }), cmds: noCmds };
+    case "SetEditorStateExternal": {
+      const patched = patch(model, { ...msg.patch });
+      // #381: a cursor that comes from outside (a client, a test) lands on a
+      // character boundary too — the click of a mouse names a cell.
+      if (msg.patch.cursorPosition === undefined) return { model: patched, cmds: noCmds };
+      return { model: patch(patched, { cursorPosition: cursorOnCharacterBoundary(patched, msg.patch.cursorPosition) }), cmds: noCmds };
+    }
 
     // ── Effect follow-ups (CHORE-42): pure model commits after runCmd ──
     // The Editor's openFile/saveFile success paths own buffer/metadata/window

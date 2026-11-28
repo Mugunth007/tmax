@@ -4,7 +4,7 @@
  */
 
 export type { EditorModel } from "./model.ts";
-export { initialModel, modelToEditorState, editorStateToModelPatch } from "./model.ts";
+export { initialModel, modelToEditorState, editorStateToModelPatch, cursorOnCharacterBoundary } from "./model.ts";
 export type { Msg } from "./messages.ts";
 export type { UpdateResult } from "./update.ts";
 export { update } from "./update.ts";
