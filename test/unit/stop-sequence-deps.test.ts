@@ -1,6 +1,6 @@
 import { describe, test, expect, afterAll } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Net from "node:net";
@@ -65,6 +65,24 @@ describe("#276 — the REAL adapter (no mocks)", () => {
     const removed = deps.unlinkSocket();
     expect(typeof removed).toBe("boolean");
     expect(removed).toBe(!require("node:fs").existsSync(sock));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // #380: `--stop` removes only the file it examined. A socket file that
+  // appeared under the name since (a daemon that took the path) is not
+  // the stale one, and the adapter refuses to remove it.
+  test("#380 — unlinkSocket removes only the socket file that was there when the deps were made", () => {
+    const dir = mkdtempSync(join(tmpdir(), "i380b-"));
+    const sock = join(dir, "s.sock");
+    writeFileSync(sock, "stale");
+    const deps = realStopDeps(sock);
+    rmSync(sock);
+    writeFileSync(sock, "a socket that appeared under the name meanwhile");
+    expect(deps.unlinkSocket()).toBe(false);
+    expect(existsSync(sock)).toBe(true);
+    // Examined afresh, that file is the stale one now.
+    expect(realStopDeps(sock).unlinkSocket()).toBe(true);
+    expect(existsSync(sock)).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });
 

@@ -1,5 +1,14 @@
 import { describe, test, expect, afterEach } from "bun:test";
-import { canonicalSocketPath, defaultSocketPath, resolveUid } from "../../src/core/socket-path.ts";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  canonicalSocketPath,
+  defaultSocketPath,
+  isInDefaultSocketFolder,
+  resolveUid,
+} from "../../src/core/socket-path.ts";
+import { DefaultSocketStandIn } from "../helpers/default-socket-standin.ts";
 
 describe("socket-path (BUG-30)", () => {
   const origSocket = process.env.TMAX_SOCKET;
@@ -33,6 +42,33 @@ describe("socket-path (BUG-30)", () => {
     expect(canonicalSocketPath()).toBe("/tmp/tmax-1000/server");
     delete process.env.TMAX_SOCKET;
     expect(defaultSocketPath()).toBe(canonicalSocketPath());
+  });
+
+  // #380: the folder of the default socket is the one place a test tool must
+  // never write. Another spelling of it (a link, the real name of /tmp)
+  // must be seen too. The folder here is a reserved stand-in's.
+  test("isInDefaultSocketFolder sees the folder and what is inside it, also through a link", () => {
+    const standIn = DefaultSocketStandIn.reserve();
+    const own = mkdtempSync(join(tmpdir(), "tmax-380-folder-"));
+    try {
+      process.env.TMAX_SOCKET = "/custom/sock";
+      process.env.SUDO_UID = standIn.uid;
+      mkdirSync(`${standIn.dir}/sub`);
+      const alias = join(own, "alias");
+      symlinkSync(standIn.dir, alias);
+      expect(isInDefaultSocketFolder(standIn.dir)).toBe(true);
+      expect(isInDefaultSocketFolder(`${standIn.dir}/sub`)).toBe(true);
+      expect(isInDefaultSocketFolder(`${standIn.dir}/sub/deeper`)).toBe(true);
+      expect(isInDefaultSocketFolder(alias)).toBe(true);
+      expect(isInDefaultSocketFolder(join(alias, "sub"))).toBe(true);
+      expect(isInDefaultSocketFolder(own)).toBe(false);
+      // A name that only starts like it is another folder.
+      expect(isInDefaultSocketFolder(`${standIn.dir}x`)).toBe(false);
+      expect(isInDefaultSocketFolder(`${standIn.dir}x/sub`)).toBe(false);
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+      standIn.release();
+    }
   });
 
   test("falls back to userInfo().uid when SUDO_UID unset", () => {

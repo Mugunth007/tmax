@@ -18,7 +18,7 @@
  *   by `release()`.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSocketFileState } from "../fixtures/default-socket-guard.ts";
@@ -66,10 +66,15 @@ export class DefaultSocketStandIn {
     return { SUDO_UID: this.uid };
   }
 
-  /** Empty the reserved folder (it belongs to this process alone). */
+  /**
+   * Empty the reserved folder. The folder itself stays: it is this
+   * process's reservation (made with an exclusive mkdir), and removing it
+   * would let another process reserve the same name.
+   */
   clear(): void {
-    rmSync(this.dir, { recursive: true, force: true });
-    mkdirSync(this.dir);
+    for (const entry of readdirSync(this.dir)) {
+      rmSync(join(this.dir, entry), { recursive: true, force: true });
+    }
   }
 
   /** Remove the file at the default socket path (and the lock beside it); the folder and what else is in it stay. */

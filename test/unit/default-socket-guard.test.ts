@@ -29,7 +29,7 @@
 
 import { afterAll, describe, test, expect } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import Net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -219,8 +219,15 @@ describe("#380 — the stand-in and the full-queue listener (the tools of these 
         expect(mine.dir).not.toBe(taken);
         expect(mine.dir.startsWith(join(parent, "tmax-"))).toBe(true);
         expect(existsSync(mine.dir)).toBe(true);
-        // The stand-in's children work in the reserved folder alone.
+        // Emptying keeps the reservation: it is the same folder, not a new one
+        // that another process could have reserved in between.
+        const inode = statSync(mine.dir, { bigint: true }).ino;
         mine.clear();
+        expect(existsSync(mine.dir)).toBe(true);
+        expect(statSync(mine.dir, { bigint: true }).ino).toBe(inode);
+        mine.plantFile();
+        mine.clear();
+        expect(statSync(mine.dir, { bigint: true }).ino).toBe(inode);
         mine.plantFile();
         const state = readSocketFileState(mine.socket);
         expect(state.kind).toBe("present");

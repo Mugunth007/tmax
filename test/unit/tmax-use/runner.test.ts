@@ -5,8 +5,9 @@
  */
 import { afterEach, describe, test, expect } from 'bun:test';
 import { discoverTargets, isolatedSocketPath, removeRunFolder, socketRoot, RunnerOptions } from '../../../tmax-use/test/runner.ts';
+import { isInDefaultSocketFolder } from '../../../src/core/socket-path.ts';
 import { resolveHeadedMode, isCI } from '../../../tmax-use/test/headed.ts';
-import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
+import { promises as fs, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, join } from 'path';
 
@@ -177,12 +178,16 @@ describe('#380 — the sweep never writes into the default socket folder', () =>
     expect(socketRoot()).not.toBe(multibyteRoot);
   });
 
+  // The folders need not exist: `socketRoot` only looks at the names.
   test('a private socket that sits IN the default socket folder: the sweep writes anywhere else, never there', () => {
     const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
-    for (const privateSocket of [join(defaultRoot, 'private', 's'), join(defaultRoot, 's')]) {
+    const spellings = [join(defaultRoot, 'private', 's'), join(defaultRoot, 's'), join(defaultRoot, '..', `tmax-${process.getuid ?? 501}`, 's')];
+    // On macOS /tmp is a link: the real name is another spelling of the same folder.
+    if (realpathSync('/tmp') !== '/tmp') spellings.push(join(realpathSync('/tmp'), `tmax-${process.getuid ?? 501}`, 's'));
+    for (const privateSocket of spellings) {
       process.env.TMAX_SOCKET = privateSocket;
       const root = socketRoot();
-      expect(root === defaultRoot || root.startsWith(`${defaultRoot}/`)).toBe(false);
+      expect(isInDefaultSocketFolder(root)).toBe(false);
       expect(fitsASocketName(root)).toBe(true);
     }
   });

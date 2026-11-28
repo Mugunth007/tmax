@@ -24,7 +24,9 @@ import {
   realWitnessDeps,
   socketHolders,
   socketInUse,
+  witnessDepsOf,
   type CommandAnswer,
+  type CommandRun,
   type WitnessDeps,
 } from "../../src/server/socket-holders.ts";
 
@@ -159,6 +161,23 @@ describe("socket-holders — the real lsof, once", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const hasLsof = !spawnSync("lsof", ["-v"]).error;
 
+  test("the REAL adapter with a lsof that prints a pid and then hangs: killed after five seconds, and the pid still counts", async () => {
+    // A lsof of this test's own: it answers and never exits.
+    const bin = mkdtempSync(join(tmpdir(), "tmax-380-fake-lsof-"));
+    // It must not need any other command: PATH holds this folder only.
+    writeFileSync(join(bin, "lsof"), '#!/bin/sh\necho 12\nwhile :; do :; done\n', { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      const answer = realWitnessDeps.lsof("/no/such/socket");
+      expect(answer).toEqual({ status: null, stdout: "12\n", stderr: "" });
+      expect(socketHolders("/no/such/socket")).toEqual({ kind: "held", pids: [12] });
+    } finally {
+      process.env.PATH = savedPath;
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("a live listener is seen; a socket file nobody holds is free; without lsof nothing is known", async () => {
     const server = Net.createServer(() => {});
     await new Promise<void>((resolve, reject) => {
@@ -181,5 +200,34 @@ describe("socket-holders — the real lsof, once", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe("socket-holders — the real adapter, on runs the test gives", () => {
+  /** A run that answers with `result`, whatever the command. */
+  const runSaying = (result: Partial<CommandRun>) => (_file: string, _args: string[]) => result as CommandRun;
+  const KILLED = Object.assign(new Error("spawnSync lsof ETIMEDOUT"), { code: "ETIMEDOUT" });
+
+  test("lsof killed after it printed a pid: the pid is evidence — the adapter passes the output on, and the socket is held", () => {
+    const deps = witnessDepsOf(runSaying({ error: KILLED, status: null, stdout: "12\n", stderr: "" }));
+    expect(deps.lsof("/x")).toEqual({ status: null, stdout: "12\n", stderr: "" });
+    expect(socketHolders("/x", deps)).toEqual({ kind: "held", pids: [12] });
+  });
+
+  test("lsof that did not run, or was killed before it said anything: it did not answer", () => {
+    const notInstalled = witnessDepsOf(runSaying({ error: new Error("spawnSync lsof ENOENT"), status: null, stdout: "", stderr: "" }));
+    expect(notInstalled.lsof("/x")).toBeNull();
+    // What spawnSync really gives for a command that is not installed: no output object at all.
+    const noOutput: Pick<CommandRun, "status"> & { stdout?: string; stderr?: string } = { status: null, stdout: null as unknown as string, stderr: null as unknown as string };
+    expect(witnessDepsOf(runSaying({ ...noOutput, error: new Error("spawnSync lsof ENOENT") })).lsof("/x")).toBeNull();
+    const silent = witnessDepsOf(runSaying({ error: KILLED, status: null, stdout: "  \n", stderr: "" }));
+    expect(silent.lsof("/x")).toBeNull();
+    expect(socketHolders("/x", silent)).toEqual({ kind: "unknown" });
+  });
+
+  test("a run without an error passes its status and streams on as they are", () => {
+    const deps = witnessDepsOf(runSaying({ status: 1, stdout: "", stderr: "" }));
+    expect(deps.lsof("/x")).toEqual(NOBODY);
+    expect(witnessDepsOf(runSaying({ status: 0, stdout: "7\n", stderr: undefined })).lsof("/x")).toEqual({ status: 0, stdout: "7\n", stderr: "" });
   });
 });
