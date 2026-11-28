@@ -43,6 +43,53 @@ import {
  * @returns true if character is alphanumeric or underscore
  */
 import { isWordChar, isWhitespace } from "./text-utils.ts";
+import { characterUnitsOf } from "../../core/character-units.ts";
+
+// #381: the scanners below read one UTF-16 code unit at a time. A character
+// can be several — a keycap (1 + its selector + its cap), a letter with a
+// combining accent — and its class is the class of its first code point. So
+// each scanner runs on a VIEW of the text where every character is one
+// character of its class: a letter for a word character, a blank for a
+// blank, a dot for the rest. The view's columns are character indexes; they
+// are translated back to the line's columns. A text of plain ASCII (one
+// code unit is one character) is scanned as it is.
+type Scan = (text: string, line: number, column: number) => { line: number; column: number };
+
+/** Is TEXT plain ASCII — one code unit is one character? */
+const isPlain = (text: string): boolean => !/[^\x00-\x7f]/.test(text);
+
+function scanByCharacters(text: string, line: number, column: number, scan: Scan): { line: number; column: number } {
+  if (isPlain(text)) return scan(text, line, column);
+  const lines = text.split("\n");
+  const view: string[] = [];
+  // starts[n][k]: the column where character k of line n starts; its last entry is the line's end.
+  const starts: number[][] = [];
+  for (const lineText of lines) {
+    if (isPlain(lineText)) {
+      view.push(lineText);
+      starts.push(Array.from({ length: lineText.length + 1 }, (_, index) => index));
+      continue;
+    }
+    let seen = "";
+    const columns: number[] = [];
+    let at = 0;
+    for (const unit of characterUnitsOf(lineText)) {
+      columns.push(at);
+      const first = String.fromCodePoint(unit.codePointAt(0)!);
+      seen += isWordChar(first) ? "a" : isWhitespace(first) ? " " : ".";
+      at += unit.length;
+    }
+    columns.push(at);
+    view.push(seen);
+    starts.push(columns);
+  }
+  const asked = Math.max(0, Math.min(column, lines[Math.max(0, line)]?.length ?? 0));
+  // The character at the column asked for: a column inside a character is that character.
+  const index = starts[Math.max(0, line)]!.filter((start) => start < asked).length;
+  const result = scan(view.join("\n"), line, index);
+  const columns = starts[result.line] ?? [0];
+  return { line: result.line, column: columns[Math.min(result.column, columns.length - 1)] ?? 0 };
+}
 
 /**
  * Find the start of the next WORD (W command).
@@ -573,7 +620,7 @@ export function createWordOps(
 
     // Apply count movements
     for (let i = 0; i < count; i++) {
-      const nextPos = findNextWordStart(text, currentLine, currentColumn);
+      const nextPos = scanByCharacters(text, currentLine, currentColumn, findNextWordStart);
       currentLine = nextPos.line;
       currentColumn = nextPos.column;
     }
@@ -633,7 +680,7 @@ export function createWordOps(
 
     // Apply count movements
     for (let i = 0; i < count; i++) {
-      const prevPos = findPreviousWordStart(text, currentLine, currentColumn);
+      const prevPos = scanByCharacters(text, currentLine, currentColumn, findPreviousWordStart);
       currentLine = prevPos.line;
       currentColumn = prevPos.column;
     }
@@ -693,7 +740,7 @@ export function createWordOps(
 
     // Apply count movements
     for (let i = 0; i < count; i++) {
-      const endPos = findWordEnd(text, currentLine, currentColumn);
+      const endPos = scanByCharacters(text, currentLine, currentColumn, findWordEnd);
       currentLine = endPos.line;
       currentColumn = endPos.column;
     }
@@ -749,7 +796,7 @@ export function createWordOps(
     let currentColumn = getCursorColumn();
 
     for (let i = 0; i < count; i++) {
-      const nextPos = findNextWORDStart(text, currentLine, currentColumn);
+      const nextPos = scanByCharacters(text, currentLine, currentColumn, findNextWORDStart);
       currentLine = nextPos.line;
       currentColumn = nextPos.column;
     }
@@ -801,7 +848,7 @@ export function createWordOps(
     let currentColumn = getCursorColumn();
 
     for (let i = 0; i < count; i++) {
-      const prevPos = findPreviousWORDStart(text, currentLine, currentColumn);
+      const prevPos = scanByCharacters(text, currentLine, currentColumn, findPreviousWORDStart);
       currentLine = prevPos.line;
       currentColumn = prevPos.column;
     }
@@ -853,7 +900,7 @@ export function createWordOps(
     let currentColumn = getCursorColumn();
 
     for (let i = 0; i < count; i++) {
-      const endPos = findWORDEnd(text, currentLine, currentColumn);
+      const endPos = scanByCharacters(text, currentLine, currentColumn, findWORDEnd);
       currentLine = endPos.line;
       currentColumn = endPos.column;
     }
@@ -905,7 +952,7 @@ export function createWordOps(
     let currentColumn = getCursorColumn();
 
     for (let i = 0; i < count; i++) {
-      const endPos = findPreviousWordEnd(text, currentLine, currentColumn);
+      const endPos = scanByCharacters(text, currentLine, currentColumn, findPreviousWordEnd);
       currentLine = endPos.line;
       currentColumn = endPos.column;
     }
@@ -957,7 +1004,7 @@ export function createWordOps(
     let currentColumn = getCursorColumn();
 
     for (let i = 0; i < count; i++) {
-      const endPos = findPreviousWORDEnd(text, currentLine, currentColumn);
+      const endPos = scanByCharacters(text, currentLine, currentColumn, findPreviousWORDEnd);
       currentLine = endPos.line;
       currentColumn = endPos.column;
     }
