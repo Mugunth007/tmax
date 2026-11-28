@@ -119,11 +119,41 @@ export async function handleNormalMode(editor: EditorDispatchPort, key: string, 
     return;
   }
 
+  // HELP2 (the user's decision 1; #375, #372): with NOTHING pending,
+  // Escape is a key of the mode when a mode — or the buffer's own keymap —
+  // binds it. *Help*, *Info* and *Man* bind it to what q does (leave, back
+  // to the buffer the reader was opened from) and the dired delete plan to
+  // its cancel. Then Escape is NOT cancelled here: it goes on to the keymap
+  // lookup below, like any other key of a mode. Anything pending — an
+  // operator, a find, a mark, a text object, a prefix key, a count (a
+  // register and a pending macro were routed above) — still takes Escape
+  // first, exactly as before; so does C-g.
+  // The decision sits ABOVE the cancel block and the block itself is not
+  // touched: a pending-state interception put inside a generic cancel
+  // block runs after that block has returned (#272's lesson).
+  let escapeIsBound = false;
+  if (normalizedKey === "Escape") {
+    const nothingPending = currentPrefix === "" && !spaceActive
+      && !isTruthyResult(exec("(vim-find-pending-p)"))
+      && !isTruthyResult(exec("(vim-mark-pending-p)"))
+      && !isTruthyResult(exec("(vim-text-object-pending-p)"))
+      && !isTruthyResult(exec("(vim-operator-pending-p)"))
+      && !isTruthyResult(exec("(vim-count-active-p)"));
+    if (nothingPending) {
+      const mode = editor.getCurrentMajorMode();
+      // The levels the lookup below asks before the global keymap: the
+      // buffer's own keymap and the minor modes, then the major mode.
+      const inner = exec('(keymap-inner-lookup "Escape")');
+      const innerBound = isRight(inner) && !!inner.right && inner.right.type === "string" && inner.right.value !== PREFIX_MARKER;
+      escapeIsBound = innerBound
+        || !!(mode && mode !== "fundamental" && lookupMajorModeOwnBinding(editor, "Escape", mode));
+    }
+  }
   // C-g / Escape cancels any pending state and which-key. Recording itself
   // is NOT cancelled — only the stopping q ends a recording (vim semantics).
   // macro-record-pending was already handled above, so reaching here means
   // we are either idle or actively recording.
-  if (normalizedKey === "C-g" || normalizedKey === "Escape") {
+  if ((normalizedKey === "C-g" || normalizedKey === "Escape") && !escapeIsBound) {
     // A BUFFER-LOCAL C-g binding wins over the generic cancel (#206's
     // normative chain: buffer-local is the innermost tier — the fikra
     // chat binds C-g to gate-abort/turn-interrupt). Escape keeps its

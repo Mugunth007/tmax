@@ -398,9 +398,9 @@ and its captured type; populated directories explicitly recursive."
 (defun dired-show-delete-plan (plan)
   "Open the read-only plan buffer: one line per entry, then two
 instruction lines. The user scrolls it with the normal motions; y asks
-the SHORT question; q cancels (n cancels too). Escape does NOT leave the
-plan: the normal handler consumes it before any keymap is read, so it
-only clears the status line (#372). The status line is cleared here, so
+the SHORT question; q cancels (n cancels too), and Escape cancels as q
+does (HELP2, the user's decision 1: with nothing pending, the normal
+handler lets a buffer's own keymap bind Escape). The status line is cleared here, so
 the plan does not show the message of an earlier command."
   (buffer-create dired-plan-buffer-name)
   (buffer-switch dired-plan-buffer-name)
@@ -424,15 +424,18 @@ mechanism: the buffer-local tier is innermost and wins). q cancels: at
 idle (no macro recording, nothing pending) q is NOT handled before the
 keymap lookup, and the buffer-local keymap is the innermost tier — the
 listing's own q works the same way. While a macro RECORDS, q stops the
-recording instead (vim semantics, kept). Escape cannot be bound: the
-handler consumes it first. n cancels too (kept for the hands that
-learned it; q is the documented key)."
+recording instead (vim semantics, kept). Escape cancels as q does,
+unless something is pending (an operator, a prefix key): the handler
+cancels that first. n cancels too (kept for the hands that learned it;
+q is the documented key)."
   (let ((kmap (editor/keymaps/buffer-keymap dired-plan-buffer-name)))
     (if (not kmap)
       (progn
         (setq kmap (editor/keymaps/keymap-init "dired-delete-plan"))
         (editor/keymaps/keymap-set-key kmap "y" "(editor/commands/dired/dired-execute-ask)")
         (editor/keymaps/keymap-set-key kmap "q" "(editor/commands/dired/dired-plan-cancel)")
+        ;; HELP2, the user's decision 1: Escape cancels the plan, as q does.
+        (editor/keymaps/keymap-set-key kmap "Escape" "(editor/commands/dired/dired-plan-cancel)")
         (editor/keymaps/keymap-set-key kmap "n" "(editor/commands/dired/dired-plan-cancel)")
         (editor/keymaps/buffer-set-keymap dired-plan-buffer-name kmap))))
   t)

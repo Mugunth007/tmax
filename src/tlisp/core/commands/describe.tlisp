@@ -3,7 +3,7 @@
           info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept
           info-manual-name info-history-length
           info-follow info-follow-target info-line-target info-back info-forward info-open-manual info--show
-          info-manual-table info--manual-accept)
+          info-manual-table info--manual-accept help-history-clear help-history-length)
 
 ;; describe.tlisp --- SPEC-083 Emacs-style self-documentation.
 ;;
@@ -412,18 +412,32 @@ Bound to RET in help-mode."
     (setq help-history-pos (- help-history-pos 1))
     (help-history-render (nth help-history-pos help-history))))
 
+(defun help-history-clear ()
+  "Empty the help navigation history (HELP2, the user's decision 6: q, or
+Escape, leaves help; a later visit does not start in an earlier one)."
+  (setq help-history (list))
+  (setq help-history-pos 0)
+  nil)
+
+(defun help-history-length ()
+  "How many pages the help history holds."
+  (length help-history))
+
 (defun help-bury ()
-  "Leave the help buffer (q in help-mode): bury *Help* and show the buffer
-that was shown when this help session was opened — the buffer before the
-first page when help was opened from help, or *scratch* when that buffer
-is gone. Returns the buried name."
+  "Leave the help buffer (q, or Escape, in help-mode): bury *Help* and show
+the buffer that was shown when this help session was opened — the buffer
+before the first page when help was opened from help, or *scratch* when that
+buffer is gone. The history of this visit is cleared. Returns the buried
+name."
   (interactive)
   ;; The origin is kept: a page opened from inside *Help* later is not a
   ;; new origin, and q must still leave help for the buffer before it.
-  (funcall "bury-buffer-and-switch" help-buffer-name help-return-id help-return-cursor))
+  (let ((buried (funcall "bury-buffer-and-switch" help-buffer-name help-return-id help-return-cursor)))
+    (help-history-clear)
+    buried))
 
 (major-mode-register "help" '() nil)
-(major-mode-doc "help" "Read-only navigation mode for *Help* — RET follows references, TAB cycles, l/r history, q buries")
+(major-mode-doc "help" "Read-only navigation mode for *Help* — RET follows references, TAB cycles, l/r history, q or Escape leaves")
 ;; Mode keys are spelled as the key handler names them ("Enter", "Tab",
 ;; "S-TAB"), so each binding matches the key that was pressed (#368).
 (key-bind "Enter" "(help-follow)" "normal" "help")
@@ -431,6 +445,8 @@ is gone. Returns the buried name."
 (key-bind "l" "(help-back)" "normal" "help")
 (key-bind "r" "(help-forward)" "normal" "help")
 (key-bind "q" "(help-bury)" "normal" "help")
+;; HELP2, the user's decision 1: Escape leaves help, as q does.
+(key-bind "Escape" "(help-bury)" "normal" "help")
 (key-bind "S-TAB" "(help-prev-ref)" "normal" "help")
 
 ;; ── Helpgrep: full-text search over the manual (SPEC-111, #178) ──────

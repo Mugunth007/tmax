@@ -139,12 +139,14 @@ gone. Returns the buried name."
 
 ;; ── man-mode ───────────────────────────────────────────────────────────
 (major-mode-register "man" '() nil)
-(major-mode-doc "man" "Man-page viewer — } / { jump sections, RET follows SEE ALSO, s searches, q buries.")
+(major-mode-doc "man" "Man-page viewer — } / { jump sections, RET follows SEE ALSO, s searches, q or Escape leaves.")
 (key-bind "}" "(man-next-section)" "normal" "man")
 (key-bind "{" "(man-prev-section)" "normal" "man")
 (key-bind "Enter" "(man-follow)" "normal" "man")
 (key-bind "s" "(man-search)" "normal" "man")
 (key-bind "q" "(man-quit)" "normal" "man")
+;; HELP2, the user's decision 1: Escape leaves the man page, as q does.
+(key-bind "Escape" "(man-quit)" "normal" "man")
 
 ;; K (vim-traditional) in normal mode → man page for the word under point.
 ;; Works in any buffer including comint/shell (they use normal mode).
