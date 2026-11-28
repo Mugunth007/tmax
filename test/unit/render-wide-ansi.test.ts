@@ -65,6 +65,23 @@
  *      and this probe span). The acceptance states highlight the first two
  *      CHARACTERS (`x😀`, `😀x`); the lead's matrix keeps the probe's span.
  *
+ *   4. (Grading round 1) The six checks could pass a wrong row: they did
+ *      not ask for a cursor to be on the screen, nor where it was; they left
+ *      the width of `~` rows out; they looked for a mark apart from its base
+ *      only next to the cursor; and they called a complete title sequence
+ *      broken. The ACCEPTANCE checks (test/helpers/row-defects.ts, tested on
+ *      deliberately broken screens in test/unit/render-checks.test.ts) now
+ *      also ask: D2 every escape sequence complete and one the renderer
+ *      writes; D3 exactly one cursor block, at the row and cell the column
+ *      names, holding the whole unit that is there; D4 every row but the
+ *      status line exactly the width; D6 no mark right after a blank; D7
+ *      the rows of the cursor's line show the line the buffer holds. The
+ *      expected cursor and text are computed in the check from the line and
+ *      the column, not with the renderer's own functions. The lead's four
+ *      checks are kept as they were for the lead's matrix. What the check
+ *      cannot pin: a column PAST the end of the line (the editor never holds
+ *      one); see row-defects.ts.
+ *
  * A slip in the lead's classifier, for the record: it compares the two
  * numbers of "row is 10 cells, not 7" as TEXT, and "10" > "7" is false, so
  * a row that is ten cells or more too long was counted as "too short".
@@ -79,7 +96,7 @@ import { describe, test, expect } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
-import { scanRow, type Defect, type Family as FamilyType } from "../helpers/row-defects.ts";
+import { scanScreen, type Defect, type Family as FamilyType } from "../helpers/row-defects.ts";
 
 /** `e` + COMBINING ACUTE ACCENT (U+0301) + `x`, written with escapes: no editor
  *  may normalize it to the precomposed `é` (U+00E9), which is one character. */
@@ -172,7 +189,7 @@ function renderState(s: MatrixState, leadMatrix: boolean): Defect[] {
   } catch (error) {
     return [{ family: "A", kind: `D0 the renderer threw: ${String(error).slice(0, 80)}`, row: 0, text: "" }];
   }
-  const defects = rows.flatMap((row, r) => scanRow(row, r, rows.length, width, leadMatrix));
+  const defects = scanScreen(rows, width, { line: s.line, column: s.col, ghost: s.ghost ? "gh" : undefined }, leadMatrix);
   if (rows.length !== 6) defects.push({ family: "C", kind: `D4 the screen has ${rows.length} rows, not 6`, row: rows.length, text: "" });
   return defects;
 }

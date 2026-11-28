@@ -14,7 +14,7 @@ import { describe, expect, test } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState } from "../../src/core/contracts/editor.ts";
 import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
-import { CURSOR_CELL, scanScreen, stripAnsi, type Defect } from "../helpers/row-defects.ts";
+import { scanScreen, stripAnsi, type Defect } from "../helpers/row-defects.ts";
 
 const WIDTH = 20;
 const BLOCK = "\x1b[38;5;16m\x1b[48;5;231m";
@@ -38,16 +38,20 @@ const kindOf = (rows: string[], line: string, column: number): Defect[] => scanS
 
 /** The row without its cursor block: the cell shows its character, plain. */
 const withoutCursor = (row: string): string => row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/g, "$1");
-/** The row with a cursor block painted around the character at CELL (the plain text of the row). */
+/** The row with a cursor block painted around the character that is at CELL
+ *  of its plain text (a wide character owns two cells: CELL may be either). */
 function blockAt(row: string, cell: number): string {
   const plain = stripAnsi(row);
-  const chars = Array.from(plain);
-  // A wide character owns two cells: find the character that starts at CELL.
-  let index = 0; let c = 0; let start = 0;
-  while (index < chars.length && c < cell) { start = index; c += Bun.stringWidth(chars[index++]!); }
-  if (c !== cell) start = index; // the cell is the second half of a wide character
-  void start;
-  return plain.slice(0, index) + BLOCK + plain.slice(index, index + 1) + "\x1b[0m" + plain.slice(index + 1);
+  const characters = Array.from(plain);
+  let index = 0; // the character at CELL
+  let start = 0; // the cell it starts at
+  while (index < characters.length && start + Bun.stringWidth(characters[index]!) <= cell) {
+    start += Bun.stringWidth(characters[index]!);
+    index++;
+  }
+  const before = characters.slice(0, index).join("");
+  const unit = characters[index] ?? "";
+  return before + BLOCK + unit + "\x1b[0m" + plain.slice(before.length + unit.length);
 }
 
 describe("#379 — the checks on a correct screen", () => {
@@ -119,9 +123,23 @@ describe("#379 — the checks on broken text", () => {
 });
 
 describe("#379 — the checks on broken escape sequences", () => {
-  test("an unfinished colour code (no final letter)", () => {
+  test("an unfinished colour code (no final letter) at the end of a row", () => {
+    const rows = screen("x😀y", 1);
+    rows[1] = stripAnsi(rows[1]!) + "\x1b[38;5";
+    expect(defectsOf(rows, "x😀y", 1)).toContain("D2 an escape sequence that is not complete");
+  });
+
+  test("a colour code cut in the middle, the rest of the row printed after it", () => {
+    // `ESC[38;5` and then text: the terminal would take the next letter as
+    // the end of the code. The renderer writes only `m`-codes.
     const rows = screen("x😀y", 1);
     rows[1] = "\x1b[38;5" + stripAnsi(rows[1]!);
+    expect(defectsOf(rows, "x😀y", 1)).toContain("D2 an escape sequence the renderer does not write");
+  });
+
+  test("a lone ESC", () => {
+    const rows = screen("x😀y", 1);
+    rows[1] = "\x1b" + stripAnsi(rows[1]!);
     expect(defectsOf(rows, "x😀y", 1)).toContain("D2 an escape sequence that is not complete");
   });
 
@@ -164,10 +182,12 @@ describe("#379 — the checks on a wrong width", () => {
 describe("#379 — the report of a defect", () => {
   test("says which row, and shows the row", () => {
     const rows = screen("x😀y", 1);
-    rows[2] = "\x1b[38;5" + "broken";
-    const [defect] = kindOf(rows, "x😀y", 1);
+    rows[2] = "\x1b[38;5";
+    const defects = kindOf(rows, "x😀y", 1).filter(d => d.kind.startsWith("D2"));
+    expect(defects.map(d => d.kind)).toEqual(["D2 an escape sequence that is not complete (row 2)"]);
+    const defect = defects[0];
     expect(defect?.row).toBe(2);
     expect(defect?.family).toBe("A");
-    expect(defect?.text).toContain("ESC[38;5broken");
+    expect(defect?.text).toContain("ESC[38;5");
   });
 });

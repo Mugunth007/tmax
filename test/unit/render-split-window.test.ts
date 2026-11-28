@@ -25,6 +25,7 @@ import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { createEditorFixture } from "../helpers/editor-fixture.ts";
 import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
+import { cursorOf } from "../helpers/row-defects.ts";
 
 const E_COMBINING_X = "éx";
 const LINES = ["- 《", "《", "中a", "a中b", "😀x", E_COMBINING_X, "《中", "ab《cd", "x😀y"];
@@ -102,6 +103,23 @@ describe("#379 member 8 — the split-window path: the matrix in two vertical pa
       expect(defects.slice(0, 8)).toEqual([]);
     });
   }
+});
+
+describe("#379 member 8 — the split-window path: where the cursor is (704 states in two panes)", () => {
+  test("one block, in the focused pane, on the unit at its column, at the cell where that unit starts", () => {
+    const wrong: string[] = [];
+    for (const line of LINES) for (let col = 0; col <= line.length + 1; col++) for (const lineNumbers of [false, true]) for (const focused of [0, 1] as const) {
+      const screen = renderBufferLines(splitState(line, col, lineNumbers, false, focused), WIDTH, HEIGHT);
+      const blocks = screen.flatMap((row, r) =>
+        [...row.matchAll(CURSOR_CELL)].map(m => ({ row: r, cell: cells(stripAnsi(row.slice(0, m.index))), text: m[1]! })));
+      const expected = cursorOf(line, col);
+      const paneX = focused === 0 ? 0 : 20; // the right pane starts after 19 cells and the separator
+      const want = `row 0 cell ${paneX + (lineNumbers ? 4 : 0) + expected.cell} holding ${JSON.stringify(expected.text)}`;
+      const got = blocks.map(b => `row ${b.row} cell ${b.cell} holding ${JSON.stringify(b.text)}`).join(", ");
+      if (blocks.length !== 1 || got !== want) wrong.push(`${JSON.stringify(line)} col ${col} ln=${+lineNumbers} pane ${focused}: ${got || "no block"}, not ${want}`);
+    }
+    expect(wrong.slice(0, 8)).toEqual([]);
+  });
 });
 
 describe("#379 member 8 — the split-window path through a real editor", () => {
