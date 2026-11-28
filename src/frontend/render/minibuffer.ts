@@ -1,6 +1,6 @@
 import type { MinibufferRenderSegment, MinibufferRenderView } from "../../core/contracts/editor.ts";
 import { style, type AnsiColor } from "../../steep/matcha.ts";
-import { cursorCellOf, sliceToVisualWidth, stringWidth } from "./width.ts";
+import { cursorCellOf, sliceToVisualWidth, stringWidth, tokenizeRow } from "./width.ts";
 
 export interface RenderedMinibuffer {
   lines: string[];
@@ -35,18 +35,48 @@ const renderSegments = (
   selected: boolean,
   width: number,
 ): string => {
-  // Widths are CELLS (#379): a wide character takes two. The cut falls
-  // between characters: one that does not fit is left out whole.
-  let remaining = Math.max(0, width);
-  let output = "";
+  // ONE STREAM OF TEXT (#379): the row is cut at the first character that
+  // does not fit, whichever segment it is in, so that no later segment's
+  // text stands in for a character that was left out. A character unit split
+  // between two segments (a base and its mark, a pair, a ZWJ sequence) is
+  // read whole, with the style of the segment its first character is in.
+  const styles = segments.map(segment => faceStyle(segment.face, selected));
+  const starts: number[] = [];
+  let stream = "";
   for (const segment of segments) {
-    if (remaining === 0) break;
-    const text = sliceToVisualWidth(segment.text, remaining);
-    output += style(text, faceStyle(segment.face, selected));
-    remaining -= stringWidth(text);
+    starts.push(stream.length);
+    stream += segment.text;
   }
-  if (remaining > 0) output += style(" ".repeat(remaining), faceStyle(undefined, selected));
-  return output;
+  const ownerOf = (index: number): number => {
+    let i = 0;
+    while (i + 1 < starts.length && starts[i + 1]! <= index) i++;
+    return i;
+  };
+
+  const parts: string[] = [];
+  let cell = 0;
+  let run = "";
+  let runOwner = -1;
+  const closeRun = (): void => {
+    if (run === "") return;
+    parts.push(style(run, styles[runOwner]!));
+    run = "";
+  };
+  for (const token of tokenizeRow(stream)) {
+    if (token.kind === "unit" && cell + token.width > width) break;
+    const owner = ownerOf(token.index);
+    if (owner !== runOwner) {
+      closeRun();
+      runOwner = owner;
+    }
+    run += token.text;
+    cell += token.width;
+  }
+  closeRun();
+
+  const remaining = Math.max(0, width - cell);
+  if (remaining > 0) parts.push(style(" ".repeat(remaining), faceStyle(undefined, selected)));
+  return parts.join("");
 };
 
 /**

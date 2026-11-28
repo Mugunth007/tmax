@@ -127,10 +127,10 @@ describe("#379 member 10 — the candidate rows are the terminal width in cells"
   });
 
   test("an emoji sequence (ZWJ) at the edge is never cut", () => {
-    const narrow = render({ prompt: "", input: "", rows: ["abc👨‍👩‍👧x"] }, 4);
+    const narrow = render({ prompt: "", input: "", rows: ["abc👨\u200D👩\u200D👧x"] }, 4);
     expect(stripAnsi(narrow.lines[1]!)).toBe("abc ");
-    const fits = render({ prompt: "", input: "", rows: ["abc👨‍👩‍👧x"] }, 5);
-    expect(stripAnsi(fits.lines[1]!)).toBe("abc👨‍👩‍👧");
+    const fits = render({ prompt: "", input: "", rows: ["abc👨\u200D👩\u200D👧x"] }, 5);
+    expect(stripAnsi(fits.lines[1]!)).toBe("abc👨\u200D👩\u200D👧");
     for (const row of [...narrow.lines, ...fits.lines]) expect(row).not.toMatch(LONE_SURROGATE);
   });
 
@@ -166,5 +166,73 @@ describe("#379 member 10 — what the minibuffer kept", () => {
     expect(r.lines.map(row => stripAnsi(row))).toEqual(["M-x  ", "中文 "]);
     for (const row of r.lines) expect(cells(stripAnsi(row))).toBe(5);
     expect(r.cursorColumn).toBe(5 - 1);
+  });
+});
+
+describe("#379 member 10 — a candidate row is one stream of text (grading round 1, finding 3)", () => {
+  // A row is cut at the FIRST character that does not fit, whichever segment
+  // it is in. Before: a segment that lost its last character to the cut let
+  // the NEXT segment's text stand in its place — `abcd中` + `X` in 5 cells
+  // showed `abcdX`, and the candidate was no longer a prefix of its text.
+  const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+  const segments = (texts: string[]) => texts.map(text => ({ text, face: "completion-match" }));
+  const screen = (texts: string[], width: number, selected = false) =>
+    renderMinibuffer({ prompt: "", input: "", inputPoint: 0, message: "", rows: [{ selected, segments: segments(texts) }] }, width).lines[1]!;
+
+  test("a wide character that does not fit ends the row: the next segment is not drawn in its place", () => {
+    expect(stripAnsi(screen(["abcd中", "X"], 5))).toBe("abcd ");
+  });
+
+  test("an exact fit is followed by the next segment", () => {
+    expect(stripAnsi(screen(["ab中", "X"], 5))).toBe("ab中X");
+    expect(stripAnsi(screen(["abcd", "X"], 5))).toBe("abcdX");
+  });
+
+  test("a wide character at the start of the row that does not fit", () => {
+    expect(stripAnsi(screen(["中", "X"], 1))).toBe(" ");
+    expect(stripAnsi(screen(["中中", "X"], 3))).toBe("中 ");
+  });
+
+  test("empty segments change nothing", () => {
+    expect(stripAnsi(screen(["", "ab", ""], 5))).toBe("ab   ");
+    expect(stripAnsi(screen([], 5))).toBe("     ");
+  });
+
+  test("a base and its mark split between two segments stay one unit", () => {
+    // Before: the base was drawn in 1 cell and its mark, in the next segment, was left out.
+    expect(stripAnsi(screen(["e", "\u0301x"], 1))).toBe("e\u0301");
+    expect(stripAnsi(screen(["e", "\u0301x"], 2))).toBe("e\u0301x");
+  });
+
+  test("a surrogate pair split between two segments stays one unit", () => {
+    expect(stripAnsi(screen(["\ud83d", "\ude00x"], 2))).toBe("😀");
+    expect(screen(["\ud83d", "\ude00x"], 2)).not.toMatch(LONE_SURROGATE);
+    expect(stripAnsi(screen(["\ud83d", "\ude00x"], 1))).toBe(" ");
+  });
+
+  test("a ZWJ sequence split between two segments stays one unit", () => {
+    // The first two emoji with their joiner in one segment, the rest in the next.
+    const head = FAMILY.slice(0, 5);
+    const tail = FAMILY.slice(5);
+    expect(stripAnsi(screen(["x", head, tail, "y"], 5))).toBe("x" + FAMILY + "y ");
+    expect(stripAnsi(screen(["x", head, tail, "y"], 3))).toBe("x" + FAMILY); // 3 cells, exactly full
+    expect(screen(["x", head, tail, "y"], 5)).not.toMatch(LONE_SURROGATE);
+  });
+
+  test("each segment keeps its own style up to the cut", () => {
+    const r = renderMinibuffer({
+      prompt: "", input: "", inputPoint: 0, message: "",
+      rows: [{ selected: false, segments: [{ text: "ab", face: "completion-match" }, { text: "c中d", face: "annotation" }, { text: "ef", face: "selected" }] }],
+    }, 4);
+    // ab | c (1 cell): 中 needs 2 cells and does not fit in the fourth: the row ends.
+    expect(stripAnsi(r.lines[1]!)).toBe("abc ");
+    expect(r.lines[1]!.replace(/\x1b/g, "ESC")).toMatch(/^ESC\[1mESC\[4mabESC\[0mESC\[2mcESC\[0m/);
+    expect(r.lines[1]).not.toContain("ef");
+  });
+
+  test("a selected row: the whole row has the selection background, padding included", () => {
+    const r = screen(["abcd中", "X"], 5, true);
+    expect(stripAnsi(r)).toBe("abcd ");
+    expect(r.replace(/\x1b/g, "ESC")).toMatch(/ESC\[48;5;21mabcdESC\[0mESC\[48;5;21m ESC\[0m$/);
   });
 });

@@ -105,12 +105,16 @@ describe("#379 member 8 — the split-window path: the matrix in two vertical pa
 });
 
 describe("#379 member 8 — the split-window path through a real editor", () => {
-  const CASES: [string, string, number][] = [
+  // The third number is the cursor column; the fourth, when given, is the
+  // unit the block must cover when the column lies INSIDE a character unit.
+  const CASES: [string, string, number, string?][] = [
     ["'- one', the cursor after `- `", "- one\n- two\n- 《\n- three\n- four", 2],
     ["'x😀y', the cursor on the emoji", "x😀y\nplain\nline\nfour\nfive", 1],
     ["'- two', the cursor on the space after the dash", "- two\nplain\nline\nfour\nfive", 2],
     ["a line of wide characters, the cursor in the middle", "中中中中中中中\nsecond\nthird\nfourth\nfifth", 5],
     ["'ab中cd', the cursor after the wide character", "ab中cd\nsecond\nthird\nfourth\nfifth", 3],
+    ["'x' + a ZWJ sequence + 'y', the cursor inside the sequence", "x\u{1F468}\u200D\u{1F469}\u200D\u{1F467}y\nplain\nline\nfour\nfive", 3, "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
+    ["'x' + e with its mark + 'y', the cursor inside the unit", "xe\u0301y\nplain\nline\nfour\nfive", 2, "e\u0301"],
   ];
   const LAYOUTS: [string, string[]][] = [
     ["a nested split tree (a split, then a split of its pane)", ["horizontal", "vertical"]],
@@ -119,9 +123,9 @@ describe("#379 member 8 — the split-window path through a real editor", () => 
   ];
 
   for (const [layout, splits] of LAYOUTS) {
-    test(`${layout}: 5 buffers, widths 40, 80 and 120`, async () => {
+    test(`${layout}: 7 buffers, widths 40, 80 and 120`, async () => {
       const defects: string[] = [];
-      for (const [label, content, col] of CASES) for (const width of [40, 80, 120]) {
+      for (const [label, content, col, insideUnit] of CASES) for (const width of [40, 80, 120]) {
         const fixture = await createEditorFixture({ initialContent: content, bufferName: "note" });
         try {
           const interpreter = fixture.editor.getInterpreter();
@@ -138,7 +142,7 @@ describe("#379 member 8 — the split-window path through a real editor", () => 
           expect(withCursor).toHaveLength(1);
           const row = withCursor[0]!;
           const cut = BLOCK_CURSOR.exec(row)!;
-          const unit = Array.from(content.split("\n")[0]!)[col] ?? " ";
+          const unit = insideUnit ?? Array.from(content.split("\n")[0]!)[col] ?? " ";
           const rowIsCut = stripAnsi(row.slice(0, cut.index)).endsWith("..");
           expect(cut[1], `${label}, width ${width}: ${showEsc(row)}`).toBe(rowIsCut ? "." : unit);
           for (const d of defectsOfScreen(screen, width)) defects.push(`${label}, width ${width} — ${d}`);

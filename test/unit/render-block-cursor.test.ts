@@ -162,7 +162,7 @@ describe("#379 member 2 — the cursor on an emoji: the surrogate pair is one ch
   });
 
   test("a ZWJ sequence is one character", () => {
-    const family = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
     expect(cursorCell(row(`x${family}y`, 1))?.text).toBe(family);
   });
 });
