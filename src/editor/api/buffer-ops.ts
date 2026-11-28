@@ -7,6 +7,7 @@ import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createNil, createNumber, createString, createBoolean, createList, createSymbol } from "../../tlisp/values.ts";
 import { TextBufferImpl } from "../../core/buffer.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
+import { columnAfterChars } from "../../core/character-units.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
 import {
@@ -520,8 +521,11 @@ export function createBufferOps(
       return Either.left(createBufferError('OutOfBounds', `Failed to get line: ${lineResult.left}`));
     }
 
+    // #381: COUNT counts characters — what the terminal draws as one — never
+    // UTF-16 code units. The cursor is on a boundary, so the delete starts
+    // there and ends after COUNT units.
     const startColumn = Math.max(0, Math.min(getCursorColumn(), lineResult.right.length));
-    const endColumn = Math.min(startColumn + count, lineResult.right.length);
+    const endColumn = columnAfterChars(lineResult.right, startColumn, count);
     const deletedText = lineResult.right.slice(startColumn, endColumn);
 
     const deleteResult = currentBuffer!.delete({

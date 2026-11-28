@@ -15,6 +15,7 @@
 import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createNumber, createNil } from "../../tlisp/values.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
+import { columnAfterChars } from "../../core/character-units.ts";
 import type { Position } from "../../core/contracts/primitives.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
@@ -96,8 +97,9 @@ export function createYankOps(
       return Either.left(createBufferError('OutOfBounds', `Failed to get line: ${lineResult.left}`));
     }
 
+    // #381: COUNT counts characters (whole units), never UTF-16 code units.
     const startColumn = getCursorColumn();
-    const endColumn = Math.min(startColumn + count, lineResult.right.length);
+    const endColumn = columnAfterChars(lineResult.right, startColumn, count);
     const yankedTextResult = currentBuffer!.getText({
       start: { line: getCursorLine(), column: startColumn },
       end: { line: getCursorLine(), column: endColumn }
