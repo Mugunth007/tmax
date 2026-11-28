@@ -10,6 +10,7 @@
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
 import type { TextBuffer } from "./contracts/buffer.ts";
 import { Either } from "../utils/task-either.ts";
+import { unitEndOf, unitStartOf } from "./character-units.ts";
 
 /**
  * Re-export so existing `import { BufferError } from "./buffer.ts"` callers
@@ -286,12 +287,17 @@ export class TextBufferImpl implements TextBuffer {
    * suffix line arrays are reused by reference.
    */
   delete(range: Range): BufferResult<TextBuffer> {
-    const startOffsetResult = this.positionToOffset(range.start);
+    const whole = this.wholeUnits(range);
+    if (Either.isLeft(whole)) {
+      return whole;
+    }
+
+    const startOffsetResult = this.positionToOffset(whole.right.start);
     if (Either.isLeft(startOffsetResult)) {
       return startOffsetResult;
     }
 
-    const endOffsetResult = this.positionToOffset(range.end);
+    const endOffsetResult = this.positionToOffset(whole.right.end);
     if (Either.isLeft(endOffsetResult)) {
       return endOffsetResult;
     }
@@ -314,22 +320,22 @@ export class TextBufferImpl implements TextBuffer {
       ));
     }
 
-    const startLineIdx = range.start.line;
-    const endLineIdx = range.end.line;
+    const startLineIdx = whole.right.start.line;
+    const endLineIdx = whole.right.end.line;
     const startLineText = this.lines[startLineIdx] ?? "";
-    const startColumn = Math.min(range.start.column, startLineText.length);
+    const startColumn = Math.min(whole.right.start.column, startLineText.length);
 
     let rebuilt: string[];
     if (startLineIdx === endLineIdx) {
       // Same-line delete: drop [startColumn, endColumn) from the line.
-      const endColumn = Math.min(range.end.column, startLineText.length);
+      const endColumn = Math.min(whole.right.end.column, startLineText.length);
       rebuilt = [startLineText.slice(0, startColumn) + startLineText.slice(endColumn)];
     } else {
       // Multi-line delete: collapse lines [startLineIdx, endLineIdx] into a
       // single line formed by joining the start-line prefix with the end-line
       // suffix. Intermediate lines are dropped entirely.
       const endLineText = this.lines[endLineIdx] ?? "";
-      const endColumn = Math.min(range.end.column, endLineText.length);
+      const endColumn = Math.min(whole.right.end.column, endLineText.length);
       const prefix = startLineText.slice(0, startColumn);
       const suffix = endLineText.slice(endColumn);
       rebuilt = [prefix + suffix];
@@ -391,24 +397,34 @@ export class TextBufferImpl implements TextBuffer {
    * Replace text in range (returns new buffer)
    */
   replace(range: Range, text: string): BufferResult<TextBuffer> {
-    const deletedBuffer = this.delete(range);
+    const whole = this.wholeUnits(range);
+    if (Either.isLeft(whole)) {
+      return whole;
+    }
+
+    const deletedBuffer = this.delete(whole.right);
     if (Either.isLeft(deletedBuffer)) {
       return deletedBuffer;
     }
     
-    return deletedBuffer.right.insert(range.start, text);
+    return deletedBuffer.right.insert(whole.right.start, text);
   }
 
   /**
    * Get text in range
    */
   getText(range: Range): BufferResult<string> {
-    const startOffsetResult = this.positionToOffset(range.start);
+    const whole = this.wholeUnits(range);
+    if (Either.isLeft(whole)) {
+      return whole;
+    }
+
+    const startOffsetResult = this.positionToOffset(whole.right.start);
     if (Either.isLeft(startOffsetResult)) {
       return startOffsetResult;
     }
 
-    const endOffsetResult = this.positionToOffset(range.end);
+    const endOffsetResult = this.positionToOffset(whole.right.end);
     if (Either.isLeft(endOffsetResult)) {
       return endOffsetResult;
     }
@@ -432,6 +448,45 @@ export class TextBufferImpl implements TextBuffer {
       lines: this.lines.length,
       characters: content.length,
       words
+    });
+  }
+
+  /**
+   * #381: a RANGE never cuts a character unit. One character is what the
+   * terminal draws as one (a letter, 中, an emoji, a family emoji, a base
+   * with its marks): the rule of the render family (#379), read by
+   * `src/core/character-units.ts`. A start column that falls inside a unit
+   * moves back to where that unit starts; an end column that falls inside
+   * one moves on to where it ends. So every command that deletes, copies or
+   * replaces a range — from T-Lisp or from TypeScript — takes whole
+   * characters, whichever way it counted its columns. Columns on a boundary
+   * (the common case) are their own answer and nothing is walked.
+   *
+   * A column at 0, at or past the end of its line, is a boundary: the end
+   * of a line is the newline, which is no unit's inside.
+   *
+   * An INSERT POSITION is not rounded: "before" and "after" a character are
+   * two different places, and only the caller knows which is meant. The
+   * cursor never stands inside a unit (`update.ts`, SetCursorPosition).
+   */
+  private wholeUnits(range: Range): BufferResult<Range> {
+    // The same bounds the offsets below demand, asked first: an error is
+    // returned exactly as it was before.
+    const startOffset = this.positionToOffset(range.start);
+    if (Either.isLeft(startOffset)) return startOffset;
+    const endOffset = this.positionToOffset(range.end);
+    if (Either.isLeft(endOffset)) return endOffset;
+
+    const startLine = this.lines[range.start.line]!;
+    const startColumn = Math.min(range.start.column, startLine.length);
+    const endLine = this.lines[range.end.line]!;
+    const endColumn = Math.min(range.end.column, endLine.length);
+    return Either.right({
+      start: { line: range.start.line, column: unitStartOf(startLine, startColumn) },
+      end: {
+        line: range.end.line,
+        column: endColumn > 0 && endColumn < endLine.length ? unitEndOf(endLine, endColumn) : endColumn,
+      },
     });
   }
 

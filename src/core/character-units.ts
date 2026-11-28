@@ -63,23 +63,29 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/** The offset where the character unit that holds OFFSET starts: OFFSET
- *  itself when it is the boundary between two units (or lies past the text). */
-export function unitStartOf(text: string, offset: number): number {
-  if (offset <= 0 || offset >= text.length) return Math.max(0, offset);
+/** The unit that holds OFFSET: where it starts and where it ends. On a
+ *  boundary (or past the text) the unit is the one that starts there. */
+function unitAt(text: string, offset: number): { start: number; end: number } {
+  if (offset <= 0 || offset >= text.length) return { start: Math.max(0, offset), end: Math.max(0, offset) };
   // Fast path — the common case: when both neighbours are code points that
   // never join, OFFSET is a boundary between two units and nothing is
   // walked. (Half of a surrogate pair is an emoji or the like: it never
   // stands alone, so it walks.)
-  if (standsAlone(codePointEndingAt(text, offset)) && standsAlone(text.codePointAt(offset)!)) return offset;
+  if (standsAlone(codePointEndingAt(text, offset)) && standsAlone(text.codePointAt(offset)!)) return { start: offset, end: offset };
   // Walk the units up to OFFSET (the walk stops there).
   let index = 0;
   for (const unit of characterUnitsOf(text)) {
-    if (index + unit.length > offset) return index;
+    if (index + unit.length > offset) return { start: index, end: index + unit.length };
     index += unit.length;
-    if (index >= offset) return offset;
+    if (index >= offset) return { start: offset, end: offset };
   }
-  return offset;
+  return { start: offset, end: offset };
+}
+
+/** The offset where the character unit that holds OFFSET starts: OFFSET
+ *  itself when it is the boundary between two units (or lies past the text). */
+export function unitStartOf(text: string, offset: number): number {
+  return unitAt(text, offset).start;
 }
 
 /** The offset where the character unit that holds OFFSET ENDS: OFFSET
@@ -87,10 +93,17 @@ export function unitStartOf(text: string, offset: number): number {
  *  A style boundary that falls inside a unit is moved to it, so that a unit
  *  keeps the style of its first character (#379). */
 export function unitEndOf(text: string, offset: number): number {
-  const start = unitStartOf(text, offset);
-  if (start === offset) return offset;
-  const first = characterUnitsOf(text.slice(start))[0];
-  return first === undefined ? offset : start + first.length;
+  return unitAt(text, offset).end;
+}
+
+/** Where the unit that STARTS at OFFSET ends (the end of the text when
+ *  OFFSET is there or past it). The editing layer's question: "after this
+ *  character" — `unitEndOf` answers "wherever OFFSET is, or the end of the
+ *  unit it falls inside", which at a unit's start is that start. */
+export function unitEndAfter(text: string, offset: number): number {
+  if (offset < 0) return unitAt(text, 0).end;
+  if (offset >= text.length) return text.length;
+  return unitAt(text, offset + 1).end;
 }
 
 /** The first character unit of TEXT (empty text: ""). */
@@ -107,27 +120,23 @@ export function firstUnitOf(text: string): string {
 // editing layer asks the same in the words of a cursor: a column on a line
 // (a string with no escape sequence), and how many characters to step.
 
-/** The column where the character at COLUMN ends (the end of the line when
- *  COLUMN is there or past it). A column inside a unit is that unit's. */
-export function charEndAt(line: string, column: number): number {
-  if (column >= line.length) return Math.max(0, line.length);
-  return unitEndOf(line, unitStartOf(line, column));
-}
-
 /** The column COUNT characters after COLUMN, stopping at the end of the line:
- *  the end of the COUNTth unit that starts at or after COLUMN. */
+ *  the end of the COUNTth unit that starts at or after COLUMN. A column
+ *  inside a unit counts as that unit's start. */
 export function columnAfterChars(line: string, column: number, count: number): number {
-  let at = Math.max(0, Math.min(column, line.length));
+  let at = unitStartOf(line, column);
   for (let i = 0; i < count && at < line.length; i++) {
-    at = unitEndOf(line, at);
+    at = unitEndAfter(line, at);
   }
   return at;
 }
 
 /** The column COUNT characters before COLUMN, stopping at column 0: the
- *  start of the COUNTth unit that ends at or before COLUMN. */
+ *  start of the COUNTth unit that ends at or before COLUMN. A column inside
+ *  a unit is that unit's start, which is also where one character back
+ *  from it lands. */
 export function columnBeforeChars(line: string, column: number, count: number): number {
-  let at = Math.max(0, Math.min(column, line.length));
+  let at = unitStartOf(line, column);
   for (let i = 0; i < count && at > 0; i++) {
     at = unitStartOf(line, at - 1);
   }
