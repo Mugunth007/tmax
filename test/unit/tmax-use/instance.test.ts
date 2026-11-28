@@ -4,13 +4,14 @@
  *   InstanceDeps so no real daemon is spawned.
  */
 import { afterEach, describe, test, expect } from 'bun:test';
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readSocketFileState } from '../../fixtures/default-socket-guard.ts';
 import { TmaxInstance, InstanceOptions } from '../../../tmax-use/src/instance.ts';
 import { Frame } from '../../../tmax-use/src/frame.ts';
 import { TmaxUseError } from '../../../tmax-use/src/errors.ts';
 import { TaskEither, Either } from '../../../src/utils/task-either.ts';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
+import { resolve } from 'node:path';
 
 /** Minimal fake child handle — only used as a sentinel for deps bookkeeping. */
 function fakeChild(): ChildProcessWithoutNullStreams {
@@ -212,15 +213,34 @@ describe('#380 — TmaxInstance never works on the default socket unless TMAX_SO
       const out: Array<[string, string]> = [
         ['a dot in the path', `${STANDIN_DIR}/./server`],
         ['a dot-dot in the path', `${STANDIN_DIR}/../tmax-${uid}/server`],
+        ['a link, then dot-dot (the link is resolved before the ..)', `${STANDIN_DIR}-link/../server`],
       ];
       if (real !== '/tmp') out.push(['the real name of /tmp', `${real}/tmax-${uid}/server`]);
       return out;
     };
 
+    /** Make the links the spellings use: `-link` goes to a folder INSIDE the stand-in folder, so that `-link/..` lands on the stand-in folder only when the link is resolved BEFORE the `..`. */
+    const plantLinks = (): void => {
+      mkdirSync(`${STANDIN_DIR}/inner`, { recursive: true });
+      link = `${STANDIN_DIR}-link`;
+      symlinkSync(`${STANDIN_DIR}/inner`, link);
+    };
+
+    test('the link of the spellings is in place: -link/../server is the stand-in file, although its written characters say /tmp/server', () => {
+      plantStandIn();
+      plantLinks();
+      const spelled = `${STANDIN_DIR}-link/../server`;
+      // Written characters only: the `..` folds the link away, and the path is not the default socket.
+      expect(resolve(spelled)).not.toBe(STANDIN);
+      // The kernel reads it the other way: the link first, so this IS the stand-in file.
+      expect(statSync(spelled).ino).toBe(statSync(STANDIN).ino);
+    });
+
     test.each(spellings())('launch() refuses the default socket through %s', async (_name, socketPath) => {
       delete process.env.TMAX_SOCKET;
       process.env.SUDO_UID = STANDIN_UID;
       plantStandIn();
+      plantLinks();
       let stopCalls = 0;
       const r = await TmaxInstance.launch(
         { socketPath },

@@ -47,6 +47,8 @@ under Completion criteria):
   the rule of BUG-30 that every site takes the path from
   `src/core/socket-path.ts`. The sweep command (`src/server/sweep.ts`
   `main`) does the same.
+- **`tmax --stop` removed a socket that refused two connections.** The
+  same mistake in the stale-socket branch of the stop sequence.
 - **`TmaxInstance.launch()` without a socket path** evaluates
   `(editor-quit)` on the default socket, then removes the file and the
   lock beside it — the default socket whenever `TMAX_SOCKET` is not set.
@@ -79,10 +81,16 @@ has one fails and names the file.
       server on it accepts the connection, also when it answers later
       than 500 ms.
 - [ ] After a refused connection it removes the file only when nobody
-      holds it: `lsof` names no holder or, when `lsof` cannot answer, no
-      live daemon holds the lock beside the socket. It still removes a
-      file nobody holds, with a stale lock or with a lock whose pid
-      another process took.
+      holds it. First witness: `lsof` names no holder (pids in its output
+      count as a holder whatever its exit status; any other answer but
+      "exit 1 and not a word" is "not known"). Second witness, when lsof
+      cannot answer: the daemon that wrote the lock beside the socket is
+      not alive — a process with the lock's pid that started after the
+      lock was written is not that daemon. "Not known" keeps the file. It
+      still removes a file nobody holds, with a stale lock or with a lock
+      whose pid another process took.
+- [ ] `tmax --stop` leaves a socket in place (the "unresponsive" row, exit
+      1) when a process still holds it after two refused connections.
 - [ ] The launcher and the sweep command take the default path from
       `src/core/socket-path.ts`.
 - [ ] `TmaxInstance.launch()` and `connect()` refuse to work on the
@@ -91,12 +99,16 @@ has one fails and names the file.
       name of `/tmp`): nothing is evaluated on it, nothing removed. The
       wrapper refuses such a `TMAX_SOCKET` too.
 - [ ] The end-to-end sweep puts its per-run folder beside the private
-      socket when `TMAX_SOCKET` is set. The folder is made with
-      `mkdtemp`, so the sweep only ever removes a folder it made, and a
-      launch that fails removes it.
+      socket when `TMAX_SOCKET` is set — as long as the socket name
+      stays under 100 bytes (counted in bytes); else in the temp folder,
+      else in `/tmp`, never in the default folder. The folder is made
+      with `mkdtemp`, so the sweep only ever removes a folder it made,
+      and a launch that fails removes it.
 - [ ] `tmax --stop` says "Daemon stopped" only when no daemon runs under
-      the identified pid; a daemon that still runs without its socket
-      file gets the warning row and exit 1.
+      the identified pid: the pid is gone, or its command line is not a
+      daemon's. A daemon that still runs without its socket file gets the
+      warning row and exit 1; a command line that cannot be read gets the
+      "could not tell" row and exit 1.
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

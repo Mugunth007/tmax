@@ -40,6 +40,7 @@ import { TmaxServer } from "../../src/server/server.ts";
 import { createEditorFixture } from "../helpers/editor-fixture.ts";
 import { destroyRejectedServer, forceShutdown } from "../fixtures/server-test-helpers.ts";
 import { describeSocketFileChange, readSocketFileState } from "../fixtures/default-socket-guard.ts";
+import { closeSaturated, saturatedListener, type SaturatedListener } from "../helpers/saturated-listener.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const BUN = process.execPath;
@@ -228,82 +229,19 @@ describe("#380 — guard 3: the server leaves alone a socket on which something 
 });
 
 describe("#380 — guard 3, second half: a refused connection does not make a socket file stale", () => {
+  // Only macOS is known to refuse the next connection to a full accept queue;
+  // the state of these tests is exactly that refusal.
+  const fullQueuePossible = process.platform === "darwin";
 
-  type FullListener = { child: ChildProcess; held: Net.Socket[]; refused: boolean; folder: string };
-
-  /**
-   * A listener at `path` whose accept queue is full. A child listens with
-   * backlog 1 and then blocks its loop, so it never accepts. This process
-   * holds the connections open until the kernel's queue is full (128 on
-   * macOS); the next connection is refused. The script sits at
-   * `<folder>/src/main.ts`, a path the sweep's daemon rule knows, so a lock
-   * naming the child's pid reads like the lock of a real daemon.
-   */
-  const saturatedListener = async (path: string): Promise<FullListener> => {
-    const folder = mkdtempSync(join(tmpdir(), "tmax-380-full-"));
-    const script = join(folder, "src", "main.ts");
-    mkdirSync(dirname(script), { recursive: true });
-    writeFileSync(
-      script,
-      [
-        'import Net from "node:net";',
-        "const server = Net.createServer(() => {});",
-        'server.listen({ path: process.argv[2], backlog: 1 }, () => {',
-        '  console.log("ready");',
-        "  const end = Date.now() + 60000;",
-        "  while (Date.now() < end) {}",
-        "});",
-        "",
-      ].join("\n"),
-    );
-    const child = spawn(BUN, [script, path], { stdio: ["ignore", "pipe", "ignore"] });
-    await new Promise<void>((resolve, reject) => {
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (String(chunk).includes("ready")) resolve();
-      });
-      child.once("exit", () => reject(new Error("the full-queue listener exited before it listened")));
-      child.once("error", reject);
-    });
-    const held: Net.Socket[] = [];
-    let refused = false;
-    for (let i = 0; i < 2000 && !refused; i++) {
-      const outcome = await new Promise<"connected" | "refused">((resolve) => {
-        const socket = new Net.Socket();
-        const timer = setTimeout(() => {
-          socket.destroy();
-          resolve("refused");
-        }, 2000);
-        socket.once("connect", () => {
-          clearTimeout(timer);
-          held.push(socket);
-          resolve("connected");
-        });
-        socket.once("error", () => {
-          clearTimeout(timer);
-          resolve("refused");
-        });
-        socket.connect(path);
-      });
-      refused = outcome === "refused";
-    }
-    return { child, held, refused, folder };
-  };
-
-  const closeSaturated = (full: FullListener): void => {
-    for (const socket of full.held) socket.destroy();
-    full.child.kill("SIGKILL");
-    rmSync(full.folder, { recursive: true, force: true });
-  };
-
-  /** The lock file a daemon writes beside its socket, for `pid`. */
-  const plantLock = (pid: number): void => {
+  /** The lock file a daemon writes beside its socket. */
+  const plantLock = (pid: number, startedAt: string = new Date().toISOString()): void => {
     writeFileSync(
       `${STANDIN}.lock`,
-      JSON.stringify({ pid, socketPath: STANDIN, startedAt: new Date().toISOString(), cwd: REPO }),
+      JSON.stringify({ pid, socketPath: STANDIN, startedAt, cwd: REPO }),
     );
   };
 
-  /** A live child of this test whose command line is not a tmax daemon's. */
+  /** A live child of this test: a bun that only waits, so not a tmax daemon. */
   const liveNonDaemon = (): ChildProcess => {
     const child = spawn(BUN, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
     child.unref();
@@ -311,9 +249,9 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
   };
 
   /**
-   * Hide `lsof` from the server and leave it only `ps`: PATH is a folder
-   * that holds a link to `ps` and nothing else. The server then has to
-   * judge a refused socket by the lock beside it.
+   * Hide `lsof` from the code under test and leave it only `ps`: PATH is a
+   * folder that holds a link to `ps` and nothing else. A socket that refused
+   * a connection is then judged by the lock beside it.
    */
   const withoutLsof = async <T>(body: () => Promise<T>): Promise<T> => {
     const folder = mkdtempSync(join(tmpdir(), "tmax-380-ps-"));
@@ -328,76 +266,81 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
     }
   };
 
-  /** Start a server on the default socket (the stand-in) with `fixture`'s editor. */
-  const startOnStandIn = async (editor: ConstructorParameters<typeof TmaxServer>[2]): Promise<TmaxServer> => {
-    const server = new TmaxServer(undefined, true, editor, undefined, true);
-    expect(server.getSocketPath()).toBe(STANDIN);
-    await server.startSocket();
-    return server;
-  };
-
-  test.skipIf(!HAS_LSOF)("a daemon whose accept queue is full refuses connections: lsof sees it, and its socket file is not taken", async () => {
-    await withDefaultAtStandIn(async () => {
-      rmSync(STANDIN_DIR, { recursive: true, force: true });
-      mkdirSync(STANDIN_DIR, { recursive: true });
-      const full = await saturatedListener(STANDIN);
-      try {
-        // The state of this test: a LIVE listener that refuses a connection.
-        if (process.platform === "darwin") expect(full.refused).toBe(true);
-        const before = standInIdentity();
-        const fixture = await createEditorFixture();
-        try {
-          const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-          await expect(server.startSocket()).rejects.toThrow(/already running/);
-          expect(standInIdentity()).toBe(before);
-          expect(existsSync(`${STANDIN}.lock`)).toBe(false);
-          destroyRejectedServer(server);
-        } finally {
-          fixture.dispose();
-        }
-      } finally {
-        closeSaturated(full);
-        rmSync(STANDIN_DIR, { recursive: true, force: true });
-      }
-    });
-  }, 90_000);
-
-  test("with a full accept queue and lsof missing: the lock of a live daemon keeps its socket file", async () => {
+  /** A stand-in folder with the listener's socket in it, and an editor, for one test. */
+  const withFullQueueListener = async (
+    plant: (full: SaturatedListener) => Promise<void>,
+    body: (full: SaturatedListener, fixture: Awaited<ReturnType<typeof createEditorFixture>>) => Promise<void>,
+  ): Promise<void> => {
     await withDefaultAtStandIn(async () => {
       rmSync(STANDIN_DIR, { recursive: true, force: true });
       mkdirSync(STANDIN_DIR, { recursive: true });
       const full = await saturatedListener(STANDIN);
       let fixture: Awaited<ReturnType<typeof createEditorFixture>> | undefined;
       try {
-        plantLock(full.child.pid!);
-        const before = standInIdentity();
-        const lockBefore = readFileSync(`${STANDIN}.lock`, "utf8");
+        // The state of these tests: a LIVE listener that refuses a connection.
+        expect(full.refused).toBe(true);
+        await plant(full);
         fixture = await createEditorFixture();
-        await withoutLsof(async () => {
-          const server = new TmaxServer(undefined, true, fixture!.editor, undefined, true);
-          await expect(server.startSocket()).rejects.toThrow(/already running/);
-          expect(standInIdentity()).toBe(before);
-          expect(readFileSync(`${STANDIN}.lock`, "utf8")).toBe(lockBefore);
-          destroyRejectedServer(server);
-        });
+        await body(full, fixture);
       } finally {
         fixture?.dispose();
         closeSaturated(full);
         rmSync(STANDIN_DIR, { recursive: true, force: true });
       }
     });
-  }, 90_000);
+  };
 
-  test("a stale socket file with a stale lock (dead pid) is still taken, lsof missing or not", async () => {
+  /** `startSocket()` on the default socket (the stand-in) must refuse, and the file must be the same. */
+  const startMustBeRefused = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>, lockBefore?: string): Promise<void> => {
+    const before = standInIdentity();
+    const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+    expect(server.getSocketPath()).toBe(STANDIN);
+    await expect(server.startSocket()).rejects.toThrow(/already running/);
+    expect(standInIdentity()).toBe(before);
+    if (lockBefore !== undefined) expect(readFileSync(`${STANDIN}.lock`, "utf8")).toBe(lockBefore);
+    expect(existsSync(`${STANDIN}-ws`)).toBe(false);
+    destroyRejectedServer(server);
+  };
+
+  test.skipIf(!HAS_LSOF || !fullQueuePossible)(
+    "a daemon whose accept queue is full refuses connections: lsof sees it, and its socket file is not taken",
+    async () => {
+      await withFullQueueListener(async () => {}, async (_full, fixture) => {
+        await startMustBeRefused(fixture);
+        expect(existsSync(`${STANDIN}.lock`)).toBe(false);
+      });
+    },
+    90_000,
+  );
+
+  test.skipIf(!fullQueuePossible)(
+    "with a full accept queue and lsof missing: the daemon that wrote the lock keeps its socket file, whatever its command line",
+    async () => {
+      await withFullQueueListener(
+        // A daemon's lock for the listener. Its script is not named like a tmax daemon: the
+        // witness is the age of the process against the age of the lock, not its name.
+        async (full) => plantLock(full.child.pid!),
+        async (full, fixture) => {
+          const lockBefore = readFileSync(`${STANDIN}.lock`, "utf8");
+          await withoutLsof(() => startMustBeRefused(fixture, lockBefore));
+        },
+      );
+    },
+    90_000,
+  );
+
+  test("a stale socket file with a stale lock (a pid that has exited) is still taken, lsof missing or not", async () => {
     await withDefaultAtStandIn(async () => {
       await withStandInFile(async () => {
-        plantLock(spawnSync(BUN, ["-e", ""]).pid!); // a process that has exited
+        plantLock(spawnSync(BUN, ["-e", ""]).pid!);
         const before = standInIdentity();
         const fixture = await createEditorFixture();
         let server: TmaxServer | null = null;
         try {
           await withoutLsof(async () => {
-            server = await startOnStandIn(fixture.editor);
+            server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+            expect(server.getSocketPath()).toBe(STANDIN);
+            await server.startSocket();
           });
           expect(standInIdentity()).not.toBe(before);
         } finally {
@@ -408,7 +351,7 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
     });
   }, 90_000);
 
-  test("a stale socket file whose lock names a live process that is not a daemon is still taken", async () => {
+  test("a stale socket file is still taken with lsof present, whatever its lock says", async () => {
     await withDefaultAtStandIn(async () => {
       await withStandInFile(async () => {
         const other = liveNonDaemon();
@@ -417,8 +360,31 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
         const fixture = await createEditorFixture();
         let server: TmaxServer | null = null;
         try {
+          server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+          await server.startSocket();
+          expect(standInIdentity()).not.toBe(before);
+        } finally {
+          await forceShutdown(server);
+          fixture.dispose();
+          other.kill("SIGKILL");
+        }
+      });
+    });
+  }, 90_000);
+
+  test("with lsof missing, a stale socket whose lock names a pid that was used AGAIN (the process is younger than the lock) is still taken", async () => {
+    await withDefaultAtStandIn(async () => {
+      await withStandInFile(async () => {
+        const other = liveNonDaemon();
+        // The lock was written an hour ago; the process with that pid started just now.
+        plantLock(other.pid!, new Date(Date.now() - 3600_000).toISOString());
+        const before = standInIdentity();
+        const fixture = await createEditorFixture();
+        let server: TmaxServer | null = null;
+        try {
           await withoutLsof(async () => {
-            server = await startOnStandIn(fixture.editor);
+            server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
+            await server.startSocket();
           });
           expect(standInIdentity()).not.toBe(before);
         } finally {

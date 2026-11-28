@@ -29,14 +29,21 @@ Three ways to lose the file were found in the code:
 
 Four guards, each checked by a test that fails without it:
 
-1. **A socket file is removed only when nobody holds it.** The probe of
-   `TmaxServer` treats an accepted connection as a live server, whatever
-   the speed of its answer. After a refused connection it removes the
-   file only when `lsof` names no holder of the socket — or, when `lsof`
-   cannot answer, when no live daemon holds the lock beside the socket
-   (the pid must be alive and its command line must be a tmax daemon's,
-   so a stale lock does not block a start). The file is removed only if
-   it is still the file that was examined.
+1. **A socket file is removed only when nobody holds it**
+   (`src/server/socket-holders.ts`). The probe of `TmaxServer` treats an
+   accepted connection as a live server, whatever the speed of its
+   answer. After a refused connection two witnesses are asked, in order:
+   `lsof` (a pid in its output is a holder, whatever the exit status; only
+   "exit 1 and not a word" means nobody), and — when lsof cannot answer —
+   the lock a daemon writes beside its socket: is the daemon that wrote
+   it alive? A process with the lock's pid is the writer when it is at
+   least as old as the lock (its running time against the lock's time); a
+   process that started later is a reused pid. The age, not the command
+   line, is the proof, because a compiled tmax is not always recognised
+   by its name. Every answer is "a holder", "nobody" or "not known", and
+   "not known" keeps the file. The file is removed only if it is still
+   the file that was examined. `tmax --stop` asks the same question
+   before it removes a socket that refused two connections.
 2. **Every child of a test run has a socket that is not the default
    one.** `scripts/run-unit-tests.ts` makes a private `TMAX_SOCKET`
    when the caller set none, and refuses a run whose `TMAX_SOCKET`
@@ -65,9 +72,15 @@ has no account (`SUDO_UID`), never the user's path.
   socket: the next tmax on the same path fails with "Daemon already
   running" instead of taking the name.
 - A refused socket file is examined with `lsof` (one process start, on
-  the stale-cleanup path only). Where `lsof` is not installed, the lock
-  of a live daemon is the witness; a listener that is not a tmax and
-  holds no lock can still have its refused socket file removed there.
+  the stale-cleanup path only; five seconds at most). Where `lsof` is not
+  installed, the lock beside the socket is the witness: a daemon that
+  lost its lock too, or a listener that is not a tmax, can still have its
+  refused socket file removed there.
+- `tmax --stop` no longer removes a socket that some process still holds,
+  even after two refused connections. A stale socket that a process still
+  has open is then not removed by `--stop`.
+- When `--stop` cannot read the command line of the daemon's pid, it says
+  so ("could not tell whether the daemon is still running") and exits 1.
 - A run of `bun run test:unit` without `TMAX_SOCKET` can no longer
   reach the user's editor through the wrapper's children. A direct
   `bun test` can still start a server on the default socket when

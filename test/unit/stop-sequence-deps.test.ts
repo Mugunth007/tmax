@@ -1,9 +1,13 @@
 import { describe, test, expect, afterAll } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Net from "node:net";
 import { realStopDeps } from "../../src/cli/stop-sequence-deps.ts";
+import { runStopSequence, STOP_LINES } from "../../src/cli/stop-sequence.ts";
+import { existsSync } from "node:fs";
+import { closeSaturated, saturatedListener } from "../helpers/saturated-listener.ts";
 
 /**
  * @file stop-sequence-deps.test.ts
@@ -63,4 +67,32 @@ describe("#276 — the REAL adapter (no mocks)", () => {
     expect(removed).toBe(!require("node:fs").existsSync(sock));
     rmSync(dir, { recursive: true, force: true });
   });
+
+  // #380: a daemon whose accept queue is full refuses both connections of
+  // `--stop`. That is not a stale socket: the file stays and nothing is
+  // signaled. Only macOS is known to refuse the next connection to a full
+  // queue, and the real lsof must be there to see the listener.
+  test.skipIf(process.platform !== "darwin" || !!spawnSync("lsof", ["-v"]).error)(
+    "#380 — a LIVE listener with a full accept queue refuses the connection: socketInUse sees it, --stop leaves the socket in place",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "i380-"));
+      const sock = join(dir, "s.sock");
+      sockets.push(sock);
+      const full = await saturatedListener(sock);
+      try {
+        // The state of this test: a live listener that refuses a connection.
+        expect(full.refused).toBe(true);
+        const deps = realStopDeps(sock);
+        expect(deps.socketInUse()).toBe(true);
+        const outcome = await runStopSequence(deps);
+        expect(outcome.rows).toEqual([{ stream: "stderr", line: STOP_LINES.unresponsive }]);
+        expect(outcome.exitCode).toBe(1);
+        expect(existsSync(sock)).toBe(true);
+      } finally {
+        closeSaturated(full);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });

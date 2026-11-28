@@ -21,6 +21,7 @@ const base: StopDeps = {
   unlinkSocket: () => true,
   recheckRefusal: async () => "refused",
   socketGone: () => true,
+  socketInUse: () => false,
   pidsOnSocket: () => ["100"],
   cmdline: () => "/usr/local/bin/tmax --daemon",
   signal: () => {},
@@ -103,6 +104,30 @@ describe("#276 — the 8-row output matrix", () => {
   test("4b) #380 — socket file gone but the identified daemon ALIVE → the socket-lost warning, exit 1 (never 'Daemon stopped')", async () => {
     const o = await run({ socketGone: () => true, pidAlive: () => true });
     expect(row(o)).toEqual({ stream: "stderr", line: STOP_LINES.socketLost });
+    expect(o.exitCode).toBe(1);
+  });
+
+  test("1c) #380 — refused twice but a process still HOLDS the socket (a daemon whose accept queue is full) → unresponsive, NO unlink, exit 1", async () => {
+    let unlinked = 0;
+    const o = await run({
+      identity: async () => { throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" }); },
+      socketInUse: () => true,
+      unlinkSocket: () => { unlinked++; return true; },
+    });
+    expect(row(o)).toEqual({ stream: "stderr", line: STOP_LINES.unresponsive });
+    expect(o.exitCode).toBe(1);
+    expect(unlinked).toBe(0);
+  });
+
+  test("4d) #380 — socket file gone, the pid alive, its command line UNKNOWN (null) → the could-not-tell warning, exit 1 (never 'Daemon stopped')", async () => {
+    const o = await run({ socketGone: () => true, pidAlive: () => true, cmdline: () => null });
+    expect(row(o)).toEqual({ stream: "stderr", line: STOP_LINES.stopUnknown });
+    expect(o.exitCode).toBe(1);
+  });
+
+  test("4e) #380 — the same with an EMPTY command line", async () => {
+    const o = await run({ socketGone: () => true, pidAlive: () => true, cmdline: () => "" });
+    expect(row(o)).toEqual({ stream: "stderr", line: STOP_LINES.stopUnknown });
     expect(o.exitCode).toBe(1);
   });
 
