@@ -9,7 +9,7 @@
  *   absolute against it before a buffer gets its file name.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStartedEditor, executeTlisp, minibufferRowText } from "../helpers/editor-fixture.ts";
@@ -121,12 +121,18 @@ describe("#374: find-file starts in the folder of the current file", () => {
     expect(shown).not.toContain("one.md");
   });
 
-  test("../ typed as a path opens the file of the parent folder under a plain name (red first)", async () => {
+  test("../ typed as a path opens the file of the parent folder (red first)", async () => {
     const ed = await createStartedEditor("");
     open(ed, join(dirA, "one.md"));
     executeTlisp(ed, "(find-file)");
     answer(ed, "../b/three.md");
-    expect(str(ed, "(buffer-filename)")).toBe(join(dirB, "three.md"));
+    const opened = str(ed, "(buffer-filename)");
+    expect(opened.startsWith("/")).toBe(true); // absolute
+    // Grading round 1: the name is the typed path made absolute, NOT folded
+    // (folding ".." by hand names the wrong file behind a symlink). It is
+    // the file the path names:
+    expect(statSync(opened).ino).toBe(statSync(join(dirB, "three.md")).ino); // the same file
+    expect(str(ed, "(buffer-text)")).toBe("three\n");
   });
 
   test("a buffer without a file completes from the daemon's working folder (red first)", async () => {
@@ -298,5 +304,175 @@ describe("#374: dired R, C and +", () => {
     answer(ed, join(dirB, "moved-abs.txt"));
     expect(existsSync(join(dirB, "moved-abs.txt"))).toBe(true);
     expect(readFileSync(join(dirB, "moved-abs.txt"), "utf8")).toBe("one\n");
+  });
+});
+
+describe("#374, grading round 1: a symlink followed by .. keeps the meaning the filesystem gives it", () => {
+  /** a/link -> ../b/nested ; a/victim.md and b/victim.md are different files. */
+  const withLink = (): void => {
+    mkdirSync(join(dirB, "nested"));
+    symlinkSync(join(dirB, "nested"), join(dirA, "link"));
+    writeFileSync(join(dirA, "victim.md"), "the victim in a");
+    writeFileSync(join(dirB, "victim.md"), "the victim in b");
+    writeFileSync(join(dirB, "kept.md"), "kept\n");
+  };
+  /** The file a path names, by inode (statSync follows links; Bun's
+   *  realpathSync folds ".." by hand too and cannot be used here). */
+  const inode = (path: string): number => statSync(path).ino;
+
+  test("delete-file: link/../victim.md deletes the file the path NAMES, in b, not the one in a (red first)", async () => {
+    withLink();
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(delete-file)");
+    answer(ed, "link/../victim.md");
+    // The confirm shows the operand as typed, made absolute — not a folded name.
+    expect(ed.getState().minibufferView!.prompt).toContain(`${dirA}/link/../victim.md`);
+    // The premise, by the filesystem: the typed path and b/victim.md are one file.
+    expect(inode(`${dirA}/link/../victim.md`)).toBe(inode(join(dirB, "victim.md")));
+    expect(inode(`${dirA}/link/../victim.md`)).not.toBe(inode(join(dirA, "victim.md")));
+    answer(ed, "yes");
+    expect(existsSync(join(dirB, "victim.md"))).toBe(false);
+    expect(existsSync(join(dirA, "victim.md"))).toBe(true); // survived
+    expect(readFileSync(join(dirA, "victim.md"), "utf8")).toBe("the victim in a");
+  });
+
+  test("delete-directory: link/../victim-dir removes the folder the path NAMES, in b, not the one in a (red first)", async () => {
+    withLink();
+    mkdirSync(join(dirA, "victim-dir"));
+    writeFileSync(join(dirA, "victim-dir", "keep.txt"), "keep");
+    mkdirSync(join(dirB, "victim-dir"));
+    writeFileSync(join(dirB, "victim-dir", "gone.txt"), "gone");
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(delete-directory)");
+    answer(ed, "link/../victim-dir");
+    expect(ed.getState().mode).toBe("mx"); // the confirm
+    expect(ed.getState().minibufferView!.prompt).toContain(`${dirA}/link/../victim-dir`);
+    answer(ed, "yes");
+    expect(existsSync(join(dirB, "victim-dir"))).toBe(false); // the one the path names
+    expect(existsSync(join(dirA, "victim-dir", "keep.txt"))).toBe(true); // survived
+  });
+
+  test("find-file: link/../kept.md opens the file the path names (red first)", async () => {
+    withLink();
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(find-file)");
+    answer(ed, "link/../kept.md");
+    const opened = str(ed, "(buffer-filename)");
+    expect(opened.startsWith("/")).toBe(true);
+    expect(opened).toBe(`${dirA}/link/../kept.md`); // as typed, not folded
+    expect(inode(opened)).toBe(inode(join(dirB, "kept.md")));
+    expect(str(ed, "(buffer-text)")).toBe("kept\n");
+  });
+
+  test("completion: link/../ lists the folder the path leads to (red first)", async () => {
+    withLink();
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(find-file)");
+    executeTlisp(ed, '(minibuffer-set-input "link/../")');
+    const shown = rows(ed).join("\n");
+    expect(shown).toContain("kept.md");
+    expect(shown).toContain("nested/");
+    expect(shown).not.toContain("one.md"); // an entry of a, not of b
+  });
+
+  test("dired R onto link/../exists.md, which exists: refused, and the check sees the file that exists (red first)", async () => {
+    withLink();
+    writeFileSync(join(dirB, "exists.md"), "taken");
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(dired "${dirA}")`);
+    const rowsNow = Number(str(ed, "(buffer-line-count)"));
+    let row = -1;
+    for (let i = 0; i < rowsNow; i++) if (str(ed, `(buffer-line ${i})`) === "  one.md") row = i;
+    executeTlisp(ed, `(cursor-move ${row} 0)`);
+    await ed.handleKey("R");
+    answer(ed, "link/../exists.md");
+    expect(existsSync(join(dirA, "one.md"))).toBe(true); // the source is intact
+    expect(readFileSync(join(dirB, "exists.md"), "utf8")).toBe("taken"); // not overwritten
+    expect(ed.getState().statusMessage ?? "").toContain("destination exists");
+  });
+
+  test("dired R with a bare destination whose name is taken in the working folder, but free in the listed folder: it proceeds (red first)", async () => {
+    // The check and the operation must use the same operand (the one in the
+    // listed folder), or a file of the working folder causes a false refusal.
+    writeFileSync(join(root, "ghost.txt"), "a file of the working folder only");
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(dired "${dirA}")`);
+    const rowsNow = Number(str(ed, "(buffer-line-count)"));
+    let row = -1;
+    for (let i = 0; i < rowsNow; i++) if (str(ed, `(buffer-line ${i})`) === "  sibling.md") row = i;
+    executeTlisp(ed, `(cursor-move ${row} 0)`);
+    await ed.handleKey("R");
+    answer(ed, "ghost.txt");
+    expect(existsSync(join(dirA, "ghost.txt"))).toBe(true);
+    expect(existsSync(join(dirA, "sibling.md"))).toBe(false);
+    expect(readFileSync(join(root, "ghost.txt"), "utf8")).toBe("a file of the working folder only"); // untouched
+  });
+
+  test("dired R with a destination that exists in the LISTED folder is still refused (guard: true before the fix)", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(dired "${dirA}")`);
+    const rowsNow = Number(str(ed, "(buffer-line-count)"));
+    let row = -1;
+    for (let i = 0; i < rowsNow; i++) if (str(ed, `(buffer-line ${i})`) === "  sibling.md") row = i;
+    executeTlisp(ed, `(cursor-move ${row} 0)`);
+    await ed.handleKey("R");
+    answer(ed, "one.md"); // exists in the listed folder
+    expect(existsSync(join(dirA, "sibling.md"))).toBe(true);
+    expect(readFileSync(join(dirA, "one.md"), "utf8")).toBe("one\n");
+    expect(ed.getState().statusMessage ?? "").toContain("destination exists");
+  });
+
+  test("a symlink in the directory of the buffer's own file: a bare name lands next to the file (red first)", async () => {
+    // The buffer is opened through the link; its directory must not be folded.
+    mkdirSync(join(dirB, "nested"));
+    writeFileSync(join(dirB, "nested", "deep.md"), "deep\n");
+    symlinkSync(join(dirB, "nested"), join(dirA, "link"));
+    const through = `${dirA}/link/../nested/deep.md`; // the same file, by a path with a link and ..
+    const ed = await createStartedEditor("");
+    open(ed, through);
+    executeTlisp(ed, "(find-file)");
+    answer(ed, "new-next-to-deep.md");
+    executeTlisp(ed, "(buffer-insert \"saved\")");
+    executeTlisp(ed, "(save-buffer)");
+    expect(existsSync(join(dirB, "nested", "new-next-to-deep.md"))).toBe(true);
+    expect(existsSync(join(dirA, "new-next-to-deep.md"))).toBe(false); // not folded into a
+  });
+});
+
+describe("#374, grading round 1: a buffer whose file name is a bare relative name", () => {
+  test("its directory is the daemon's working folder, not the file itself (red first)", async () => {
+    const ed = await createStartedEditor("text");
+    executeTlisp(ed, '(set-buffer-filename "relative.txt")');
+    executeTlisp(ed, "(find-file)");
+    expect(ed.getState().minibufferView!.input).toBe(root + "/");
+    answer(ed, "made-next-to-relative.md");
+    expect(str(ed, "(buffer-filename)")).toBe(root + "/made-next-to-relative.md");
+    executeTlisp(ed, "(buffer-insert \"saved\")");
+    executeTlisp(ed, "(save-buffer)");
+    expect(existsSync(join(root, "made-next-to-relative.md"))).toBe(true);
+    expect(existsSync(join(root, "relative.txt"))).toBe(false); // no folder of that name was made
+  });
+
+  test("the other prompts of such a buffer start in the working folder too (red first)", async () => {
+    const ed = await createStartedEditor("text");
+    executeTlisp(ed, '(set-buffer-filename "relative.txt")');
+    executeTlisp(ed, "(mkdir)");
+    expect(ed.getState().minibufferView!.input).toBe(root + "/");
+    answer(ed, "made-from-relative");
+    expect(existsSync(join(root, "made-from-relative"))).toBe(true);
+    expect(existsSync(join(root, "relative.txt"))).toBe(false);
+  });
+
+  test("a bare relative DIRECTORY as the file of a buffer: that directory (guard: true before the fix)", async () => {
+    mkdirSync(join(root, "listed"));
+    const ed = await createStartedEditor("text");
+    executeTlisp(ed, '(set-buffer-filename "listed")');
+    executeTlisp(ed, "(find-file)");
+    expect(ed.getState().minibufferView!.input).toBe(join(root, "listed") + "/");
+    executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
   });
 });

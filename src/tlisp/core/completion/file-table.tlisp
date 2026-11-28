@@ -1,6 +1,6 @@
 (defmodule editor/completion/file-table
   (export file-completion-table file-completion-candidate file-completion-split-path file-completion-candidates file-find-last-slash file-entry-matches-p
-          file-default-dir-name file-normalize-path file-expand-path buffer-default-directory file-prompt-initial
+          file-default-dir-name file-join file-expand-path buffer-default-directory file-prompt-initial
           file-stat-directory-p)
 
 ;; file-table.tlisp --- Filesystem completion table
@@ -27,40 +27,35 @@ directly under the root, nil when PATH has no slash."
       nil
       (if (= slash 0) "/" (substring path 0 slash)))))
 
-(defun file-normalize-path (path)
-  "Absolute PATH with . and .. folded lexically (/a/b/../y is /a/y).
-No symlink is resolved, so the name stays the one that was typed."
-  (let ((parts (string-split path "/"))
-        (kept (list)))
-    (dolist (part parts)
-      (cond
-        ((or (string= part "") (string= part ".")) t)
-        ((string= part "..")
-          (if (null kept) t (setq kept (cdr kept))))
-        (t (setq kept (cons part kept)))))
-    (concat "/" (string-join "/" (reverse kept)))))
+(defun file-join (dir path)
+  "DIR and PATH joined with one slash (the root is \"/\", never \"//\")."
+  (if (string= dir "/")
+    (concat "/" path)
+    (concat dir "/" path)))
 
 (defun file-absolute-dir (dir)
   "DIR made absolute when it is not: ~/... counts from the home folder,
-anything else that is relative counts from the process working directory."
+anything else that is relative counts from the process working directory.
+Nothing is folded: the filesystem gives a path its meaning."
   (cond
     ((string-prefix-p "/" dir) dir)
     ((string-prefix-p "~" dir)
       (concat (file-realpath "~") (substring dir 1)))
-    (t (file-normalize-path (concat (process-cwd) "/" dir)))))
+    (t (file-join (process-cwd) dir))))
 
 (defun file-expand-path (path dir)
   "PATH made absolute against DIR (#374). The empty PATH stays empty. A
 PATH that starts with / is returned as typed. A PATH that starts with ~
 is returned as typed too (the primitives expand ~ themselves): what ~
-does is not changed here. Any other PATH is joined to DIR with . and ..
-folded."
-  (let ((base (file-absolute-dir dir)))
-    (cond
-      ;; The empty path stays empty: it is not the directory itself.
-      ((string= path "") path)
-      ((or (string-prefix-p "/" path) (string-prefix-p "~" path)) path)
-      (t (file-normalize-path (concat base "/" path))))))
+does is not changed here. Any other PATH is joined to DIR AS TYPED:
+\".\" and \"..\" are NOT folded here. \"/a/link/../x\" and \"/a/x\" are
+the same path only when \"link\" is not a symbolic link, and only the
+filesystem knows (grading round 1: a folded name named another file)."
+  (cond
+    ;; The empty path stays empty: it is not the directory itself.
+    ((string= path "") path)
+    ((or (string-prefix-p "/" path) (string-prefix-p "~" path)) path)
+    (t (file-join (file-absolute-dir dir) path))))
 
 (defun file-stat-directory-p (plist)
   "The isDirectory flag of a file-stat PLIST; nil when PLIST is nil or
@@ -75,15 +70,24 @@ has no such flag."
   "The directory of the current buffer (#374, the Emacs default-directory):
 the folder of its file when the buffer has one, else the process working
 directory. A buffer whose file IS a directory (the dired listing) has that
-directory. Absolute, no trailing slash except for the root itself."
+directory. A file name without a slash (\"notes.md\") has the working
+directory as its folder. Absolute, no trailing slash except for the root
+itself. Nothing is folded (see file-expand-path)."
   (let ((fn (buffer-filename)))
     (if (or (null fn) (string= fn ""))
       (process-cwd)
-      (let ((dir (file-default-dir-name fn))
-            (is-dir (file-stat-directory-p (file-stat fn))))
-        (if (and dir (not is-dir))
-          (file-expand-path dir (process-cwd))
-          (file-expand-path fn (process-cwd)))))))
+      (let ((dir (file-default-dir-name fn)))
+        (cond
+          ;; No slash in the file name: the file is a child of the working
+          ;; directory — unless the name is itself a directory.
+          ((null dir)
+            (if (file-stat-directory-p (file-stat fn))
+              (file-absolute-dir fn)
+              (process-cwd)))
+          ;; The file is a directory (a dired listing): that is its directory.
+          ((file-stat-directory-p (file-stat fn))
+            (file-absolute-dir fn))
+          (t (file-absolute-dir dir)))))))
 
 (defun file-prompt-initial ()
   "What a file prompt starts with: the directory of the current buffer

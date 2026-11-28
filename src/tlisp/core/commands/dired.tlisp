@@ -596,20 +596,23 @@ source filled in, destination prompted, then refresh)."
 r11) — a missing or replaced source refuses without touching the
 destination. Dangling links remain renameable (their lstat identity is
 a string). A destination that already exists is REFUSED (safety
-pass): renameSync would silently overwrite it."
+pass): renameSync would silently overwrite it. A relative destination
+counts from the LISTED folder (#374): it is made absolute FIRST, so the
+exists check and the rename read the same path."
   (let ((src dired-rename-source)
-        (id dired-rename-source-id))
+        (id dired-rename-source-id)
+        (target (funcall "file-expand-path" dest (buffer-default-directory))))
     (setq dired-rename-source nil)
     (setq dired-rename-source-id nil)
     (cond
       ((not (dired-id-matches (file-entry-id src) id))
         (message (concat "dired: rename refused — the source changed: " src)))
-      ((file-entry-id dest)
+      ((file-entry-id target)
         ;; Round 14: taken = a directory ENTRY exists (lstat; a dangling
         ;; destination link is taken, not free).
-        (message (concat "dired: rename refused — destination exists: " dest)))
+        (message (concat "dired: rename refused — destination exists: " target)))
       (t
-        (let ((res (funcall "rename-file-do" src dest)))
+        (let ((res (funcall "rename-file-do" src target)))
           (if (string= (buffer-current) "*Dired*") (dired-refresh) t)
           (message (if (stringp res) res "rename-file: done")))))))
 
@@ -635,10 +638,13 @@ source filled in, destination prompted, then refresh)."
 r11) — link AND referent (round 12 fix 1); a missing or replaced
 source refuses without creating the destination. A destination that
 already exists is REFUSED (safety pass): copyFileSync would silently
-overwrite it."
+overwrite it. A relative destination counts from the LISTED folder
+(#374): it is made absolute FIRST, so the exists check and the copy read
+the same path."
   (let ((src dired-copy-source)
         (id dired-copy-source-id)
-        (ref-id dired-copy-referent-id))
+        (ref-id dired-copy-referent-id)
+        (target (funcall "file-expand-path" dest (buffer-default-directory))))
     (setq dired-copy-source nil)
     (setq dired-copy-source-id nil)
     (setq dired-copy-referent-id nil)
@@ -648,11 +654,11 @@ overwrite it."
         ;; Round 12 fix 1: copying follows the link — the LINK and the file
         ;; it points to must BOTH be what they were when the prompt opened.
         (message (concat "dired: copy refused — the source changed: " src)))
-      ((file-entry-id dest)
+      ((file-entry-id target)
         ;; Round 14: same lstat-shaped taken-test as rename.
-        (message (concat "dired: copy refused — destination exists: " dest)))
+        (message (concat "dired: copy refused — destination exists: " target)))
       (t
-        (let ((res (funcall "copy-file-do" src dest)))
+        (let ((res (funcall "copy-file-do" src target)))
           (if (string= (buffer-current) "*Dired*") (dired-refresh) t)
           (message (if (stringp res) res "copy-file: done")))))))
 
