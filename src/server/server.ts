@@ -6,9 +6,12 @@
  */
 
 import { createServer, Server, Socket } from 'net';
+import { spawnSync } from 'child_process';
+import { statSync } from 'fs';
 import { userInfo } from 'os';
 import { defaultSocketPath } from '../core/socket-path.ts';import { closeSync, existsSync, mkdirSync, openSync, unlinkSync, writeFileSync, readFileSync, promises as fsPromises } from 'fs';
 import { lockPathFor, readLockRaw } from './lock-file.ts';
+import { isTmaxDaemonCommand } from './sweep.ts';
 import { tlispValueToJson as tlispValueToJsonImpl } from '../tlisp/serialization.ts';
 import path from 'path';
 import { Editor } from '../editor/editor.ts';
@@ -89,6 +92,52 @@ interface LockData {
 
 function isProcessAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** Device, inode and creation time of the file at `path`, or null when there is no file (#380). */
+function fileIdentity(path: string): string | null {
+  try {
+    const st = statSync(path, { bigint: true });
+    return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+type SocketHolders = { kind: 'held'; pids: number[] } | { kind: 'free' } | { kind: 'unknown' };
+
+/**
+ * #380 — who holds the Unix socket file at `path`, seen with `lsof`: a
+ * listener, also one whose accept queue is full. "unknown" when lsof did
+ * not run or did not answer: that is not a proof that nobody holds the file.
+ */
+function socketHolders(path: string): SocketHolders {
+  const res = spawnSync('lsof', ['-t', '-a', '-U', path], { encoding: 'utf8' });
+  if (res.error || res.status === null || res.status !== 0) {
+    // Exit 1 with nothing to say: lsof looked and found no holder. Anything
+    // else it says is an error, not an answer.
+    return res.status === 1 && (res.stderr ?? '').trim() === '' ? { kind: 'free' } : { kind: 'unknown' };
+  }
+  const pids = (res.stdout ?? '')
+    .split('\n')
+    .map((line) => Number(line.trim()))
+    .filter((pid) => Number.isInteger(pid) && pid > 0);
+  return pids.length > 0 ? { kind: 'held', pids } : { kind: 'free' };
+}
+
+/**
+ * #380 — the pid of a LIVE tmax daemon that holds the lock of `socketPath`,
+ * or null. The second witness when lsof cannot say who holds the socket: a
+ * daemon takes its lock before it listens. A dead pid, or a pid that another
+ * process took over since, is no witness — a stale lock must not block a start.
+ */
+function daemonHoldingLock(lockPath: string, socketPath: string): number | null {
+  const lock = readLock(lockPath);
+  if (lock.kind !== 'ok' || !isProcessAlive(lock.data.pid) || lock.data.socketPath !== socketPath) {
+    return null;
+  }
+  const res = spawnSync('ps', ['-p', String(lock.data.pid), '-o', 'command='], { encoding: 'utf8' });
+  return res.status === 0 && isTmaxDaemonCommand((res.stdout ?? '').trim()) ? lock.data.pid : null;
 }
 
 type LockReadResult =
@@ -841,8 +890,9 @@ export class TmaxServer {
    * Is a server listening on this.socketPath? #380: a server is there as
    * soon as it ACCEPTS the connection. An answer that comes later than the
    * probe's 500 ms (a busy daemon, a loaded machine) is a slow server, not a
-   * stale socket file — the caller must leave the file alone. Only a
-   * connection that nothing accepts (refused) says "stale".
+   * stale socket file — the caller must leave the file alone. A connection
+   * that nothing accepts is then judged by `removeRefusedSocket`: refused
+   * alone does not make a file stale either.
    */
   private async probeDaemon(): Promise<boolean> {
     return new Promise((resolve) => {
@@ -871,6 +921,37 @@ export class TmaxServer {
   }
 
   /**
+   * Remove the socket file after a connection to it was refused — only when
+   * nobody holds it (#380). A refused connection does not prove that the file
+   * is stale: a live daemon whose accept queue is full refuses connections
+   * too (measured on macOS: 128 waiting connections, then ECONNREFUSED), and
+   * removing its socket cuts it off from every later client. So the file is
+   * removed only when lsof finds no holder — or, when lsof cannot answer, when
+   * no live daemon holds the lock — and only when it is still the file that
+   * was examined.
+   */
+  private removeRefusedSocket(): void {
+    const examined = fileIdentity(this.socketPath);
+    const holders = socketHolders(this.socketPath);
+    if (holders.kind === 'held') {
+      throw new Error(
+        `Daemon already running at ${this.socketPath}: pid ${holders.pids.join(', ')} holds the socket and refused the connection (its accept queue is full)`,
+      );
+    }
+    if (examined === null) return; // the file is already gone
+    if (holders.kind === 'unknown') {
+      const pid = daemonHoldingLock(lockPathFor(this.socketPath), this.socketPath);
+      if (pid !== null) {
+        throw new Error(`Daemon already running (pid ${pid}) at ${this.socketPath}: the socket refused the connection`);
+      }
+    }
+    if (fileIdentity(this.socketPath) !== examined) {
+      throw new Error(`Daemon already running at ${this.socketPath}: the socket changed while it was examined`);
+    }
+    removeFile(this.socketPath);
+  }
+
+  /**
    * Acquire ownership of the socket path.
    * Uses atomic filesystem lock to prevent startup races.
    * Throws if a live daemon already owns it.
@@ -884,8 +965,7 @@ export class TmaxServer {
       if (await this.probeDaemon()) {
         throw new Error(`Daemon already running at ${this.socketPath}`);
       }
-      // Stale socket (nothing accepts a connection on it) — safe to remove
-      removeFile(this.socketPath);
+      await this.removeRefusedSocket();
     }
 
     // Atomically acquire the lock. If it fails, check if stale and retry once.
