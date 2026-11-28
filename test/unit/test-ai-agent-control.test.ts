@@ -56,6 +56,27 @@ async function sendRequest(socketPath: string, request: string): Promise<any> {
   });
 }
 
+// Readiness wait (test-trim B2): the fourteen fixed 500 ms sleeps replaced
+// by a bounded poll on the thing actually awaited — the socket accepting a
+// connection. server.start() resolves when the socket listens, so this
+// normally costs one connect (~1 ms); under load it retries instead of
+// failing or over-sleeping. Bounded: 10 s, then a clear failure.
+async function waitReady(socketPath: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr: unknown = null;
+  while (Date.now() < deadline) {
+    try {
+      const sock = await connectWithTimeout(socketPath, 500);
+      sock.destroy();
+      return;
+    } catch (err) {
+      lastErr = err;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  throw new Error(`server socket never became ready: ${String(lastErr)}`);
+}
+
 describe('AI Agent Control', () => {
   let server: TmaxServer | null = null;
   let sock: string;
@@ -79,8 +100,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true); // test mode = true
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('query', {
         query: 'full-state'
@@ -123,8 +143,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       // Open a file first
       const openRequest = createRequest('open', {
@@ -154,8 +173,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'describe-function',
@@ -189,8 +207,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'describe-function',
@@ -217,8 +234,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'find-usages',
@@ -253,8 +269,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'apropos-command',
@@ -286,8 +301,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'apropos-command',
@@ -312,8 +326,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       // Use a simple test - query the 'hashmap' function which exists
       const request = createRequest('command', {
@@ -347,8 +360,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'describe-variable',
@@ -374,8 +386,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const startTime = Date.now();
 
@@ -402,8 +413,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const startTime = Date.now();
 
@@ -442,8 +452,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('query', {
         query: 'invalid-query-type'
@@ -463,8 +472,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'describe-function'
@@ -484,8 +492,7 @@ describe('AI Agent Control', () => {
       server = new TmaxServer(sock, true);
       await server.start();
 
-      // Wait for server to start
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await waitReady(sock);
 
       const request = createRequest('command', {
         command: 'apropos-command'
