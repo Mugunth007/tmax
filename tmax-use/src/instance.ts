@@ -225,7 +225,7 @@ export class TmaxInstance {
 }
 
 /** Default socket path — delegates to the shared src/core/socket-path.ts (BUG-30). */
-import { canonicalSocketPath, defaultSocketPath } from "../../src/core/socket-path.ts";
+import { defaultSocketPath, namesCanonicalSocket } from "../../src/core/socket-path.ts";
 export { defaultSocketPath };
 
 /**
@@ -234,11 +234,12 @@ export { defaultSocketPath };
  * so. The default socket belongs to the editor the user is running:
  * `launch` evaluates `(editor-quit)` on its socket and removes the file,
  * so nothing may point it there by accident. Only `TMAX_SOCKET` names
- * that socket on purpose.
+ * that socket on purpose. The question is asked about the FILE
+ * (`namesCanonicalSocket`), so another spelling of its path is refused too.
  */
 function instanceSocketPath(opts: InstanceOptions): Either<TmaxUseError, string> {
   const socketPath = opts.socketPath ?? defaultSocketPath();
-  if (socketPath !== canonicalSocketPath() || process.env.TMAX_SOCKET === socketPath) {
+  if (!namesCanonicalSocket(socketPath) || process.env.TMAX_SOCKET === socketPath) {
     return Either.right<string, TmaxUseError>(socketPath);
   }
   return Either.left<TmaxUseError, string>(

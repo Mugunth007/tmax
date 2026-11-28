@@ -16,7 +16,7 @@
  */
 
 import { spawn } from 'child_process';
-import { promises as fs, existsSync } from 'fs';
+import { promises as fs, existsSync, mkdirSync, mkdtempSync } from 'fs';
 import { join, dirname, isAbsolute, resolve as pathResolve } from 'path';
 import { pathToFileURL } from 'url';
 import { TaskEither, Either, TaskEitherUtils } from '../../src/utils/task-either.ts';
@@ -116,26 +116,41 @@ const DEFAULT_HEIGHT = 24;
 /** Default project root (resolved from this file's location). */
 const DEFAULT_PROJECT_ROOT = pathResolve(new URL('..', import.meta.url).pathname, '..');
 
-let socketCounter = 0;
+/**
+ * The folder the sweep puts its per-run folders in (#380): beside the socket
+ * TMAX_SOCKET names, or — without TMAX_SOCKET — the project's convention
+ * `/tmp/tmax-<uid>/`, which is also the folder of the default socket.
+ */
+export function socketRoot(): string {
+  return process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : `/tmp/tmax-${process.getuid?.() ?? 501}`;
+}
 
 /**
- * Generate an isolated socket path per daemon launch so concurrent playbook
- * runs and stale user daemons cannot collide. Format mirrors the project
- * convention `/tmp/tmax-<uid>/...` but lives in a per-run subdir.
+ * Make an isolated folder for one daemon launch and return the socket path
+ * in it, so concurrent playbook runs and stale user daemons cannot collide.
  *
- * #380: `/tmp/tmax-<uid>/` is also the folder of the default socket — the
- * one of the user's running editor. When TMAX_SOCKET names another socket,
- * the per-run subdir sits beside THAT socket, and the sweep never writes
- * into the default folder.
+ * The folder is made with mkdtemp: it is unique and it belongs to THIS run,
+ * so `removeRunFolder` can never remove a folder the caller had. A short
+ * name keeps the socket path under the ~100 characters macOS allows.
+ *
+ * #380: `/tmp/tmax-<uid>/` is the folder of the default socket — the one of
+ * the user's running editor. When TMAX_SOCKET names another socket, the
+ * per-run folder sits beside THAT socket, and the sweep never writes into
+ * the default folder.
  */
-export function isolatedSocketPath(): string {
-  const privateRoot = process.env.TMAX_SOCKET ? dirname(process.env.TMAX_SOCKET) : undefined;
-  // Under a private root the folder need only be unique in THAT folder (pid
-  // and counter), and a short name keeps the socket path under the ~100
-  // characters macOS allows; the shared default folder also takes the time.
-  const id = privateRoot ? `${process.pid}-${socketCounter++}` : `${process.pid}-${Date.now()}-${socketCounter++}`;
-  const root = privateRoot ?? `/tmp/tmax-${process.getuid?.() ?? 501}`;
-  return join(root, `tmax-use-${id}`, 'server');
+export function isolatedSocketPath(root: string = socketRoot()): string {
+  mkdirSync(root, { recursive: true });
+  return join(mkdtempSync(join(root, 'tmax-use-')), 'server');
+}
+
+/**
+ * Remove the per-run folder `isolatedSocketPath` made for a socket. Only for
+ * a socket the sweep made: a socket path the caller gave with `--socket`
+ * owns its folder, and the callers of this function leave it alone.
+ * Best-effort.
+ */
+export async function removeRunFolder(socketPath: string): Promise<void> {
+  try { await fs.rm(dirname(socketPath), { recursive: true, force: true }); } catch { /* fine */ }
 }
 
 /**
@@ -489,7 +504,11 @@ function runPlaybookTE(playbookPath: string, opts: RunnerOptions): TaskEither<Tm
     // 1. Launch daemon (fresh, isolated per playbook).
     const instanceOpts: InstanceOptions = launchSocketOpts(opts);
     const launched = await TmaxInstance.launch(instanceOpts).run();
-    if (Either.isLeft(launched)) return Either.left<TmaxUseError, TestResult>(launched.left);
+    if (Either.isLeft(launched)) {
+      // #380: the per-run folder was made before the launch; a launch that failed must not leave it behind.
+      if (!opts.socketPath) await removeRunFolder(instanceOpts.socketPath!);
+      return Either.left<TmaxUseError, TestResult>(launched.left);
+    }
     const instance = launched.right;
     const { width, height } = resolveDimensions(playbook, opts);
     const frame = instance.frame(playbook.name, { width, height });
@@ -608,9 +627,7 @@ function runPlaybookTE(playbookPath: string, opts: RunnerOptions): TaskEither<Tm
       // BUG-28: remove the isolated daemon home dir (socket's parent). Only when
       // auto-isolated — a caller-provided opts.socketPath owns its own lifecycle
       // (launchSocketOpts). Best-effort; must not mask the real failure above.
-      if (!opts.socketPath) {
-        try { await fs.rm(dirname(instance.socketPath), { recursive: true, force: true }); } catch { /* fine */ }
-      }
+      if (!opts.socketPath) await removeRunFolder(instance.socketPath);
     }
 
     const passed = failureMessage === undefined && stepResults.every((s) => s.passed);
@@ -695,6 +712,8 @@ export async function runTestFile(testPath: string, opts: RunnerOptions): Promis
   const instanceOpts: InstanceOptions = launchSocketOpts(opts);
   const launched = await TmaxInstance.launch(instanceOpts).run();
   if (Either.isLeft(launched)) {
+    // #380: the per-run folder was made before the launch; a launch that failed must not leave it behind.
+    if (!opts.socketPath) await removeRunFolder(instanceOpts.socketPath!);
     return {
       name: testPath,
       source: testPath,
@@ -734,9 +753,7 @@ export async function runTestFile(testPath: string, opts: RunnerOptions): Promis
   await instance.close().run();
   // BUG-28: remove the isolated daemon home dir (socket's parent). Only when
   // auto-isolated — a caller-provided opts.socketPath owns its own lifecycle.
-  if (!opts.socketPath) {
-    try { await fs.rm(dirname(instance.socketPath), { recursive: true, force: true }); } catch { /* fine */ }
-  }
+  if (!opts.socketPath) await removeRunFolder(instance.socketPath);
 
   return {
     name: testPath,

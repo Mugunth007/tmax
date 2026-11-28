@@ -12,22 +12,37 @@ introduce **zero new dependencies**.
 Programmatic control of a tmax daemon:
 
 ```typescript
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { TmaxInstance } from './src/instance.ts';
 import { expect } from './assert/index.ts';
 
-const instance = await TmaxInstance.launch({}).run().then(r => r._tag === 'Right' ? r.right : null!);
+// A private socket for this launch (#380). launch() asks the daemon on its
+// socket to quit and removes the file before it starts a fresh one, so it
+// must never be given the default socket by accident.
+const folder = mkdtempSync(join(tmpdir(), 'tmax-use-'));
+const instance = await TmaxInstance.launch({ socketPath: join(folder, 'server') }).run()
+  .then(r => r._tag === 'Right' ? r.right : null!);
 const frame = instance.frame('demo');
 
 await frame.openFile('README.md').run();
 await frame.keys('gg').run();
 await expect(frame).toHaveMode('normal').run();
 await instance.close().run();
+rmSync(folder, { recursive: true, force: true });
 ```
 
 Public API:
 
 - **`TmaxInstance.launch(opts)`** — spawn + poll a fresh daemon.
 - **`TmaxInstance.connect(opts)`** — attach to an existing daemon.
+
+Both take a private `socketPath` in `opts`, or follow `TMAX_SOCKET`
+when it is set. They refuse the default socket (`/tmp/tmax-<uid>/server`,
+the one of the tmax you are running) in every other case: the result is a
+`DaemonNotResponsive` error that names the socket (#380). To work on the
+default socket on purpose, set `TMAX_SOCKET` to it.
 - **`instance.frame(name)`** — return a `Frame` bound to that buffer name.
 - **`Frame`** — `openFile`, `keys`, `eval` (T-Lisp RPC, not JS `eval`),
   `mode`, `cursor`, `bufferText`, `capture`, `captureHtml`, `waitForMode`,

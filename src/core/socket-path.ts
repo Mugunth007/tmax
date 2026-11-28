@@ -6,6 +6,8 @@
  *   was inconsistent (SUDO_UID vs getuid vs userInfo) causing daemon/client
  *   mismatches under sudo.
  */
+import { realpathSync, statSync } from "fs";
+import { basename, dirname, resolve } from "path";
 import { userInfo } from "os";
 
 /**
@@ -32,4 +34,48 @@ export function canonicalSocketPath(): string {
  */
 export function defaultSocketPath(): string {
   return process.env.TMAX_SOCKET || canonicalSocketPath();
+}
+
+/**
+ * The one file `path` names, with every symbolic link resolved: the first
+ * existing folder is made real and the missing rest is appended. `/tmp` is
+ * a link to `/private/tmp` on macOS, and `/./` or a `..` in a path must not
+ * hide a file.
+ */
+function resolvedPath(path: string): string {
+  let ancestor = resolve(path);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(ancestor);
+      return tail.length === 0 ? real : `${real}/${tail.join("/")}`;
+    } catch {
+      const parent = dirname(ancestor);
+      // The root itself cannot be resolved: nothing better is known.
+      if (parent === ancestor) return resolve(path);
+      tail.unshift(basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+/**
+ * Does `path` name the default socket (#380)? The question is asked before
+ * a test tool removes or binds a socket, so it is asked about the FILE, not
+ * about the string: `/tmp/tmax-<uid>/./server`, `/private/tmp/tmax-<uid>/server`
+ * and a link to the socket all name it. A test uses the default path of a
+ * uid that has no account (through `SUDO_UID`), never the user's own.
+ */
+export function namesCanonicalSocket(path: string): boolean {
+  const canonical = canonicalSocketPath();
+  if (path === canonical) return true;
+  try {
+    const a = statSync(path, { bigint: true });
+    const b = statSync(canonical, { bigint: true });
+    // Both files exist: the same file has the same device and inode.
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    // At least one does not exist: compare what the names resolve to.
+    return resolvedPath(path) === resolvedPath(canonical);
+  }
 }

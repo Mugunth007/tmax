@@ -134,8 +134,13 @@ export async function runStopSequence(deps: StopDeps): Promise<StopOutcome> {
     // #380: a gone socket FILE is not a stopped daemon. Another process can
     // remove the file while the daemon lives (a test run did it twice on
     // 2026-11-28): the daemon then still runs, cut off from every client.
-    // "Daemon stopped" is said only when the identified pid is gone too.
-    return deps.pidAlive(String(identity.pid))
+    // "Daemon stopped" is said only when no daemon runs under the identified
+    // pid any more: the pid must be alive AND still be the tmax daemon. (A
+    // pid that has exited but is not reaped yet, or that another process has
+    // taken, is not a running daemon.)
+    const pid = String(identity.pid);
+    const daemonStillThere = deps.pidAlive(pid) && deps.isDaemonCmdline(deps.cmdline(pid) ?? "");
+    return daemonStillThere
       ? out("stderr", STOP_LINES.socketLost)
       : out("stdout", STOP_LINES.stopped);
   }

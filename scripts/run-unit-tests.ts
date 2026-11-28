@@ -45,7 +45,7 @@ const INACTIVITY_TIMEOUT_MS = 120_000;
 import { readdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { canonicalSocketPath } from "../src/core/socket-path.ts";
+import { canonicalSocketPath, namesCanonicalSocket } from "../src/core/socket-path.ts";
 import { describeSocketFileChange, readSocketFileState, type SocketFileState } from "../test/fixtures/default-socket-guard.ts";
 
 // Keep cross-file contention low enough that test-local 20s/60s deadlines
@@ -116,11 +116,13 @@ let currentRunDir: string | undefined;
 // one (the caller's private path, or one made here when the caller set none),
 // and the wrapper reads the default socket's identity before and after the
 // run. A change fails the run, whatever the tests said.
-const defaultSocketBefore: SocketFileState = readSocketFileState(canonicalSocketPath());
+const DEFAULT_SOCKET = canonicalSocketPath();
+const defaultSocketBefore: SocketFileState = readSocketFileState(DEFAULT_SOCKET);
 
-/** Fail (exit 1) when the run points its children at the default socket. */
+/** Fail (exit 1) when the run points its children at the default socket —
+ *  under any spelling of its path. */
 const refuseDefaultSocket = (): void => {
-  if (process.env.TMAX_SOCKET && process.env.TMAX_SOCKET === canonicalSocketPath()) {
+  if (process.env.TMAX_SOCKET && namesCanonicalSocket(process.env.TMAX_SOCKET)) {
     process.stderr.write(
       `run-unit-tests: TMAX_SOCKET names the default socket (${canonicalSocketPath()}) — the socket of the user's running editor. Give the run a private socket.\n`,
     );
@@ -139,7 +141,7 @@ const privateSocketDir = (): string => {
 
 /** Exit with `code`, or 1 when the default socket changed during the run. */
 const exitGuarded = (code: number): never => {
-  const change = describeSocketFileChange(canonicalSocketPath(), defaultSocketBefore, readSocketFileState(canonicalSocketPath()));
+  const change = describeSocketFileChange(DEFAULT_SOCKET, defaultSocketBefore, readSocketFileState(DEFAULT_SOCKET));
   if (change) {
     process.stderr.write(
       `\nrun-unit-tests: FAILED — ${change} while this run was going: a test, a fixture or a child process touched the default socket (#380). ` +
