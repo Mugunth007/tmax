@@ -149,7 +149,7 @@ describe("#379 member 10 — the candidate rows are the terminal width in cells"
 describe("#379 member 10 — what the minibuffer kept", () => {
   test("plain ASCII: the same line as before", () => {
     const r = render({ prompt: PROMPT, input: "src/", message: "1/2" }, 40);
-    expect(stripAnsi(r.lines[0])).toBe("Find file: src/".padEnd(37) + "1/2");
+    expect(stripAnsi(r.lines[0]!)).toBe("Find file: src/".padEnd(37) + "1/2");
     expect(r.cursorColumn).toBe(15);
   });
 

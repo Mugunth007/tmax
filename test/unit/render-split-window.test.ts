@@ -10,11 +10,12 @@
  *   D3 a cursor cell with no character    D4 a row not exactly the width
  *   D5 a surrogate pair cut               D6 a combining mark apart from its base
  *
- * WHAT THE PROBE SHOWED: on main the split path had 704 states with a defect
- * of families A/B/C = 108/48/12 (flat, two panes), and 36 rows in the nested
- * layouts. All of it came through the cursor function the two paths share,
- * which steps 2-4 fixed (#378, #379); the split branch itself needed no
- * change. This file keeps the path covered:
+ * WHAT THE PROBE SHOWED: of the 704 states in two panes, 108, 48 and 12
+ * showed a defect of family A, B and C on main (a state counts in every
+ * family it shows), and the three nested layouts failed the same checks.
+ * All of it came through the cursor function the two paths share, which
+ * steps 2-4 fixed (#378, #379); the split branch itself needed no change.
+ * This file keeps the path covered:
  *   - the matrix in two vertical panes (704 states), the cursor in either;
  *   - the nested layouts through a real editor: a split tree, three columns,
  *     two rows, at widths 40, 80 and 120.
