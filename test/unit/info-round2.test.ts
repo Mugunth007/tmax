@@ -323,6 +323,37 @@ ${text}")`);
     expect(cursor(ed)[0]).toBe(0);
   });
 
+  test("guard: a reference that leads nowhere — a missing node, a manual not installed — says so, and the history is as it was", { timeout: 60_000 }, async () => {
+    // Grading round 3, test gap 1. A node that is not shown records nothing.
+    const cases: readonly [string, string][] = [
+      ["See *Note Missing: No Such Node.", "Info: node 'No Such Node' not found"],
+      ["See *Note Other: (nosuch)Top.", "info: the nosuch manual is not installed"],
+    ];
+    for (const [text, message] of cases) {
+      const ed = await infoEditor();
+      await ed.handleKey("n");
+      await ed.handleKey("n");
+      expect(node(ed)).toBe("Installation");
+      expect(historyLength(ed)).toBe(2);
+      const last = Number(str(ed, "(buffer-line-count)"));
+      executeTlisp(ed, '(buffer-set-read-only nil)');
+      executeTlisp(ed, `(cursor-move ${last - 1} 9999)`);
+      executeTlisp(ed, `(buffer-insert "
+${text}")`);
+      executeTlisp(ed, '(buffer-set-read-only t)');
+      expect(Number(str(ed, "(cursor-line)")), text).toBe(last);
+      await ed.handleKey("\r");
+      expect(node(ed), text).toBe("Installation");
+      expect(status(ed), text).toBe(message);
+      expect(historyLength(ed), text).toBe(2);
+      // … and the history still walks
+      await ed.handleKey("l");
+      expect(node(ed)).toBe("Introduction");
+      await ed.handleKey("r");
+      expect(node(ed)).toBe("Installation");
+    }
+  });
+
   test("red first: the manual key is a navigation — across manuals", { timeout: 30_000 }, async () => {
     const ed = await infoEditor();
     await ed.handleKey("n");
