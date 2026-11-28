@@ -392,11 +392,14 @@ export function createYankOps(
       // Activate yank-pop state for M-y support (US-1.9.2)
       session.yankPop.activate(pasteText, { line: targetLine, column: 0 });
     } else {
-      // Character paste: paste after cursor position
-      const insertPos = { line: currentLine, column: currentColumn + 1 };
-
+      // Character paste: paste after the character at the cursor (#381: one
+      // character is a whole unit, so "after" is where that unit ends; at
+      // the end of the line it is the line's end).
       const lineResult = currentBuffer!.getLine(currentLine);
-      const suffix = Either.isRight(lineResult) ? lineResult.right.slice(currentColumn + 1) : "";
+      const after = Either.isRight(lineResult) ? columnAfterChars(lineResult.right, currentColumn, 1) : currentColumn + 1;
+      const insertPos = { line: currentLine, column: after };
+
+      const suffix = Either.isRight(lineResult) ? lineResult.right.slice(after) : "";
       const repetitions = suffix.startsWith(pasteRegister) ? Math.max(0, count - 1) : count;
 
       // Build repeated text
@@ -420,7 +423,7 @@ export function createYankOps(
 
       // Move cursor to first character of pasted text
       setCursorLine(currentLine);
-      setCursorColumn(currentColumn + 1);
+      setCursorColumn(after);
 
       // Activate yank-pop state for M-y support (US-1.9.2)
       session.yankPop.activate(pasteText, insertPos);
