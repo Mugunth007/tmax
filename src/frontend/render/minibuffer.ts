@@ -1,5 +1,6 @@
 import type { MinibufferRenderSegment, MinibufferRenderView } from "../../core/contracts/editor.ts";
 import { style, type AnsiColor } from "../../steep/matcha.ts";
+import { cursorCellOf, sliceToVisualWidth, stringWidth } from "./width.ts";
 
 export interface RenderedMinibuffer {
   lines: string[];
@@ -34,13 +35,15 @@ const renderSegments = (
   selected: boolean,
   width: number,
 ): string => {
+  // Widths are CELLS (#379): a wide character takes two. The cut falls
+  // between characters: one that does not fit is left out whole.
   let remaining = Math.max(0, width);
   let output = "";
   for (const segment of segments) {
     if (remaining === 0) break;
-    const text = Array.from(segment.text).slice(0, remaining).join("");
+    const text = sliceToVisualWidth(segment.text, remaining);
     output += style(text, faceStyle(segment.face, selected));
-    remaining -= Array.from(text).length;
+    remaining -= stringWidth(text);
   }
   if (remaining > 0) output += style(" ".repeat(remaining), faceStyle(undefined, selected));
   return output;
@@ -54,11 +57,12 @@ export const renderMinibuffer = (
   width: number,
 ): RenderedMinibuffer => {
   const safeWidth = Math.max(1, width);
+  // The prompt, the input and the message are laid out in cells (#379).
   const promptText = `${view.prompt}${view.input}`;
-  const messageSpace = Math.max(1, safeWidth - promptText.length - view.message.length);
-  const promptLine = `${promptText}${" ".repeat(messageSpace)}${view.message}`;
+  const messageSpace = Math.max(1, safeWidth - stringWidth(promptText) - stringWidth(view.message));
+  const promptLine = sliceToVisualWidth(`${promptText}${" ".repeat(messageSpace)}${view.message}`, safeWidth);
   const lines: string[] = [
-    style(Array.from(promptLine).slice(0, safeWidth).join("").padEnd(safeWidth, " "), { fg: "white" }),
+    style(promptLine + " ".repeat(safeWidth - stringWidth(promptLine)), { fg: "white" }),
   ];
   for (const row of view.rows) {
     lines.push(renderSegments(row.segments, row.selected, safeWidth));
@@ -67,6 +71,8 @@ export const renderMinibuffer = (
   return {
     lines,
     cursorRow: 0,
-    cursorColumn: Math.min(safeWidth - 1, view.prompt.length + view.inputPoint),
+    // The cell where the next character starts (rule 1 of #379); a cursor
+    // past the right edge stays on the last cell of the row, as before.
+    cursorColumn: Math.max(0, Math.min(safeWidth - 1, cursorCellOf(promptText, view.prompt.length + view.inputPoint))),
   };
 };
