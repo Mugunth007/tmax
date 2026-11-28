@@ -23,7 +23,14 @@
  * column alone (Intl.Segmenter and Bun.stringWidth), not with the
  * renderer's own cursor function — a check must not trust what it checks.
  *
+ *   D8  with line numbers, every row shows a gutter of the width the buffer's
+ *       numbers make; the cursor's line shows exactly its own (` N │` on its
+ *       first row, `  ~ ` on a wrapped one). The expectation says which: the
+ *       gutter is never read off the row that is being checked.
+ *
  * WHAT THESE CHECKS DO NOT MODEL:
+ *   - the number on a row that is not the cursor's line, relative line
+ *     numbers, fold markers (only their presence is looked at);
  *   - a row cut with dots (a line longer than its row without wrap): it is
  *     reported as not showing the line. The matrix has no such row; the
  *     split-window test covers it with its own assertion;
@@ -111,10 +118,32 @@ function brokenEscape(row: string): "incomplete" | "alien" | undefined {
   return undefined;
 }
 
-/** What a screen is supposed to show: the buffer line the cursor is on, the
- *  cursor's column in it, and the ghost text spliced at the cursor, if any.
- *  The cursor is on the screen's first line. */
-export interface ScreenExpectation { line: string; column: number; ghost?: string; }
+/** What a screen is supposed to show — taken from the FIXTURE, never read
+ *  off the screen: the buffer line the cursor is on, the cursor's column in
+ *  it, the ghost text spliced at the cursor (if any), and the gutter (none,
+ *  or its width in cells and the number of the cursor's line).
+ *  The cursor is on the screen's first line.
+ *  A gutter's width follows the buffer's number of lines (gutter.ts): three
+ *  cells for a number of up to two digits, one more per digit, and one for
+ *  the separator. */
+export interface ScreenExpectation {
+  line: string;
+  column: number;
+  ghost?: string;
+  gutter?: { width: number; lineNumber: number };
+}
+
+/** The gutter a row shows, if any: ` N │` (a numbered line), `  ~ ` (the
+ *  continuation of a wrapped line, an empty line), or a fold marker. */
+const GUTTER_SHAPE = /^(\s*\d+\s│|\s*~\s|\s*[▶▼]\s*│)/;
+const gutterShown = (plain: string): string | undefined => GUTTER_SHAPE.exec(plain)?.[0];
+
+/** The gutter the row R of the cursor's line must show, exactly. */
+function expectedGutterOf(expect: ScreenExpectation, r: number): string | undefined {
+  if (!expect.gutter) return undefined;
+  const { width, lineNumber } = expect.gutter;
+  return r === 0 ? `${String(lineNumber).padStart(width - 2)} │` : `${" ".repeat(width - 2)}~ `;
+}
 
 interface Block { row: number; cell: number; text: string }
 interface Place { row: number; local: number }
@@ -130,22 +159,10 @@ function unitsOf(line: string): { text: string; start: number; cell: number }[] 
   return units;
 }
 
-/** The cells the gutter of a row takes. With line numbers a row starts with
- *  ` N │` (a numbered line) or with `  ~ ` (the continuation of a wrapped
- *  line, an empty line); without, with nothing. */
-function gutterOf(plain: string): number {
-  const bar = plain.indexOf("│");
-  if (/^\s*\d+\s│/.test(plain)) return bar + 1;
-  const tilde = plain.indexOf("~");
-  if (/^\s*~/.test(plain)) return tilde + 1 + (plain[tilde + 1] === " " ? 1 : 0);
-  return 0;
-}
-
-/** The visible text of a row without its gutter: no escape sequences, no ghost. */
-function contentOf(row: string, ghost: boolean): string {
+/** The visible text of a row: no escape sequences, no ghost. */
+function plainOf(row: string, ghost: boolean): string {
   const text = ghost ? row.replace(/\x1b\[2m\x1b\[3m[^\x1b]*\x1b\[0m/, "") : row;
-  const plain = stripAnsi(text);
-  return plain.slice(gutterOf(plain));
+  return stripAnsi(text);
 }
 
 /** Everything the checks find on one screen. The last row is the status line. */
@@ -165,6 +182,14 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
     if (r < rows.length - 1 && cells(stripAnsi(row ?? "")) !== width && (row ?? "").includes("~")) {
       add(cells(stripAnsi(row ?? "")) > width ? "B" : "C", `D4 the row is ${cells(stripAnsi(row ?? ""))} cells, not ${width}`, r);
     }
+    // D8: with line numbers every row but the status line shows a gutter,
+    // and it is as wide as the buffer's numbers make it. (The gutter of the
+    // cursor's line is compared exactly below.)
+    if (expect.gutter && r < rows.length - 1) {
+      const shown = gutterShown(plainOf(row ?? "", false));
+      if (shown === undefined) add("A", "D8 the row shows no gutter; one is expected", r);
+      else if (cells(shown) !== expect.gutter.width) add("A", `D8 the gutter of the row is ${cells(shown)} cells wide, not ${expect.gutter.width}`, r);
+    }
   });
 
   // D7: every row of the cursor's line, from the first row on, shows a piece
@@ -179,7 +204,18 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   let remaining = expect.line;
   let verdict: "ok" | "defect" | "pushed off" = "ok";
   for (let r = 0; r < rows.length - 1; r++) {
-    const content = contentOf(rows[r] ?? "", !!expect.ghost);
+    const plain = plainOf(rows[r] ?? "", !!expect.ghost);
+    // D8: the gutter of this row of the cursor's line — exactly the one expected.
+    const gutter = expectedGutterOf(expect, r);
+    if (gutter !== undefined && !plain.startsWith(gutter)) {
+      const shown = gutterShown(plainOf(rows[r] ?? "", false));
+      add("A", shown === undefined
+        ? `D8 the row shows no gutter; \`${gutter}\` is expected`
+        : `D8 the row shows the gutter \`${shown}\`, not \`${gutter}\``, r);
+      verdict = "defect";
+      break;
+    }
+    const content = plain.slice(gutter?.length ?? 0);
     // The longest start of the row that is also the line's next text …
     let n = 0;
     while (n < content.length && n < remaining.length && content[n] === remaining[n]) n++;
@@ -218,7 +254,7 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   }
   if (verdict === "defect") {
     // Reported, and the checks go on: a wrong row can be wrong in more ways.
-    const shownText = expect.line === "" ? shownRows.join("").trim() : shownRows.join("").trimEnd();
+    const shownText = shownRows.join("").trimEnd();
     add("A", `D7 the row shows \`${shownText.slice(0, 40)}\`, not the line \`${expect.line}\``, 0);
   }
 
@@ -245,7 +281,7 @@ export function scanScreen(rows: string[], width: number, expect: ScreenExpectat
   const block = blocks[0]!;
 
   const units = unitsOf(expect.line);
-  const gutter = gutterOf(stripAnsi(rows[0] ?? ""));
+  const gutter = expect.gutter?.width ?? 0;
   const contentWidth = width - gutter;
   const widths = pieces.map(text => cells(text));
   const before = (i: number): number => widths.slice(0, i).reduce((sum, w) => sum + w, 0);

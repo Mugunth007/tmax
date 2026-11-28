@@ -81,7 +81,7 @@ function blockAt(row: string, cell: number): string {
 describe("#379 — the checks on a correct screen", () => {
   test("a screen the renderer draws correctly has no defect", () => {
     expect(defectsOf(screen("x😀y", 1), "x😀y", 1)).toEqual([]);
-    expect(defectsOf(screen("ab《cd", 3, { lineNumbers: true }), "ab《cd", 3)).toEqual([]);
+    expect(defectsOf(screen("ab《cd", 3, { lineNumbers: true }), "ab《cd", 3, { lineNumbers: true })).toEqual([]);
   });
 });
 
@@ -122,7 +122,7 @@ describe("#379 — the checks on a cursor at the wrong place", () => {
   test("with line numbers the gutter is part of the cell", () => {
     const rows = screen("x😀y", 3, { lineNumbers: true }).map(withoutCursor);
     rows[0] = blockAt(rows[0]!, 0);
-    expect(defectsOf(rows, "x😀y", 3)).toContain("D3 the cursor block is at row 0 cell 0, not row 0 cell 7");
+    expect(defectsOf(rows, "x😀y", 3, { lineNumbers: true })).toContain("D3 the cursor block is at row 0 cell 0, not row 0 cell 7");
   });
 });
 
@@ -225,7 +225,7 @@ describe("#379 — the report of a defect", () => {
 describe("#379 — the checks on an empty line", () => {
   test("a correct empty line: the block on the first blank", () => {
     expect(defectsOf(screen("", 0), "", 0)).toEqual([]);
-    expect(defectsOf(screen("", 0, { lineNumbers: true }), "", 0)).toEqual([]);
+    expect(defectsOf(screen("", 0, { lineNumbers: true }), "", 0, { lineNumbers: true })).toEqual([]);
   });
 
   test("the block on the second blank of an empty line is at the wrong cell", () => {
@@ -370,14 +370,15 @@ describe("#379 — the checks on an empty line that shows something (round 3)", 
   test("the cursor's blank, then text: the row is not padding", () => {
     const rows = screen("", 0, { width: EMPTY_WIDTH });
     rows[0] = blockBlank("abc ");
-    expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH })).toContain("D7 the row shows `abc`, not the line ``");
+    expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH })).toContain("D7 the row shows ` abc`, not the line ``");
   });
 
   test("a letter at each other cell of the row", () => {
     for (let cell = 1; cell < EMPTY_WIDTH; cell++) {
       const rows = screen("", 0, { width: EMPTY_WIDTH });
       rows[0] = BLOCK + " " + "\x1b[0m" + " ".repeat(cell - 1) + "X" + " ".repeat(EMPTY_WIDTH - cell - 1);
-      expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH }), `cell ${cell}`).toContain("D7 the row shows `X`, not the line ``");
+      // The row is named as it is: the cursor's blank, then the blanks, then the letter.
+      expect(defectsOf(rows, "", 0, { width: EMPTY_WIDTH }), `cell ${cell}`).toContain(`D7 the row shows \`${" ".repeat(cell)}X\`, not the line \`\``);
     }
   });
 
@@ -428,7 +429,7 @@ describe("#379 — the checks on a wrong gutter", () => {
   test("line numbers expected: the gutter one cell narrow", () => {
     const rows = screen("abc", 0, { width: 9, lineNumbers: true });
     rows[0] = "1 │" + afterBar(rows[0]!);
-    expect(defectsOf(rows, "abc", 0, { width: 9, lineNumbers: true })).toContain("D8 the row shows no gutter; ` 1 │` is expected");
+    expect(defectsOf(rows, "abc", 0, { width: 9, lineNumbers: true })).toContain("D8 the row shows the gutter `1 │`, not ` 1 │`");
   });
 
   test("a wrapped continuation row shows a number where ` ~ ` belongs", () => {
@@ -449,12 +450,13 @@ describe("#379 — the checks on a wrong gutter", () => {
   test("the gutter grows with the number of lines: a hundred and twenty lines make it five cells", () => {
     const options = { lineNumbers: true, width: 12, lines: 120 };
     const rows = screen("abc", 0, options);
-    expect(stripAnsi(rows[0]!).startsWith("   1 │")).toBe(true);
+    // Five cells: two blanks, the number, a blank, the bar.
+    expect(stripAnsi(rows[0]!).startsWith("  1 │")).toBe(true);
     expect(defectsOf(rows, "abc", 0, options)).toEqual([]);
     // A gutter four cells wide, as for a buffer of fewer lines.
     const narrow = [...rows];
-    narrow[0] = "  1 │" + afterBar(rows[0]!);
-    expect(defectsOf(narrow, "abc", 0, options)).toContain("D8 the row shows no gutter; `   1 │` is expected");
+    narrow[0] = " 1 │" + afterBar(rows[0]!);
+    expect(defectsOf(narrow, "abc", 0, options)).toContain("D8 the row shows the gutter ` 1 │`, not `  1 │`");
   });
 
   test("a later row of the buffer without its gutter", () => {

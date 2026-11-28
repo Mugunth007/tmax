@@ -189,7 +189,12 @@ function renderState(s: MatrixState, leadMatrix: boolean): Defect[] {
   } catch (error) {
     return [{ family: "A", kind: `D0 the renderer threw: ${String(error).slice(0, 80)}`, row: 0, text: "" }];
   }
-  const defects = scanScreen(rows, width, { line: s.line, column: s.col, ghost: s.ghost ? "gh" : undefined }, leadMatrix);
+  // The gutter comes from the fixture: the buffer has two lines (the line and
+  // `second`), so a number is one digit and the gutter is ` N │`, four cells.
+  const defects = scanScreen(rows, width, {
+    line: s.line, column: s.col, ghost: s.ghost ? "gh" : undefined,
+    gutter: s.ln ? { width: 4, lineNumber: 1 } : undefined,
+  }, leadMatrix);
   if (rows.length !== 6) defects.push({ family: "C", kind: `D4 the screen has ${rows.length} rows, not 6`, row: rows.length, text: "" });
   return defects;
 }
