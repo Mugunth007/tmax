@@ -1,5 +1,6 @@
 import type { EditorState } from "../../core/contracts/editor.ts";
 import { style, stripAnsi, type AnsiColor } from "../../steep/matcha.ts";
+import { sliceToVisualWidth, stringWidth } from "./width.ts";
 
 export const modeDisplay: Record<EditorState["mode"], { text: string; color: AnsiColor }> = {
   normal: { text: "--NORMAL--", color: "green" },
@@ -12,7 +13,7 @@ export const modeDisplay: Record<EditorState["mode"], { text: string; color: Ans
 };
 
 function visibleLength(text: string): number {
-  return stripAnsi(text).length;
+  return stringWidth(stripAnsi(text)); // #379: in cells
 }
 
 function basename(path: string | undefined): string {
@@ -44,7 +45,7 @@ export function renderStatusLine(state: EditorState, width: number): string {
   // carry no filename — fall back to the buffer NAME so the status line
   // names the buffer the user is actually looking at.
   const filename = basename(state.currentFilename ?? state.currentBufferName ?? "");
-  const filenameLen = filename.length;
+  const filenameLen = stringWidth(filename);
 
   let center: string;
   if (filenameLen <= centerSpace) {
@@ -52,8 +53,11 @@ export function renderStatusLine(state: EditorState, width: number): string {
     const padRight = centerSpace - filenameLen - padLeft;
     center = " ".repeat(padLeft) + style(filename, { fg: "white" }) + " ".repeat(padRight);
   } else if (centerSpace > 3) {
-    const truncated = filename.slice(0, centerSpace - 3) + "...";
-    center = style(truncated, { fg: "white" });
+    // #379: the cut falls between characters; a wide character that does not
+    // fit before the dots is left out, and the centre keeps its cells.
+    const room = centerSpace - 3;
+    const shown = sliceToVisualWidth(filename, room);
+    center = style(shown + "...", { fg: "white" }) + " ".repeat(room - stringWidth(shown));
   } else {
     center = " ".repeat(centerSpace);
   }

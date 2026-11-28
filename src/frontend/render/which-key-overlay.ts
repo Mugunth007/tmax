@@ -9,6 +9,7 @@
 
 import type { WhichKeyBinding } from "../../core/contracts/editor.ts";
 import { style, stripAnsi } from "../../steep/matcha.ts";
+import { stringWidth } from "./width.ts";
 
 export interface WhichKeyBindingEntry {
   key: string;
@@ -48,8 +49,9 @@ export function computeWhichKeyPopup(
     return { key: displayKey, command: extractCommandName(b.command), description: b.documentation };
   });
 
-  const keyWidth = Math.max(...entries.map(e => e.key.length)) + 1;
-  const cmdWidth = Math.max(...entries.map(e => e.command.length));
+  // #379: widths are cells.
+  const keyWidth = Math.max(...entries.map(e => stringWidth(e.key))) + 1;
+  const cmdWidth = Math.max(...entries.map(e => stringWidth(e.command)));
   const colWidth = keyWidth + 2 + cmdWidth + 2;
   const cols = Math.max(1, Math.floor((width - 2) / colWidth));
 
@@ -68,7 +70,7 @@ export function computeWhichKeyPopup(
 
 /** Pad styled text to width, keeping the bg color active across padding. */
 function padToWidth(text: string, width: number): string {
-  const visible = stripAnsi(text).length;
+  const visible = stringWidth(stripAnsi(text)); // #379: in cells
   if (visible >= width) return text;
   // Insert spaces before the trailing reset so bg fills the full row
   const gap = " ".repeat(width - visible);
@@ -98,14 +100,15 @@ export function renderWhichKeyOverlay(
   if (popup.rows.length === 0) return lines;
 
   // Compute column widths from all entries
-  const keyWidth = Math.max(...popup.rows.flat().map(e => e.key.length)) + 1;
-  const cmdWidth = Math.max(...popup.rows.flat().map(e => e.command.length));
+  // #379: widths are cells; a key or a command is padded to its cells.
+  const keyWidth = Math.max(...popup.rows.flat().map(e => stringWidth(e.key))) + 1;
+  const cmdWidth = Math.max(...popup.rows.flat().map(e => stringWidth(e.command)));
   const colGap = "  ";
 
   for (const row of popup.rows) {
     const parts = row.map(entry => {
-      const keyPart = style(entry.key.padEnd(keyWidth), { fg: "#58a6ff", bold: true });
-      const cmdPart = style(entry.command.padEnd(cmdWidth), { fg: "#c9d1d9" });
+      const keyPart = style(entry.key + " ".repeat(Math.max(0, keyWidth - stringWidth(entry.key))), { fg: "#58a6ff", bold: true });
+      const cmdPart = style(entry.command + " ".repeat(Math.max(0, cmdWidth - stringWidth(entry.command))), { fg: "#c9d1d9" });
       return `${keyPart}${style(": ", { fg: "#8b949e" })}${cmdPart}`;
     });
     const content = parts.join(colGap);

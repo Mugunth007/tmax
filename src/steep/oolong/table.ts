@@ -1,5 +1,6 @@
 import type { Table as MdTable, TableRow, TableCell, Alignment } from "./ast.ts";
 import { stripAnsi } from "../matcha.ts";
+import { stringWidth } from "../../frontend/render/width.ts";
 
 export interface FormattedTable {
   rows: string[][];
@@ -17,7 +18,7 @@ export function formatTable(table: MdTable): FormattedTable {
   const colWidths: number[] = [];
   for (let c = 0; c < numCols; c++) {
     colWidths.push(
-      Math.max(3, ...rows.map((r) => (r[c] ? stripAnsi(r[c]!).length : 0)))
+      Math.max(3, ...rows.map((r) => (r[c] ? stringWidth(stripAnsi(r[c]!)) : 0)))
     );
   }
 
@@ -42,7 +43,7 @@ export function formatTable(table: MdTable): FormattedTable {
 }
 
 export function padCell(text: string, width: number, align: Alignment | null): string {
-  const visualLen = stripAnsi(text).length;
+  const visualLen = stringWidth(stripAnsi(text));
   const pad = Math.max(0, width - visualLen);
   if (align === "center") {
     const left = Math.floor(pad / 2);
