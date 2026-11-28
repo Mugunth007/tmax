@@ -18,23 +18,32 @@ import { scanScreen, stripAnsi, type Defect } from "../helpers/row-defects.ts";
 
 const WIDTH = 20;
 const BLOCK = "\x1b[38;5;16m\x1b[48;5;231m";
+const GHOST = "gh";
 
-function screen(line: string, column: number, lineNumbers = false): string[] {
+interface Options { lineNumbers?: boolean; wrap?: boolean; width?: number; ghost?: boolean }
+
+function screen(line: string, column: number, options: Options = {}): string[] {
   const state = {
     currentBuffer: TextBufferImpl.create(line + "\nsecond"),
     cursorPosition: { line: 0, column },
     mode: "normal", statusMessage: "", viewportTop: 0,
-    config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: lineNumbers, relativeLineNumbers: false, wordWrap: false },
-    commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental", activeMinorModes: [],
+    config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: !!options.lineNumbers, relativeLineNumbers: false, wordWrap: !!options.wrap },
+    commandLine: "", mxCommand: "", currentFilename: "note.md", currentMajorMode: "fundamental",
+    activeMinorModes: options.wrap ? ["visual-line"] : [],
   } as unknown as EditorState;
-  return renderBufferLines(state, WIDTH, 6);
+  if (options.ghost) {
+    (state as { ghostText?: string }).ghostText = GHOST;
+    (state as { ghostAnchor?: { line: number; column: number } }).ghostAnchor = { line: 0, column };
+  }
+  return renderBufferLines(state, options.width ?? WIDTH, 6);
 }
 
 /** The defects the checks name on a screen, without the row suffix. */
-function defectsOf(rows: string[], line: string, column: number): string[] {
-  return scanScreen(rows, WIDTH, { line, column }, false).map(d => d.kind.replace(/ \(row \d+\)$/, ""));
+function defectsOf(rows: string[], line: string, column: number, options: Options = {}): string[] {
+  return kindOf(rows, line, column, options).map(d => d.kind.replace(/ \(row \d+\)$/, ""));
 }
-const kindOf = (rows: string[], line: string, column: number): Defect[] => scanScreen(rows, WIDTH, { line, column }, false);
+const kindOf = (rows: string[], line: string, column: number, options: Options = {}): Defect[] =>
+  scanScreen(rows, options.width ?? WIDTH, { line, column, ghost: options.ghost ? GHOST : undefined }, false);
 
 /** The row without its cursor block: the cell shows its character, plain. */
 const withoutCursor = (row: string): string => row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m([\s\S]*?)\x1b\[0m/g, "$1");
@@ -57,7 +66,7 @@ function blockAt(row: string, cell: number): string {
 describe("#379 — the checks on a correct screen", () => {
   test("a screen the renderer draws correctly has no defect", () => {
     expect(defectsOf(screen("x😀y", 1), "x😀y", 1)).toEqual([]);
-    expect(defectsOf(screen("ab《cd", 3, true), "ab《cd", 3)).toEqual([]);
+    expect(defectsOf(screen("ab《cd", 3, { lineNumbers: true }), "ab《cd", 3)).toEqual([]);
   });
 });
 
@@ -96,7 +105,7 @@ describe("#379 — the checks on a cursor at the wrong place", () => {
   });
 
   test("with line numbers the gutter is part of the cell", () => {
-    const rows = screen("x😀y", 3, true).map(withoutCursor);
+    const rows = screen("x😀y", 3, { lineNumbers: true }).map(withoutCursor);
     rows[0] = blockAt(rows[0]!, 0);
     expect(defectsOf(rows, "x😀y", 3)).toContain("D3 the cursor block is at row 0 cell 0, not row 0 cell 7");
   });
@@ -189,5 +198,149 @@ describe("#379 — the report of a defect", () => {
     expect(defect?.row).toBe(2);
     expect(defect?.family).toBe("A");
     expect(defect?.text).toContain("ESC[38;5");
+  });
+});
+
+// ── grading round 2 ──────────────────────────────────────────────────────────
+// Round 2 fed the checker two wrong screens it accepted: an EMPTY expected line
+// (the cursor check was skipped), and `abcX ` for the line `abc` (the check
+// took the longest matching start of the row and never looked at what came
+// after it). With every wrong screen comes the correct one it must not report.
+
+describe("#379 — the checks on an empty line", () => {
+  test("a correct empty line: the block on the first blank", () => {
+    expect(defectsOf(screen("", 0), "", 0)).toEqual([]);
+    expect(defectsOf(screen("", 0, { lineNumbers: true }), "", 0)).toEqual([]);
+  });
+
+  test("the block on the second blank of an empty line is at the wrong cell", () => {
+    const rows = screen("", 0);
+    rows[0] = " " + BLOCK + " " + "\x1b[0m" + " ".repeat(18);
+    expect(defectsOf(rows, "", 0)).toContain("D3 the cursor block is at row 0 cell 1, not row 0 cell 0");
+  });
+
+  test("no block at all on an empty line", () => {
+    expect(defectsOf([" ".repeat(WIDTH), ...screen("", 0).slice(1)], "", 0)).toContain("D3 no cursor block on the screen");
+  });
+});
+
+describe("#379 — the checks on a row that shows more than the line", () => {
+  test("a correct row: the line, then padding", () => {
+    expect(defectsOf(screen("abc", 0), "abc", 0)).toEqual([]);
+    expect(defectsOf(screen("abc", 3), "abc", 3)).toEqual([]);
+  });
+
+  test("`abcX ` for the line `abc`: the text after the line is named", () => {
+    const rows = screen("abc", 0);
+    rows[0] = BLOCK + "a" + "\x1b[0m" + "bcX " + " ".repeat(15);
+    expect(defectsOf(rows, "abc", 0)).toContain("D7 the row shows `abcX`, not the line `abc`");
+  });
+
+  test("the right width and the line at its start, a letter changed after it", () => {
+    const rows = screen("ab《cd", 0);
+    rows[0] = BLOCK + "a" + "\x1b[0m" + "b《cX" + " ".repeat(15);
+    expect(defectsOf(rows, "ab《cd", 0)).toContain("D7 the row shows `ab《cX`, not the line `ab《cd`");
+  });
+
+  test("a wrapped continuation: extra text where the row's padding should be", () => {
+    const options = { wrap: true, lineNumbers: true, width: 7 };
+    const good = screen("ab 《cd", 0, options);
+    expect(defectsOf(good, "ab 《cd", 0, options)).toEqual([]);
+    // The line's rows: `ab ` | `《c` | `d  `. Put an X where the last row is blank after d.
+    const last = good.findIndex(row => /[│~]\s*d\s*$/.test(stripAnsi(row)));
+    expect(last).toBeGreaterThan(0);
+    const broken = [...good];
+    broken[last] = good[last]!.replace("d", "dX");
+    expect(defectsOf(broken, "ab 《cd", 0, options)).toContain("D7 the row shows `ab 《cdX`, not the line `ab 《cd`");
+    // And on the continuation row before it.
+    const broken2 = [...good];
+    broken2[last - 1] = good[last - 1]!.replace("《c", "《X");
+    expect(defectsOf(broken2, "ab 《cd", 0, options).filter(k => k.startsWith("D7")).length).toBeGreaterThan(0);
+  });
+
+  test("a later line of the buffer is not padding and is not compared", () => {
+    // `second` follows the line on the next row: no defect.
+    expect(defectsOf(screen("ab", 2), "ab", 2)).toEqual([]);
+  });
+});
+
+describe("#379 — the checks on correct screens of every row kind (controls)", () => {
+  test("a line that ends with spaces keeps them", () => {
+    expect(defectsOf(screen("ab ", 1), "ab ", 1)).toEqual([]);
+    expect(defectsOf(screen("ab ", 3), "ab ", 3)).toEqual([]);
+    expect(defectsOf(screen("a  b", 2), "a  b", 2)).toEqual([]);
+  });
+
+  test("a row that is exactly full, and the cursor at its end (rule 3)", () => {
+    const line = "x".repeat(WIDTH);
+    expect(defectsOf(screen(line, 0), line, 0)).toEqual([]);
+    expect(defectsOf(screen(line, WIDTH), line, WIDTH)).toEqual([]);
+    // With line numbers the gutter takes four cells: a wide character fills the last two.
+    const wide = "x".repeat(WIDTH - 6) + "中";
+    expect(defectsOf(screen(wide, WIDTH - 5, { lineNumbers: true }), wide, WIDTH - 5, { lineNumbers: true })).toEqual([]);
+  });
+
+  test("a wide unit at a wrap boundary, every column, with and without line numbers", () => {
+    for (const lineNumbers of [false, true]) {
+      const options = { wrap: true, lineNumbers, width: 7 };
+      for (const line of ["ab《cd", "x😀y", "e\u0301x", "- 《", "ab e\u0301cd"]) {
+        for (let column = 0; column <= line.length + 1; column++) {
+          expect(defectsOf(screen(line, column, options), line, column, options), `${JSON.stringify(line)} col ${column} ln=${+lineNumbers}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+  test("with the ghost text, every column", () => {
+    // (With line numbers the row holds 16 cells; the ghost and the cursor's
+    // cell take three: a longer line is cut with dots — a row these checks
+    // do not model.)
+    for (const line of ["ab", "x😀y", "ab《cd", "e\u0301x", "xxxxxxxxxxxxx"]) {
+      for (const lineNumbers of [false, true]) {
+        for (let column = 0; column <= line.length + 1; column++) {
+          expect(defectsOf(screen(line, column, { ghost: true, lineNumbers }), line, column, { ghost: true, lineNumbers }), `${JSON.stringify(line)} col ${column}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+  test("a column past the end of the line: the blanks between the line's end and the column's cell; nothing further", () => {
+    expect(defectsOf(screen("ab", 3), "ab", 3)).toEqual([]);
+    const rows = screen("ab", 3).map(withoutCursor);
+    rows[0] = blockAt(rows[0]!, 4);
+    expect(defectsOf(rows, "ab", 3)).toContain("D3 the cursor block is at row 0 cell 4, not row 0 cell 2, or anywhere up to row 0 cell 3");
+  });
+});
+
+describe("#379 — the checks on wrong screens of other kinds (round 2)", () => {
+  test("a wide character moved one cell", () => {
+    const rows = screen("ab《cd", 3).map(withoutCursor);
+    rows[0] = "ab 《cd" + " ".repeat(14);
+    expect(defectsOf(rows, "ab《cd", 3)).toContain("D7 the row shows `ab 《cd`, not the line `ab《cd`");
+  });
+
+  test("a complete emoji at the wrong place", () => {
+    const rows = screen("x😀y", 1).map(withoutCursor);
+    rows[0] = "xy😀" + " ".repeat(16);
+    expect(defectsOf(rows, "x😀y", 1)).toContain("D7 the row shows `xy😀`, not the line `x😀y`");
+  });
+
+  test("no cursor on a wrapped line", () => {
+    const options = { wrap: true, lineNumbers: true, width: 7 };
+    const rows = screen("ab 《cd", 4, options).map(withoutCursor);
+    expect(defectsOf(rows, "ab 《cd", 4, options)).toContain("D3 no cursor block on the screen");
+  });
+
+  test("a `~` row one cell too long", () => {
+    const rows = screen("x😀y", 1);
+    const at = rows.findIndex(row => stripAnsi(row).startsWith("~"));
+    rows[at] += " ";
+    expect(defectsOf(rows, "x😀y", 1)).toContain(`D4 the row is ${WIDTH + 1} cells, not ${WIDTH}`);
+  });
+
+  test("two cursors on two different rows", () => {
+    const rows = screen("x😀y", 1);
+    rows[2] = blockAt(rows[2]!, 0);
+    expect(defectsOf(rows, "x😀y", 1)).toContain("D3 two cursor blocks on the screen");
   });
 });
