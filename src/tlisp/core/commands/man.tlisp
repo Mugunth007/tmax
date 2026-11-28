@@ -1,5 +1,5 @@
 (defmodule editor/commands/man
-  (export man man-run man-follow man-next-section man-prev-section man-search man-quit man--render man--parse-topic)
+  (export man man-run man-follow man-next-section man-prev-section man-search man-quit man--render man--parse-topic man--search-accept)
 
 ;; man.tlisp --- SPEC-114 (#181) man-page viewer (man/woman backends in TS).
 ;;
@@ -22,16 +22,44 @@ opened (#375): q puts it back.")
 
 ;; Parse an input string into (topic . section-or-nil). Accepts "topic",
 ;; "topic(sec)", and "sec topic".
+;; THE READER AND BACKSLASHES (HELP2, item J, W3). The T-Lisp reader takes
+;; every backslash out of a string literal: the pattern below used to be
+;; written "^\\(.+\\)(…)" and was held as "^(.+)(…)" — groups where it
+;; meant literal parentheses, and none where it meant groups. So `ls(1)`
+;; was never split, and Enter in a man page never followed a reference. A
+;; pattern is written here without a backslash: a group with bare
+;; parentheses, a literal parenthesis as [(] and [)]; "sec topic" is split
+;; on spaces instead of on "[ \t]+".
 (defun man--parse-topic (input)
   "Split INPUT into a (topic section) list. Handles `topic`, `topic(sec)`,
 and `sec topic` (section is nil when absent)."
   (let ((s (string-trim input)))
     (cond
-      ((string-match "^\\(.+\\)(\\([0-9][a-zA-Z0-9+-]*\\))$" s)
+      ((string-match "^(.+)[(]([0-9][a-zA-Z0-9+-]*)[)]$" s)
        (list (match-string 1 s) (match-string 2 s)))
-      ((string-match "^\\([0-9][a-zA-Z0-9+-]*\\)[ \t]+\\(.+\\)$" s)
-       (list (match-string 2 s) (match-string 1 s)))
+      ((man--section-first-p s)
+       (list
+         (string-join " " (man--nonempty (cdr (man--words s))))
+         (nth 0 (man--words s))))
       (t (list s nil)))))
+
+(defun man--words (s)
+  "The words of S: its pieces between single spaces, the empty ones left out."
+  (filter (lambda (word) (not (string= word ""))) (string-split s " ")))
+
+(defun man--nonempty (parts)
+  "The elements of PARTS that are not the empty string."
+  (filter (lambda (part) (not (string= part ""))) parts))
+
+(defun man--section-first-p (s)
+  "True when S begins with a section number followed by a space and a topic
+(`3 printf')."
+  (let ((words (man--words s)))
+    (if (null words)
+      nil
+      (if (null (cdr words))
+        nil
+        (string-match "^[0-9][0-9]*$" (nth 0 words))))))
 
 (defun man--render (topic section)
   "Render TOPIC (optional SECTION) into *Man* in man-mode. Pushes the prior
@@ -77,16 +105,20 @@ none, prompt (defaulting to the word at point). M-x / :man discoverable."
   (interactive)
   (if topic
     (man-run topic)
-    (let ((input (read-from-minibuffer "Man page: " (or (symbol-at-point) "") "man-history" "man-run")))
-      (man-run input))))
+    ;; HELP2, item J, W6: a prompt answers through its accept function,
+    ;; later. The immediate return value of read-from-minibuffer is not the
+    ;; answer; it was passed to man-run, which failed on it.
+    (read-from-minibuffer "Man page: " (or (symbol-at-point) "") "man-history" "man-run")))
 
 (defun man-follow ()
   "Open the man page named by the name(section) token under the cursor."
   (interactive)
   (let ((line (buffer-line (cursor-line))))
-    (if (string-match "\\([a-zA-Z_][a-zA-Z0-9_+-]*\\)(\\([0-9][a-zA-Z0-9+-]*\\))" (or line ""))
+    ;; A group with bare parentheses, a literal one as [(] and [)] (see the
+    ;; note above man--parse-topic).
+    (if (string-match "([a-zA-Z_][a-zA-Z0-9_+-]*)[(]([0-9][a-zA-Z0-9+-]*)[)]" (or line ""))
       (man--render (match-string 1 (or line "")) (match-string 2 (or line "")))
-      (message "No man-page reference under point"))))
+      (message "No man-page reference on this line"))))
 
 (defun man--section-line-p (line)
   "True if LINE looks like an all-caps man section header (NAME, SYNOPSIS…)."
@@ -114,19 +146,28 @@ none, prompt (defaulting to the word at point). M-x / :man discoverable."
           (setq ln (- ln 1)))))
     (if (not found) (message "No previous section"))))
 
+(defun man--search-accept (needle)
+  "Accept-function for man-search: move the cursor to the next line, from
+the cursor's line on, that holds NEEDLE; say so when none does. An empty
+answer moves nothing."
+  (if (or (nilp needle) (string= needle ""))
+    nil
+    (let ((n (buffer-line-count)) (ln (cursor-line)) (found nil))
+      (while (and (not found) (< ln n))
+        (let ((text (buffer-line ln)))
+          (if (and text (string-contains-p needle text))
+            (progn (cursor-move ln 0) (setq found t))
+            (setq ln (+ ln 1)))))
+      (if (not found) (message (concat "Not found: " needle))))))
+
 (defun man-search ()
-  "Prompt for a string and move to its next occurrence in the page."
+  "Prompt for a string and move to its next occurrence in the page (s in
+man-mode)."
   (interactive)
-  (let ((needle (read-from-minibuffer "Search man: " "" nil nil)))
-    (if (or (nilp needle) (string= needle ""))
-      nil
-      (let ((n (buffer-line-count)) (ln (cursor-line)) (found nil))
-        (while (and (not found) (< ln n))
-          (let ((text (buffer-line ln)))
-            (if (and text (string-contains-p needle text))
-              (progn (cursor-move ln 0) (setq found t))
-              (setq ln (+ ln 1)))))
-        (if (not found) (message "Not found: %s" needle))))))
+  ;; HELP2, item J, W2: the prompt was given no history and no accept
+  ;; function, and failed before it opened. It answers through
+  ;; man--search-accept.
+  (read-from-minibuffer "Search man: " "" "man-search-history" "man--search-accept"))
 
 (defun man-quit ()
   "Leave the man page (q in man-mode): bury *Man* and show the buffer that

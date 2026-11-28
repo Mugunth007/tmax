@@ -375,12 +375,15 @@ Bound to RET in help-mode."
       (describe-function name))))
 
 (defun help-find-next-ref (refs cur-line)
-  (if (nilp refs) nil
+  ;; `null`, not `nilp`: an empty list is not nil here. With nilp the walk
+  ;; never saw the end of the references and took `car` of nothing: "nth
+  ;; second argument must be a list" (HELP2, item J, W1).
+  (if (null refs) nil
     (if (> (nth 0 (car refs)) cur-line) (car refs)
       (help-find-next-ref (cdr refs) cur-line))))
 
 (defun help-find-less-ref (refs cur-line)
-  (if (nilp refs) nil
+  (if (null refs) nil
     (if (< (nth 0 (car refs)) cur-line) (car refs)
       (help-find-less-ref (cdr refs) cur-line))))
 

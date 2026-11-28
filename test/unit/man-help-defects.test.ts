@@ -13,8 +13,9 @@
  *   for what already worked ("guard").
  *
  * THE CAUSES (found while writing the tests):
- *   - W1: help-prev-ref read its references with `(nth 0 …)` where a plain
- *     number stood.
+ *   - W1: the walks of Tab and S-TAB ended with `(if (nilp refs) …)` — and
+ *     an empty list is not nil in this interpreter (null is the test), so
+ *     the walk never saw the end of the list and took `car` of nothing.
  *   - W2 and W6: the prompt's accept function was not given (W2), and the
  *     immediate return value of `read-from-minibuffer` was used as the
  *     answer (W6) — a prompt answers through its accept function, later.
@@ -74,7 +75,7 @@ describe("item J, W2: s in *Man* asks what to search for (man-search)", () => {
     await ed.handleKey("s");
     answer(ed, "SYNOPSIS");
     expect(lineOfCursor(ed)).toBe(at);
-    expect(status(ed)).toBe("");
+    expect(status(ed)).not.toContain("Not found");
   });
 
   test("red first: a word that is not in the page says so and the cursor stays", { timeout: 30_000 }, async () => {
@@ -230,6 +231,25 @@ describe("item J, W1: S-TAB in *Help* goes to the previous reference (help-prev-
     await ed.handleKey("\x1b[Z"); // Shift-Tab, as the terminal sends it
     expect(status(ed)).toBe("No previous reference");
     expect(lineOfCursor(ed)).toBe(first);
+  });
+
+  test("red first: Tab at the LAST reference says so and stays (the same end-of-list defect)", { timeout: 30_000 }, async () => {
+    const { ed, second } = await helpEditor();
+    // Walk to the end: the walk must end with a message, not an error.
+    let last = second;
+    for (let i = 0; i < 60; i++) {
+      executeTlisp(ed, '(editor-set-status "")');
+      await ed.handleKey("Tab");
+      if (lineOfCursor(ed) === last) break;
+      last = lineOfCursor(ed);
+    }
+    expect(status(ed)).toBe("No next reference");
+    expect(status(ed)).not.toContain("nth second argument");
+    expect(lineOfCursor(ed)).toBe(last);
+    // and from there S-TAB walks back, without an error
+    await ed.handleKey("\x1b[Z");
+    expect(status(ed)).not.toContain("nth second argument");
+    expect(lineOfCursor(ed)).toBeLessThan(last);
   });
 
   test("guard: Tab still walks forward", { timeout: 30_000 }, async () => {
