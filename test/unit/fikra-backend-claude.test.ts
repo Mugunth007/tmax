@@ -186,15 +186,29 @@ describe("#214 claude normalization (recorded stream-json fixtures)", () => {
     // Wire the module's abort to this pid: set its process handle, abort.
     e(editor, `(fikra/backend-claude/fikra-backend-claude-adopt-process ${Number(pid.value)})`);
     expect(String(e(editor, "(fikra/backend-claude/fikra-backend-claude-abort)").value)).toBe("true");
-    // Wait for the sentinel to fire on the killed process.
-    await new Promise((r) => setTimeout(r, 400));
-    // Turn ended EXACTLY once — interrupted, not overridden by the
-    // SIGTERM-death sentinel's "error".
-    expect(String(e(editor, "(fikra/thread/fikra-thread-status)").value)).toBe("interrupted");
-    const logPath = String(e(editor, "(fikra/thread/fikra-thread-log-path)").value);
+    // Wait for the SENTINEL itself (test-trim B3), not a fixed 400 ms: poll
+    // the thread status until the sentinel's interrupted-turn-end lands
+    // (bounded; the abort already returned true above). Then the original
+    // invariant: the turn ended EXACTLY once.
     const { readFileSync } = await import("node:fs");
-    const kinds = readFileSync(logPath, "utf8").trimEnd().split("\n").map((l) => JSON.parse(l).kind);
-    expect(kinds.filter((k) => k === "turn-end").length).toBe(1);
+    const turnEnds = () => {
+      const logPath = String(e(editor, "(fikra/thread/fikra-thread-log-path)").value);
+      return readFileSync(logPath, "utf8").trimEnd().split("\n")
+        .map((l) => JSON.parse(l).kind).filter((k) => k === "turn-end").length;
+    };
+    {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline
+          && (String(e(editor, "(fikra/thread/fikra-thread-status)").value) !== "interrupted"
+              || turnEnds() < 1)) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    expect(String(e(editor, "(fikra/thread/fikra-thread-status)").value)).toBe("interrupted");
+    // Settle one tick, then the double-turn-end guard must still hold: a
+    // LATE second append (the exact regression this test pins) would show.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(turnEnds()).toBe(1);
   });
 
   // r154c (codex gate P1): a send while a turn runs interrupts it and
