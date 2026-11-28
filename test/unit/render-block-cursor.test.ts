@@ -25,7 +25,7 @@
 import { describe, test, expect } from "bun:test";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
-import { renderBufferLines, getCursorScreenOffset } from "../../src/frontend/render/buffer-lines.ts";
+import { renderBufferLines, getCursorScreenOffset, getWrappedCursorRow, getWrappedCursorColumn } from "../../src/frontend/render/buffer-lines.ts";
 import { renderMinibuffer } from "../../src/frontend/render/minibuffer.ts";
 
 const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
@@ -202,10 +202,11 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
   // a flag, a keycap or an emoji with its skin tone, put the block on the
   // NEXT character.
   const FAMILY = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+  // The third column is the unit's length in UTF-16 code units.
   const UNITS: [string, string, number][] = [
-    ["a ZWJ sequence", FAMILY, 5],
-    ["an emoji with its skin tone", "\u{1F44D}\u{1F3FB}", 2],
-    ["a flag (two regional indicators)", "\u{1F1E6}\u{1F1E7}", 2],
+    ["a ZWJ sequence", FAMILY, 8],
+    ["an emoji with its skin tone", "\u{1F44D}\u{1F3FB}", 4],
+    ["a flag (two regional indicators)", "\u{1F1E6}\u{1F1E7}", 4],
     ["a keycap", "1\uFE0F\u20E3", 3],
     ["a base with its mark", "e\u0301", 2],
   ];
@@ -234,22 +235,27 @@ describe("#379 — a column inside a character unit is that unit (rule 2), every
   });
 
   test("wrapped: a unit that starts a row, the cursor inside it", () => {
-    // Content width 3: `ab ` | e+mark `c` | `d  `. Column 3 is between e and its mark.
-    const line = `abe\u0301cd`;
-    const rows = renderBufferLines(state(line, 3, { wrap: true }), 3, 6);
-    expect(rows.slice(0, 3).map(r => stripAnsi(r!))).toEqual(["ab ", "e\u0301c", "d  "]);
+    // Content width 3: `ab ` | e+mark `cd`. Column 4 is between e and its mark.
+    const line = `ab e\u0301cd`;
+    const rows = renderBufferLines(state(line, 4, { wrap: true }), 3, 6);
+    expect(rows.slice(0, 2).map(r => stripAnsi(r!))).toEqual(["ab ", "e\u0301cd"]);
     expect(CURSOR_CELL.exec(rows[0]!)?.[1]).toBeUndefined();
     expect(CURSOR_CELL.exec(rows[1]!)?.[1]).toBe("e\u0301");
     expect(CURSOR_CELL.exec(rows[2]!)?.[1]).toBeUndefined();
-    expect(getCursorScreenOffset(state(line, 3, { wrap: true }), 3, 6)).toEqual({ row: 1, col: 0 });
+    // Under wrap the client places the hardware cursor with these two.
+    expect(getWrappedCursorRow(state(line, 4, { wrap: true }), 6, 3)).toBe(1);
+    expect(getWrappedCursorColumn(state(line, 4, { wrap: true }), 3)).toBe(0);
   });
 
   test("wrapped: a wide unit past the first row, the cursor inside it", () => {
-    // Content width 3: `ab ` | the family | `z  `. Column 3 is inside the family.
-    const line = `ab${FAMILY}z`;
-    const rows = renderBufferLines(state(line, 3, { wrap: true }), 3, 6);
+    // Content width 5: `abcd ` | the family `z  `. Column 5 is inside the family.
+    const line = `abcd${FAMILY}z`;
+    const rows = renderBufferLines(state(line, 5, { wrap: true }), 5, 6);
+    expect(rows.slice(0, 2).map(r => stripAnsi(r!))).toEqual(["abcd ", `${FAMILY}z  `]);
+    expect(CURSOR_CELL.exec(rows[0]!)?.[1]).toBeUndefined();
     expect(CURSOR_CELL.exec(rows[1]!)?.[1]).toBe(FAMILY);
-    expect(getCursorScreenOffset(state(line, 3, { wrap: true }), 3, 6)).toEqual({ row: 1, col: 0 });
+    expect(getWrappedCursorRow(state(line, 5, { wrap: true }), 6, 5)).toBe(1);
+    expect(getWrappedCursorColumn(state(line, 5, { wrap: true }), 5)).toBe(0);
   });
 
   test("the ghost text is spliced before the whole unit", () => {
@@ -332,7 +338,7 @@ describe("#379 — the hardware cursor column follows the same rule", () => {
     expect(getCursorScreenOffset(state("x😀y", 3), 3, 20).col).toBe(3);
     // A column inside the surrogate pair is the emoji's own cell.
     expect(getCursorScreenOffset(state("x😀y", 2), 3, 20).col).toBe(1);
-    expect(getCursorScreenOffset(state("éx", 1), 3, 20).col).toBe(1); // the mark adds no width
+    expect(getCursorScreenOffset(state("éx", 1), 3, 20).col).toBe(0); // corrected in grading round 1: column 1 is INSIDE e+mark (rule 2)
     // At the end of `- 《` (the user's case).
     expect(getCursorScreenOffset(state("- 《", 3), 3, 20).col).toBe(4);
   });

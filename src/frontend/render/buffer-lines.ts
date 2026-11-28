@@ -15,7 +15,7 @@ import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
-  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow,
+  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow, unitStartOf,
   type RowToken,
 } from "./width.ts";
 
@@ -241,7 +241,8 @@ function wrappedSegOf(segs: string[], fullLine: string, column: number): [number
   // after 界 is logical 1 but visual 2 — comparing logical columns against
   // terminal-cell widths picked the wrong segment/row). Boundary-exact
   // prefers the NEXT segment (the renderer starts its next row there).
-  const visualCol = stringWidth(fullLine.slice(0, Math.min(column, fullLine.length)));
+  // #379 rule 2: a column inside a character unit is that unit's start.
+  const visualCol = stringWidth(fullLine.slice(0, unitStartOf(fullLine, Math.min(column, fullLine.length))));
   let acc = 0;
   for (let i = 0; i < segs.length; i++) {
     const w = stringWidth(segs[i]!);
@@ -803,7 +804,8 @@ function renderSingleWindowWrapped(
     let cursorWrapRow = 0;
     let cursorWrapCol = -1;
     if (isCurrentLine) {
-      const visualCursor = stringWidth(displayLine.slice(0, Math.min(displayCursorCol, displayLine.length)));
+      // #379 rule 2: a column inside a character unit is that unit's start.
+      const visualCursor = stringWidth(displayLine.slice(0, unitStartOf(displayLine, Math.min(displayCursorCol, displayLine.length))));
       let accumWidth = 0;
       for (let wr = 0; wr < wrappedRows.length; wr++) {
         const rowWidth = stringWidth(wrappedRows[wr]!);

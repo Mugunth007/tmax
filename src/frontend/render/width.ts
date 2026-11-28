@@ -210,7 +210,10 @@ export function isSgrReset(token: RowToken): boolean {
 /** The screen cell of a cursor at COLUMN of TEXT: the visible width of the
  *  text before it (#379 rule 1: a cursor position is the cell where the next
  *  character starts; the buffer's column counts characters, a cell counts
- *  terminal columns). Column is clamped to the text. */
+ *  terminal columns). A column INSIDE a character unit — between the two
+ *  halves of a surrogate pair, between a base and its mark, inside an emoji
+ *  sequence — is the cell where that unit starts, where the block then
+ *  covers the whole unit (rule 2). */
 export function cursorCellOf(text: string, column: number): number {
   if (column <= 0) return 0;
   if (column >= text.length) {
@@ -218,14 +221,43 @@ export function cursorCellOf(text: string, column: number): number {
     // cell per position beyond it (a plain line gives the column itself).
     return cursorCells(text) + (column - text.length);
   }
-  let end = column;
-  // A column between the two halves of a surrogate pair is inside one
-  // character: the cursor is taken to the start of that character, where the
-  // block then covers the whole unit (rule 2).
-  if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
-    end -= 1;
+  return cursorCells(text.slice(0, unitStartOf(text, column)));
+}
+
+/** A code point that can be part of a character unit with several code
+ *  points: a combining mark, a zero-width joiner, a variation selector, the
+ *  keycap. Emoji (U+1F000 and up) can too — they join with joiners,
+ *  modifiers and each other — and are tested by their value. */
+const JOINS_A_UNIT = /[\p{M}\u200D\uFE0F\u20E3]/u;
+
+function joinsAUnit(code: number): boolean {
+  return code >= 0x1f000 || isHighSurrogate(code) || isLowSurrogate(code) || JOINS_A_UNIT.test(String.fromCodePoint(code));
+}
+
+/** The code point that ends at OFFSET in TEXT (its last code unit is at OFFSET - 1). */
+function codePointEndingAt(text: string, offset: number): number {
+  const code = text.charCodeAt(offset - 1);
+  return isLowSurrogate(code) && offset > 1 && isHighSurrogate(text.charCodeAt(offset - 2))
+    ? text.codePointAt(offset - 2)!
+    : code;
+}
+
+/** The offset where the character unit that holds OFFSET starts: OFFSET
+ *  itself when it is the boundary between two units (or lies past the text). */
+export function unitStartOf(text: string, offset: number): number {
+  if (offset <= 0 || offset >= text.length) return Math.max(0, offset);
+  // Fast path — the common case: when neither neighbour can join a unit
+  // (nor is half of a surrogate pair), OFFSET is a boundary and nothing
+  // is walked.
+  if (!joinsAUnit(codePointEndingAt(text, offset)) && !joinsAUnit(text.codePointAt(offset)!)) return offset;
+  // Walk the units up to OFFSET (the walk stops there).
+  let index = 0;
+  for (const unit of graphemesOf(text)) {
+    if (index + unit.length > offset) return index;
+    index += unit.length;
+    if (index >= offset) return offset;
   }
-  return cursorCells(text.slice(0, end));
+  return offset;
 }
 
 /** The cells of TEXT as the cursor counts them: a tab is ONE cell — the
