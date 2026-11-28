@@ -188,16 +188,19 @@ describe("item 5a: i is a prompt for a node", () => {
 });
 
 describe("item 5a: RET, and the scroll keys in the read-only buffer", () => {
-  test("known, guard: RET is unbound in *Info* — the reader cannot follow a reference", { timeout: 30_000 }, async () => {
-    // Written down, not built: following a menu item or a cross-reference
-    // with RET is a decision for the user (FIX-REPORT.md, FOR THE USER).
+  test("corrected (HELP2, decision 3): RET follows the reference under the cursor", { timeout: 30_000 }, async () => {
+    // This test used to pin the opposite — "RET is unbound in *Info*; the
+    // reader cannot follow a reference" — as a known gap left for a decision.
+    // The user decided (2026-11-28): Enter follows a menu item or a
+    // cross-reference under the cursor. The whole rule is in
+    // test/unit/info-round2.test.ts; this keeps the one case that was pinned.
     const ed = await infoEditor();
     const menuLine = text(ed).split("\n").findIndex((line) => /^\* Introduction::/.test(line));
     expect(menuLine).toBeGreaterThan(0);
     executeTlisp(ed, `(cursor-move ${menuLine} 0)`);
     await ed.handleKey("\r");
-    expect(node(ed)).toBe("Node: Top");
-    expect(str(ed, "(cursor-line)")).toBe(String(menuLine));
+    expect(node(ed)).toBe("Node: Introduction");
+    expect(text(ed)).toContain("Node: Introduction");
   });
 
   /** A long node of the tmax manual, with the cursor at its first line. */
@@ -249,15 +252,30 @@ describe("item 5a: RET, and the scroll keys in the read-only buffer", () => {
     expect(top(ed)).toBe(0);
   });
 
-  test("guard: x and dd do not change the read-only text", { timeout: 30_000 }, async () => {
-    for (const keys of [["x"], ["d", "d"]]) {
-      const ed = await infoEditor();
-      const before = text(ed);
-      executeTlisp(ed, "(cursor-move 0 2)");
-      for (const key of keys) await ed.handleKey(key);
-      expect(text(ed)).toBe(before);
-      expect(ed.getState().statusMessage).toContain("read-only");
-    }
+  test("guard: x does not change the read-only text", { timeout: 30_000 }, async () => {
+    const ed = await infoEditor();
+    const before = text(ed);
+    executeTlisp(ed, "(cursor-move 0 2)");
+    await ed.handleKey("x");
+    expect(text(ed)).toBe(before);
+    expect(ed.getState().statusMessage).toContain("read-only");
+  });
+
+  test("corrected (HELP2, decision 2): d is the manual key in *Info*, so dd is no longer the delete-line operator here", { timeout: 30_000 }, async () => {
+    // This guard used to press `dd` as a delete that the read-only buffer
+    // refuses. The user decided that one key of the reader asks which manual
+    // to open; that key is d (test/unit/info-round2.test.ts). So the first d
+    // opens the manual prompt, and the text is untouched.
+    const ed = await infoEditor();
+    const before = text(ed);
+    executeTlisp(ed, "(cursor-move 0 2)");
+    await ed.handleKey("d");
+    expect(ed.getState().mode).toBe("mx");
+    expect(rowTexts(ed)).toEqual(["tmax", "tlisp"]);
+    await ed.handleKey("Escape");
+    expect(ed.getState().mode).toBe("normal");
+    expect(text(ed)).toBe(before);
+    expect(node(ed)).toBe("Node: Top");
   });
 
   test("known gap, NOT this item: cw changes the text of a read-only buffer", { timeout: 30_000 }, async () => {
