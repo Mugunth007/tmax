@@ -15,11 +15,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, unlinkSync } from "node:fs";
 import { TmaxClient } from "../client/rpc-client.ts";
-import { socketInUse } from "../server/socket-holders.ts";
+import { fileIdentity, socketInUse } from "../server/socket-holders.ts";
 import type { StopDeps } from "./stop-sequence.ts";
 
 export function realStopDeps(socket: string): StopDeps {
   let held: TmaxClient | null = null;
+  // #380: the file the sequence examines. Only that file is removed: a
+  // socket that appeared under the name since then (a daemon that took
+  // the path) is somebody's live socket.
+  const examined: string | null = fileIdentity(socket);
 
   /** The ONE connection (identity + shutdown share it). Throws when the
    *  connect is REFUSED — the decision machine's stale-socket branch. */
@@ -65,7 +69,13 @@ export function realStopDeps(socket: string): StopDeps {
       try { c?.close(); } catch { /* dead */ }
     },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    unlinkSocket: () => { try { unlinkSync(socket); return !existsSync(socket); } catch { return false; } },
+    unlinkSocket: () => {
+      try {
+        if (fileIdentity(socket) !== examined) return false;
+        unlinkSync(socket);
+        return !existsSync(socket);
+      } catch { return false; }
+    },
     recheckRefusal: async () => {
       try { await connect(); return "accepted" as const; } catch (err) {
         if ((err as { code?: string })?.code === "ECONNREFUSED") return "refused" as const;

@@ -29,7 +29,7 @@
  *   sequence (a socket that refuses two connections).
  */
 
-import { spawnSync } from 'child_process';
+import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import { statSync } from 'fs';
 import { lockPathFor, readLockRaw } from './lock-file.ts';
 
@@ -54,13 +54,31 @@ export interface WitnessDeps {
 
 const FIVE_SECONDS_MS = 5000;
 
-/** The real command. It is given five seconds: a hanging tool must not keep a daemon from starting. */
-export const realWitnessDeps: WitnessDeps = {
+/** How a command ran: what `spawnSync` returns (an `error` when it did not run or was killed). */
+export type CommandRun = SpawnSyncReturns<string>;
+
+/**
+ * The witness, built on a way to run a command. A test gives its own.
+ *
+ * What lsof printed is evidence even when it failed: a lsof that was killed
+ * (after its five seconds) may have printed the pids already, and a pid in
+ * the output says that the socket is held. Only a run with nothing in the
+ * output counts as "did not answer".
+ */
+export const witnessDepsOf = (run: (file: string, args: string[]) => CommandRun): WitnessDeps => ({
   lsof: (path) => {
-    const res = spawnSync('lsof', ['-t', '-a', '-U', path], { encoding: 'utf8', timeout: FIVE_SECONDS_MS });
-    return res.error ? null : { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+    const res = run('lsof', ['-t', '-a', '-U', path]);
+    // A command that did not run has no output at all (`null` at run time).
+    const stdout = res.stdout ?? '';
+    if (res.error && stdout.trim() === '') return null;
+    return { status: res.status, stdout, stderr: res.stderr ?? '' };
   },
-};
+});
+
+/** The real command. It is given five seconds: a hanging tool must not keep a daemon from starting. */
+export const realWitnessDeps: WitnessDeps = witnessDepsOf((file, args) =>
+  spawnSync(file, args, { encoding: 'utf8', timeout: FIVE_SECONDS_MS }),
+);
 
 export type SocketHolders = { kind: 'held'; pids: number[] } | { kind: 'free' } | { kind: 'unknown' };
 

@@ -20,6 +20,7 @@ import { promises as fs, existsSync, mkdirSync, mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname, isAbsolute, resolve as pathResolve } from 'path';
 import { pathToFileURL } from 'url';
+import { isInDefaultSocketFolder } from '../../src/core/socket-path.ts';
 import { TaskEither, Either, TaskEitherUtils } from '../../src/utils/task-either.ts';
 import { TmaxUseError, rightT, leftT, rightE, leftE, describeTmaxUseError } from '../src/errors.ts';
 import { Frame, CaptureResult } from '../src/frame.ts';
@@ -137,8 +138,7 @@ export function socketRoot(): string {
   const defaultRoot = `/tmp/tmax-${process.getuid?.() ?? 501}`;
   const privateSocket = process.env.TMAX_SOCKET;
   if (!privateSocket) return defaultRoot;
-  const inDefaultFolder = (root: string): boolean => root === defaultRoot || root.startsWith(`${defaultRoot}/`);
-  const candidates = [dirname(privateSocket), tmpdir(), "/tmp"].filter((root) => !inDefaultFolder(root));
+  const candidates = [dirname(privateSocket), tmpdir(), "/tmp"].filter((root) => !isInDefaultSocketFolder(root));
   const root = candidates.find(fitsASocket);
   if (root === undefined) {
     throw new Error(

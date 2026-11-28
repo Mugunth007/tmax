@@ -89,3 +89,14 @@ export function namesCanonicalSocket(path: string): boolean {
     return resolvedPath(path) === resolvedPath(canonical);
   }
 }
+
+/**
+ * Is `path` the folder of the default socket, or a folder inside it (#380)?
+ * Judged on the resolved names, so another spelling of that folder is seen
+ * too (on macOS `/tmp` is `/private/tmp`; a link can lead there).
+ */
+export function isInDefaultSocketFolder(path: string): boolean {
+  const folder = resolvedPath(dirname(canonicalSocketPath()));
+  const real = resolvedPath(path);
+  return real === folder || real.startsWith(`${folder}/`);
+}
