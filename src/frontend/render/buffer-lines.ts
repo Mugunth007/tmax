@@ -15,7 +15,7 @@ import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
-  cursorCellOf, isSgrReset, tokenizeRow,
+  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow,
   type RowToken,
 } from "./width.ts";
 
@@ -434,16 +434,20 @@ function renderWithBlockCursorAnsi(text: string, cursorCell: number): string {
   if (cursorCell < 0) return text;
   let unit: RowToken | undefined;
   let activeSgr = "";
+  let cell = 0;
   for (const token of tokenizeRow(text)) {
     if (token.kind === "escape") {
       activeSgr = isSgrReset(token) ? "" : activeSgr + token.text;
       continue;
     }
-    // The first unit that covers the cursor's cell.
-    if (token.cell + token.width > cursorCell) {
+    // The first unit that covers the cursor's cell. The cells are counted
+    // here, not taken from the token: for the cursor a tab is one cell.
+    const width = cursorUnitWidth(token);
+    if (cell + width > cursorCell) {
       unit = token;
       break;
     }
+    cell += width;
   }
   if (!unit) {
     // Past the end of the row: its last unit (rule 3).

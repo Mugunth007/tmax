@@ -271,3 +271,32 @@ describe("#379 — the hardware cursor column follows the same rule", () => {
     expect(getCursorScreenOffset(state("hello", 5), 3, 20).col).toBe(5);
   });
 });
+
+describe("#379 — a tab is one cell for the cursor, as before", () => {
+  // A ROW's width counts a tab as no cell (#242: tab stops are not expanded;
+  // a known limitation). For THE CURSOR a tab is one cell — the cell the
+  // buffer's column names — so the block is on the character at the column:
+  //   - on the tab at its own column, 3 (counting it as none, as the first
+  //     version of the cursor function did, put the block on the h after it,
+  //     and left the cursor one cell short past the end of the line);
+  //   - on the h of `tab\there` at column 4. Before #379 the block was on
+  //     the e: one character to the right of the column, once a tab came
+  //     before the cursor.
+  // A terminal draws a tab as a jump to the next tab stop; no version
+  // accounts for that.
+  const line = "tab\there";
+
+  test("the block is on the character at the column", () => {
+    expect(cursorCell(row(line, 0))?.text).toBe("t");
+    expect(cursorCell(row(line, 1))?.text).toBe("a");
+    expect(cursorCell(row(line, 3))?.text).toBe("\t");
+    expect(cursorCell(row(line, 4))?.text).toBe("h");
+    expect(cursorCell(row(line, 5))?.text).toBe("e");
+    expect(cursorCell(row(line, 7))?.text).toBe("e");
+  });
+
+  test("the hardware cursor column counts the tab as one cell", () => {
+    expect(getCursorScreenOffset(state(line, 5), 3, 20).col).toBe(5);
+    expect(getCursorScreenOffset(state(line, 4, { lineNumbers: true }), 3, 20).col).toBe(4 + 4);
+  });
+});

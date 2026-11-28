@@ -216,7 +216,7 @@ export function cursorCellOf(text: string, column: number): number {
   if (column >= text.length) {
     // At or past the end of the text: the width of the text, then one blank
     // cell per position beyond it (a plain line gives the column itself).
-    return stringWidth(text) + (column - text.length);
+    return cursorCells(text) + (column - text.length);
   }
   let end = column;
   // A column between the two halves of a surrogate pair is inside one
@@ -225,7 +225,24 @@ export function cursorCellOf(text: string, column: number): number {
   if (end > 0 && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
     end -= 1;
   }
-  return stringWidth(text.slice(0, end));
+  return cursorCells(text.slice(0, end));
+}
+
+/** The cells of TEXT as the cursor counts them: a tab is ONE cell — the
+ *  cell the buffer's column names, so the block is on the character at the
+ *  column. The width of a row counts a tab as none (#242: tab stops are not
+ *  expanded — a known limitation); counting it as none here too put the
+ *  block on the letter AFTER the tab at the tab's own column. Before #379
+ *  the block was one character to the RIGHT of the column once a tab came
+ *  before the cursor. What a terminal draws — a jump to the next tab stop —
+ *  no version accounts for. */
+function cursorCells(text: string): number {
+  return text.includes("\t") ? stringWidth(text.replace(/\t/g, " ")) : stringWidth(text);
+}
+
+/** How many cells a unit takes for the cursor (see cursorCells). */
+export function cursorUnitWidth(unit: RowToken): number {
+  return unit.text === "\t" ? 1 : unit.width;
 }
 
 function isHighSurrogate(code: number): boolean {
