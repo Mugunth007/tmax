@@ -164,16 +164,27 @@ process.on("exit", () => {
 
 function buildTestBatches(): string[][] {
   const explicitTarget = process.argv.slice(2).find((a) => !a.startsWith("-"));
-  const flags = process.argv.slice(2).filter((a) => a.startsWith("-") && a !== "--adw");
+  const flags = process.argv.slice(2).filter((a) => a.startsWith("-") && a !== "--adw" && a !== "--tabled");
   if (explicitTarget) {
     return [["test", "--timeout", String(PER_TEST_TIMEOUT_MS), explicitTarget, ...flags]];
   }
   // Default: all test/unit/*.test.ts EXCEPT adw-* (LLM-subprocess integration tests)
+  // and EXCEPT the tabled file(s) (RFC-045: the fikra ollama backend test —
+  // tabled by the user 2026-11-28; run on purpose with `bun run test:tabled`).
   // --adw: ONLY adw-* (routes test:adw through this BUG-16 force-exit harness — issue #31)
+  // --tabled: ONLY the tabled file(s), through the same harness (the ollama
+  // suite runs long; the force-exit wrapper is exactly what it needs).
   const adwOnly = process.argv.includes("--adw");
+  const tabledOnly = process.argv.includes("--tabled");
+  const TABLED = ["fikra-backend-ollama.test.ts"];
   const unitDir = join(import.meta.dir, "..", "test", "unit");
   const allFiles = readdirSync(unitDir)
-    .filter((f) => f.endsWith(".test.ts") && (adwOnly ? f.startsWith("adw-") : !f.startsWith("adw-")))
+    .filter((f) => f.endsWith(".test.ts"))
+    .filter((f) => {
+      if (adwOnly) return f.startsWith("adw-");
+      if (tabledOnly) return TABLED.includes(f);
+      return !f.startsWith("adw-") && !TABLED.includes(f);
+    })
     .map((f) => join("test/unit", f));
   // --dots emits one character per completed test, giving a steady output
   // stream. The default reporter is bursty (file-level results); under the
