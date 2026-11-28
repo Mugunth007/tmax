@@ -294,12 +294,17 @@ describe("#380 — guard 3, second half: a refused connection does not make a so
   const startMustBeRefused = async (fixture: Awaited<ReturnType<typeof createEditorFixture>>, lockBefore?: string): Promise<void> => {
     const before = standInIdentity();
     const server = new TmaxServer(undefined, true, fixture.editor, undefined, true);
-    expect(server.getSocketPath()).toBe(STANDIN);
-    await expect(server.startSocket()).rejects.toThrow(/already running/);
+    try {
+      expect(server.getSocketPath()).toBe(STANDIN);
+      await expect(server.startSocket()).rejects.toThrow(/already running/);
+    } finally {
+      // Also when the start was NOT refused: that server now listens on the stand-in, and
+      // it must not stay behind to answer the lsof of a later test.
+      destroyRejectedServer(server);
+    }
     expect(standInIdentity()).toBe(before);
     if (lockBefore !== undefined) expect(readFileSync(`${STANDIN}.lock`, "utf8")).toBe(lockBefore);
     expect(existsSync(`${STANDIN}-ws`)).toBe(false);
-    destroyRejectedServer(server);
   };
 
   test.skipIf(!HAS_LSOF || !fullQueuePossible)(

@@ -4,7 +4,7 @@
  *   InstanceDeps so no real daemon is spawned.
  */
 import { afterEach, describe, test, expect } from 'bun:test';
-import { mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readSocketFileState } from '../../fixtures/default-socket-guard.ts';
 import { TmaxInstance, InstanceOptions } from '../../../tmax-use/src/instance.ts';
 import { Frame } from '../../../tmax-use/src/frame.ts';
@@ -253,6 +253,31 @@ describe('#380 — TmaxInstance never works on the default socket unless TMAX_SO
       expect(Either.isLeft(r)).toBe(true);
       if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
       expect(stopCalls).toBe(0);
+    });
+
+    // The usual case: no editor is running, so there is no default socket file.
+    // Then the two files cannot be compared, and only the resolved names tell
+    // that the path names the default socket.
+    test('without a default socket file: the link, then dot-dot, is refused too, and no file is made', async () => {
+      delete process.env.TMAX_SOCKET;
+      process.env.SUDO_UID = STANDIN_UID;
+      rmSync(STANDIN_DIR, { recursive: true, force: true });
+      mkdirSync(STANDIN_DIR, { recursive: true });
+      plantLinks();
+      expect(existsSync(STANDIN)).toBe(false);
+      let stopCalls = 0;
+      const r = await TmaxInstance.launch(
+        { socketPath: `${STANDIN_DIR}-link/../server` },
+        {
+          spawnDaemon: () => TaskEither.right(fakeChild()),
+          stopDaemon: () => { stopCalls++; return TaskEither.right(undefined); },
+          makeClient: () => fakeClient().client,
+        },
+      ).run();
+      expect(Either.isLeft(r)).toBe(true);
+      if (Either.isLeft(r)) expect(r.left.message).toContain('#380');
+      expect(stopCalls).toBe(0);
+      expect(existsSync(STANDIN)).toBe(false);
     });
 
     test('launch() and connect() refuse the default socket through a symbolic link to its folder', async () => {
