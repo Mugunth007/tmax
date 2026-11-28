@@ -1,6 +1,7 @@
 (defmodule editor/commands/describe
   (export describe-to-help describe-function describe-mode describe-variable describe-key describe-function-at-point describe-variable-at-point describe-key-at-point describe-binding-line apropos apropos-documentation apropos-run apropos-documentation-run cheatsheet helpgrep helpgrep-run helpgrep-jump help-follow help-next-ref help-prev-ref help-back help-forward help-bury help-detect-references help-history-push describe-function-table describe-variable-table info info-next info-prev info-up info-top info-bury info-menu info-goto-node info--render-node info--menu-accept
-          info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept)
+          info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept
+          info-manual-name info-history-length)
 
 ;; describe.tlisp --- SPEC-083 Emacs-style self-documentation.
 ;;
@@ -671,6 +672,24 @@ message and opens nothing. M-x / :info discoverable."
 M-x discoverable; (info \"tlisp\") does the same."
   (interactive)
   (info "tlisp"))
+
+;; ── The reader's state, for tests and for whoever asks (HELP2: the
+;; functions that write it follow) ────────────────────────────────────
+(defvar info-manual "tmax"
+  "The manual open in *Info*: a name of info-manuals.")
+(defvar info-history (list)
+  "The nodes visited before the current one, the latest first: each is a
+(manual node) list.")
+(defvar info-history-pos 0
+  "Where the cursor stands in info-history: 0 is the node before the current one.")
+
+(defun info-manual-name ()
+  "The manual open in *Info* (a name of info-manuals)."
+  info-manual)
+
+(defun info-history-length ()
+  "How many nodes the history of this visit holds."
+  (length info-history))
 
 (major-mode-register "info" '() nil)
 (major-mode-doc "info" "Info reader (the buffer is read-only) — n next node, p previous node, u up, t Top; m picks a menu item, i picks a node (Enter alone: the Index); q leaves. RET does not follow a reference.")
