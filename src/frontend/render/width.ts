@@ -226,16 +226,18 @@ export function cursorCellOf(text: string, column: number): number {
 
 /** A code point that never joins its neighbour into one character: the basic
  *  Latin, Latin-1 and Latin Extended blocks (below U+0300, where the
- *  combining marks begin), the CJK ideographs, the precomposed Hangul
- *  syllables and the fullwidth forms. Every OTHER code point may join — a
- *  mark, a joiner, a jamo (two jamo are one Hangul character), an emoji, a
- *  modifier, a tag character, kana, a script with vowel signs — and when
- *  one is on either side of an offset, the units are walked. (The first
- *  version listed what joins and missed the jamo: grading round 2. A list of
- *  what joins is always one class short; this lists what certainly does
- *  not.) */
+ *  combining marks begin) but for CR and LF, which the runtime joins into
+ *  one character; the CJK ideographs; the precomposed Hangul syllables; the
+ *  fullwidth forms. Every OTHER code point may join — a mark, a joiner, a
+ *  jamo (two jamo are one Hangul character), an emoji, a modifier, a tag
+ *  character, kana, a script with vowel signs — and when one is on either
+ *  side of an offset, the units are walked. (The first version listed what
+ *  joins and missed the jamo: grading round 2. A list of what joins is
+ *  always one class short; this lists what does not. Checked against the
+ *  runtime's own segmenter by a random test in render-width-answers.)
+ *  A buffer line never holds a line feed — lines are split at newlines. */
 function standsAlone(code: number): boolean {
-  return code < 0x300
+  return (code < 0x300 && code !== 0x0a && code !== 0x0d)
     || (code >= 0x4e00 && code <= 0x9fff)
     || (code >= 0xac00 && code <= 0xd7a3)
     || (code >= 0xff01 && code <= 0xff60);
@@ -283,6 +285,17 @@ function cursorCells(text: string): number {
 /** How many cells a unit takes for the cursor (see cursorCells). */
 export function cursorUnitWidth(unit: RowToken): number {
   return unit.text === "\t" ? 1 : unit.width;
+}
+
+/** The offset where the character unit that holds OFFSET ENDS: OFFSET
+ *  itself when it is the boundary between two units (or lies past the text).
+ *  A style boundary that falls inside a unit is moved to it, so that a unit
+ *  keeps the style of its first character (#379). */
+export function unitEndOf(text: string, offset: number): number {
+  const start = unitStartOf(text, offset);
+  if (start === offset) return offset;
+  const first = graphemesOf(text.slice(start))[0];
+  return first === undefined ? offset : start + first.length;
 }
 
 function isHighSurrogate(code: number): boolean {

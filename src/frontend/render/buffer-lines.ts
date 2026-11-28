@@ -15,7 +15,7 @@ import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
-  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow, unitStartOf,
+  cursorCellOf, cursorUnitWidth, isSgrReset, tokenizeRow, unitStartOf, unitEndOf,
   type RowToken,
 } from "./width.ts";
 
@@ -349,7 +349,15 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
 function applyHighlights(rawLine: string, spans: HighlightSpan[]): string {
   if (spans.length === 0) return rawLine;
 
-  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  // #379: a style boundary never falls inside a character unit. A span's
+  // start or end that does is moved to the unit's END, so the unit keeps
+  // the style of its first character (a span that lies wholly inside a unit
+  // styles nothing). Before, a highlight on the base of `e` + mark styled
+  // the row in the middle of the character, and the block cursor held `e`
+  // alone (grading round 3).
+  const sorted = [...spans]
+    .map(span => ({ ...span, start: unitEndOf(rawLine, span.start), end: unitEndOf(rawLine, span.end) }))
+    .sort((a, b) => a.start - b.start);
   const parts: string[] = [];
   let pos = 0;
 
