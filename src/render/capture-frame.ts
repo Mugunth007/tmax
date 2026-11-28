@@ -11,6 +11,7 @@ import { renderCommandInput } from "../frontend/render/command-input.ts";
 import { renderTabBarAnsi } from "../frontend/render/tab-bar.ts";
 import { renderMinibuffer } from "../frontend/render/minibuffer.ts";
 import { renderWhichKeyOverlay } from "../frontend/render/which-key-overlay.ts";
+import { sliceToVisualWidth } from "../frontend/render/width.ts";
 import { mergeFlashSpans } from "./flash-merge.ts";
 import { computeHighlightSpans } from "../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
@@ -82,9 +83,9 @@ export function captureFrame(state: EditorState, width: number, height: number):
     // landed in *Messages*) but gave NO visible feedback. Mirror the TUI
     // exactly: same row, same truncation, overlay semantics (frame stays
     // exactly `height` lines).
-    const msg = state.statusMessage.length > width
-      ? state.statusMessage.slice(0, width - 1)
-      : state.statusMessage;
+    // #379: the budget is `width - 1` CELLS, and the cut falls between
+    // characters (a wide character or an emoji is left out whole).
+    const msg = sliceToVisualWidth(state.statusMessage, width - 1);
     const row = tabBarHeight + bufferHeight - 1;
     if (row >= 0 && row < screen.length) {
       screen[row] = msg;
@@ -137,7 +138,7 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
       // #205: slice by VISIBLE width — the rows are ANSI-styled (#202), so a
       // JS-length slice cuts inside escape sequences and loses visible
       // columns to the escape budget (claude's colored right border vanished).
-      screen.push(sliceByVisibleWidth(line, width));
+      screen.push(sliceToVisualWidth(line, width));
     }
   } else {
     // Placeholder when terminal lines aren't injected yet
@@ -152,42 +153,3 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
   return screen;
 }
 
-/**
- * #205: truncate an ANSI-styled line to `maxCols` VISIBLE columns. Escape
- * sequences pass through uncounted (and are never cut mid-sequence); a wide
- * glyph that would straddle the boundary is dropped. Unstyled tail beyond the
- * boundary is simply omitted (the caller paints rows at absolute positions).
- */
-function sliceByVisibleWidth(line: string, maxCols: number): string {
-  let out = "";
-  let cols = 0;
-  let i = 0;
-  while (i < line.length) {
-    const code = line.codePointAt(i)!;
-    const ch = String.fromCodePoint(code);
-    const chLen = ch.length;
-    if (ch === "\x1b") {
-      // Pass the whole sequence through uncounted.
-      const m = /^\x1b\[[0-9;]*[A-Za-z]/.exec(line.slice(i));
-      if (m) {
-        out += m[0];
-        i += m[0].length;
-        continue;
-      }
-      // Bare ESC (unexpected in styled rows) — stop here.
-      break;
-    }
-    const w = code >= 0x1100 && (
-      (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3)
-      || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe6f)
-      || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6)
-      || (code >= 0x1f300 && code <= 0x1faff) || (code >= 0x2b00 && code <= 0x2bff)
-      || (code >= 0x20000 && code <= 0x3fffd)
-    ) ? 2 : 1;
-    if (cols + w > maxCols) break;
-    out += ch;
-    cols += w;
-    i += chLen;
-  }
-  return out;
-}

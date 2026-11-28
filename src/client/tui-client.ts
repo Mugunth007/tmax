@@ -15,6 +15,7 @@ import { tokenizeTerminalInput } from "../frontend/render/input.ts";
 import { renderTabBarAnsi } from "../frontend/render/tab-bar.ts";
 import type { EditorState } from "../core/contracts/editor.ts";
 import { renderMinibuffer } from "../frontend/render/minibuffer.ts";
+import { sliceToVisualWidth } from "../frontend/render/width.ts";
 import { renderWhichKeyOverlay } from "../frontend/render/which-key-overlay.ts";
 import { computeHighlightSpans } from "../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
@@ -128,13 +129,14 @@ function render(state: EditorState) {
   } else if (state.statusMessage) {
     // #318 (gate r2): status messages WIN over the spinner — a running
     // thread must not hide "Fikra: approve …" or error feedback.
-    const msg = state.statusMessage.length > width ? state.statusMessage.slice(0, width - 1) : state.statusMessage;
+    // #379: the budget is `width - 1` CELLS, and the cut falls between characters.
+    const msg = sliceToVisualWidth(state.statusMessage, width - 1);
     writeAt(height - 2, 0, msg + "\x1b[K");
   } else if (state.transientSegment) {
     // #318: the transient spinner row (the viewed thread is running) —
     // only when no status message holds the row. Trailing \x1b[K so a
     // shorter spinner row clears the previous longer row's tail.
-    const msg = state.transientSegment.length > width ? state.transientSegment.slice(0, width - 1) : state.transientSegment;
+    const msg = sliceToVisualWidth(state.transientSegment, width - 1);
     writeAt(height - 2, 0, msg + "\x1b[K");
   }
 

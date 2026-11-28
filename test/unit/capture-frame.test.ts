@@ -171,3 +171,65 @@ describe("#205 styled terminal rows render full visible width", () => {
     expect(plain.length).toBe(98);
   });
 });
+
+// #379 member 9: one width function for the render path. The terminal rows
+// were cut with a table of their own that counted CODE POINTS: a combining
+// mark was a column of its own and an emoji sequence was five. They are now
+// cut where the render layer's one width function says (Bun.stringWidth).
+describe("#379 one width function — a terminal row is cut by the same widths as every other row", () => {
+  const termState = (lines: string[]): EditorState => ({ ...makeState(), mode: "terminal" as const, terminalLines: lines }) as EditorState;
+
+  test("a base with its combining mark is one column; the cut falls between characters", () => {
+    // 10 units of one column each, in 5 columns: 5 whole units. Before: 5 code
+    // points — the fifth base was cut from its mark.
+    const lines = captureFrame(termState(["e\u0301".repeat(10)]), 5, 5);
+    expect(lines[0]).toBe("e\u0301".repeat(5));
+  });
+
+  test("an emoji sequence (ZWJ) is two columns, whole", () => {
+    // a, b, c, then the family (2 columns): it fits in 5. Before: the family
+    // counted 5 columns and was dropped whole: the row lost 2 columns.
+    const lines = captureFrame(termState(["abc\u{1F468}\u200D\u{1F469}\u200D\u{1F467}x"]), 5, 5);
+    expect(lines[0]).toBe("abc\u{1F468}\u200D\u{1F469}\u200D\u{1F467}");
+    expect(lines[0]).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
+
+  test("a row that fits is returned as it is", () => {
+    const row = "\x1b[38;5;1m中文 e\u0301\x1b[0m \u{1F30C}";
+    expect(captureFrame(termState([row]), 40, 5)[0]).toBe(row);
+  });
+});
+
+// #379: the echo row (the status message on the last buffer row) was cut by
+// STRING LENGTH. A wide character made it longer than the terminal, and the
+// cut could fall inside a surrogate pair. The TUI client cuts the same way
+// (src/client/tui-client.ts); captureFrame mirrors it ("same row, same
+// truncation"). The budget is kept: `width - 1` CELLS.
+describe("#379 one width function — the echo row is cut in cells", () => {
+  function echoRow(message: string, width: number): string {
+    const lines = captureFrame(makeState({ statusMessage: message }), width, 24);
+    const row = lines.find(line => stripAnsi(line).includes(message.slice(0, 5)));
+    expect(row).toBeDefined();
+    return row!;
+  }
+
+  test("wide characters past the width: the row is not longer than the terminal", () => {
+    // Before: 30 characters were under 40, so nothing was cut: 60 cells. The
+    // budget is 39 cells: 19 whole characters (38); the 20th needs two.
+    const row = echoRow("\u4E2D".repeat(30), 40);
+    expect(row).toBe("\u4E2D".repeat(19));
+    expect(Bun.stringWidth(row)).toBe(38);
+  });
+
+  test("an emoji at the cut is left out whole, never split", () => {
+    // Before: slice(0, 39) cut inside the pair: a lone surrogate went to the terminal.
+    const row = echoRow("a".repeat(38) + "\u{1F600}" + "b", 40);
+    expect(row).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+    expect(Bun.stringWidth(row)).toBeLessThanOrEqual(39);
+  });
+
+  test("plain ASCII: cut at the same place as before", () => {
+    expect(echoRow("a".repeat(50), 40)).toBe("a".repeat(39));
+    expect(echoRow("short", 40)).toBe("short");
+  });
+});
