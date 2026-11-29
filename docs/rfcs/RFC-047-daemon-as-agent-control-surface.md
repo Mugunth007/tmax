@@ -1,0 +1,783 @@
+# RFC-047: The daemon as a surface for an agent to control tmax
+
+**Status:** Proposed 2026-11-29. Not approved. No implementation before the user decides. The user asked for an RFC and for a review by codex, nothing more.
+
+**Related:** `src/cli/launcher.ts`, `src/cli/stop-sequence.ts`, `src/server/server.ts`, `src/server/rpc/router.ts`, `src/server/sweep.ts`, `src/server/lock-file.ts`, `src/core/socket-path.ts`, `src/client/cli.ts`, `src/client/rpc-client.ts`, `src/main.ts`, `tmax-use/`, #380 (the socket file of the running editor; branch `issue-380`, not landed), #365 (control verbs), #351 (exit status of a terminal), #389 (the `*daemon*` buffer), SPEC-001, ADR-0067, SPEC-043, SPEC-047, RFC-042
+
+Every line number is from this worktree, at `1c15f4d5`. The lines of the branch `issue-380` are given with the name of the branch. Paths without a directory are under `src/`.
+
+## Decisions of the user
+
+The user decided one thing: to ask for this RFC and for its review by codex. The lead's words: "create an rfc for these daemon update and run it by codex". Nothing else is decided. The design in §4 is a proposal. §6.4 lists the questions.
+
+On 2026-11-29 the user asked for three gaps to be added to the RFC: cancel and a time budget (§4.6), a read-only connection (§4.7), and a defined context for every call (§4.8). These are requests for the RFC. They are not decisions about the design: the questions under each stay questions. A fourth gap, an agent getting a frame of its own by default, is not in this RFC: the user has not decided it.
+
+## 0. Summary
+
+An agent controls tmax through a Unix socket: it starts or finds an editor, sends calls, reads the answers. Four things make that unreliable today.
+
+| # | The problem | The mechanism, in one line | The design, in one line |
+|---|---|---|---|
+| 1 | A command reaches the wrong editor without saying so | A one-shot command that nobody answers starts an editor; a start takes a socket file from an editor that answers too slowly (§3.1) | No one-shot command starts an editor. `--stop` names what it stopped (§4.1) |
+| 2 | No identity | The lock file has four fields; no answer, no list and no window shows which editor answers (§3.2) | One identity record per editor, in every answer and in one list command (§4.2) |
+| 3 | The socket is fragile | Five places in the code remove a socket file; #380 closes the two in the server and has its own review to finish (§3.3) | Land #380; build on it; two decisions stay open (§4.3) |
+| 4 | Too few control calls, one exit code | No call waits; `--capture` ignores `--frame`; the client flattens every error to one string and exit code 1 (§3.4) | A `wait` call, a receipt, a code per kind of failure (§4.4) |
+| 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | `budgetMs` on every call, and `cancel` (§4.6) |
+| 6 | No way to watch without being able to change | No call checks a right; every connection can do everything (§4.7) | A read-only connection (§4.7) |
+| 7 | No defined context for a call | A call that names no frame acts on the window that was active (§4.8) | A context for every call; a scratch context for a headless call (§4.8) |
+
+The lead's assessment is right on the whole. It is wrong on one point: frames can be listed today, and keys can be sent to a chosen frame (§3.5). Rows 5 to 7 of the table are the three gaps the user asked to add on 2026-11-29 (§4.6 to §4.8).
+
+## 1. Who uses it, and for what
+
+Four kinds of user reach the daemon through the same socket.
+
+| User | What it does | Works today? | How |
+|---|---|---|---|
+| A human in a terminal | `tmax file` opens the file in an editor and a window | yes | The launcher attaches the window to the editor that answers, or runs the editor and the window in one process (`launcher.ts:386-403`) |
+| An agent in another tab | evaluates, types, reads the screen, stops an editor | partly | `tmax -e`, `tmaxclient --key`, `--capture`, `tmax --stop` (`cli.ts:26-83`). It can reach the wrong editor (§3.1) and it has no identity to check against (§3.2) |
+| A script | the same calls from a shell | partly | the same commands. On a failure every one of them exits with 1 and one line of text (`rpc-client.ts:228-235`, `cli.ts:497-505`) |
+| A test harness: tmax-use | starts its own editor on its own socket, plays a script of keys and evaluations, compares the screen | yes, on a private socket | `TmaxInstance.launch` starts a server with `TMAX_SOCKET` set (`tmax-use/src/instance.ts:60-77`); the runner makes a private socket when the caller gives none (`tmax-use/test/runner.ts:134-138`) |
+
+The evidence for the last row is the set of playbooks: 57 files under `tmax-use/playbooks/`. Their steps use four verbs.
+
+| Verb in a playbook step | Steps | What the runner does |
+|---|---|---|
+| `eval` | 833 | `tmaxclient --eval` (`tmax-use/src/frame.ts:7-8`, `:110-115`) |
+| `key` | 184 | `tmaxclient --keys` (`frame.ts:101-106`) |
+| `wait` | 48 | sleeps a number of milliseconds. It is not a wait for a condition (`tmax-use/test/playbook.ts:23`, `:59`) |
+| `expect` | 936 | compares the answer or the captured screen with the expectation |
+
+Two steps opt into a real terminal (`headed`), the rest run without one. The control library has polling waits of its own, in the client: `waitForMode`, `waitForTextContains` and `waitForRender` ask the daemon every 100 ms (`frame.ts:184-205`). The daemon has no call that waits.
+
+What works today, then: evaluate, type keys, read the screen of the editor's own state, on a private socket, from a harness that starts its own editor. What does not: the same from a tab that shares the machine with the user's editor, with a way to know which editor answers; a wait that the daemon performs; an error an agent can act on.
+
+## 2. What exists today
+
+### 2.1 The socket and the lock
+
+- The socket path is `TMAX_SOCKET` when it is set, else `/tmp/tmax-<uid>/server`. `<uid>` is `SUDO_UID` when it is set (`core/socket-path.ts:16-18`, `:24-26`).
+- The launcher builds the default path by itself, with `userInfo().uid` and without `SUDO_UID` (`cli/launcher.ts:29`). Under `sudo` the launcher and the client can compute two different paths.
+- The lock file is the socket path with `.lock` (`server/lock-file.ts:15-17`). It is a JSON record with four fields: `pid`, `socketPath`, `startedAt`, `cwd` (`server/server.ts:82-88`). The server writes it when it takes the socket (`:875-885`), with an exclusive create (`:110-119`). It removes it at shutdown when it still names this process (`:1759-1767`).
+
+### 2.2 The launcher
+
+`runLauncher` decides what a command does (`cli/launcher.ts:295-404`).
+
+| Command | An editor answers on the socket | No editor answers |
+|---|---|---|
+| `tmax`, `tmax file` | the file goes through the editor and a window attaches (`:386-399`) | the editor and the window run in one process (`:401-403`; `main.ts:208-228`). That process also binds the socket |
+| `tmax -e EXPR` | the expression is evaluated there | a daemon is started, and the answer comes from it: a new editor with an empty buffer (`:327-335`, `:108-131`; `server.ts:211-216`) |
+| `tmax --capture`, `--capture-html` | the frame is captured | a daemon is started (`:350-354`) |
+| `tmax --test` | the suite runs there | a daemon is started (`:247-249`) |
+| `tmax --workspaces`, `--workspace-kill` | the list, the removal | a daemon is started (`:338-347`) |
+| `tmax -w NAME` | a window attaches to the workspace | a daemon is started (`:367-384`) |
+| `tmax --daemon` | "Daemon already running", exit 1 (`:358-362`) | the daemon runs in this process (`main.ts:262-270`) |
+| `tmax --ping`, `--status`, `--frames`, `--clients`, `--messages`, `--diagnostics`, `--server-info` | the answer | an error. Nothing is started (`:236-242`, `:296-302`) |
+| `tmax --stop` | the stop sequence (below) | "Daemon not running", exit 0 (`stop-sequence.ts:78-79`) |
+| `tmax --sweep` | the list | the list |
+
+- "Answers" means: a connection opens and a `ping` is answered. Any other outcome counts as "no editor": a refused connection, a timeout of three seconds on the connect or on the ping (`launcher.ts:70-80`; `client/rpc-client.ts:67-70`, `:264-273`).
+- `ensureDaemon` spawns a daemon detached, with `TMAX_SOCKET` in its environment, and waits up to five seconds (`launcher.ts:108-136`). While it waits it removes a lock file whose pid is dead (`:97-100`).
+- `tmax -e` is the one verb that does not pass the socket to the client: it calls `runTmaxClient(['--eval', …])` (`:330`, `:332`), where the others pass `-s SOCKET` (`:340`, `:345`, `:352`). The client then computes the path by the rule of §2.1.
+
+**`--stop`** (`cli/stop-sequence.ts:72-163`, with the effects of `stop-sequence-deps.ts`):
+
+| Step | Looks at | Result |
+|---|---|---|
+| 0 | the socket file | absent: "Daemon not running" (`:78-79`) |
+| 1 | a connection and `server-identity` | two refusals in a row: the socket file is removed, "Stale socket removed" (`:86-108`) |
+| 3 | the mode in the identity | `embedded`: "embedded tmax session running (not stopped)", exit 1 (`:121-124`) |
+| 4 | the `shutdown` call, then one second | the socket file is gone: "Daemon stopped" (`:127-132`) |
+| 5 | identity again, `lsof`, the command line of the pid | all agree: `SIGTERM`, then "Daemon stopped (SIGTERM)" (`:137-162`) |
+
+The sequence does not read the result of the `shutdown` call (`stop-sequence-deps.ts:56-60`). "Daemon stopped" means: the socket file disappeared within one second.
+
+### 2.3 The server
+
+**What it accepts.** 25 calls go through the router (`server/rpc/router.ts:335-341`). One more is handled before the router: `connect-frame` (`server.ts:1187-1239`). §2.8 has the table.
+
+**How a client becomes a frame.** Every connection is a client, of type `cli` until it says otherwise (`server.ts:1141-1149`). A client that sends `connect-frame` gets a frame: the server records its type and name, its working folder, and its workspace, makes a frame, and answers `{clientId, frameId, protocolVersion}` (`:1187-1235`). The terminal client does this when it starts (`editor/remote-editor.ts:53-59`). From then on the server adds the frame's id to the `keypress`, `render-state` and `client-event` calls of that connection (`server.ts:1245-1250`). The first window of the one-process mode never connects, so it has no frame.
+
+**When a client goes away.** The connection closes: its frame is deleted, the next most recent frame becomes the active one, and the client is forgotten (`server.ts:1284-1292`, `:817-833`). An error on the connection does the same (`:1294-1301`). The buffers stay in the editor.
+
+**When it removes a socket file.** In three places.
+
+| Where | When |
+|---|---|
+| `acquireSocket`, at every start (`server.ts:861-873`) | the socket file exists and a `ping` on it gets no byte back in 500 ms, or the connection fails (`:845-856`) |
+| `acquireSocket`, the lock (`:899-909`) | a lock file is there and its holder does not answer: the lock is removed and the start goes on |
+| `shutdown` (`:1754-1758`) | this process owns the socket |
+
+The first row is the one that takes a socket from an editor that is alive. The same code runs for the one-process editor (`main.ts:221`), and a failure there is written to the start log only: nothing on the screen says that this editor has no socket (`main.ts:221-228`).
+
+**What it prints.** The server prints to its own standard output and error: a line when it listens (`server.ts:1109`), errors (`:1258`, `:1296`), "Shutting down tmax server..." (`:1705`). In the one-process mode that output is the terminal of the window.
+
+### 2.4 The router
+
+- Each call has a guard on its parameters (`router.ts:120-255`, the table at `:256-282`). The guards check types: that `code` is a string, that `frameId` is a string, and so on.
+- No call checks who calls. The server adds the `clientId` of the connection to every request (`server.ts:1241-1243`) and records it with errors (`router.ts:519-527`). One call needs a secret in its parameters: `confirmation/mediate` takes a `source` and a `token` (`router.ts:247-254`).
+- A protocol version is declared by the client and checked by the server: 2 today, and a missing version is tolerated (`rpc/types.ts:49`, `:57`; `router.ts:400-413`).
+
+The codes on the wire:
+
+| Code | When | Where |
+|---|---|---|
+| `-32700` | a line that is not JSON | `server.ts:1172-1179` |
+| `-32600` | not JSON-RPC 2.0; a protocol version that differs | `router.ts:460-462`, `:373-392` |
+| `-32601` | a call the server does not know | `router.ts:472-474` |
+| `-32602` | a parameter of the wrong type | `router.ts:95-99`, `:479-488` |
+| `-32010` | anything a handler throws: a T-Lisp error, an unknown command, a missing file name | `router.ts:499-530` |
+| `-32603` | an error outside the router | `server.ts:1256-1281` |
+
+### 2.5 The sweep
+
+`tmax --sweep` looks at the process table and at the lock files (`server/sweep.ts:195-263`). It puts every editor and every lock file in one of five classes (`:34-39`).
+
+| Class | Rule | With `--apply` |
+|---|---|---|
+| `canonical-live` | the process holds the default socket, by `lsof` (`:375-390`) | kept, unless `--force` |
+| `owned` | its command line says tmax, and its parent is alive (`:100`, `:178-181`) | kept |
+| `orphan` | its command line says tmax, and its parent is gone | stopped, then its socket and lock files are removed (`:269-309`, `:323-333`) |
+| `stale-dead` | a lock file whose pid is not alive (`:185-189`) | its socket and lock files are removed |
+| `stale-recycled` | a lock file whose pid is alive, but is not one of the processes above | its socket and lock files are removed; the process is not signalled (`:323-333`) |
+
+Four things decide whether a live editor is recognised:
+
+- its command line must match one regular expression (`sweep.ts:100`): a `bun` command with `src/server/server.ts`, `src/main.ts` or `bin/tmax` in it, or a path that ends in `dist/tmax`;
+- or `lsof` must name it as the holder of `/tmp/tmax-<uid>/server` (`:375-390`). Without `lsof`, the set is empty (`:383`);
+- `<uid>` is `userInfo().uid`, without `SUDO_UID` (`:452`, `:106-108`);
+- the default socket only. A private socket from `TMAX_SOCKET` is not looked at.
+
+All lock files are found by scanning the names that begin with `tmax` under `/tmp`, three folders deep (`:114-162`).
+
+### 2.6 The clients
+
+- `tmaxclient` (`client/cli.ts`): evaluates, sends keys and text, saves, lists, captures. `--frame ID` targets a frame for `--key`, `--keys`, `--command`, `--insert`, `--save` and `--eval` (`:225-233`, `:448-449`, `:468`, `:488`, `:512`, `:534`, `:616`). `--capture` does not use it (`:604-613`).
+- The client library (`client/rpc-client.ts`): one request at a time on a connection, with the time as the request id (`:96`), 30 seconds per request (`:87-112`). An error answer becomes one string: `"<code>: <message>"` (`:123-124`). The `data` of the error, with the T-Lisp diagnostic, is dropped there.
+- The terminal client (`client/tui-client.ts`): attaches as a frame through `RemoteEditor` (`editor/remote-editor.ts:53-65`, `:96`). It exits with the status of its own code paths (`tui-client.ts:212-215`, `:296-332`).
+- `tmax file` with an editor answering runs the terminal client as a child process and exits with the status of that child (`client/cli.ts:327-336`).
+
+### 2.7 The related specs and decisions
+
+| Document | What it says | State today |
+|---|---|---|
+| SPEC-001, ADR-0067 (accepted 2026-06-02) | A harness must be able to ask the daemon whether a client connected and a frame rendered, through `status`, `clients`, `frames` | built (`server.ts:742-766`, `:768-810`) |
+| SPEC-043 | Named daemons: a socket per name, `tmax ls`, a `*daemons*` buffer | not built. #389 records that it was replaced by one buffer |
+| SPEC-047 | The `*daemon*` buffer: connections and disconnections | built (`editor/runtime/logging-runtime.ts:54-60`) |
+| RFC-042 §6 | The control verbs of #365: tab, workspace and pane calls; wait for output; wait for agent status. §8 names #351 as a dependency | open |
+
+### 2.8 The calls
+
+"Any" means: any process that can open the socket. "Error" means the code `-32010`, with the diagnostic in `data` when one exists (`router.ts:515-517`, `:529`).
+
+| Call | What it does | Who may call it | What it returns on failure |
+|---|---|---|---|
+| `open` | makes a buffer for a file path; an unreadable file gives an empty buffer | any | error |
+| `eval` | runs T-Lisp | any | error, with the diagnostic |
+| `command` | `list-buffers`, `kill-buffer`, `save-buffer`, `server-info`, `describe-function`, `describe-variable`, `apropos-command`, `find-usages` (`handlers/editing.ts:288-356`) | any | an unknown command: error. A buffer not found: a normal answer `{success: false, error}` (`:308`) |
+| `query` | `buffers`, `variables`, `keybindings`, `full-state`, `functions`, `messages`, `log`, `function-documentation` (`:374-439`) | any | error |
+| `insert` | inserts text at the cursor | any | error |
+| `keypress` | handles one key, in the frame named or the active frame; in the editor directly when there is none (`:221-276`) | any | error. The quit signal is a normal answer with `quitSignal` (`:268-273`) |
+| `render-state` | the state of a frame, for rendering (`handlers/frames.ts:73-93`) | any | error |
+| `client-event` | what a client reports about itself: size, readiness, a render (`frames.ts:144-176`) | any | `-32602` without `event`; error |
+| `save-file` | saves the buffer to a file | any | error |
+| `capture` | the screen as lines or as HTML; takes a `frameId` (`frames.ts:95-140`) | any | error for a width or a height that is not a positive whole number |
+| `ping` | `{status, server, frames}` (`handlers/lifecycle.ts:20-24`) | any | none |
+| `server-identity` | `{mode, pid}` (`lifecycle.ts:28-31`) | any | none |
+| `status` | counts, socket path, start time, uptime, the editor's mode and buffer, every client, every frame, the recent errors (`server.ts:783-810`) | any | none |
+| `clients` | the connections (`frames.ts:179-180`) | any | none |
+| `frames` | the frames (`frames.ts:181-182`) | any | none |
+| `shutdown` | a daemon: `{ok: true}`, then it stops after 50 ms. The one-process editor: `{ok: false, reason: "embedded"}` (`lifecycle.ts:32-46`) | any | none. The refusal is a normal answer |
+| `workspace-list`, `-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` | the workspaces (`handlers/workspaces.ts:45-53`) | any | error |
+| `confirmation/mediate` | a permission request; it waits for the answer | a caller with the token of a live turn | `-32602` without its four fields; a dead scope is answered `reject` (`fikra/approvals.tlisp:474-480`) |
+| `connect-frame` | makes the connection a frame (`server.ts:1187-1239`) | any | `-32600` on a protocol version that differs (`:1188-1196`) |
+
+A call that stops an editor from outside has one guard: `shutdown` refuses the one-process editor. An evaluation of `(editor-quit)` has no such guard: it stops any editor (`handlers/editing.ts:160-164`; `server.ts:1436-1438`).
+
+## 3. The incidents
+
+### 3.5 First: where the lead's assessment is wrong or incomplete
+
+| The lead wrote | The code |
+|---|---|
+| There is no way to list frames | Wrong. `frames` lists them (`frames.ts:181-182`) and `tmax --frames` prints them (`client/cli.ts:411-417`, `:689-698`). `tmaxclient --frame ID --key` sends a key to a chosen frame (`:485-505`) |
+| No way to send text to a chosen window and know it arrived | Partly. `--frame ID --insert TEXT` and `--frame ID --key` exist (`client/cli.ts:465-479`, `:485-505`). `--key` prints the state after the key. `--capture` ignores `--frame` (`:604-613`). No call waits |
+| The server accepts open, eval, command, query, insert, keypress, render-state, client-event, save-file, server-identity and the workspace calls | Incomplete. Also `capture`, `ping`, `status`, `clients`, `frames`, `shutdown`, `confirmation/mediate` and `connect-frame`: 26 in all (`router.ts:335-341`; `server.ts:1187`) |
+| No identity | Partly. A lock file holds `pid`, `socketPath`, `startedAt` and `cwd` (`server.ts:82-88`); `server-identity` answers the mode and the pid (`lifecycle.ts:28-31`). What is missing: the build, a list, the window, the answers and the errors |
+| A failed evaluation comes back as a string with one code for every kind of failure | Right for the client: one string, exit 1 (`rpc-client.ts:123-124`, `:228-235`). On the wire there are six codes (§2.4) |
+| (f) Is there anything like `timeoutMs` in the router, and what is it for | There is one, on `confirmation/mediate`. It is the time a permission request waits for the answer of the user. It is not a budget for a call (`rpc/types.ts:466`; `router.ts:253`; `editor/api/confirmation-service.ts:152-171`) |
+| (g) The server relies on the same user only | The code says so (`server.ts:128-130`). It rests on the modes the system gives to the folder and the file: the code sets none (`server.ts:1092`). No call checks a right (`router.ts:66-255`) |
+| (h) What a command-line call gets today | The window that was active, when a window is attached; else the editor's own state (§4.8) |
+| The server removed a socket file when a ping was slow | The mechanism is in the code (`server.ts:845-856`, `:867-873`). SPEC-339, on the branch `issue-380`, says a test shows it. I found no record that it caused one of the two removals of 2026-11-28 |
+
+### 3.1 A command reaches the wrong editor without saying so
+
+**What happens.** An agent runs `tmax -e` and gets an answer from an editor that is not the one it meant: an empty one, or a second one on the same socket path.
+
+**Mechanisms in the code.**
+
+| # | The path | Lines |
+|---|---|---|
+| M1 | No editor answers: `-e`, `--capture`, `--test`, `--workspaces` and `--workspace-kill` start a daemon. The answer comes from that daemon, a new editor with an empty buffer | `launcher.ts:108-109`, `:328`, `:351`, `:248`, `:339`, `:344`; `server.ts:211-216` |
+| M2 | "No editor answers" is a broad test: the editor is busy for more than three seconds, or it refuses the connection, and it counts as absent | `launcher.ts:70-80`; `rpc-client.ts:67-70`, `:264-273` |
+| M3 | The editor that starts next takes the socket file of the live one: a `ping` with no byte back in 500 ms makes the file "stale", and it is removed | `server.ts:845-856`, `:867-873` |
+| M4 | The one-process editor runs the same code, and says nothing when its own socket could not start | `main.ts:208`, `:221-228` |
+| M5 | Under `sudo`, `tmax -e` probes one socket and the client computes another | `launcher.ts:29`, `:330-332`; `socket-path.ts:16-18` |
+
+**What an agent does today to avoid it.** It uses a socket of its own: it sets `TMAX_SOCKET` to a private path for every command, starts its own editor, and never works on the default socket. That is what the runner of tmax-use does (`tmax-use/test/runner.ts:134-138`; `tmax-use/src/embedded-instance.ts:14-21`). On the default socket there is no way to avoid M3.
+
+### 3.2 No identity
+
+**What happens.** `tmax --sweep` has listed a live editor as `stale-recycled`. Nothing tells an agent which editor a command will reach.
+
+**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors; its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because the sweep looks at the default socket only (`:106-108`).
+
+Which case produced the line the lead saw, I did not find. The code gives three: a command line that the expression does not match (`:100`), no `lsof` on the machine (`:383`), a private socket.
+
+**What an agent does today.** It asks `server-identity` for the pid before it works, and asks again before it stops something. It cannot learn the build, the working folder or the list of editors.
+
+### 3.3 The socket is fragile
+
+**What happened.** The socket file of the user's running editor, `/tmp/tmax-501/server`, was removed twice on 2026-11-28 while a full unit suite ran with a private `TMAX_SOCKET` (#380). The running editor kept serving the windows it had. `tmax <file>` could not reach it and started a second editor. `tmax --stop` reached nothing.
+
+**The cause was not found.** #380 says "Cause: Not found". SPEC-339 says that each of the 359 top-level unit test files was run alone against a stand-in and that none touched the default socket, except `server-sweep.test.ts` with a uid of its own.
+
+**What removes a socket file in the code on this branch.**
+
+| # | Where | Condition |
+|---|---|---|
+| R1 | a server that starts (`server.ts:867-873`) | the file exists and the `ping` gets no answer in 500 ms |
+| R2 | `tmax --stop` (`stop-sequence.ts:104-108`) | two refusals in a row |
+| R3 | `tmax --sweep --apply` (`sweep.ts:323-333`) | an orphan, a stale lock, or a lock marked `stale-recycled` |
+| R4 | `TmaxInstance.launch` (`tmax-use/src/instance.ts:80-108`, `:145-152`) | always, for the socket path it was given, which is the default one when none is given (`:125`) |
+| R5 | a server that stops, for its own file (`server.ts:1754-1758`) | it owns the socket |
+
+R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue of connections is full refuses the next connection; SPEC-339 measured that on macOS at 128 waiting connections.
+
+**The fix on the kept branch.** #380, branch `issue-380`: 17 commits on `4e73b8a8`, head `db3141e0`, not landed. Five grades of 7 of 10; on 2026-11-29 the user raised the cap from five rounds to ten. §4.3 says what it changes.
+
+**What an agent does today.** The same as for §3.1: a private socket, always.
+
+### 3.4 Too few control calls, one exit code
+
+**What an agent needs, and what is there.**
+
+| Need | Today | Lines |
+|---|---|---|
+| List the editors | `tmax --sweep` lists them, with the classes of §2.5 | `sweep.ts:416-439` |
+| List the frames | `frames`, `tmax --frames` | `frames.ts:181-182`; `client/cli.ts:411-417` |
+| Send keys to a chosen frame | `keypress` with `frameId`; `--frame ID --key`, `--keys` | `editing.ts:231-241`; `client/cli.ts:485-530` |
+| Send text to a chosen frame | `--frame ID --insert TEXT`: the text goes into the buffer, it is not typed | `client/cli.ts:465-479` |
+| Know that it arrived | `--key` answers with the state after the key; each key of `--keys` is one request, answered after the key is handled; then "Sent N keys" | `editing.ts:241`, `:250-253`; `client/cli.ts:510-530` |
+| Read the screen of a chosen frame | `capture` takes a `frameId`; the client does not pass it | `frames.ts:118`; `client/cli.ts:606` |
+| Wait for a state or for text | nothing in the daemon. tmax-use polls every 100 ms | `tmax-use/src/frame.ts:184-205` |
+| Wait for the output of a command in a terminal window | nothing | #365 |
+| Stop an editor | `--stop` stops a daemon and refuses the one-process editor; `(editor-quit)` by `eval` stops both | `lifecycle.ts:38-40`; `editing.ts:160-164` |
+| Tell one failure from another | one string and exit 1 | `rpc-client.ts:123-124`, `:228-235` |
+
+**Two mechanisms behind the last row.**
+
+- The client makes one string of the code and the message and drops `data` (`rpc-client.ts:123-124`). The diagnostic of a T-Lisp error reaches an agent only through `tmaxclient --diagnostics` or `--last-error`, which ask the server again (`client/cli.ts:552-603`).
+- The request id is the time in milliseconds (`rpc-client.ts:96`). Two requests in the same millisecond on one connection have the same id.
+
+**The exit status of a terminal.** #351: the helper that drives a terminal passes on whatever Bun's callback gives it (`core/pty.ts:85-86`), and that is 0 for a child that exits with 1, 3 or 7. An agent that runs a command in a terminal window cannot read its status. RFC-042 §8 names #351 a dependency of the control verbs.
+
+**What an agent does today.** It polls `status`, `frames` or `capture` until a predicate holds, as tmax-use does. It reads the exit status of a command from the screen, with the trick #351 records. It reads a diagnostic through `--last-error`.
+
+### 3.6 Three things the lead also named
+
+- **Two modes, chosen silently.** Right. The launcher picks the one-process mode when no editor answers and the client mode when one does (`launcher.ts:386-403`). The mode is in `server-identity` only (`lifecycle.ts:28-31`). `status` does not carry it (`server.ts:783-810`).
+- **Each `tmax -e` may see its own session.** Not chased, by the lead or by me. The code has two states that an answer can come from: the editor's own state, and the state of a frame (`server.ts:592-606`, `:915-935`). A call with a `frameId` copies the frame into the editor first; a call without one does not (`editing.ts:144-148`). So an evaluation without a frame reads the editor's state, which is what the frames last sent it. That is a candidate for what the lead saw in the `*daemon*` buffer. #389 records the same observation.
+- **`--stop` said "Daemon stopped" when it stopped nothing.** The row means that the socket file disappeared within one second (`stop-sequence.ts:127-132`). The file can disappear because something else removed it (§3.3). The sequence does not check the pid.
+
+## 4. The design
+
+The parts (a) to (e) are in the lead's order of value. Parts (f) to (h) are the three gaps the user added. The code does not change the order: an identity is worth little while a start can take the socket, and nothing can be told apart while a command starts an editor by accident.
+
+### 4.1 No editor is started by accident
+
+**The rule.** A one-shot command does not start an editor. When no editor answers, it exits with one message that names the socket it tried. Starting is a flag or a command of its own.
+
+| Command | Today, when no editor answers | Proposed |
+|---|---|---|
+| `tmax -e`, `--capture`, `--capture-html` | a daemon is started | exit 2: `tmax: no editor answers on <socket path>. Start one with 'tmax' in a terminal, or pass --start` |
+| `tmax --test`, `--workspaces`, `--workspace-kill` | a daemon is started | the same |
+| the same commands with `--start` | — | a daemon is started, and one line on the error output says which: `tmax: started editor pid <N> on <socket path>` |
+| `tmax`, `tmax file`, `tmax -w NAME`, `tmax -w new:NAME`, `tmax --daemon` | as §2.2 | unchanged. These are the commands that open a window or start a daemon on purpose |
+| `tmax --stop` | §2.2 | `tmax: stopped daemon pid <N> on <socket path>` only when that pid no longer runs a daemon. Each other row names the pid and the socket too |
+
+The row of `--stop` is the change #380 makes on its branch: "Daemon stopped" only when no daemon runs under the identified pid. RFC-047 adds the identity to the row and takes nothing else from it.
+
+A start never takes a socket from an editor that is alive. That is the server change of #380 (§4.3).
+
+**For a user who types `tmax file`.** Nothing changes (`launcher.ts:386-403`). One thing changes for a user who types `tmax -e` with no editor running: today the command starts an editor; after this part it fails and says why. `--start` gives the old behaviour. Question 1 asks the user about this.
+
+**For a script.** A script that relied on `tmax -e` starting an editor adds `--start`. Three places in the repository use the command today: the manual shows `tmax -e '(eval-init-file)'` (`docs/tmax/tmax.texinfo:1529`, `:2003`), `bin/trt` calls `tmax --test` (`bin/trt:3`), and `scripts/verify-socket-lifecycle.sh` starts its daemon on a socket of its own first (`:61-74`).
+
+**For the tests.** The tests of the launcher pin what starts a daemon: `test/unit/cli-launcher.test.ts` and `cli-launcher-daemon-dir.test.ts`. The second drives `ensureDaemon` directly (`:49-77`) and does not change. The first is read when the step is written, and each test of it that pins the old start is changed with the step. The tests of the stop sequence, `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, change with the rows.
+
+### 4.2 Every editor has an identity
+
+**The record.** Every editor computes one record when it starts and keeps it:
+
+```json
+{ "pid": 4242, "socketPath": "/tmp/tmax-501/server",
+  "startedAt": "2026-11-29T09:12:03.000Z", "mode": "embedded",
+  "cwd": "/Users/me/proj",
+  "build": { "version": "0.2.0", "commit": "1c15f4d5", "dirty": false, "kind": "binary" },
+  "protocolVersion": 2 }
+```
+
+| Field | Today | Where it comes from |
+|---|---|---|
+| `pid`, `mode` | in `server-identity` | `lifecycle.ts:28-31` |
+| `socketPath`, `startedAt` | in the lock file; `startedAt` and `socketPath` also in `status` | `server.ts:82-88`, `:793-794` |
+| `cwd` | in the lock file | `server.ts:88` |
+| `build` | nowhere. `tmax --version` prints the version of `package.json`, 0.2.0 | `main.ts:58-60` |
+
+`build` is new. The build writes the commit into the binary; a binary built from a tree with changes says `dirty: true`. An editor that runs from a source tree reads the commit of that tree when it starts, and answers `"unknown"` when it cannot.
+
+**Where it shows.**
+
+| Place | Proposed |
+|---|---|
+| `server-identity` | answers the whole record. The two fields of today stay |
+| `status` | gains `pid`, `mode`, `cwd` and `build` |
+| every answer of a one-shot command | one line on the error output before the output: `tmax: editor pid 4242 on /tmp/tmax-501/server (embedded, 1c15f4d5)`. A script that wants the old output sends the error output to `/dev/null` |
+| every error of a one-shot command | the same line, then the error |
+| `tmax --editors` | the list of the editors, one record per line, with `--json` one JSON array. Read-only: it removes nothing and stops nothing |
+| the lock file | gains `mode` and `build`. The readers of today take two fields and ignore the rest (`sweep.ts:164-171`, `launcher.ts:91-96`) |
+| the window | the `*daemon*` buffer shows the record of its own editor (§4.2, the meeting with #389) |
+
+Question 2 asks whether the record should also be in every answer on the wire.
+
+**`--editors`, made right.** The list is what `--sweep` prints today (`sweep.ts:416-439`), with four rules changed:
+
+| Rule of `--sweep` | Rule of `--editors` |
+|---|---|
+| an editor is known by its command line or by `lsof` on the default socket | an editor is known by its lock file, and it is `live` when its socket answers `server-identity` with the same pid and the same start time |
+| a lock file whose pid is alive and unknown is `stale-recycled` | a lock file whose pid is alive is `no answer` when nothing answers on its socket, and `stale` only when the pid is gone |
+| the uid is `userInfo().uid`; the default socket only | the uid is that of `socket-path.ts`; every socket path that has a lock file |
+| the list and the reaping are one command | `--editors` lists. `--sweep` keeps its classes for the reaping and takes the first two rules of this table |
+
+**How it meets #389.** #389 wants the `*daemon*` buffer to show the identity of its own editor, its windows, and the other editors of the machine. RFC-047 defines the record and the function that lists the editors. #389 renders both in the buffer. Neither is built. The order of the two does not matter, and the function that lists is written once.
+
+**For a user who types `tmax file`.** Nothing changes on the screen until #389 lands.
+
+**For a script.** New fields and a new command. The answers of today keep their fields.
+
+**For the tests.** New tests for the record and for `--editors`, seen to fail first. The tests of `server-sweep.test.ts` and `sweep-reap-escalation.test.ts` change when `--sweep` takes the rules of the table.
+
+### 4.3 The socket stays where it is
+
+The socket path does not change. #380 makes the file safe. Its design is in SPEC-339 and ADR-0329 on its branch; it is not restated here.
+
+**What #380 changes**, from the branch and its comment on the issue:
+
+| Change | Files on the branch |
+|---|---|
+| The server removes a socket file only when nothing holds it: a witness says so, `lsof` first, the pid in the lock second. A slow `ping` no longer makes a file stale | `server/server.ts`, `server/socket-holders.ts` (new) |
+| `tmax --stop` uses the same witness, removes only the file it examined, and says "Daemon stopped" only when no daemon runs under the identified pid | `cli/stop-sequence.ts`, `cli/stop-sequence-deps.ts` |
+| The test wrapper gives its children a private socket, refuses one that names the default socket, and fails the run when the default socket file changed | `scripts/run-unit-tests.ts` |
+| `TmaxInstance` refuses the default socket unless `TMAX_SOCKET` names it. The launcher and the sweep take the path from `socket-path.ts` | `tmax-use/src/instance.ts`, `cli/launcher.ts`, `server/sweep.ts`, `core/socket-path.ts` |
+
+That closes R1, R2 and R4 of §3.3, and M3 and M5 of §3.1.
+
+**What is left to decide.** The comment on #380 names three points where the branch took the careful option:
+
+1. Without `lsof`, a socket that refuses and whose lock names a live pid is kept: a pid that another process got later cannot be told from the daemon that wrote the lock. A start and `--stop` then fail with a message that names the pid.
+2. The wrapper sets a private socket when the caller set none, instead of refusing the run.
+3. `connect()` refuses the default socket too, and `--stop` has two more rows.
+
+**What RFC-047 adds.** The lock file gains two fields (§4.2). The step of the full suite that removed the file on 2026-11-28 was not found; after #380 such a step fails the run and names its file, which is the way to find it.
+
+**For the three users.** For a user who types `tmax file`: nothing changes. For a script: `--stop` can answer two more rows. For the tests: the 17 test files that build a server with `new TmaxServer(undefined, …)` reach the default socket when `TMAX_SOCKET` is not set; the wrapper covers them. The three old tests of `tmax-use/instance.test.ts` that fail on `main` are named in the comment on #380 and are not part of this RFC.
+
+### 4.4 The control calls, and the errors
+
+**What exists, what is missing.** §3.4 has the table. Four things are missing, and the exit status of a terminal.
+
+| Missing | Proposed shape |
+|---|---|
+| Wait for a state | a call `wait` (below) |
+| Read the screen of a chosen frame from the command line | `tmaxclient --frame ID --capture`: the client passes the `frameId` it already has for the other verbs |
+| A receipt for keys and text | the answer of `keypress` already carries `transientRevision` (`server/serialize.ts:298`). The manual names it as the receipt. The answer of `insert` gains the same field |
+| A code per kind of failure | error kinds on the wire, and an exit code per kind (below) |
+
+The verbs of panes and tabs in #365 wait for the model of tabs (#363). They are not designed here.
+
+**The `wait` call.** One call, with the conditions a frame can be asked about:
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "method": "wait", "protocolVersion": 2,
+  "params": { "frameId": "frame-9", "mode": "normal", "textContains": "done", "timeoutMs": 2000 } }
+```
+
+The answer when the condition holds:
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "result": { "met": true, "revision": 431, "state": { "...": "the state of the frame" } } }
+```
+
+The answer when the time passes:
+
+```json
+{ "jsonrpc": "2.0", "id": 7,
+  "error": { "code": -32010, "message": "wait: 2000 ms passed without mode \"normal\"",
+             "data": { "kind": "timeout", "last": { "...": "the last state seen" } } } }
+```
+
+| Parameter | Meaning |
+|---|---|
+| `frameId` | the frame. Without it, the editor's own state |
+| `after` | a revision: the condition must hold in a state newer than this one |
+| `mode`, `buffer` | the mode, the current buffer |
+| `textContains` | a text that the buffer must hold |
+| `timeoutMs` | 2,000 by default; 30,000 at most |
+
+The server checks the condition when the state of the frame changes, not in a loop. The frame's state changes when a client sends a key, an event or a render, and when a call changes the editor.
+
+**The errors.** A kind for every failure an agent can act on:
+
+| Kind | Meaning | Exit code of the one-shot command |
+|---|---|---|
+| `ok` | | 0 |
+| `tlisp-error` | the evaluation or the command failed. The diagnostic is in `data.diagnostic` | 1 |
+| `no-editor` | nothing answers on the socket | 2 |
+| `refused` | the editor refuses the call: the one-process editor and `shutdown` | 3 |
+| `no-frame` | the `frameId` names no frame | 4 |
+| `timeout` | a `wait`, or a request that got no answer in time | 5 |
+| `protocol-mismatch` | the versions differ | 6 |
+| `invalid-params` | a parameter has the wrong type | 7 |
+| `unresponsive` | the editor accepted the connection and did not answer | 8 |
+
+On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The client keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
+
+`tmax --test` keeps its three codes, 0, 1 and 2 (`launcher.ts:52`). The request id becomes a counter (`rpc-client.ts:96`). Question 3 asks about the exit codes and Question 6 about the version of the wire.
+
+**The exit status of a terminal (#351).** It is not a call of the daemon. It is named here because an agent that runs a command in a terminal window needs it. The fix is the one the issue states: find where the status is lost and make `onExit` deliver it (`core/pty.ts:85-86`). RFC-042 §8 makes it a dependency of the control verbs. It is not designed here.
+
+**For the three users.** For a user who types `tmax file`: nothing changes. For a script: the exit code 1 of today becomes one of six codes; a script that tests for "not 0" keeps working; one that tests for "is 1" on every failure sees a change only in the code. For the tests: `server-rpc-router.test.ts` and the tests of the client pin the codes and the text; each is changed with the step that changes what it pins.
+
+### 4.5 The two modes
+
+**How an agent tells them apart today.** `server-identity` answers `mode`: `daemon` or `embedded` (`lifecycle.ts:28-31`). `--stop` is the only command that prints a mode (`stop-sequence.ts:63`, `:121-124`).
+
+**What differs between the modes today.**
+
+| | Daemon | One process |
+|---|---|---|
+| A window | a client that attaches, with a frame | the first window is the process. It has no frame, so `frames` does not list it (`server.ts:786`) |
+| `shutdown` | `{ok: true}` | `{ok: false, reason: "embedded"}` (`lifecycle.ts:38-40`) |
+| `tmax --stop` | stops it | refuses (`stop-sequence.ts:121-124`) |
+| `(editor-quit)` by `eval` | stops it | stops it too (`editing.ts:160-164`) |
+| What the server prints | its own output | the terminal of the window (`server.ts:1109`, `:1258`, `:1296`, `:1705`) |
+
+**Whether the difference should matter.** It should matter for one thing only: whether the agent may stop the editor. A one-process editor has a person in front of it. Today the difference also matters for addressing the first window, and the guard on `shutdown` does not hold against `(editor-quit)`.
+
+**Proposed.**
+
+- The identity carries the mode (§4.2), and every answer says it in the identity line.
+- The first window of the one-process editor gets a frame of its own, marked `local`, and `frames` lists it. An agent can then send keys to the window the person looks at. Question 5 asks about this.
+- `(editor-quit)` by `eval` on a one-process editor is refused like `shutdown`, unless the call says that it means it: a parameter `force` on the call. This closes the gap between the two ways of stopping.
+- The server writes its lines to the log file in the one-process mode, not to the terminal.
+
+**For the three users.** For a user who types `tmax file`: the window gets a frame id, which changes nothing on the screen. For a script: `frames` has one more row in the one-process mode. For the tests: the tests that count frames change for that mode.
+
+### 4.6 Cancel and a time budget
+
+**What happens today when a long evaluation runs.**
+
+| Fact | Where |
+|---|---|
+| `eval` waits for the evaluation. The answer is written when it ends | `handlers/editing.ts:152-154`, `:174-177`; `server.ts:1252-1256` |
+| The evaluator has no interrupt, no budget and no point at which it hands the thread back. A search of `interpreter.ts`, `evaluator.ts` and the five files of `evaluator/` for these words found nothing | `interpreter.ts:236-260` |
+| `shell-command` waits for the command with `execSync` | `sys-ops.ts:76-89` |
+| The requests of one connection are handled one after the other | `server.ts:1157-1252` |
+
+So, by reading: an evaluation that computes, or that waits in `shell-command`, holds the only thread of the process. Until it ends no key from any window is handled and nothing is rendered. The typing of the user waits. An evaluation that waits for a process started with `make-process` does not hold the thread. I measured neither case.
+
+Nothing cancels a call. When the client closes its connection, the request runs to its end and its answer is dropped (`server.ts:1254-1256`).
+
+**What exists with a time in its name.**
+
+| Where | Value | What it is for |
+|---|---|---|
+| `timeoutMs` of `confirmation/mediate` | 60,000 ms by default | how long a permission request waits for the answer of the user; then it is answered `reject` (`rpc/types.ts:466`; `router.ts:253`; `editor/api/confirmation-service.ts:152-171`) |
+| the client: connect | 3 s | a socket that does not accept (`client/rpc-client.ts:67-70`) |
+| the client: request | 30 s | the client gives up with "Request timeout"; the daemon goes on (`rpc-client.ts:87-112`) |
+| the client: ping | 3 s | the test "an editor answers" (`rpc-client.ts:264-273`) |
+| the server: the probe at a start | 500 ms | decides whether a socket file is stale (§3.3) (`server.ts:845-856`) |
+| `--stop`: identity, shutdown | 1 s | `cli/stop-sequence-deps.ts:40`, `:59` |
+
+So the lead's question has one answer: there is one `timeoutMs` in the router, and it is not a budget for a call.
+
+**Proposed.**
+
+- A call may carry `budgetMs`. A call that carries one is answered with the error kind `timeout` when the budget has passed.
+- A client may cancel a call it started: `cancel` with the id of the call, on the same connection.
+- What the daemon does when the budget passes or the cancel comes, in three levels. Each level is work of its own:
+
+| Level | What the daemon does | What it protects |
+|---|---|---|
+| 1 | stops waiting, answers `timeout` or `cancelled`, and says in the answer that the work goes on (`data.stillRunning: true`). The evaluation runs to its end | the agent: it gets an answer it can act on |
+| 2 | the evaluator looks at a flag between two steps and at every function call. A set flag ends the evaluation with an error | the user: the window does not freeze behind the evaluation of a script |
+| 3 | a `shell-command` cannot be stopped while it blocks. On the asynchronous path it becomes a child process, which the daemon can terminate | the user, for shell commands |
+
+```json
+{ "jsonrpc": "2.0", "id": 8, "method": "eval", "protocolVersion": 2,
+  "params": { "code": "(long-work)", "budgetMs": 1000 } }
+{ "jsonrpc": "2.0", "id": 8,
+  "error": { "code": -32010, "message": "eval: budget of 1000 ms passed",
+             "data": { "kind": "timeout", "stillRunning": true } } }
+```
+
+**What a cancel does not do.** It does not undo. A buffer written before the cancel stays written.
+
+**For the three users.** For a user who types `tmax file`: level 1 changes nothing; levels 2 and 3 protect the window of the user. For a script: a budget is optional, and a call without one behaves as today. For the tests: new tests for level 1. Level 2 is a change of the evaluator, and `docs/learnings.md` asks for the broad regression of the editor with every such change.
+
+### 4.7 A read-only connection
+
+**What the server relies on today for access.**
+
+| Fact | Where |
+|---|---|
+| No call checks a right. The guards of the router check parameters | `router.ts:66-255` |
+| The folder of the socket is made with the default mode, and the socket file gets the mode the system gives. The code sets no mode | `server.ts:1092` |
+| The code says who can call: "any same-uid process can write raw JSON-RPC to the socket" | `server.ts:128-130` |
+| Three calls have a guard of another kind: `shutdown` refuses the one-process editor; `confirmation/mediate` needs the token of a live turn; an approval is refused to a caller that is not interactive | `lifecycle.ts:38-40`; `router.ts:247-254`; `server.ts:138-149`; `confirmation-service.ts:192` |
+| `shell-command` can be switched off for one interpreter | `sys-ops.ts:14`, `:43`, `:77` |
+
+So "the same user only" is what the code assumes. It rests on the modes the system gives to the folder and the file, not on a rule in the code.
+
+**What a read-only connection may do, and what it may not do.**
+
+| May | May not |
+|---|---|
+| `ping`, `server-identity`, `status`, `clients`, `frames` | `open`, `insert`, `keypress`, `save-file` |
+| `render-state`, `capture`, `query` (every kind) | `shutdown`, `client-event` |
+| the command `list-buffers`, `server-info` | `workspace-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` |
+| `workspace-list` | `confirmation/mediate` |
+| `wait` | an evaluation that changes something |
+
+The last row of the right column is the hard one. T-Lisp has no evaluation without side effects: `eval` runs any function, and `(buffer-insert …)`, `(write-file-content …)`, `(shell-command …)` and `(editor-quit)` are functions (`editing.ts:137-183`). Three ways exist:
+
+| Way | What it costs |
+|---|---|
+| No evaluation on a read-only connection. The queries and `capture` cover the state and the screen | nothing to maintain. An agent that needs a computed answer does the computing on its own side |
+| A list of functions that are allowed, by name | a list to keep. A function calls functions, so one wrong entry is a way out |
+| The evaluation runs on a copy of the state, and the copy is thrown away | the copy needs an interpreter whose shell, file and process primitives are off. That is new work in the primitives |
+
+**How the daemon tells the kinds apart.** The role is declared when the connection attaches, and the server keeps it on the record of the client (`server.ts:1141-1149`): the first line of the connection is `{"method":"hello","params":{"role":"observer"}}`. A connection that sends no `hello` is a full client, as today. The router asks the role before it dispatches: a call that is not on the list of the role gets the error kind `refused` (§4.4). An observer connection does not get a frame.
+
+**A limit that the design must say.** The role is declared by the client. An agent that wants to change something simply does not declare it. So the declared role is a fence against accidents: a script that watches cannot damage by mistake. It is not a boundary against an agent that means to.
+
+**For the three users.** For a user who types `tmax file`: nothing changes. For a script: `tmaxclient --observer` before the flags: the client sends the `hello` line, and a call that is not on the list is refused on the client side before it is sent. For the tests: new tests, seen to fail first: an observer connection gets `refused` for each call of the right column; a connection without `hello` is unchanged.
+
+### 4.8 A defined context for every call
+
+**What a call gets today when the caller names no frame.**
+
+| Situation | What the call acts on | Where |
+|---|---|---|
+| The call names a frame | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679` |
+| No frame is named, and a window is attached | the active frame: the frame that was made or used last. So the call acts on that window and writes back into it | `server.ts:602-606`; `handlers/editing.ts:70-79`, `:146-148`, `:174` |
+| No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame | `server.ts:681-700`; `editing.ts:174` |
+| `keypress` without a frame | the active frame; with no window, the editor directly | `editing.ts:231`, `:258-266` |
+
+Three facts follow from the code:
+
+- A command-line call never becomes a frame. A search of `client/cli.ts` for `connect-frame` finds nothing, so it is a client of type `cli` (`server.ts:1146`).
+- A side effect of a headless call reaches a window today. `tmax -e '(switch-to-buffer "x")'` switches the buffer of the window that was active, when a window is attached; with no window it switches the buffer of the editor, which is what the first window of the one-process mode shows.
+- The active frame moves. A new frame becomes the active one (`server.ts:303`), and so does the frame of every `keypress` that names a frame (`editing.ts:238`; `server.ts:572` undoes it only after an override of the workspace). So `tmaxclient --key x --frame A` makes `A` the frame that the next headless call reaches.
+
+One more fact, for the word "session": a process has one editor and one session. A frame is a view: the buffer shown, the cursor, the mode, the minibuffer. The buffers and their text belong to the editor and are shared by every frame and by every headless call.
+
+**Proposed.** Every call states its context, and a headless call gets a context that is no window.
+
+- A **scratch context**: a frame that is no window, one for each connection that has no frame. It starts as a copy of the view of the editor: the buffer shown, the cursor, the mode. A headless call copies the scratch context into the editor, runs, and copies the state back into the scratch context. A change of view (the buffer, the cursor, the mode, the status line) stays there.
+- The call may name its context: `frameId` for a window, as today, or `context: "active-window"` for the window that was active, on purpose.
+- Buffers stay shared. A headless call that writes into a buffer changes that buffer for every window that shows it.
+
+| Call | Today, with no frame named | Proposed, with no frame named |
+|---|---|---|
+| `open`, `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
+| `query`, `render-state`, `capture` | the active frame, or the editor | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
+| `keypress` | the active frame, or the editor | refused with `no-frame` when a window is attached, unless the call names a frame or `context: "active-window"`. The editor directly when no window is attached, as today |
+| `wait` | — | the frame named, else the rule of `query` |
+| `status`, `clients`, `frames`, `ping`, `server-identity` | the server | unchanged |
+| `client-event` | the frame of the connection | unchanged |
+| `workspace-list`, `-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` | the active workspace, or the one named | unchanged |
+| `confirmation/mediate`, `connect-frame`, `cancel` | the call's own fields | unchanged |
+
+**For the three users.** For a user who types `tmax file`: the typing is a `keypress` with a frame, and nothing changes. What changes is that a script's `tmax -e` no longer changes the buffer, the cursor or the mode of the window of the user. For a script: a script that sent headless keys to a window has to name the frame from now on. For tmax-use: a run without a window is unchanged, because there is no window to protect. A headed step attaches a terminal and then sends headless keys (`tmax-use/test/headed.ts:129`, `:225`); the two headed steps of the playbooks are read when the step is written. For the tests: `test/unit/server-frame-sync.test.ts` pins which calls copy what (`router.ts:12-14`). It changes with this step.
+
+## 5. The migration, in steps that keep today's behaviour for a human
+
+A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they are in every step. The steps that change what a command prints or returns name it.
+
+**How an agent is told about a change in the calls.** Three ways, for every step that changes a call:
+
+1. A version of the calls. `protocolVersion` is in `status` and in the answer of `connect-frame` (`server.ts:791`, `:1232`). A new call and a new field do not change the version: an old editor answers `-32601` for a call it does not know, and an old client ignores a field. The version goes from 2 to 3 when the error kinds land, and `server-identity` carries it too. A client that gets an answer with another version says so.
+2. A line in the manual. `docs/tmax/tmax.texinfo` has a node on the daemon and the client (`:275`) and a list of the commands (`:318-369`). The list has no `--frames`, no `--key`, no `--capture` and no `--json` today. Each step adds its command and its exit codes there.
+3. The playbooks of tmax-use. `tmax-use/README.md` and `tmax-use/playbooks/README.md` say which verbs and which exit codes the harness can count on.
+
+| Step | What changes | Proof that nothing changed for a user | Proof for the change | How an agent is told |
+|---|---|---|---|---|
+| 1. The identity | The record (§4.2). `server-identity` and `status` gain fields. The lock file gains `mode` and `build`. The build writes the commit | `cli-launcher.test.ts` and `server-daemon.test.ts` pass unchanged. `stop-sequence-deps.test.ts` passes: the stop sequence reads two fields and ignores the rest (`stop-sequence.ts:171-176`) | new tests, seen to fail first: the record in `server-identity`, in `status`, in the lock file; `build` is `unknown` when the commit cannot be read | the manual: the answer of `server-identity`. No version change |
+| 2. `--editors` | The list command (§4.2). Read-only | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts` pass unchanged: `--sweep` does not change in this step | new tests, seen to fail first: a second editor started by the test is listed and marked; a stand-in socket that refuses is `no answer`; nothing is removed | the manual: the command. `tmax --help`. No version change |
+| 3. The errors | The kinds on the wire, the exit codes, the identity line, the request id as a counter (§4.4). `protocolVersion` 3 | `tmax file` is untouched: the terminal client has its own exit paths | `server-rpc-router.test.ts` and the tests of the client, changed with the step; each pins a kind and a code | the version, the manual (a table of exit codes), the two READMEs of tmax-use |
+| 4. No start by accident | `-e`, `--capture`, `--capture-html`, `--test`, `--workspaces`, `--workspace-kill` do not start an editor; `--start` does (§4.1) | the tests of the launcher for `tmax`, `tmax file`, `-w` and `--daemon` pass unchanged | new tests: each command with no editor exits 2 and names the socket; with `--start` it starts one and prints the line | the manual: the commands. The message itself says what to do. No version change |
+| 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
+| 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
+| 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
+| 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. `(editor-quit)` by `eval` is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` gets an error |
+| 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
+| 10. Budget and cancel | `budgetMs` on every call, `cancel`, the kinds `timeout` and `cancelled`, at level 1 of §4.6 | `tmax file` is untouched: a keypress carries no budget | new tests, seen to fail first: a slow evaluation with a budget gets `timeout` and `stillRunning: true`; `cancel` gets `cancelled` | the version (new kinds), the manual, the two READMEs of tmax-use |
+| 11. The observer role | The `hello` line with a role; the router refuses a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused; a connection without `hello` behaves as before | the manual: the role. No version change |
+| 12. The scratch context | A headless call gets the scratch context. `context: "active-window"` names the window on purpose. A headless `keypress` is refused when a window is attached (§4.8) | the typing of the user is a `keypress` with a frame, and does not change | `server-frame-sync.test.ts` changes with the step. New tests: a headless evaluation that switches the buffer leaves the buffer of the window; a call with `context: "active-window"` reaches the window; with no window attached, a headless key goes to the editor as before | the manual: the table of §4.8. The version: the refusal of the headless `keypress` |
+
+Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added.
+
+Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3 of the budget, and an evaluation without side effects on a copy of the state. Each is work of its own, and each waits for its question: Question 9 and Question 11.
+
+## 6. Risks, measures of done, questions, out of scope, not checked
+
+### 6.1 Risks
+
+| # | What can break | The check that catches it |
+|---|---|---|
+| 1 | A user who runs `tmax -e` with no editor gets an error where an editor used to start | Question 1. The message names `--start` |
+| 2 | A script that reads the error output as its output gets the line of the identity in it | The line is on the error output only. The tests of each command check the standard output alone |
+| 3 | `protocolVersion` 3 refuses an old client | The check is off today (`rpc/types.ts:57`) and stays off until the old clients are gone. A test with a client of version 2 and an editor of version 3 |
+| 4 | `wait` holds a connection of the server | One timer per `wait`, removed when the connection closes (`server.ts:1284-1292`). A test that closes a connection during a `wait` |
+| 5 | The sweep keeps a socket file that is stale | The classes of #380. A test with a lock file whose pid is gone |
+| 6 | The local frame breaks the first window of the one-process mode | The tests of the embedded editor (`tmax-use/src/embedded-instance.ts`) and the tests of `main.ts` |
+| 7 | A test run touches the default socket again | The guards of #380 |
+| 8 | A script that sent headless keys to a window gets `no-frame` at step 12 | The refusal names `context: "active-window"`. The two headed steps of the playbooks are run before and after |
+| 9 | Level 2 of the budget is a change of the evaluator | The broad regression of the editor that `docs/learnings.md` asks for with every change of the evaluator |
+| 10 | An agent counts the observer role as a boundary | It is not one (§4.7). Question 12 |
+| 11 | The build writes a wrong commit | `tmax --version` prints the commit; a test compares it with `git` in a source tree |
+
+### 6.2 Measures of done
+
+| # | Measure |
+|---|---|
+| 1 | No one-shot command starts an editor without `--start`. A search of `cli/launcher.ts` finds `ensureDaemon` called from the path of `--start` only |
+| 2 | Every error of a one-shot command names the socket and the pid, or says that none answers |
+| 3 | `tmax --editors --json` lists every editor that has a lock file, with the record of §4.2 |
+| 4 | A `wait` call exists, with tests for met at once, met later, and not met |
+| 5 | Eight exit codes for the one-shot commands, in a table of the manual |
+| 6 | The `data.kind` is on every `-32010` answer |
+| 7 | The manual lists `--frames`, `--key`, `--keys`, `--capture`, `--json`, `--editors` and `wait` |
+| 8 | #380 is landed, with its grade |
+| 9 | `budgetMs` and `cancel` exist, each with a test |
+| 10 | An observer connection gets `refused` for every call of the "may not" column of §4.7, with a test per call |
+| 11 | The table of contexts of §4.8 is in the manual, with a test per row |
+| 12 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
+
+### 6.3 Out of scope
+
+- The verbs of panes and tabs (#365): they wait for the model of tabs (#363).
+- The fix of the exit status of a terminal (#351): it has its own issue.
+- Named daemons (SPEC-043). #389 records that one buffer replaced the `*daemons*` buffer.
+- The three old tests of `tmax-use/instance.test.ts` that fail on `main`.
+- The three decisions #380 leaves open (§4.3). They belong to #380.
+- Level 2 and level 3 of the budget (§4.6): a change of the evaluator and of `shell-command`.
+- An evaluation without side effects on a copy of the state (§4.7).
+- An agent getting a frame of its own by default. The user has not decided it, and it is not designed here.
+- The sockets of other users and the permissions of the socket file. I did not read how the file is protected.
+
+### 6.4 Questions for the user
+
+**Question 1. `tmax -e`, `--capture`, `--test` with no editor running.**
+
+- (a) They fail with the message of §4.1, and `--start` starts an editor.
+- (b) They keep starting an editor, and print one line that names the editor they started.
+- (c) They fail, and there is no `--start`: an editor is started by `tmax`, `tmax --daemon` or `tmax file` only.
+
+**Question 2. Where the identity shows in an answer.**
+
+- (a) In `server-identity`, `status`, `--editors`, the error messages and one line on the error output of every one-shot command.
+- (b) The same, and a `server` field in every answer on the wire.
+- (c) In `server-identity`, `status` and `--editors` only.
+
+**Question 3. The exit codes.**
+
+- (a) The nine of §4.4, for every one-shot command. `tmax --test` keeps its three.
+- (b) The codes 0 and 1 of today, and the kind in `--json` only.
+
+**Question 4. `--sweep` and `--editors`.**
+
+- (a) Both stay. `--editors` lists; `--sweep` lists and reaps, with the rules of §4.2.
+- (b) `--sweep` reaps only and prints a summary; `--editors` is the list.
+
+**Question 5. The first window of the one-process editor.**
+
+- (a) It gets a frame marked `local`, and `frames` lists it.
+- (b) It stays without a frame. An agent sends keys without a `frameId` to reach it.
+
+**Question 6. The version of the wire.**
+
+- (a) `protocolVersion` goes from 2 to 3 when the error kinds land, and the check stays off.
+- (b) The version stays 2: every change is additive, and a client tells the kinds by their presence.
+
+**Question 7. #380.**
+
+- (a) #380 lands first, as its own change after one more grading round. RFC-047 builds on it.
+- (b) The undecided points of #380 are decided here, and the two are implemented together.
+
+**Question 8. The build in the identity.**
+
+- (a) The commit and a `dirty` flag, written into the binary by the build.
+- (b) The version of `package.json` only.
+
+**Question 9. The time budget.**
+
+- (a) `budgetMs` is optional on every call. Level 1 lands as step 10. Levels 2 and 3 are work of their own.
+- (b) Nothing lands before level 2 exists, so that "budget passed" always means "stopped".
+- (c) As (a), and a call from a connection without a frame has a budget by default, of 30 seconds.
+
+**Question 10. What a cancel leaves behind.**
+
+- (a) Nothing is undone: what the call wrote before the cancel stays written.
+- (b) Later: a call with a budget takes a checkpoint first, and a cancel offers to revert to it.
+
+**Question 11. Evaluation on a read-only connection.**
+
+- (a) None. The queries and `capture` cover the state and the screen.
+- (b) A list of functions that are allowed, by name.
+- (c) The evaluation runs on a copy of the state, and the copy is thrown away.
+
+**Question 12. How the daemon knows a read-only connection.**
+
+- (a) The client declares the role when it attaches. A fence against accidents.
+- (b) The editor grants the role with a token, as it grants a permission request.
+- (c) A second socket with other permissions, for read-only connections.
+
+**Question 13. The context of a call that names no frame.**
+
+- (a) The scratch context when a window is attached; the editor's own state when no window is attached.
+- (b) Today's rule stays: the window that was active. The scratch context is an option.
+- (c) Always the scratch context.
+
+### 6.5 What I did not check
+
+- I ran no test, no editor and no command of the launcher. Every incident in §3 is read from the code and from the issues, not reproduced.
+- I did not measure what a long evaluation does to the typing of a user (§4.6). It comes from reading the evaluator and `shell-command`.
+- I did not trace where the interpreter of the editor switches `shell-command` on (§4.7).
+- I did not read the two headed steps of the playbooks (§4.8).
+- I did not find which path removed the default socket on 2026-11-28. Neither did #380.
+- I did not find which case made `--sweep` list a live editor as `stale-recycled`. The code gives three cases.
+- I did not read the branch `issue-380` beyond its list of commits, the files it changes, SPEC-339 and the comment on the issue. I did not read its ADR.
+- I did not chase the observation that each `tmax -e` may see its own session. §3.6 gives a candidate from the code.
+- I did not read how the socket file is protected, or who else on the machine can open it.
+- I did not read the handlers of the workspaces, line by line. Their row in §2.8 rests on the guards of the router.
+- I did not read `test/unit/cli-launcher.test.ts`. The order says which tests change with step 4; the file decides.
+- I did not read `tmax-use/src/client.ts` and `capture.ts` line by line. What I say of tmax-use comes from `instance.ts`, `frame.ts`, `runner.ts`, `playbook.ts`, `embedded-instance.ts` and a count over the playbooks.
+- The lines of `main.ts` come from the ranges I read: `:40-70`, `:200-232`, `:258-275`.
+
+## 7. Review record
+
+(To be written after the review rounds.)
