@@ -620,13 +620,12 @@ exists check and the rename read the same path."
         ;; destination link is taken, not free).
         (message (concat "dired: rename refused — destination exists: " target)))
       (t
-        ;; #387: a protected source opens a warning instead. The command
-        ;; answers a string while the question is open — so nothing says
-        ;; "done" — and the answer calls the refresh given as the third
-        ;; argument (a function: file-ops does not see dired's names).
-        (let ((res (funcall "rename-file-do" src target (lambda () (dired-refresh)))))
-          (if (and (stringp res) (string= (buffer-current) "*Dired*")) (dired-refresh) t)
-          (message (if (stringp res) res "rename-file: done")))))))
+        ;; #387: a protected source opens a warning instead. The refresh
+        ;; is given to the command as the third argument (a function value:
+        ;; file-ops does not see dired's names); what happens when is
+        ;; dired-after-file-op's.
+        (dired-after-file-op
+          (funcall "rename-file-do" src target (lambda () (dired-refresh))))))))
 
 (defun dired-copy-entry ()
   "Copy the entry under the cursor (C — the #361 copy-file flow,
@@ -670,12 +669,25 @@ the same path."
         ;; Round 14: same lstat-shaped taken-test as rename.
         (message (concat "dired: copy refused — destination exists: " target)))
       (t
-        ;; #387: as with the rename — the answer refreshes the listing.
-        (let ((res (funcall "copy-file-do" src target (lambda () (dired-refresh)))))
-          (if (and (stringp res) (string= (buffer-current) "*Dired*")) (dired-refresh) t)
-          (message (if (stringp res) res "copy-file: done")))))))
+        ;; #387: as with the rename.
+        (dired-after-file-op
+          (funcall "copy-file-do" src target (lambda () (dired-refresh))))))))
 
 ;; ── refresh ───────────────────────────────────────────────────────────
+
+(defun dired-after-file-op (res)
+  "What dired does with what rename-file-do or copy-file-do answered
+(#387: an outcome, read with file-ops-outcome). The listing is refreshed
+once the work is DONE, and only then: by the function given to the
+command when it asked first (the answer calls it), here and now when
+the command ran at once. Nothing is refreshed while the question is
+open, nor after a refusal — the listing cannot have changed. The status
+line says what the command said."
+  (if (and (string= (funcall "file-ops-outcome" res) "file-ops-ran")
+           (string= (buffer-current) "*Dired*"))
+    (dired-refresh)
+    t)
+  (message (funcall "file-ops-said" res)))
 
 (defun dired-refresh ()
   "Re-read the listed directory and keep the cursor on the same entry

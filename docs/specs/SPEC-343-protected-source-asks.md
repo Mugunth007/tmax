@@ -26,9 +26,24 @@ not run at once:
    source that is not there, a destination that is taken): a command
    that is refused anyway does not ask.
 4. `yes` carries out what the warning said, and only that: the source
-   must still be the entry it was when the question opened, and the
-   destination must still be free. Otherwise the command refuses and
-   says why.
+   must still be the entry it was when the question opened, it must
+   still denote the folder it denoted (a link left in place while what
+   it leads to was replaced is a change), and the destination must
+   still be free. Otherwise the command refuses and says why. These
+   are identities, not bytes.
+5. An answer handler works only for the question that is being
+   answered — Enter pressed on the live question, and it takes that
+   question's session once. Called by hand, or after its question was
+   cancelled or replaced, it refuses. (Round 2,
+   the coach's class 2: the same holds for the two confirms that
+   already existed, `delete-file` and `delete-directory`, whose
+   deletion policy does not change.)
+6. What a command answers is an OUTCOME — asked, ran, or refused —
+   never a string a caller must guess from. A caller with a follow-up
+   (dired refreshes its listing) does it once the work is done: through
+   the function it passed when the command asked first, at once when
+   the command ran at once; never while the question is open, and
+   never after a refusal. (Round 2, the coach's class 4.)
 
 The rule holds wherever the two commands are called from: the prompts
 (`rename-file`, `copy-file`), dired (`R`, `C`) and code that calls
@@ -62,6 +77,28 @@ The rule holds wherever the two commands are called from: the prompts
       says of it today).
 - [ ] `delete-directory` is not changed: whether it asks instead of
       refusing is not decided.
+- [ ] (Round 2) The folder the source DENOTES is checked at `yes` too:
+      a link to the home folder whose referent is replaced while the
+      question is open makes no rename call and no copy call — direct
+      and from dired.
+- [ ] (Round 2) The work is proven by the call, not by a message: the
+      filesystem primitive of the test's editor is a spy; `yes` makes
+      exactly one call with the operands the warning named, every
+      other answer and every refusal makes none.
+- [ ] (Round 2) For each of the three confirms (the warning,
+      `delete-file`, `delete-directory`) and each way a question ends
+      or is left behind (Escape, C-g, another command's prompt, a
+      buffer change, a buffer kill): the handler called by hand with
+      `yes` does nothing — also while its question is still open; the
+      question then answered through Enter acts once, on its own
+      operands; a replay does nothing.
+- [ ] (Round 2) `rename-file-do` and `copy-file-do` answer an outcome
+      (asked, ran, refused), read by `file-ops-outcome` and
+      `file-ops-said`; any other shape reads as no outcome.
+- [ ] (Round 2) In dired, the listing is refreshed exactly once the
+      work is done (after a confirmed action and after an immediate
+      one) and never while the question is open, after a cancel, or
+      after a refusal.
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

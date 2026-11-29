@@ -4,6 +4,7 @@
           rename-file rename-file-accept rename-file-dest-accept rename-file-do rename-file-run
           copy-file copy-file-accept copy-file-dest-accept copy-file-do copy-file-run
           file-ops-protected-name file-ops-protected-answer
+          file-ops-outcome file-ops-said file-ops-open-question
           delete-directory delete-directory-accept delete-directory-confirm-accept delete-directory-do
           file-ops-yes-no-table file-ops-destructive-p file-ops-typed-path)
 
@@ -92,9 +93,59 @@ message before the call."
 
 ;; ── delete-file (#361, confirmed) ─────────────────────────────────────
 
-(defvar delete-file-pending-path nil
-  "The path awaiting the delete-file yes/no confirm (ADR-0168: the
-answer reaches the deletion only through this module state).")
+;; ── a confirm of this module: one question, one identity (#387) ───────
+;;
+;; A confirm of this module — delete-file, delete-directory, and the
+;; warning of #387 — is opened by file-ops-open-confirm. The question gets
+;; an identity no other question of this module has, and what it promises
+;; (the path, the kind, the source, the destination) is written into the
+;; SESSION of the question — not into a variable of this module. Nothing
+;; outlives the question: cancelled, replaced or abandoned, its record is
+;; gone with its session.
+;;
+;; Its answer handler does its work only when that question is being
+;; ANSWERED — Enter on the live question. minibuffer-accept keeps the
+;; session being answered known for the length of that one call, and the
+;; handler TAKES it once, first thing (file-ops-take-question): a handler
+;; called by hand, or after its question was cancelled or replaced, finds
+;; no session and refuses. (An
+;; answer handler receives only the answer: a secret token could not reach
+;; it through that argument. The dispatch itself is the authorization.)
+
+(defvar file-ops-question-seq 0
+  "How many confirms this module has opened (#387). The identity of the
+next one is one more — a number no open question of this module shares.")
+
+(defun file-ops-open-confirm (prompt handler marks)
+  "Open a free-form confirm whose answer handler is HANDLER (a name)
+and give the question its identity (#387). MARKS is a hashmap of what the
+question promises (a path, a kind, a source…): each entry is written into
+the session under its key. The question opens with an EMPTY input: Enter
+on the empty input cancels (HELP2, the user's decision 7). Only the exact
+word \"yes\" is an answer that does anything."
+  (let ((id (number-to-string (+ file-ops-question-seq 1))))
+    (setq file-ops-question-seq (+ file-ops-question-seq 1))
+    (read-from-minibuffer prompt "" "file-ops-history" handler)
+    (minibuffer-set-mark "file-ops-question" id)
+    (minibuffer-set-mark "file-ops-handler" handler)
+    (dolist (name (hashmap-keys marks))
+      (minibuffer-set-mark name (hashmap-get marks name)))
+    id))
+
+(defun file-ops-take-question (handler)
+  "The session of the confirm of this module that is being ANSWERED right
+now, when its answer handler is HANDLER (#387); what the question
+promised is read from it. nil when no confirm of this module is being
+answered, or when the one being answered is another handler's. Handed
+out ONCE: the session is taken from the dispatch (minibuffer-take-answer)
+by this call — so it is gone before any of the handler's own work runs,
+and a second call, in the same dispatch or at any later time, finds nil.
+A session that is not this handler's — another prompt's, left by an
+accept function that failed — is not handed out either."
+  (let ((session (minibuffer-take-answer)))
+    (if (and session (file-ops-id-equal (hashmap-get session "file-ops-handler") handler))
+      session
+      nil)))
 
 (defun delete-file (&optional path)
   "Delete a FILE after an explicit yes/no confirm (#361).
@@ -129,22 +180,29 @@ Enter on the empty input cancels."
   (if (file-ops-destructive-p path)
     (message (concat "delete-file: refusing to delete protected path " path))
     (progn
-      (setq delete-file-pending-path path)
-      (read-from-minibuffer
+      (file-ops-open-confirm
         (concat "Delete " path "? Type yes to confirm: ")
-        ""
-        "file-ops-history"
-        "delete-file-do"))))
+        "delete-file-do"
+        (hashmap "file-ops-path" path)))))
 
 (defun delete-file-do (answer)
-  "Confirm accept handler: delete the pending path on \"yes\".
+  "Confirm accept handler (#387): on \"yes\", delete the path the
+QUESTION named — and only when that question is being answered (Enter on
+it: file-ops-take-question). Called by hand, or after its question was
+cancelled or replaced, it refuses and deletes nothing."
+  (let ((question (file-ops-take-question "delete-file-do")))
+    (if (not question)
+      (message "delete-file: refused — no delete confirmation is being answered")
+      (if (string= answer "yes")
+        (delete-file-confirmed (hashmap-get question "file-ops-path"))
+        (message "Cancelled")))))
+
+(defun delete-file-confirmed (path)
+  "Delete PATH, which the answered question named.
 file-remove returns an honest boolean (#361 fixed the swallowed
 failures); directories fail here with a visible message —
 delete-directory is the directory command."
-  (let ((path delete-file-pending-path))
-    (setq delete-file-pending-path nil)
-    (if (string= answer "yes")
-      (cond
+  (cond
         ((file-ops-destructive-p path)
           ;; Coach r3: the operand may have been retargeted while the
           ;; confirm was open — recheck at removal time, never trust the
@@ -159,8 +217,7 @@ delete-directory is the directory command."
         ((file-remove path)
           (message (concat "Deleted " path)))
         (t
-          (message (concat "delete-file: failed to delete " path))))
-      (message "Cancelled"))))
+          (message (concat "delete-file: failed to delete " path)))))
 
 ;; ── rename-file / copy-file (#361, two prompts each) ──────────────────
 
@@ -178,25 +235,59 @@ delete-directory is the directory command."
 ;; and code. The checks that refuse a command anyway come first: a command
 ;; that is refused does not ask.
 
-(defvar file-ops-asking-verb nil
-  "What the open warning will do on \"yes\": \"rename\" or \"copy\" (#387).")
+;; WHAT A COMMAND ANSWERS (#387, coach 1 class 4). rename-file-do and
+;; copy-file-do answer an OUTCOME — a list whose first element says what
+;; became of the command — never a bare string a caller must guess from:
+;;   ("file-ops-asked"    <said>)  a question is open; nothing was done;
+;;   ("file-ops-ran"      <said>)  the work was done, or attempted and
+;;                                  failed — <said> says which;
+;;   ("file-ops-refused"  <said>)  nothing was done: the command refused.
+;; <said> is what the status line shows. Read it with file-ops-outcome and
+;; file-ops-said. A caller with a follow-up does it once the work is done:
+;; through the function it passes as the third argument when the command
+;; asked first, at once when the command ran at once — never while the
+;; question is open, and never after a refusal.
 
-(defvar file-ops-asking-source nil
-  "The protected source awaiting the yes of rename-file or copy-file (#387).")
+(defvar file-ops-followup nil
+  "The follow-up of the warning of #387 that is open: (identity of the
+question, function the caller passed) — dired passes one that refreshes
+its listing. A function VALUE, not a name: this module does not see
+dired's functions. It belongs to that one question: the answer calls it
+only when the question being answered carries the same identity, so a
+question cancelled or replaced leaves nothing a later answer can run.")
 
-(defvar file-ops-asking-source-id nil
-  "The identity of that source when the warning opened (#387): \"yes\"
-moves or copies that entry and no other.")
+(defun file-ops-outcome (result)
+  "The outcome in what rename-file-do or copy-file-do answered (#387):
+  \"file-ops-asked\", \"file-ops-ran\" or \"file-ops-refused\"; nil for
+  any other value."
+  (if (and (listp result)
+           (stringp (car result))
+           (member (car result) (list "file-ops-asked" "file-ops-ran" "file-ops-refused"))
+           (stringp (car (cdr result))))
+    (car result)
+    nil))
 
-(defvar file-ops-asking-dest nil
-  "The destination awaiting the same yes (#387).")
+(defun file-ops-said (result)
+  "What the status line was told for the outcome RESULT (#387): the
+  string that came with it, or RESULT itself when it is not an outcome."
+  (if (file-ops-outcome result)
+    (car (cdr result))
+    result))
 
-(defvar file-ops-asking-after nil
-  "What to call once the yes of #387 has done its work — a function the
-caller passed (dired passes one that refreshes its listing: the entry
-is gone, or copied — and the listing must not be refreshed, nor be told
-\"done\", before the answer). A function VALUE, not a name: this
-module does not see dired's functions.")
+(defun file-ops-answer (outcome said)
+  "Say SAID on the status line and answer it as the OUTCOME (#387)."
+  (message said)
+  (list outcome said))
+
+(defun file-ops-open-question ()
+  "The identity of the confirm of this module that is open RIGHT NOW
+  (#387), or nil when none is. Cancelled, replaced or abandoned, the
+  question's record is gone with its session: what it promised is not
+  kept anywhere else."
+  (let ((session (minibuffer-state-get)))
+    (if session
+      (hashmap-get session "file-ops-question")
+      nil)))
 
 (defun file-ops-protected-name (path)
   "WHICH of the three protected trees PATH is, for the warning of
@@ -241,74 +332,86 @@ nothing is there or ID was never read."
 is a function to call once \"yes\" has done its work. It names the folder
 and what will happen — moved or copied, and where — and only the exact
 word \"yes\" carries it out; anything else, and Enter on the empty
-input, cancels (the rule of #372: the question opens EMPTY). Returns
-what the command says meanwhile: a string, so that a caller who prints
-\"done\" when nothing is said (dired) does not say it. It is put on
-the status line too."
-  (setq file-ops-asking-verb verb)
-  (setq file-ops-asking-source source)
-  ;; The entry that will be moved or copied, as named: lstat lets the
-  ;; system resolve a link and a later `..`.
-  (setq file-ops-asking-source-id (file-entry-id source))
-  (setq file-ops-asking-dest dest)
-  (setq file-ops-asking-after after)
-  (read-from-minibuffer
-    (concat "Warning: " source " is " (file-ops-protected-name source)
-            ". " (if (string= verb "rename") "Rename" "Copy")
-            " it to " dest "? Type yes to confirm: ")
-    ""
-    "file-ops-history"
-    "file-ops-protected-answer")
-  ;; Said on the status line, and answered as a value for a caller that
-  ;; prints what the command answered (dired).
-  (let ((said (concat (file-ops-command-name verb) ": waiting for a confirmation")))
-    (message said)
-    said))
+input, cancels (the rule of #372: the question opens EMPTY). Answers the
+outcome \"file-ops-asked\" with what the status line is told meanwhile.
+What \"yes\" may do is written into the session of the question, with
+its identity: the entry named, the folder that entry denotes (the system
+goes through links to find it), and the destination."
+  (let ((id (file-ops-open-confirm
+              (concat "Warning: " source " is " (file-ops-protected-name source)
+                      ". " (if (string= verb "rename") "Rename" "Copy")
+                      " it to " dest "? Type yes to confirm: ")
+              "file-ops-protected-answer"
+              (hashmap "file-ops-verb" verb
+                       "file-ops-source" source
+                       "file-ops-entry" (file-entry-id source)
+                       "file-ops-denoted" (file-ops-denoted-id source)
+                       "file-ops-dest" dest))))
+    (setq file-ops-followup (list id after))
+    (file-ops-answer "file-ops-asked"
+      (concat (file-ops-command-name verb) ": waiting for a confirmation"))))
 
 (defun file-ops-protected-answer (answer)
-  "The answer to the warning of #387. \"yes\" carries out what the
-warning said and only that: the source must still be the entry it was
-when the warning opened, and the destination must still be free —
-anything else is refused and said. The source is not asked about again:
-the user confirmed this very entry."
-  (let ((verb file-ops-asking-verb)
-        (source file-ops-asking-source)
-        (id file-ops-asking-source-id)
-        (dest file-ops-asking-dest)
-        (after file-ops-asking-after)
-        (name nil)
-        (said nil))
-    (setq file-ops-asking-verb nil)
-    (setq file-ops-asking-source nil)
-    (setq file-ops-asking-source-id nil)
-    (setq file-ops-asking-dest nil)
-    (setq file-ops-asking-after nil)
-    (setq name (file-ops-command-name verb))
-    (if (not (string= answer "yes"))
-      (message "Cancelled")
-      (cond
-        ((not (file-ops-same-entry-p source id))
-          (message (concat name ": refused — the source changed: " source)))
-        ((file-entry-id dest)
-          ;; renameSync and a copy write over an existing destination:
-          ;; taken is an ENTRY of that name (lstat), a dangling link too.
-          (message (concat name ": destination exists — not overwriting " dest)))
-        (t
+  "The answer to the warning of #387 — and only when THAT warning is
+being answered (Enter on it: file-ops-take-question); called by hand, or
+after its question was cancelled or replaced, it refuses. \"yes\"
+carries out what the warning said and only that, checked against the
+session of the question: the source must still be the entry it was when
+the warning opened, it must still denote the folder it denoted (a link
+left in place while what it leads to was replaced is a change), and the
+destination must still be free — anything else is refused and said.
+These are identities, not bytes: a file edited in place inside the
+folder is not seen, and the check and the move are two steps, not one."
+  ;; A refusal leaves the follow-up where it is: that question may still
+  ;; be open, waiting for its own answer.
+  (let ((question (file-ops-take-question "file-ops-protected-answer")))
+    (if (not question)
+      (message "rename-file, copy-file: refused — no warning is being answered")
+    (let ((verb (hashmap-get question "file-ops-verb"))
+          (source (hashmap-get question "file-ops-source"))
+          (entry (hashmap-get question "file-ops-entry"))
+          (denoted (hashmap-get question "file-ops-denoted"))
+          (dest (hashmap-get question "file-ops-dest"))
+          ;; The follow-up belongs to this question alone: it was written
+          ;; with the question's identity, and the question being answered
+          ;; is the one that carries it.
+          (after (if (and (listp file-ops-followup)
+                          (string= (car file-ops-followup) (hashmap-get question "file-ops-question")))
+                   (car (cdr file-ops-followup))
+                   nil)))
+      (setq file-ops-followup nil)
+      (if (not (string= answer "yes"))
+        (message "Cancelled")
+        (let ((name (file-ops-command-name verb))
+              (said nil))
           ;; (A cond clause holds one expression: the body is a progn.)
-          (progn
-            (setq said (if (string= verb "rename")
-                         (rename-file-run source dest)
-                         (copy-file-run source dest)))
-            ;; The caller's own follow-up (dired refreshes its listing: the
-            ;; entry is gone, or copied). Its failure must not lose the
-            ;; message of the work that was done.
-            (if after
-              (condition-case err
-                (funcall after)
-                (error (e)
-                  nil))
-              t)
-            said))))))
+          (cond
+            ((not (file-ops-same-entry-p source entry))
+              (file-ops-answer "file-ops-refused"
+                (concat name ": refused — the source changed: " source)))
+            ((not (file-ops-same-entry-p (concat source "/.") (file-ops-same-denoted denoted)))
+              (file-ops-answer "file-ops-refused"
+                (concat name ": refused — the folder the source names changed: " source)))
+            ((file-entry-id dest)
+              ;; renameSync and a copy write over an existing destination:
+              ;; taken is an ENTRY of that name (lstat), a dangling link too.
+              (file-ops-answer "file-ops-refused"
+                (concat name ": destination exists — not overwriting " dest)))
+            (t
+              ;; The caller's own follow-up (dired refreshes its listing:
+              ;; the entry is gone, or copied). Its failure must not lose
+              ;; the message of the work that was done.
+              (progn
+                (setq said (if (string= verb "rename")
+                             (rename-file-run source dest)
+                             (copy-file-run source dest)))
+                (if after
+                  (condition-case err
+                    (funcall after)
+                    (error (e)
+                      nil))
+                  t)
+                (file-ops-answer "file-ops-ran" said))))))))))
 
 (defun rename-file (&optional source)
   "Rename (move) a file (#361). Prompts for the source, then for the
@@ -355,37 +458,40 @@ folder: then a warning is shown and only \"yes\" carries it out
 folder (#374: a path passed by code is not resolved against the
 buffer's directory; the prompts' accepts do that). The refusals come
 first, so a command that is refused anyway does not ask. AFTER, when
-given, is a function called once a confirmed rename has done its work;
-the command answers a string meanwhile (it waits for the answer)."
+given, is a function called once a confirmed rename has done its work.
+Answers an outcome (file-ops-outcome): asked, ran, or refused."
   (cond
     ((or (string= source "") (string= dest ""))
-      (message "rename-file: empty path"))
+      (file-ops-answer "file-ops-refused" "rename-file: empty path"))
     ((and (not (file-exists-p source)) (not (file-symlink-p source)))
       ;; file-exists-p FOLLOWS links — a dangling symlink is still a
       ;; renameable directory entry (coach r3).
-      (message (concat "rename-file: no such file " source)))
+      (file-ops-answer "file-ops-refused" (concat "rename-file: no such file " source)))
     ((file-entry-id dest)
       ;; Safety pass + round 14: renameSync SILENTLY OVERWRITES an existing
       ;; destination. Taken = a DIRECTORY ENTRY of that name exists (lstat
       ;; identity, following nothing) — file-exists-p follows links, so a
       ;; DANGLING destination link read as free and the rename replaced it.
-      (message (concat "rename-file: destination exists — not overwriting " dest)))
+      (file-ops-answer "file-ops-refused"
+        (concat "rename-file: destination exists — not overwriting " dest)))
     ((file-ops-protected-name source)
       (file-ops-ask-protected-source "rename" source dest after))
     (t
-      (rename-file-run source dest))))
+      (file-ops-answer "file-ops-ran" (rename-file-run source dest)))))
 
 (defun rename-file-run (source dest)
   "Rename SOURCE to DEST and report, without asking (#387: the question
 is rename-file-do's). file-rename signals errors (EACCES, missing
 source, existing destination); the condition-case turns them into a
 visible status-line message."
-  (condition-case err
-    (progn
-      (file-rename source dest)
-      (message (concat "Renamed " source " to " dest)))
-    (error (e)
-      (message (concat "rename-file: failed to rename " source)))))
+  (let ((said nil))
+    (condition-case err
+      (progn
+        (file-rename source dest)
+        (setq said (concat "Renamed " source " to " dest)))
+      (error (e)
+        (setq said (concat "rename-file: failed to rename " source))))
+    said))
 
 (defvar copy-file-pending-source nil
   "The source awaiting copy-file's destination prompt (ADR-0168).")
@@ -437,37 +543,31 @@ working folder (#374: a path passed by code is not resolved against the
 buffer's directory; the prompts' accepts do that). The refusals come
 first, so a command that is refused anyway does not ask. AFTER, when
 given, is a function called once a confirmed copy has done its work;
-the command answers a string meanwhile (it waits for the answer)."
+Answers an outcome (file-ops-outcome): asked, ran, or refused."
   (cond
     ((or (string= source "") (string= dest ""))
-      (message "copy-file: empty path"))
+      (file-ops-answer "file-ops-refused" "copy-file: empty path"))
     ((not (file-exists-p source))
-      (message (concat "copy-file: no such file " source)))
+      (file-ops-answer "file-ops-refused" (concat "copy-file: no such file " source)))
     ((file-entry-id dest)
       ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
       ;; a dangling destination link is TAKEN, not free.
-      (message (concat "copy-file: destination exists — not overwriting " dest)))
+      (file-ops-answer "file-ops-refused"
+        (concat "copy-file: destination exists — not overwriting " dest)))
     ((file-ops-protected-name source)
       (file-ops-ask-protected-source "copy" source dest after))
     (t
-      (copy-file-run source dest))))
+      (file-ops-answer "file-ops-ran" (copy-file-run source dest)))))
 
 (defun copy-file-run (source dest)
-  "Copy SOURCE to DEST and report, without asking (#387: the question is
-copy-file-do's)."
+  "Copy SOURCE to DEST, without asking (#387: the question is
+copy-file-do's). Answers what there is to say: file-copy returns an
+honest boolean (#361 fixed the swallowed sync-path failures)."
   (if (file-copy source dest)
-    (message (concat "Copied " source " to " dest))
-    (message (concat "copy-file: failed to copy " source))))
+    (concat "Copied " source " to " dest)
+    (concat "copy-file: failed to copy " source)))
 
 ;; ── delete-directory (#361 tier 2, guarded) ───────────────────────────
-
-(defvar delete-directory-pending-path nil
-  "The path awaiting the delete confirm (ADR-0168).")
-
-(defvar delete-directory-pending-kind nil
-  "What the pending confirm promises to remove: \"symlink\", \"empty\",
-or \"tree\". The removal primitive is chosen from the CONFIRMED kind,
-never re-derived (codex r2 finding 2).")
 
 (defun file-ops-strip-trailing-slashes (path)
   "Drop trailing / separators; the root \"/\" is preserved (the guard
@@ -494,6 +594,12 @@ folder, `..` after a link, a folder whose own path is a link. (lstat
 of PATH alone gives a LINK's identity — grading round 1 of #376.)
 nil when nothing is there."
   (file-entry-id (concat path "/.")))
+
+(defun file-ops-same-denoted (id)
+  "The identity ID when it is a string (#387): what file-ops-same-entry-p
+compares PATH/. against. A missing identity (nil) must not be turned
+into a path."
+  (if (stringp id) id ""))
 
 (defun file-ops-protected-by-id-p (path)
   "Whether PATH is one of the three protected trees BY IDENTITY (#376):
@@ -619,28 +725,30 @@ directory; the prompt's accept does that)."
             (message (concat "delete-directory: cannot read " p))))))))
 
 (defun delete-directory-open-confirm (path kind prompt)
-  "Prime the pending PATH/KIND and open the literal confirm (ADR-0168;
-coach r10: free-form input — only the exact string \"yes\"
-authorizes; completion must not turn \"y\" into \"yes\"). The question
-opens with an EMPTY input, as in Emacs yes-or-no-p (HELP2, the user's
-decision 7): Enter on the empty input cancels."
-  (setq delete-directory-pending-path path)
-  (setq delete-directory-pending-kind kind)
-  (read-from-minibuffer
+  "Open the literal confirm for PATH of KIND (ADR-0168; coach r10:
+free-form input — only the exact string \"yes\" authorizes; completion
+must not turn \"y\" into \"yes\"). KIND is what the confirm promises to
+remove — \"symlink\", \"empty\" or \"tree\" — and the removal primitive is
+chosen from the CONFIRMED kind, never re-derived (codex r2 finding 2).
+The question opens with an EMPTY input, as in Emacs yes-or-no-p (HELP2,
+the user's decision 7): Enter on the empty input cancels. What the
+question promises is kept in its session (#387: file-ops-open-confirm)."
+  (file-ops-open-confirm
     (concat prompt "Type yes to confirm: ")
-    ""
-    "file-ops-history"
-    "delete-directory-confirm-accept"))
+    "delete-directory-confirm-accept"
+    (hashmap "file-ops-path" path "file-ops-kind" kind)))
 
 (defun delete-directory-confirm-accept (answer)
-  "Confirm accept handler: on \"yes\", remove per the confirmed kind."
-  (let ((path delete-directory-pending-path)
-        (kind delete-directory-pending-kind))
-    (setq delete-directory-pending-path nil)
-    (setq delete-directory-pending-kind nil)
-    (if (string= answer "yes")
-      (delete-directory-do path kind)
-      (message "Cancelled"))))
+  "Confirm accept handler (#387): on \"yes\", remove the path and the
+kind the QUESTION named — and only when that question is being answered
+(Enter on it: file-ops-take-question). Called by hand, or after its question
+was cancelled or replaced, it refuses and removes nothing."
+  (let ((question (file-ops-take-question "delete-directory-confirm-accept")))
+    (if (not question)
+      (message "delete-directory: refused — no delete confirmation is being answered")
+      (if (string= answer "yes")
+        (delete-directory-do (hashmap-get question "file-ops-path") (hashmap-get question "file-ops-kind"))
+        (message "Cancelled")))))
 
 (defun delete-directory-do (path kind)
   "Remove PATH per the CONFIRMED KIND and report.

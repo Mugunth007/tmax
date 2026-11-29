@@ -1,5 +1,5 @@
 (defmodule editor/completion/minibuffer
-  (export minibuffer-history-values minibuffer-history minibuffer-history-add-to minibuffer-history-add minibuffer-empty-table minibuffer-selection-clamp minibuffer-scroll-for-selection minibuffer-exact-selection-index minibuffer-exact-selection-index-recursive minibuffer-replace-session minibuffer-refresh completing-read read-from-minibuffer minibuffer-set-input minibuffer-refresh-after-input minibuffer-insert-character minibuffer-backward-delete-char minibuffer-move-point minibuffer-history-previous minibuffer-history-next minibuffer-close minibuffer-cancel minibuffer-accept minibuffer-dispatch-key)
+  (export minibuffer-history-values minibuffer-history minibuffer-history-add-to minibuffer-history-add minibuffer-empty-table minibuffer-selection-clamp minibuffer-scroll-for-selection minibuffer-exact-selection-index minibuffer-exact-selection-index-recursive minibuffer-replace-session minibuffer-refresh completing-read read-from-minibuffer minibuffer-set-input minibuffer-set-mark minibuffer-take-answer minibuffer-refresh-after-input minibuffer-insert-character minibuffer-backward-delete-char minibuffer-move-point minibuffer-history-previous minibuffer-history-next minibuffer-close minibuffer-cancel minibuffer-accept minibuffer-dispatch-key)
 
 ;; minibuffer.tlisp --- Serializable Lisp-owned minibuffer state machine
 
@@ -128,6 +128,35 @@ loop instead of one interpreter round-trip per candidate (~6µs each)."
   "Start a raw-input minibuffer read."
   (completing-read prompt "minibuffer-empty-table" nil nil initial-input history accept-function))
 
+(defvar minibuffer-accepted-session nil
+  "The session whose answer is being dispatched RIGHT NOW (#387): the
+session that `minibuffer-accept` hands to its accept function. Set for
+that one call and nil after it — except when the accept function fails:
+its session then stays here until the next dispatch. That is harmless by
+construction: a prompt that keeps pending work (a confirm) TAKES its
+session first thing (minibuffer-take-answer), before any of its own work
+can fail, and a handler acts only on a session it has taken whose
+handler it is; a prompt that keeps no pending work need not take it. (No condition-case is put
+around an accept function for this: it would catch the editor's quit
+signal and re-raise it as another error, and the signal would be lost.)")
+
+(defun minibuffer-set-mark (name value)
+  "Write VALUE under NAME into the session of the question that is open
+(#387). Nothing happens when no question is open."
+  (let ((session (minibuffer-state-get)))
+    (if session
+      (minibuffer-state-set (hashmap-set session name value))
+      nil)))
+
+(defun minibuffer-take-answer ()
+  "The session whose answer is being dispatched right now (#387), handed
+out ONCE: nil when no answer is being dispatched. What a prompt wrote
+into its session (minibuffer-set-mark) is read from it — by the accept
+function that takes it, never by a handler called by hand."
+  (let ((session minibuffer-accepted-session))
+    (setq minibuffer-accepted-session nil)
+    session))
+
 (defun minibuffer-set-input (input)
   "Replace active input and refresh candidates."
   (let ((session (minibuffer-state-get)))
@@ -222,11 +251,17 @@ loop instead of one interpreter round-trip per candidate (~6µs each)."
                      (hashmap-get candidate "value")
                      (hashmap-get session "input"))))
         (if (or candidate (hashmap-get session "allow-input"))
-          (let ((accept-function (hashmap-get session "accept-function")))
-            (progn
-              (minibuffer-history-add-to (hashmap-get session "history") value)
-              (minibuffer-close)
-              (funcall accept-function value)))
+          (progn
+            ;; #387: the session that is being answered is known to its accept
+            ;; function for the length of that one call. No condition-case
+            ;; here: an error of the accept function — the editor's quit
+            ;; signal among them — must go on as it is.
+            (setq minibuffer-accepted-session session)
+            (minibuffer-history-add-to (hashmap-get session "history") value)
+            (minibuffer-close)
+            (funcall (hashmap-get session "accept-function") value)
+            (setq minibuffer-accepted-session nil)
+            t)
           (vertico-publish))))))
 
 (defun minibuffer-dispatch-key (key)
