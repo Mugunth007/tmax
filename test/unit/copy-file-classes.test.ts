@@ -19,184 +19,21 @@
  *   4. LINKS — a link is copied as its text; where it leads from the copy
  *      is said for each kind of text.
  *
- *   The two instants this platform leaves open are pinned at the end, by
- *   name (ADR-0331): the tests say what they are, not more.
+ *   What is left to the name of a path is pinned at the end and in
+ *   `copy-file-calls.test.ts`, by name (ADR-0331): the tests say what it
+ *   is, not more. The calls of the copy themselves — every made entry
+ *   written down before it is identified, the mode of a folder through a
+ *   descriptor, every byte written — are the tables of that file.
  */
 
-import { beforeAll, describe, test, expect } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, test, expect } from "bun:test";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { copy, copySync, readDestination, residueMessage, type CopyHooks, type CopyOp, type CopyOutcome } from "../../src/editor/api/file-ops.ts";
-import { createStartedEditor } from "../helpers/editor-fixture.ts";
+import { readDestination, residueMessage, type CopyHooks, type CopyOp } from "../../src/editor/api/file-ops.ts";
 
-// ── the sandbox ────────────────────────────────────────────────────────────
+// ── the harness: test/helpers/copy-file-sandbox.ts ─────────────────────────
 
-/** A private folder with one of every kind of component a destination can go through. */
-function sandbox(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tmax-369-classes-")));
-  const folder = (path: string): void => { mkdirSync(join(root, path), { recursive: true }); };
-  const file = (path: string, text: string): void => writeFileSync(join(root, path), text);
-  // The sources.
-  folder("src/inner");
-  file("src/note.txt", "the note");
-  file("src/inner/deep.txt", "deep");
-  symlinkSync("note.txt", join(root, "src", "link.txt"));
-  file("file.txt", "a plain file");
-  // The components.
-  folder("folder");
-  folder("else/deep");
-  folder("locked");
-  file("ordinary", "an ordinary file");
-  folder("..hidden/src");
-  file("..hidden/src/note.txt", "hidden note");
-  symlinkSync(join(root, "else/deep"), join(root, "link-to-folder"));
-  symlinkSync(join(root, "ordinary"), join(root, "link-to-ordinary"));
-  symlinkSync(join(root, "no-such-target"), join(root, "dangling"));
-  symlinkSync(join(root, "loop"), join(root, "loop"));
-  chmodSync(join(root, "locked"), 0o000);
-  return root;
-}
-
-/** Remove a sandbox, after opening every folder that was closed in it (a copy of a read-only source keeps its mode). */
-function drop(root: string): void {
-  const open = (dir: string): void => {
-    let names: string[];
-    try {
-      chmodSync(dir, 0o700);
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      if (lstatSync(join(dir, name)).isDirectory()) open(join(dir, name));
-    }
-  };
-  open(root);
-  rmSync(root, { recursive: true, force: true });
-}
-
-/** One entry as a string: what tells it from another entry at the same name, and what it holds. */
-function snapshot(root: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const walk = (dir: string, prefix: string): void => {
-    let names: string[];
-    try {
-      names = readdirSync(dir).sort();
-    } catch {
-      return; // a folder that cannot be read is an entry; it has no entries here
-    }
-    for (const name of names) {
-      const full = `${dir}/${name}`;
-      const rel = `${prefix}${name}`;
-      const st = lstatSync(full, { bigint: true });
-      const id = `${st.dev}:${st.ino}:${st.birthtimeNs}`;
-      const mode = (st.mode & 0o7777n).toString(8);
-      if (st.isSymbolicLink()) out.set(rel, `link ${id} ${mode} -> ${readlinkSync(full)}`);
-      else if (st.isDirectory()) {
-        out.set(rel, `folder ${id} ${mode}`);
-        walk(full, `${rel}/`);
-      } else {
-        let content: string;
-        try {
-          content = JSON.stringify(readFileSync(full, "utf8"));
-        } catch {
-          content = "unreadable";
-        }
-        out.set(rel, `file ${id} ${mode} ${content}`);
-      }
-    }
-  };
-  walk(root, "");
-  return out;
-}
-
-type Diff = { added: string[]; changed: string[]; removed: string[] };
-
-/** What changed under a folder between two snapshots. */
-function changes(before: Map<string, string>, after: Map<string, string>): Diff {
-  const added = [...after.keys()].filter((key) => !before.has(key)).sort();
-  const removed = [...before.keys()].filter((key) => !after.has(key)).sort();
-  const changed = [...before.keys()].filter((key) => after.has(key) && after.get(key) !== before.get(key)).sort();
-  return { added, changed, removed };
-}
-
-const NOTHING: Diff = { added: [], changed: [], removed: [] };
-
-/** Nothing of the sandbox changed, and nothing was added. */
-function expectUntouched(root: string, before: Map<string, string>): void {
-  expect(changes(before, snapshot(root))).toEqual(NOTHING);
-}
-
-// ── the two ways of the copy ───────────────────────────────────────────────
-
-type Args = { source: string; target: string; folder: boolean; parents: string[]; hooks?: CopyHooks };
-
-const DRIVERS: { name: "sync" | "async"; run: (args: Args) => CopyOutcome | Promise<CopyOutcome> }[] = [
-  { name: "sync", run: (args) => copySync(args.source, args.target, args.folder, args.parents, args.hooks) },
-  { name: "async", run: (args) => copy(args.source, args.target, args.folder, args.parents, args.hooks) },
-];
-
-/** One started editor for the whole file: the primitive keeps no state in it. */
-let ed: Awaited<ReturnType<typeof createStartedEditor>>;
-beforeAll(async () => {
-  ed = await createStartedEditor("");
-});
-
-/** The primitive `file-copy`, through its synchronous or its asynchronous way: what it answered. */
-async function callPrimitive(src: string, dest: string, way: "sync" | "async"): Promise<{ value?: unknown; error?: string }> {
-  const form = `(file-copy ${JSON.stringify(src)} ${JSON.stringify(dest)})`;
-  const answer = way === "sync" ? ed.getInterpreter().execute(form) : await ed.getInterpreter().executeAsync!(form);
-  if ((answer as { _tag?: string })._tag === "Left") return { error: String((answer as { left?: { message?: string } }).left?.message) };
-  return { value: (answer as { right?: { value: unknown } }).right?.value };
-}
-
-/** What `file-copy` decides before it calls a driver: where the destination leads. */
-function plan(src: string, dest: string): Args {
-  const source = realpathSync(src);
-  const where = readDestination(dest);
-  if (where.kind === "noPath") throw new Error(`the test's destination is no path: ${where.code}`);
-  return { source, target: where.target, folder: lstatSync(source).isDirectory(), parents: where.kind === "free" ? where.parents : [] };
-}
-
-const failure = (code: string): Error & { code: string } => Object.assign(new Error(code), { code });
-
-/** The path a call is about. */
-function pathOf(call: CopyOp): string {
-  return "path" in call ? call.path : "to" in call ? call.to : "";
-}
-
-/** Act before the n-th call of kind `op` on `path`. */
-function actBefore(op: CopyOp["op"], path: string, act: () => void, nth = 1): CopyHooks {
-  let seen = 0;
-  return {
-    before(call) {
-      if (call.op !== op || pathOf(call) !== path) return;
-      seen += 1;
-      if (seen === nth) act();
-    },
-  };
-}
-
-/** Record every call the copy makes, in order. */
-function recorder(): { hooks: CopyHooks; ops: () => CopyOp[] } {
-  const ops: CopyOp[] = [];
-  return { hooks: { before: (call) => { ops.push(call); } }, ops: () => ops };
-}
-
-/** Every call a copy can make. A call that moves or writes onto a name is not among them, and none stages. */
-const THE_CALLS_OF_A_COPY = new Set<string>([
-  "mkdir", "open", "fdentry", "copyInto", "fchmod", "close", "link", "readdir", "lstat", "readlink", "chmod", "unlink", "rmdir",
-]);
-
-/** A source folder with `a.txt`, `b.txt` and `c.txt` (the copy makes them in that order). */
-function abc(root: string): string {
-  mkdirSync(join(root, "abc"));
-  writeFileSync(join(root, "abc", "a.txt"), "aaa");
-  writeFileSync(join(root, "abc", "b.txt"), "bbb");
-  writeFileSync(join(root, "abc", "c.txt"), "ccc");
-  return join(root, "abc");
-}
+import { abc, actBefore, callPrimitive, changes, drop, DRIVERS, expectUntouched, failure, pathOf, plan, recorder, relativeTo, sandbox, snapshot, THE_CALLS_OF_A_COPY, callTheCommand } from "../helpers/copy-file-sandbox.ts";
 
 // ── 1. kernel path semantics ───────────────────────────────────────────────
 
@@ -377,14 +214,19 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
           const kinds = ops().map((call) => call.op);
           for (const kind of kinds) expect(THE_CALLS_OF_A_COPY.has(kind), kind).toBe(true);
           if (sourceKind === "file") {
-            // Made through a descriptor of its own; its mode put on through the same descriptor.
-            expect(kinds).toEqual(["lstat", "open", "fdentry", "copyInto", "fchmod", "close"]);
+            // Made through a descriptor of its own, identified through it, its bytes written
+            // one block at a time, its mode put on through the same descriptor.
+            // (The file is shorter than a block: one block read, one written, then the read that meets the end.)
+            expect(kinds).toEqual(["lstat", "open", "fdentry", "openRead", "read", "write", "read", "close", "fchmod", "close"]);
           } else {
-            // The destination folder: made, then identified, then filled.
-            expect(kinds.slice(0, 3)).toEqual(["lstat", "mkdir", "lstat"]);
+            // The destination folder: made, then opened and identified through the descriptor, then filled.
+            expect(kinds.slice(0, 5)).toEqual(["lstat", "mkdir", "opendir", "fdentry", "close"]);
             expect(kinds).toContain("open");
             expect(kinds).toContain("link");
           }
+          // No call acts on a folder by name alone: a mode goes through a descriptor.
+          expect(kinds).not.toContain("chmod");
+          expect(kinds).not.toContain("copyInto");
           expect(readdirSync(root).filter((name) => name.includes("tmax-copy"))).toEqual([]);
         } finally {
           drop(root);
@@ -412,12 +254,15 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
       try {
         const source = abc(root);
         const target = join(root, "the-copy");
-        // The copy fails on c.txt; the undo removes b.txt, then a.txt, then is about to remove the folder.
+        // The copy fails on c.txt; the undo removes a.txt and b.txt; then, right before the
+        // folder's own removal, a file is put into it.
+        let acted = 0;
         const hooks: CopyHooks = { before: (call) => {
           if (call.op === "open" && call.path === join(target, "c.txt")) throw failure("EIO");
-          if (call.op === "unlink" && call.path === join(target, "b.txt")) writeFileSync(join(target, "user.txt"), "user");
+          if (call.op === "rmdir" && call.path === target) { writeFileSync(join(target, "user.txt"), "user"); acted += 1; }
         } };
         expect(await driver.run({ ...plan(source, target), hooks })).toEqual({ ok: false, residue: [target] });
+        expect(acted, "the hook acted at the folder's removal").toBe(1);
         expect(readdirSync(target)).toEqual(["user.txt"]);
         expect(readFileSync(join(target, "user.txt"), "utf8")).toBe("user");
       } finally {
@@ -432,13 +277,14 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
         const dest = join(root, "p1", "p2", "the-copy");
         const p1 = join(root, "p1");
         const p2 = join(root, "p1", "p2");
-        // The copy fails on its first file. In the undo, the second look at p2 is the first look of the
-        // undo: p2 (with the copy inside) is moved away by its name, and another folder is put there.
+        // The copy fails on its first file. A folder is not looked at by name on the way forward
+        // (it is identified through its descriptor); the first look at p2 by name is the undo's:
+        // p2 (with the copy inside) is moved away by its name, and another folder is put there.
         let looks = 0;
         const hooks: CopyHooks = { before: (call) => {
           if (call.op === "open") throw failure("EIO");
           if (call.op === "lstat" && call.path === p2) looks += 1;
-          if (call.op === "lstat" && call.path === p2 && looks === 2) { renameSync(p2, join(root, "moved-away")); mkdirSync(p2); }
+          if (call.op === "lstat" && call.path === p2 && looks === 1) { renameSync(p2, join(root, "moved-away")); mkdirSync(p2); }
         } };
         // p1 is the copy's, and holds somebody's p2: it stays, and is said.
         expect(await driver.run({ ...plan(source, dest), hooks })).toEqual({ ok: false, residue: [p1] });
@@ -449,7 +295,7 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
       }
     });
 
-    test(`${driver.name}: the destination folder replaced by somebody else's before its final mode is put on: the mode is not put on the replacement`, async () => {
+    test(`${driver.name}: the destination folder replaced by somebody else's before its final mode is put on: the replacement keeps its mode, and the copy fails`, async () => {
       const root = sandbox();
       try {
         const source = join(root, "read-only");
@@ -459,13 +305,13 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
         chmodSync(source, 0o555);
         const target = join(root, "the-copy");
         const moved = join(root, "moved-away");
-        // The second look at the destination folder is the one before its final mode.
-        const act = actBefore("lstat", target, () => { renameSync(target, moved); mkdirSync(target, 0o755); }, 2);
-        const { hooks: log, ops } = recorder();
-        const outcome = await driver.run({ ...plan(source, target), hooks: { before: (call) => { act.before?.(call); log.before?.(call); } } });
-        expect(outcome).toEqual({ ok: true });
-        expect(ops().filter((call) => call.op === "chmod" && call.path === target)).toEqual([]);
+        // The destination folder is opened once to be identified; the second open is for its final mode.
+        const act = actBefore("opendir", target, () => { renameSync(target, moved); mkdirSync(target, 0o755); }, 2);
+        const outcome = await driver.run({ ...plan(source, target), hooks: act });
+        // The copy fails; the replacement is as it was put; nothing of the copy is reported under the destination.
+        expect(outcome).toEqual({ ok: false, residue: [] });
         expect(lstatSync(target).mode & 0o777).toBe(0o755);
+        expect(readdirSync(target)).toEqual([]);
       } finally {
         drop(root);
       }
@@ -586,7 +432,7 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
       const root = sandbox();
       try {
         const target = join(root, "the-copy");
-        const hooks = actBefore("copyInto", "", () => { throw failure("ENOSPC"); });
+        const hooks = actBefore("write", "", () => { throw failure("ENOSPC"); });
         expect(await driver.run({ ...plan(join(root, "file.txt"), target), hooks })).toEqual({ ok: false, residue: [] });
         expect(readdirSync(root).includes("the-copy")).toBe(false);
       } finally {
@@ -607,8 +453,8 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
         const target = join(root, "the-copy");
         const args = plan(source, target);
         const before = snapshot(root);
-        // The deepest folder gets its mode; the next mode (of `one`) fails.
-        const hooks = actBefore("chmod", join(target, "one"), () => { throw failure("EIO"); });
+        // The deepest folder (`one/two`) gets its mode; the next mode (of `one`) fails.
+        const hooks = actBefore("fchmod", "", () => { throw failure("EIO"); }, 2);
         try {
           expect(await driver.run({ ...args, hooks })).toEqual({ ok: false, residue: [] });
           expectUntouched(root, before);
@@ -635,7 +481,7 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
         const args = plan(source, target);
         const before = snapshot(root);
         // The inner folder has its read-only mode; the mode of the root fails.
-        const hooks = actBefore("chmod", target, () => { throw failure("EIO"); });
+        const hooks = actBefore("fchmod", "", () => { throw failure("EIO"); }, 2);
         try {
           expect(await driver.run({ ...args, hooks })).toEqual({ ok: false, residue: [] });
           expectUntouched(root, before);
@@ -714,13 +560,11 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
     }
   });
 
-  test("through the T-Lisp command: an error of the primitive is shown after the command's own words — the way a copy that left something behind is named", async () => {
+  test("through the T-Lisp command: an error of the primitive is shown after the command's own words (the inside-source error)", async () => {
     const root = sandbox();
     try {
       // The one error the primitive answers without a hook: a destination inside the source.
-      ed.getInterpreter().execute(`(require-module editor/commands/file-ops)`);
-      ed.getInterpreter().execute(`(funcall "copy-file-do" "${join(root, "src")}" "${join(root, "src", "x")}")`);
-      const status = String(ed.getState().statusMessage ?? "");
+      const status = await callTheCommand(join(root, "src"), join(root, "src", "x"));
       expect(status).toContain("copy-file: failed to copy");
       expect(status).toContain("inside the source");
     } finally {
@@ -728,21 +572,13 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
     }
   });
 
-  test("the message of a copy that left something behind names what stayed, and the primitive answers it as an error, not as a false", () => {
+  test("the message of a copy that left something behind names what stayed (the formatter; the primitive and the command are asked in copy-file-calls.test.ts)", () => {
     expect(residueMessage(["/a/b", "/a"])).toBe("file-copy: the copy failed and could not be removed — left behind: /a/b, /a");
   });
 });
 
 // ── 4. links ───────────────────────────────────────────────────────────────
 
-/** A relative spelling of `to` from the folder `from`. */
-function relativeTo(from: string, to: string): string {
-  const a = from.split("/").filter(Boolean);
-  const b = to.split("/").filter(Boolean);
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
-  return [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/") || ".";
-}
 
 describe("#369 class 4 — a link is copied as its text; where it leads from the copy is said for each kind of text", () => {
   /** A link of the source, at `at` (inside the source), and whether it leads to the ORIGINAL or to the COPY once it is copied. */
@@ -779,7 +615,7 @@ describe("#369 class 4 — a link is copied as its text; where it leads from the
 
 // ── the two instants this platform leaves open ─────────────────────────────
 
-describe("#369 — the two instants Bun gives no call for (ADR-0331), pinned as what they are", () => {
+describe("#369 — what is left to the name of a path (ADR-0331): two of the three, pinned as what they are", () => {
   for (const driver of DRIVERS) {
     test(`${driver.name}: a folder of the copy removed and replaced between the call that makes it and the call that identifies it is filled as if it were the copy`, async () => {
       const root = sandbox();
@@ -787,7 +623,7 @@ describe("#369 — the two instants Bun gives no call for (ADR-0331), pinned as 
         const source = abc(root);
         const target = join(root, "the-copy");
         let foreign: bigint | undefined;
-        const hooks = actBefore("lstat", target, () => { rmSync(target, { recursive: true }); mkdirSync(target); foreign = lstatSync(target, { bigint: true }).ino; });
+        const hooks = actBefore("opendir", target, () => { rmSync(target, { recursive: true }); mkdirSync(target); foreign = lstatSync(target, { bigint: true }).ino; });
         expect(await driver.run({ ...plan(source, target), hooks })).toEqual({ ok: true });
         expect(lstatSync(target, { bigint: true }).ino).toBe(foreign as bigint);
         expect(readdirSync(target).sort()).toEqual(["a.txt", "b.txt", "c.txt"]);

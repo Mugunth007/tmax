@@ -119,12 +119,29 @@ export function readDestination(dest: string): Destination {
   }
   // No `..` can follow a missing component here, so `join` folds nothing.
   const target = join(current, last);
-  if (missing) return { kind: "free", target, parents, folderAsked: /\/$/.test(dest) };
+  const folderAsked = /\/$/.test(dest);
+  if (missing) return { kind: "free", target, parents, folderAsked };
+  let entry: fs.Stats;
   try {
-    fs.lstatSync(target);
+    entry = fs.lstatSync(target);
   } catch (error) {
-    if (codeOf(error) === "ENOENT") return { kind: "free", target, parents, folderAsked: /\/$/.test(dest) };
+    if (codeOf(error) === "ENOENT") return { kind: "free", target, parents, folderAsked };
     return { kind: "noPath", code: codeOf(error) };
+  }
+  // A trailing separator asks for a FOLDER. Measured on macOS: `stat` of a
+  // plain file written with one answers ENOTDIR; of a link that leads
+  // nowhere, ENOENT; of a link to a plain file, the file itself. The
+  // reader answers as `stat` does; in every case an entry has the name.
+  if (folderAsked) {
+    if (entry.isSymbolicLink()) {
+      try {
+        fs.statSync(target);
+      } catch (error) {
+        return { kind: "noPath", code: codeOf(error) };
+      }
+    } else if (!entry.isDirectory()) {
+      return { kind: "noPath", code: "ENOTDIR" };
+    }
   }
   return { kind: "taken", target };
 }
@@ -141,37 +158,41 @@ function destinationInsideSource(source: string, dest: string): boolean {
 
 // ── #369: how a copy is made ───────────────────────────────────────────────
 //
-// One procedure decides every call (`copySteps`); two drivers perform the
-// calls, one with the synchronous functions and one with the promise
-// functions. A test can act before any call through the hook of a driver.
+// One procedure decides every call (`copySteps`): what is made, in what
+// order the bytes are read and written, and what the undo does. Two
+// drivers perform the calls, one with the synchronous functions of `fs`
+// and one with the promise functions; neither decides anything. A test
+// can act before any call, or answer for it (`CopyHooks`).
 //
-// Three rules, each closed as a class:
+// Three rules:
 //
-// 1. NOTHING IS EVER WRITTEN OVER AN ENTRY. Every entry of the copy is made
-//    with a call that refuses a taken name in the kernel: `mkdir` for a
-//    folder, `open` with `wx` for a file, `symlink` for a link. Nothing is
-//    moved onto a name and nothing is copied onto a name. So no other
-//    process can put an entry between a check and a write: there is no
-//    check before a write.
-// 2. A FAILED COPY REMOVES WHAT IT MADE, AND ONLY THAT. Every entry the
-//    copy made is written down, before anything more is done with it, with
-//    what identifies it (device, inode, time of birth). The undo removes
-//    an entry only while it is still that entry; an entry somebody else
-//    put at the name, or put INTO a folder of the copy, is left alone.
-//    An entry whose identity could not be read is not removed: it is
-//    reported. So is every entry that could not be removed.
-// 3. THE COPY IS ALL THERE OR REPORTED. A folder is filled entry by entry,
-//    so another process can see a copy half-way (as with `cp -R`); a
-//    failure then removes what was made (rule 2), and the outcome names
-//    what stayed.
+// 1. NO ENTRY IS WRITTEN OVER. Every entry of the copy is made by a call
+//    that refuses a taken name in the kernel: `mkdir` for a folder,
+//    `open` with `wx` for a file, `symlink` for a link. The copy has no
+//    call that moves anything onto a name and none that copies onto a
+//    name: there is no look before a write that another process could
+//    slip an entry into.
+// 2. EVERY ENTRY MADE IS WRITTEN DOWN FIRST (`note`), before the call
+//    that identifies it. An entry whose identity was not read is not
+//    removed by the undo, and is reported. An entry is removed only
+//    while it is still the entry the copy made (same device, inode and
+//    time of birth); an entry somebody else put at the name is left
+//    alone, and so is whatever somebody put into a folder of the copy.
+// 3. THE MODE OF A MADE FOLDER IS PUT ON THROUGH A DESCRIPTOR of that
+//    folder (`modeOf`): the folder is opened, identified through the
+//    descriptor, and changed through the same descriptor — so the folder
+//    changed is the folder identified, whatever sits at the name later.
+//    A file is identified and given its mode through the descriptor its
+//    own `open` gave.
 //
-// The limits, named (ADR-0331): (a) the identity of a made FOLDER or LINK
-// is read in the call after the call that makes it — one removed and
-// replaced in that instant would be filled, or reported, as if it were
-// the copy; a made FILE is identified through the descriptor its own
-// `open` gave, which has no such instant; (b) "is it still my entry" and
-// "remove it" are two calls — an entry replaced between them would be
-// removed. Bun gives no call that makes them one.
+// What is left to the name of a path, and said in ADR-0331: (a) a folder
+// or a link is identified in the call after the call that makes it — one
+// removed and replaced in that instant is taken for the copy's; (b) a
+// child is reached through the name of its parent — a parent replaced in
+// the meantime is filled; (c) "is it still my entry" and "remove it" are
+// two calls (`unlink` and `rmdir` work by name only) — an entry replaced
+// between them is removed. A folder that is not empty is never removed
+// (`rmdir` refuses it).
 
 /** One entry of a tree: what tells it from another entry at the same name. */
 export interface Entry {
@@ -184,42 +205,54 @@ export interface Entry {
   mode: number;
 }
 
-/** A file the copy made and holds open: its descriptor, and its handle under the asynchronous driver. */
+/** An open file or folder of the copy: its descriptor, and its handle under the asynchronous driver. */
 export interface Opened {
   fd: number;
   handle?: fs.promises.FileHandle;
 }
 
-/** One call the copy makes. The drivers perform it; a hook can act before it. */
+/** One call the copy makes. A driver performs it; a hook can act before it or answer for it. */
 export type CopyOp =
   | { op: "mkdir"; path: string; mode: number }
+  | { op: "opendir"; path: string }
   | { op: "open"; path: string; mode: number }
   | { op: "fdentry"; file: Opened }
-  | { op: "copyInto"; from: string; file: Opened }
   | { op: "fchmod"; file: Opened; mode: number }
   | { op: "close"; file: Opened }
   | { op: "link"; text: string; to: string }
+  | { op: "openRead"; path: string }
+  | { op: "read"; source: Opened; block: Buffer }
+  | { op: "write"; file: Opened; block: Buffer; offset: number; length: number }
   | { op: "readdir"; path: string }
   | { op: "lstat"; path: string }
   | { op: "readlink"; path: string }
-  | { op: "chmod"; path: string; mode: number }
   | { op: "unlink"; path: string }
   | { op: "rmdir"; path: string };
 
-/** What a copy ended in. `residue` names the entries the copy made and could not remove, or cannot tell from another's. */
+/** What a copy ended in. `residue` names the entries the copy made and did not remove. */
 export type CopyOutcome = { ok: true } | { ok: false; residue: string[] };
 
-/** Called before each call of the copy. What it throws is that call's failure. */
 export interface CopyHooks {
+  /** Called before each call of the copy. What it throws is that call's failure. */
   before?(op: CopyOp): void | Promise<void>;
+  /** Answers FOR a call: returns what the call is to answer. `perform` is the real call. */
+  answer?(op: CopyOp, perform: () => unknown): unknown;
 }
 
-/** An entry this copy made. `id` is null when its identity could not be read. */
+/**
+ * Hooks every copy made by the primitive runs with. For the tests: they
+ * are the only way to make the primitive answer a copy that left
+ * something behind, so that the primitive and the command can be asked
+ * what they say about it. Nothing sets them outside a test.
+ */
+export const copyHooks: CopyHooks = {};
+
+/** An entry this copy made. `id` is null when its identity was not read. */
 interface Made {
   path: string;
   id: Entry | null;
   folder: boolean;
-  /** For a folder: the mode of the folder it copies, put on when its content is in. */
+  /** For a folder that copies one: the mode of that folder, put on when its content is in. */
   finalMode?: number;
 }
 
@@ -246,17 +279,13 @@ export function* copySteps(source: string, target: string, sourceIsFolder: boole
         if (codeOf(error) === "EEXIST") continue;
         throw error;
       }
-      const id = (yield { op: "lstat", path: parent }) as Entry;
-      made.push({ path: parent, id, folder: true });
+      yield* note(made, { path: parent, id: null, folder: true });
     }
     yield* fill(source, target, sourceIsFolder, made);
-    // The folders get the mode of the folders they copy, the deepest first,
-    // once they are full — and only while each is still the folder the copy
-    // made. A folder that was made with that mode already is left alone.
+    // The folders get the mode of the folders they copy, the deepest first, once they are full.
     for (const entry of [...made].reverse()) {
       if (entry.finalMode === undefined || entry.id === null || entry.id.mode === entry.finalMode) continue;
-      const now = (yield { op: "lstat", path: entry.path }) as Entry;
-      if (sameEntry(now, entry.id)) yield { op: "chmod", path: entry.path, mode: entry.finalMode };
+      yield* modeOf(entry, entry.finalMode);
     }
     return { ok: true };
   } catch (error) {
@@ -269,9 +298,7 @@ export function* copySteps(source: string, target: string, sourceIsFolder: boole
       if (!entry.folder || entry.id === null) continue;
       try {
         const now = (yield { op: "lstat", path: entry.path }) as Entry;
-        if (sameEntry(now, entry.id) && (now.mode & 0o700) !== 0o700) {
-          yield { op: "chmod", path: entry.path, mode: now.mode | 0o700 };
-        }
+        if (sameEntry(now, entry.id) && (now.mode & 0o700) !== 0o700) yield* modeOf(entry, now.mode | 0o700);
       } catch {
         // Not opened: said in the next round, where the entry is removed or reported.
       }
@@ -306,20 +333,57 @@ export function* copySteps(source: string, target: string, sourceIsFolder: boole
   }
 }
 
-/** Make `to` the copy of `from`, entry by entry, and write down what is made before anything more is done with it. */
+/**
+ * Write an entry the copy just made down — FIRST, before anything else is
+ * done with it — then read its identity. When the identity cannot be read
+ * the copy fails: the undo does not remove what it cannot tell from
+ * another's, and reports it.
+ */
+function* note(made: Made[], entry: Made): Generator<CopyOp, void, unknown> {
+  made.push(entry);
+  if (entry.folder) {
+    // Opened as a folder, a link not followed: what is identified is the folder at the name.
+    const dir = (yield { op: "opendir", path: entry.path }) as Opened;
+    try {
+      entry.id = (yield { op: "fdentry", file: dir }) as Entry;
+    } finally {
+      yield { op: "close", file: dir };
+    }
+  } else {
+    entry.id = (yield { op: "lstat", path: entry.path }) as Entry;
+  }
+}
+
+/**
+ * Put `mode` on the folder `entry` — through a descriptor of that folder:
+ * it is opened, identified through the descriptor, and changed through the
+ * same descriptor. Is the folder at the name not the one the copy made,
+ * nothing is changed and the copy fails.
+ */
+function* modeOf(entry: Made, mode: number): Generator<CopyOp, void, unknown> {
+  const dir = (yield { op: "opendir", path: entry.path }) as Opened;
+  try {
+    const opened = (yield { op: "fdentry", file: dir }) as Entry;
+    if (entry.id === null || !sameEntry(opened, entry.id)) throw new Error("file-copy: the folder is not the one the copy made");
+    yield { op: "fchmod", file: dir, mode };
+  } finally {
+    yield { op: "close", file: dir };
+  }
+}
+
+/** Make `to` the copy of `from`, entry by entry. */
 function* fill(from: string, to: string, folder: boolean, made: Made[]): Generator<CopyOp, void, unknown> {
   const source = (yield { op: "lstat", path: from }) as Entry;
   if (!folder) {
     // `wx`: made only when no entry has the name (the kernel refuses EEXIST).
     const file = (yield { op: "open", path: to, mode: source.mode }) as Opened;
-    // Written down before anything else is done with it: were the next call
-    // to fail, the undo could not tell the file from another's — and says so.
-    const mine: Made = { path: to, id: null, folder: false };
-    made.push(mine);
     try {
-      // Through the descriptor: the identity of THIS file, whoever puts what at the name.
+      // Written down first (identity not read yet), then identified through
+      // the descriptor: the identity of THIS file, whoever puts what at the name.
+      const mine: Made = { path: to, id: null, folder: false };
+      made.push(mine);
       mine.id = (yield { op: "fdentry", file }) as Entry;
-      yield { op: "copyInto", from, file };
+      yield* transfer(from, file);
       // `open` lets the umask take bits away: the mode of the source is put on.
       yield { op: "fchmod", file, mode: source.mode };
     } finally {
@@ -329,8 +393,7 @@ function* fill(from: string, to: string, folder: boolean, made: Made[]): Generat
   }
   // Made with the owner's permissions on, so that it can be filled; the mode of its source comes at the end.
   yield { op: "mkdir", path: to, mode: source.mode | 0o700 };
-  const id = (yield { op: "lstat", path: to }) as Entry;
-  made.push({ path: to, id, folder: true, finalMode: source.mode });
+  yield* note(made, { path: to, id: null, folder: true, finalMode: source.mode });
   const names = ((yield { op: "readdir", path: from }) as string[]).sort();
   for (const name of names) {
     const childFrom = `${from}${sep}${name}`;
@@ -340,14 +403,42 @@ function* fill(from: string, to: string, folder: boolean, made: Made[]): Generat
       // The target text as it is: not followed (no loop, nothing outside pulled in).
       const text = (yield { op: "readlink", path: childFrom }) as string;
       yield { op: "link", text, to: childTo };
-      const linkId = (yield { op: "lstat", path: childTo }) as Entry;
-      made.push({ path: childTo, id: linkId, folder: false });
+      yield* note(made, { path: childTo, id: null, folder: false });
     } else if (child.folder) {
       yield* fill(childFrom, childTo, true, made);
     } else if (child.file) {
       yield* fill(childFrom, childTo, false, made);
     }
     // A pipe, a socket or a device is not copied (ADR-0331).
+  }
+}
+
+/** One block of a file at a time; every byte read is written before the next is. */
+const BLOCK = 1 << 20;
+
+/**
+ * Write the content of `from` into the open file `file`. The loop lives
+ * here, once, for both drivers: each answers only how many bytes it read
+ * or wrote. A write that makes no progress, or claims more than was
+ * asked, fails the copy: the file would be wrong, or the loop would not end.
+ */
+function* transfer(from: string, file: Opened): Generator<CopyOp, void, unknown> {
+  const source = (yield { op: "openRead", path: from }) as Opened;
+  try {
+    const block = Buffer.allocUnsafe(BLOCK);
+    for (;;) {
+      const read = (yield { op: "read", source, block }) as number;
+      if (read <= 0) break;
+      for (let offset = 0; offset < read;) {
+        const written = (yield { op: "write", file, block, offset, length: read - offset }) as number;
+        if (!(written > 0) || written > read - offset) {
+          throw Object.assign(new Error("file-copy: a write of the copy made no progress"), { code: "EIO" });
+        }
+        offset += written;
+      }
+    }
+  } finally {
+    yield { op: "close", file: source };
   }
 }
 
@@ -364,102 +455,87 @@ function entryOf(stat: fs.Stats | fs.BigIntStats): Entry {
   };
 }
 
-/** Copy the content of `from` into the open file `to`, a block at a time. */
-const BLOCK = 1 << 20;
+/** Open a folder as what it is — a folder, a link not followed. */
+const FOLDER_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
 
-/** The synchronous driver: every call with the synchronous functions of fs. */
+/** The synchronous driver: every call with the synchronous functions of fs. It decides nothing. */
 export function copySync(source: string, target: string, sourceIsFolder: boolean, parents: string[] = [], hooks: CopyHooks = {}): CopyOutcome {
   const steps = copySteps(source, target, sourceIsFolder, parents);
+  const perform = (op: CopyOp): unknown => {
+    switch (op.op) {
+      case "mkdir": fs.mkdirSync(op.path, op.mode); return undefined;
+      case "opendir": return { fd: fs.openSync(op.path, FOLDER_FLAGS) };
+      case "open": return { fd: fs.openSync(op.path, "wx", op.mode) };
+      case "fdentry": return entryOf(fs.fstatSync(op.file.fd, { bigint: true }));
+      case "fchmod": fs.fchmodSync(op.file.fd, op.mode); return undefined;
+      case "close": fs.closeSync(op.file.fd); return undefined;
+      case "link": fs.symlinkSync(op.text, op.to); return undefined;
+      case "openRead": return { fd: fs.openSync(op.path, "r") };
+      case "read": return fs.readSync(op.source.fd, op.block, 0, op.block.length, null);
+      case "write": return fs.writeSync(op.file.fd, op.block, op.offset, op.length);
+      case "readdir": return fs.readdirSync(op.path);
+      case "lstat": return entryOf(fs.lstatSync(op.path, { bigint: true }));
+      case "readlink": return fs.readlinkSync(op.path);
+      case "unlink": fs.unlinkSync(op.path); return undefined;
+      case "rmdir": fs.rmdirSync(op.path); return undefined;
+    }
+  };
   let step = steps.next();
   while (!step.done) {
     const op = step.value;
     try {
-      hooks.before?.(op);
-      switch (op.op) {
-        case "mkdir": fs.mkdirSync(op.path, op.mode); break;
-        case "open": step = steps.next({ fd: fs.openSync(op.path, "wx", op.mode) }); continue;
-        case "fdentry": step = steps.next(entryOf(fs.fstatSync(op.file.fd, { bigint: true }))); continue;
-        case "copyInto": {
-          const from = fs.openSync(op.from, "r");
-          try {
-            const block = Buffer.allocUnsafe(BLOCK);
-            for (;;) {
-              const read = fs.readSync(from, block, 0, BLOCK, null);
-              if (read === 0) break;
-              for (let written = 0; written < read;) {
-                written += fs.writeSync(op.file.fd, block, written, read - written);
-              }
-            }
-          } finally {
-            fs.closeSync(from);
-          }
-          break;
-        }
-        case "fchmod": fs.fchmodSync(op.file.fd, op.mode); break;
-        case "close": fs.closeSync(op.file.fd); break;
-        case "link": fs.symlinkSync(op.text, op.to); break;
-        case "readdir": step = steps.next(fs.readdirSync(op.path)); continue;
-        case "lstat": step = steps.next(entryOf(fs.lstatSync(op.path, { bigint: true }))); continue;
-        case "readlink": step = steps.next(fs.readlinkSync(op.path)); continue;
-        case "chmod": fs.chmodSync(op.path, op.mode); break;
-        case "unlink": fs.unlinkSync(op.path); break;
-        case "rmdir": fs.rmdirSync(op.path); break;
-      }
+      const answer = hooks.answer ? hooks.answer(op, () => { hooks.before?.(op); return perform(op); }) : (hooks.before?.(op), perform(op));
+      step = steps.next(answer);
     } catch (error) {
       step = steps.throw(error);
-      continue;
     }
-    step = steps.next();
   }
   return step.value;
 }
 
-/** The asynchronous driver: the same calls, in the same order, with the promise functions of fs. */
+/** The asynchronous driver: the same calls, in the same order, with the promise functions of fs. It decides nothing. */
 export async function copy(source: string, target: string, sourceIsFolder: boolean, parents: string[] = [], hooks: CopyHooks = {}): Promise<CopyOutcome> {
   const steps = copySteps(source, target, sourceIsFolder, parents);
+  const perform = async (op: CopyOp): Promise<unknown> => {
+    switch (op.op) {
+      case "mkdir": await fs.promises.mkdir(op.path, op.mode); return undefined;
+      case "opendir": {
+        const handle = await fs.promises.open(op.path, FOLDER_FLAGS);
+        return { fd: handle.fd, handle };
+      }
+      case "open": {
+        const handle = await fs.promises.open(op.path, "wx", op.mode);
+        return { fd: handle.fd, handle };
+      }
+      case "fdentry": return entryOf(await op.file.handle!.stat({ bigint: true }));
+      case "fchmod": await op.file.handle!.chmod(op.mode); return undefined;
+      case "close": await op.file.handle!.close(); return undefined;
+      case "link": await fs.promises.symlink(op.text, op.to); return undefined;
+      case "openRead": {
+        const handle = await fs.promises.open(op.path, "r");
+        return { fd: handle.fd, handle };
+      }
+      case "read": return (await op.source.handle!.read(op.block, 0, op.block.length, null)).bytesRead;
+      case "write": return (await op.file.handle!.write(op.block, op.offset, op.length)).bytesWritten;
+      case "readdir": return fs.promises.readdir(op.path);
+      case "lstat": return entryOf(await fs.promises.lstat(op.path, { bigint: true }));
+      case "readlink": return fs.promises.readlink(op.path);
+      case "unlink": await fs.promises.unlink(op.path); return undefined;
+      case "rmdir": await fs.promises.rmdir(op.path); return undefined;
+    }
+  };
   let step = steps.next();
   while (!step.done) {
     const op = step.value;
     try {
-      await hooks.before?.(op);
-      switch (op.op) {
-        case "mkdir": await fs.promises.mkdir(op.path, op.mode); break;
-        case "open": {
-          const handle = await fs.promises.open(op.path, "wx", op.mode);
-          step = steps.next({ fd: handle.fd, handle });
-          continue;
-        }
-        case "fdentry": step = steps.next(entryOf(await op.file.handle!.stat({ bigint: true }))); continue;
-        case "copyInto": {
-          const from = await fs.promises.open(op.from, "r");
-          try {
-            const block = Buffer.allocUnsafe(BLOCK);
-            for (;;) {
-              const { bytesRead } = await from.read(block, 0, BLOCK, null);
-              if (bytesRead === 0) break;
-              // Written through the handle, in order: each write waits for the one before.
-              await op.file.handle!.write(block, 0, bytesRead);
-            }
-          } finally {
-            await from.close();
-          }
-          break;
-        }
-        case "fchmod": await op.file.handle!.chmod(op.mode); break;
-        case "close": await op.file.handle!.close(); break;
-        case "link": await fs.promises.symlink(op.text, op.to); break;
-        case "readdir": step = steps.next(await fs.promises.readdir(op.path)); continue;
-        case "lstat": step = steps.next(entryOf(await fs.promises.lstat(op.path, { bigint: true }))); continue;
-        case "readlink": step = steps.next(await fs.promises.readlink(op.path)); continue;
-        case "chmod": await fs.promises.chmod(op.path, op.mode); break;
-        case "unlink": await fs.promises.unlink(op.path); break;
-        case "rmdir": await fs.promises.rmdir(op.path); break;
-      }
+      const run = async (): Promise<unknown> => {
+        await hooks.before?.(op);
+        return perform(op);
+      };
+      step = steps.next(await (hooks.answer ? hooks.answer(op, run) : run()));
     } catch (error) {
       step = steps.throw(error);
-      continue;
     }
-    step = steps.next();
   }
   return step.value;
 }
@@ -789,13 +865,13 @@ export function createFileOps(
       createValidationError('ConstraintViolation', residueMessage(residue), 'dest', destArg.value, 'a destination where a failed copy leaves nothing');
 
     if (isAsyncMode(context)) {
-      return Either.right(createPromise(copy(realSource, target, sourceIsFolder, where.parents).then((outcome) => {
+      return Either.right(createPromise(copy(realSource, target, sourceIsFolder, where.parents, copyHooks).then((outcome) => {
         if (!outcome.ok && outcome.residue.length > 0) throw residueError(outcome.residue);
         return createBoolean(outcome.ok);
       })));
     }
 
-    const outcome = copySync(realSource, target, sourceIsFolder, where.parents);
+    const outcome = copySync(realSource, target, sourceIsFolder, where.parents, copyHooks);
     if (!outcome.ok && outcome.residue.length > 0) return Either.left(residueError(outcome.residue));
     return Either.right(createBoolean(outcome.ok));
   });

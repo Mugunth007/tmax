@@ -15,7 +15,7 @@ it.
 | The destination rules stay: refuse a destination entry of that name, link or not; refuse a source changed after the prompt opened | Unchanged (`copy-file-do` and `dired-copy-accept`). |
 | Say what happens with a link inside the folder, and test it | A link INSIDE the folder is copied as a link and is not followed: no loop, and nothing outside the folder is pulled in. Its target text is copied as it is (as `cp -R` does). A link written with a relative target that stays inside the folder leads to the COPY; one written with an absolute target keeps naming the file it named (the original). |
 | Say what happens with a folder inside its own destination, and refuse it | A destination that is the source or inside it is refused: "the destination is inside the source". It is judged on the real paths, so a link on the way is seen. |
-| Tests for each case | `test/unit/copy-file-folder.test.ts`, the tables of `test/unit/copy-file-classes.test.ts`, and two primitive tests in `test/unit/file-primitives.test.ts`. |
+| Tests for each case | `test/unit/copy-file-folder.test.ts`, the tables of `test/unit/copy-file-classes.test.ts` and `test/unit/copy-file-calls.test.ts` (their harness is `test/helpers/copy-file-sandbox.ts`), and two primitive tests in `test/unit/file-primitives.test.ts`. |
 
 More rules of the copy, taken because the issue left them open:
 
@@ -26,8 +26,10 @@ More rules of the copy, taken because the issue left them open:
   `.` and `..` needing a folder, a missing, dead or unreadable component
   told apart, and the last name not followed.
 - No entry is written over: every entry of the copy is made by a call
-  that refuses a taken name (ADR-0331, rule 6). A copy that fails removes
-  what it made and only that; what stays is named in an error.
+  that refuses a taken name (ADR-0331, rule 6). Every entry made is
+  written down before the call that identifies it. The mode of a made
+  folder goes through a descriptor of that folder. A copy that fails
+  removes what it made and only that; what stays is named in an error.
 - The copy has the mode of its source (the root folder of a copied tree
   too). A destination written with a trailing slash asks for a folder: a
   plain file is not copied there. The missing parent folders of a
@@ -114,7 +116,40 @@ More rules of the copy, taken because the issue left them open:
         file outside; a link that leaves the source and comes back by its
         name — the text is kept, and where it leads from the copy is as
         ADR-0331 says.
-  - [ ] *The two instants* Bun gives no call for are pinned by name
+  - [ ] *The calls of the copy* (`test/unit/copy-file-calls.test.ts`, every
+        row through the synchronous and the asynchronous way):
+    - [ ] a destination written with a trailing slash after a folder, a
+          link to a folder, a plain file, a link to a plain file, a link
+          that leads nowhere and a missing name: the reader answers as
+          the kernel does; and for twelve more spellings the reader's
+          code is the kernel's own;
+    - [ ] every kind of made entry — the root folder, a folder inside,
+          a file, a link, the first and a later folder made to hold the
+          destination — is written down before the call that identifies
+          it: when that call fails, the copy fails, the entry stays and
+          its name is given; removed by somebody else before the undo
+          looks, it is not given;
+    - [ ] the mode of a folder put on through a descriptor: a folder
+          replaced before the open keeps its mode and the copy fails; a
+          folder replaced after the open and before the identification
+          keeps its mode, and the copy's folder gets its own; in the undo
+          a replaced folder keeps its mode and is not gone into;
+    - [ ] a file replaced before the undo looks stays; something put at
+          the name of a file of the copy stays; a folder replaced while
+          it is filled receives what is made after (said, not closed);
+    - [ ] every byte read is written when a write takes seven bytes, a
+          thousand, one byte again and again, half a block; a write that
+          answers zero, or more than was asked, or fails after a part,
+          fails the copy and leaves nothing; short reads lose nothing;
+    - [ ] modes with their special bits are kept; a folder inside the
+          source that cannot be read makes the copy fail cleanly; the
+          mode, the close and the open of a made entry can each fail:
+          the copy leaves nothing, or names what stayed;
+    - [ ] a link inside a source that leads nowhere, and a link loop,
+          are copied as their text;
+    - [ ] the primitive answers a copy that left something behind as an
+          error that names it, both ways, and the command shows it.
+  - [ ] *The three things left to the name of a path* are pinned by name
         (ADR-0331).
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345

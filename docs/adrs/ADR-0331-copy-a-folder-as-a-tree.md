@@ -62,31 +62,49 @@ describes the rules that close each kind as a whole.
    fold `..` on the written characters. A destination written with a
    trailing `/` asks for a folder. On POSIX a `\` is a character of a
    name.
-6. **How the copy is made — three rules.**
+6. **How the copy is made.** One procedure decides every call the copy
+   makes (`copySteps`); two drivers perform the calls, one with the
+   synchronous functions of `fs` and one with the promise functions, and
+   neither decides anything — so the two ways of the primitive make the
+   same calls in the same order, byte for byte.
    1. *No entry is written over.* Every entry of the copy is made by a
       call that refuses a taken name in the kernel: `mkdir` for a folder,
       `open` with `wx` for a file, `symlink` for a link. The copy has no
       call that moves anything onto a name and none that copies onto a
       name. So there is no look before a write that another process
       could slip an entry into.
-   2. *A failed copy removes what it made, and only that.* Every entry
-      the copy makes is written down before anything more is done with
-      it, with what identifies it (device, inode, time of birth). The
-      undo removes an entry only while it is still that entry. An entry
-      somebody else put at the name is left alone. An entry somebody put
-      INTO a folder of the copy stays with its folder. An entry whose
-      identity could not be read is not removed. Every entry that stayed
-      is reported, by name.
-   3. *A failure is all or said.* A copy that failed and left nothing
-      answers `false`. A copy that failed and left something of its own
-      behind answers an error that names what stayed; the command shows
-      it.
+   2. *Every entry made is written down first*, before the call that
+      identifies it. When its identity cannot be read, the copy fails;
+      the undo does not remove what it cannot tell from another's, and
+      names it. The undo removes an entry only while it is still that
+      entry (same device, inode and time of birth). An entry somebody
+      else put at the name is left alone. An entry somebody put INTO a
+      folder of the copy stays with its folder. Every entry that stayed
+      is named.
+   3. *The mode of a made folder goes through a descriptor of that
+      folder*: it is opened, identified through the descriptor, and
+      changed through the same descriptor — so the folder changed is the
+      folder identified, whatever sits at the name afterwards. A file is
+      identified and given its mode through the descriptor its own
+      `open` gave.
+   4. *Every byte read is written.* The loop that reads and writes a
+      file, one block at a time, lives in the procedure; a driver only
+      answers how many bytes it read or wrote. A write that makes no
+      progress, or claims more than was asked, fails the copy.
+   5. *A failure is all or said.* A copy that failed and left nothing
+      answers `false`. One that left something of its own behind answers
+      an error that names it; the command shows it.
 
    The modes are the source's. A folder is made with the owner's
    permissions on (so that it can be filled) and gets the mode of its
-   source when its content is in, the deepest folders first. A file gets
-   the mode of its source through its own descriptor (the umask takes
-   nothing).
+   source when its content is in, the deepest folders first, through a
+   descriptor of that folder. A file gets the mode of its source through
+   its own descriptor (the umask takes nothing). A mode bit the disk of
+   the destination does not keep is dropped there, as `chmod` drops it,
+   and the copy succeeds with the mode the disk keeps (measured on macOS:
+   under `/tmp` a folder's set-id bit is dropped; under the user's own
+   temp folder and home folder it is kept). This last is a rule for the
+   user, named in the report.
 7. **A path names what the kernel names** (the rule of #376): a link is
    read before a later `..`, so `a/link/..` is the parent of the folder
    the link leads to. The source is read that way (`realpathSync.native`
@@ -96,22 +114,31 @@ describes the rules that close each kind as a whole.
    `delete-directory` judges it (`file-ops-destructive-p`), are not
    copied: "a protected folder is not copied".
 
-## The two instants Bun gives no call for
+## What is left to the name of a path
 
-Rule 6 is closed as far as the calls of `fs` allow. Two instants stay,
-and both are pinned by a test that says what they are
-(`test/unit/copy-file-classes.test.ts`, the last block):
+Rule 6 is closed as far as the calls of `fs` allow. Three things are
+reached through a name alone, where another process can come between two
+calls. All three are written down here, and each is pinned by a test that
+says what it is (the last blocks of `test/unit/copy-file-classes.test.ts`
+and `test/unit/copy-file-calls.test.ts`):
 
 - **Between the call that makes a folder or a link and the call that
   identifies it.** Bun's `mkdir` and `symlink` return no descriptor; the
   identity is read by the next call. A folder removed and replaced in
-  that instant is filled as if it were the copy. (A file has no such
-  instant: it is identified through the descriptor its own `open` gave.)
-- **Between the look and the removal.** "Is it still my entry" and
-  "remove it" are two calls. An empty folder of the copy removed and
-  replaced in that instant is removed. A folder that is not empty is
-  not removed in any case (`rmdir` refuses it), and so whatever was put
-  into it stays.
+  that instant is taken for the copy's, and filled. (A file has no such
+  instant: it is identified through the descriptor its own `open`
+  gave.)
+- **A child is reached through the name of its parent.** A folder of the
+  copy replaced while it is filled: what is made after goes into the
+  folder that has the name then.
+- **Between the look and the removal.** `unlink` and `rmdir` work by name
+  only. An entry of the copy removed and replaced between the look that
+  says "still mine" and the removal is removed. A folder that is not
+  empty is not removed in any case (`rmdir` refuses it), so whatever was
+  put into it stays.
+
+What a descriptor closes: the mode of a folder is put on the folder that
+was identified, never on whatever has the name later.
 
 ## Consequences
 
@@ -125,6 +152,11 @@ and both are pinned by a test that says what they are
   `cp -R`. When the copy fails, what it made is removed; when something
   of it stays, the primitive answers an error that names it, and the
   command shows it after its own words.
+- A copy keeps the special bits of the modes of its source (set-id,
+  sticky).
+- `copyHooks` in `src/editor/api/file-ops.ts` is the one place where a
+  test makes the primitive answer a copy that left something behind;
+  nothing sets it outside a test.
 - `file-copy` returns `false` for a copy it could not make and left
   nothing (as before, #361); an error for the refusal of rule 4 and for
   a copy that left something behind. `copy-file-do` turns an error into
