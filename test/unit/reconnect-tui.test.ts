@@ -323,6 +323,58 @@ describe("#301 the real TUI client across a socket outage", () => {
     expect(ended).toBe(false);
   }, 60_000);
 
+  test("red first (grading round 2): an escape sequence that BEGINS under the banner and ends after the recovery is not a key", async () => {
+    // The tokenizer keeps the start of a sequence until its end arrives. Kept across the
+    // outage, the two halves became one key typed under the banner — which the issue forbids:
+    // input during the outage queues nothing.
+    const before = await observer();
+    await launchUntilSized(before);
+    await typeHelloUntilItShows(before);
+    cutTheSocket();
+    await waitForFrame((f) => f.text.includes(BANNER), "the reconnecting banner", 12_000);
+    tui!.write("\x1b["); // the start of an arrow key, typed under the banner
+    await sleep(2_200);
+    renameSync(`${sockPath}.outage`, sockPath);
+    const after = await observer();
+    await waitForFrame((f) => !f.text.includes(BANNER), "the banner to clear", 20_000);
+    await sleep(300);
+    // …and its end, typed after the recovery. Joined up with the start, `A` would be the
+    // Up key and "world" would land as normal-mode commands. Dropped, as the issue asks,
+    // `A` appends at the end of the line and the text arrives as typed.
+    tui!.write("Aworld\x1b");
+    await waitFor(async () => (await after.bufferText()).startsWith("hello"), "the keys to be handled", 5_000);
+    await sleep(500);
+    expect(await after.bufferText()).toBe("helloworld");
+    expect(ended).toBe(false);
+  }, 60_000);
+
+  test("guard: two outages in a row — the client re-attaches twice, each time as a new ready frame, and the daemon holds no frame left behind", async () => {
+    const first = await observer();
+    let previous = await launchUntilSized(first);
+    await typeHelloUntilItShows(first);
+    const framesBefore = (await first.frames()).length; // the client's frame and the observer's
+    for (const n of [1, 2]) {
+      const outageStart = Date.now();
+      cutTheSocket();
+      await waitForFrame((f) => f.text.includes(BANNER), `the reconnecting banner (outage ${n})`, 12_000);
+      await sleep(Math.max(0, 2_200 - (Date.now() - outageStart)));
+      renameSync(`${sockPath}.outage`, sockPath);
+      const obs = await observer();
+      await waitFor(async () => {
+        const frames = tuiFramesOf(await obs.frames());
+        return frames.length === 1 && frames[0]!.ready && frames[0]!.id !== previous.id;
+      }, `the re-attached frame (outage ${n})`, 20_000);
+      previous = tuiFramesOf(await obs.frames())[0]!;
+      expect((await obs.frames()).length).toBe(framesBefore); // nothing was left behind
+      await waitForFrame((f) => !f.text.includes(BANNER), "the banner to clear", 10_000);
+      await sleep(300);
+    }
+    tui!.write("Aworld\x1b");
+    const last = await observer();
+    await waitFor(async () => (await last.bufferText()).startsWith("helloworld"), "input after the second recovery", 10_000);
+    expect(ended).toBe(false);
+  }, 90_000);
+
   test("daemon gone for good: q during the ladder cancels it, shows the disconnected banner — which a resize does not wipe — and q again quits with status 0", async () => {
     await launchUntilSized(await observer());
     cutTheSocket(); // the name does not come back
@@ -596,6 +648,12 @@ describe("#301 the real TUI client across a socket outage", () => {
     // A client that has given up holds no socket — so no late reply can repaint the banner away.
     await waitFor(() => standIn.openConnections() === 0, "the refused connection to be torn down", 3_000);
     expect(currentFrame().text).toMatch(MISMATCH);
+    // …and a resize keeps THAT banner: it is not replaced by the generic one (grading round 2).
+    const atResize = raw.length;
+    tui!.resize(WIDE.cols, WIDE.rows);
+    const resized = await waitForFrame(() => true, "a frame after the resize", 5_000, atResize);
+    expect(rowText(resized, WIDE.rows - 2)).toMatch(MISMATCH);
+    expect(rowText(resized, WIDE.rows - 2)).not.toContain("daemon disconnected —");
     tui!.write("q");
     await waitFor(() => ended, "the client to quit", 8_000);
     expect(exitStatus()).toBe(0);

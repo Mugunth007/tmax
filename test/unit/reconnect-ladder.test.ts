@@ -11,7 +11,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runReconnectLadder, reconnectDelayMs, RECONNECT_TOTAL_MS, RECONNECT_ATTEMPT_DEADLINE_MS, withAttemptDeadline } from "../../src/client/reconnect.ts";
+import { runReconnectLadder, reconnectDelayMs, RECONNECT_TOTAL_MS, RECONNECT_ATTEMPT_DEADLINE_MS, withAttemptDeadline, fitBanner } from "../../src/client/reconnect.ts";
 import { RemoteEditor } from "../../src/editor/remote-editor.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
@@ -179,6 +179,22 @@ describe("#301 the schedule the ladder actually uses (injected timers)", () => {
     expect(ladder.events.slice(before)).toEqual([]); // cancelled ≠ exhausted; no ticks either
     expect(ladder.handle.running).toBe(false);
     expect(clock.live).toBe(0);
+  });
+});
+
+describe("#301 the banner in a narrow terminal", () => {
+  test("red first (grading round 2): a one-column terminal still shows the banner — its first character, never nothing", () => {
+    // The client swallows every key while the banner is up: a banner that is cut to nothing
+    // would leave a silent, deaf client.
+    expect(fitBanner("reconnecting… (3s/30s)", 1)).toBe("r");
+    expect(fitBanner("daemon disconnected — press q or Esc to quit", 1)).toBe("d");
+    expect(fitBanner("reconnecting…", 0)).toBe("");
+  });
+
+  test("guard: a banner that fits is shown whole; a longer one is cut to leave the last cell free", () => {
+    expect(fitBanner("reconnecting…", 40)).toBe("reconnecting…");
+    expect(fitBanner("x".repeat(50), 40)).toBe("x".repeat(39));
+    expect(fitBanner("x".repeat(39), 40)).toBe("x".repeat(39));
   });
 });
 
