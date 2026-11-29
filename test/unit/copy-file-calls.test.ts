@@ -29,8 +29,22 @@ import { dirname, join } from "node:path";
 import { copyHooks, readDestination, type CopyHooks, type CopyOp } from "../../src/editor/api/file-ops.ts";
 import { abc, actBefore, callPrimitive, callTheCommand, changes, diskKeepsSetId, drop, DRIVERS, failIdentityAfter, failure, full, NOTHING, onTheMadeFile, patternFile, plan, SANDBOX_KEEPS_SET_ID, sandbox, snapshot } from "../helpers/copy-file-sandbox.ts";
 import { tmpdir } from "node:os";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
+
+/**
+ * The names a message says were left behind: the WHOLE list, each name on
+ * its own, compared as a whole — so that a message that leaves one name
+ * out, or brings one more, fails. (The paths of the sandboxes hold no
+ * comma; a row must not use one.)
+ */
+function namesSaidAsLeftBehind(text: string): string[] {
+  const marker = "left behind: ";
+  expect(text.split(marker).length, "the message says what stayed exactly once").toBe(2);
+  const names = text.slice(text.lastIndexOf(marker) + marker.length).split(", ");
+  expect(names.every((name) => name.length > 0), "every name is a name").toBe(true);
+  return names.sort();
+}
 
 /** Why a failed copy was refused; "" when it was not a refusal. */
 function reasonOf(outcome: { ok: boolean; reason?: string }): string {
@@ -829,19 +843,17 @@ describe("#369 — the primitive and the command, asked what they say about a co
       const folder = join(root, "sync", "the-copy");
       const sync = await callPrimitive(source, join(root, "sync", "the-copy"), "sync");
       expect(sync.value).toBeUndefined();
-      expect(sync.error).toContain("left behind");
-      expect(sync.error).toContain(a);
-      expect(sync.error).toContain(folder);
+      // Every recorded name at which something stayed, the whole list: the file, the folder that
+      // holds it, and the folder the copy made to hold that one (`sync` did not exist).
+      expect(namesSaidAsLeftBehind(sync.error ?? "")).toEqual([a, folder, join(root, "sync")].sort());
       // The asynchronous way: the interpreter answers the refused promise as the same error.
       const asynchronous = await callPrimitive(source, join(root, "async", "the-copy"), "async");
       expect(asynchronous.value).toBeUndefined();
-      expect(asynchronous.error).toContain("left behind");
-      expect(asynchronous.error).toContain(join(root, "async", "the-copy", "a.txt"));
+      expect(namesSaidAsLeftBehind(asynchronous.error ?? "")).toEqual([join(root, "async", "the-copy", "a.txt"), join(root, "async", "the-copy"), join(root, "async")].sort());
       // The command shows the error after its own words.
       const status = await callTheCommand(source, join(root, "command", "the-copy"));
       expect(status).toContain("copy-file: failed to copy");
-      expect(status).toContain("left behind");
-      expect(status).toContain("a.txt");
+      expect(namesSaidAsLeftBehind(status)).toEqual([join(root, "command", "the-copy", "a.txt"), join(root, "command", "the-copy"), join(root, "command")].sort());
       expect(readFileSync(join(root, "command", "the-copy", "a.txt"), "utf8")).toBe("aaa");
     } finally {
       copyHooks.before = undefined;
@@ -960,21 +972,26 @@ describe("#369 — what the undo finds at the RECORDED NAME of a made entry (ADR
 
 describe("#369 — an entry of the source that is neither a file, a folder nor a link: the copy fails and names it", () => {
   const canMkfifo = (() => { try { execSync("command -v mkfifo", { stdio: "ignore" }); return true; } catch { return false; } })();
-  /** Can a socket be listened on under the temp folder of this run? (A sandbox can forbid it.) */
+  /**
+   * Can a socket be listened on under the temp folder of this run? (A
+   * sandbox can forbid it.) Asked of a child process, which answers by
+   * its exit status once it has seen the `listening` event or the
+   * `error` event: a probe that returns before either is no answer.
+   */
   const canListen = (() => {
     const dir = mkdtempSync(join(tmpdir(), "tmax-369-listen-"));
-    const server = createServer(() => undefined);
-    return (() => {
-      try {
-        server.listen(join(dir, "s"));
-        return true;
-      } catch {
-        return false;
-      } finally {
-        server.close();
-        try { rmSync(dir, { recursive: true, force: true }); } catch { /* nothing to remove */ }
-      }
-    })();
+    try {
+      const answer = spawnSync(process.execPath, ["-e", `
+        const net = require("node:net");
+        const server = net.createServer(() => undefined);
+        server.on("error", () => process.exit(1));
+        server.listen(process.argv.at(-1), () => server.close(() => process.exit(0)));
+        setTimeout(() => process.exit(3), 5000).unref();
+      `, join(dir, "s")]);
+      return answer.status === 0;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   })();
   /** A folder as the source, holding a file and the special entry. */
   const sourceWith = (root: string, make: (at: string) => void): { source: string; special: string } => {
@@ -987,7 +1004,7 @@ describe("#369 — an entry of the source that is neither a file, a folder nor a
   };
   const SPECIAL: { name: string; need: boolean; make: (at: string) => void; after?: () => void }[] = [
     { name: "a pipe", need: canMkfifo, make: (at) => execSync(`mkfifo ${JSON.stringify(at)}`) },
-    { name: "a socket", need: canListen, make: (at) => { const server = createServer(() => undefined); server.listen(at); closeListens.push(() => server.close()); } },
+    { name: "a socket", need: canListen, make: (at) => { const server = createServer(() => undefined); server.on("error", () => undefined); server.listen(at); closeListens.push(() => server.close()); } },
   ];
   const closeListens: (() => void)[] = [];
   afterAll(() => { for (const close of closeListens) close(); });
@@ -1161,9 +1178,8 @@ describe("#369 — what the primitive and the command say for EVERY way a copy c
       } });
       expect(fired, "the hook acted in each of the three runs").toBe(3);
       for (const way of WAYS) {
-        expect(answers[way], `${way}: the file`).toContain(place(source, way, "a.txt"));
-        expect(answers[way], `${way}: the folder that holds it`).toContain(place(source, way));
-        expect(answers[way], `${way}: said as what stayed`).toContain("left behind");
+        // The whole list of what stayed, each name on its own: the file, and the folder that holds it.
+        expect(namesSaidAsLeftBehind(answers[way]), `${way}: every recorded name that stayed, and no other`).toEqual([place(source, way, "a.txt"), place(source, way)].sort());
         expect(answers[way], `${way}: no refusal happened`).not.toContain(WHY);
         expect(readFileSync(place(source, way, "a.txt"), "utf8")).toBe("aaa");
       }
@@ -1188,6 +1204,25 @@ describe("#369 — what the primitive and the command say for EVERY way a copy c
     }
   });
 
+  test("a copy that ends WELL: the primitive answers true both ways, the command says it copied, and nothing is said about residue or refusal", async () => {
+    const root = sandbox();
+    try {
+      const { source } = sourceWithPipe(root, false);
+      const answers = await askAll(source, {});
+      expect(answers.sync).toBe("value true");
+      expect(answers.async).toBe("value true");
+      expect(answers.command).toContain("Copied");
+      for (const way of WAYS) {
+        expect(answers[way], `${way}: nothing of residue`).not.toContain("left behind");
+        expect(answers[way], `${way}: nothing of a refusal`).not.toContain(WHY);
+        expect(readFileSync(place(source, way, "a.txt"), "utf8")).toBe("aaa");
+        expect(readFileSync(place(source, way, "z-last.txt"), "utf8")).toBe("zzz");
+      }
+    } finally {
+      drop(root);
+    }
+  });
+
   test.skipIf(!canMkfifo)(`a refusal AND something stayed: the error names the entry, says why, and names every recorded name that stayed — both ways, and the command shows all of it${canMkfifo ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
     const root = sandbox();
     try {
@@ -1203,9 +1238,8 @@ describe("#369 — what the primitive and the command say for EVERY way a copy c
         expect(text, `${way}: the entry`).toContain(pipe);
         expect(text, `${way}: why`).toContain(WHY);
         // Every recorded name that stayed: the file, and the folder that holds it.
-        expect(text, `${way}: the file`).toContain(place(source, way, "a.txt"));
-        expect(text, `${way}: the folder that holds it`).toContain(place(source, way));
-        expect(text, `${way}: said as what stayed`).toContain("left behind");
+        // The whole list of what stayed, each name on its own: the file, and the folder that holds it.
+        expect(namesSaidAsLeftBehind(text), `${way}: every recorded name that stayed, and no other`).toEqual([place(source, way, "a.txt"), place(source, way)].sort());
         expect(readFileSync(place(source, way, "a.txt"), "utf8")).toBe("aaa");
       }
       expect(answers.command).toContain("copy-file: failed to copy");
