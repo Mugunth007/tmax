@@ -242,7 +242,7 @@ Five rules hold on the whole table.
 2. **A transition needs the result of the step before it.** Not the word of a tab, not a line in a chat. The file, with its shape checked and its hash written in the record.
 3. **No verdict is never a pass.** It stops the run.
 4. **Only what is committed is graded.** The grader and the coach read a scratch worktree of the commit, never the worktree of the tab (§4.3.1). So the tab can go on working while a step runs, and a grader that writes changes nothing the tab owns.
-5. **The suite and the sweep run once in a run, at its end.** The loop has no other step and no command that starts them (§4.9). Every heavy run that passes the door has a start line and an end line in the record of the door (§4.5.6). The final-checks step reads that record twice while it holds the door, before the runs and after them. It starts nothing when the record already holds a suite or a sweep on the worktree since the run started, its own of an earlier attempt or one of another. And a run that had another suite or sweep on its worktree since it started cannot end as `done`. A failed final check does not loop: the run goes to `stopped-by-lead`, with `final.json` for the lead to read.
+5. **The suite and the sweep run at most once in a run, at its end.** A run can stop before the final checks; a run that reaches them runs each once, when the record lets it start. The loop has no other step and no command that starts them (§4.9). Every heavy run that passes the door has a start line and an end line in the record of the door (§4.5.6). The final-checks step reads that record twice while it holds the door, before the runs and after them. It starts nothing when the record already holds a suite or a sweep on the worktree since the run started, its own of an earlier attempt or one of another. And a run that had another suite or sweep on its worktree since it started cannot end as `done`. A failed final check does not loop: the run goes to `stopped-by-lead`, with `final.json` for the lead to read.
 
 #### 4.1.3 The shapes
 
@@ -260,7 +260,7 @@ The state is not stored. It is computed from the record of the run (§4.6): the 
 
 So "resume is always correct" (the sentence of `adws/README.md:180`) becomes a property one can test: delete a verdict file, resume, and the run asks for the grade again.
 
-One record is not voided: the record of the door (§4.5.6). It is the door's own file, not a result of a step. A suite that ran, ran, whatever became of the files that mention it. A run that is resumed after a stop goes through the final-checks step again. That step reads the record before it starts anything: its own earlier suite and sweep, if they ran, are lines of the record since the start of the run. So the run stops by rule and nothing starts a second time. The lead starts a new run.
+One record is not voided: the record of the door (§4.5.6). It is the door's own file, not a result of a step. A suite that ran, ran, whatever became of the files that mention it. A run that is resumed goes on from the state where it stopped. If it reaches the final-checks step after that, the step reads the record of the door before it starts anything. When the record holds a suite or a sweep for the worktree since the run started, the run stops by rule and nothing starts a second time; then the lead starts a new run. A run that stopped before the final checks reaches them for the first time, and they run once there.
 
 #### 4.1.5 An example of what a tab sees
 
@@ -647,8 +647,8 @@ An order no longer describes the loop. It names the run.
 | `next <run>` | runs every step that needs no coder, one after the other, detached; returns at once | any |
 | `status <run>` | prints the state, one line per step, and whether a step is running | any |
 | `resume <run>` | repeats the step that ended without a verdict | `stopped-no-verdict` |
-| `resume <run> --accept "<reason>"` | after a stop by rule: records the decision of the lead and goes on. Not after a stop for a suite or a sweep that the record already holds for the worktree (§4.5.6) | `stopped-by-rule` |
-| `stop <run> --reason "<text>"` | stops the run | any state that is not stopped and not `done` |
+| `resume <run> --accept "<reason>"` | after a stop by rule: records the decision of the lead, and the run goes on from the state before the step that stopped it (`ready` before the final checks, `gated` after a class stop, so that the next fix is taken). Not after a stop for a suite or a sweep that the record already holds for the worktree (§4.5.6) | `stopped-by-rule` |
+| `stop <run> --reason "<text>"` | stops the run. A run stopped by the lead is not resumed; the lead starts a new run | any state that is not stopped and not `done` |
 | `class join <run> <old> <new>` | joins two class ids; an event; the class check runs at once (§4.4) | `gated` or `stopped-by-rule` |
 | `run <spec>` | mode A: the whole loop, with the coder subprocess (§4.2) | a new run |
 
@@ -830,7 +830,7 @@ None is answered. The letter marked "proposed" is the one the text above assumes
 - Which port is free on this machine for the door (§4.5.2). No number is proposed.
 - That two listeners cannot share a port under Bun, and that a listener ends with its process under Bun: not run.
 - How often a door dies at its post on this machine, and so how many recoveries a week would cost (§4.5.6): not measured.
-- How the preload reads the arguments of a `bun test` run under Bun, and that it can read the record of the wrapper: the guard of §4.5.5 depends on both.
+- How the preload reads the arguments of a `bun test` run under Bun, and that it can read the record of the door: the guard of §4.5.5 depends on both.
 - That `/usr/local/var/tmax-heavy` can be made once on this machine and on any other machine that uses the door, and that no program of the system removes it.
 - That the processes of the user can be listed with their environment on this machine, which `recover` needs to find what lives of a heavy run (§4.5.6): not run.
 - Whether every process a heavy run starts keeps the id in its environment, or some test clears the environment of its children (§4.5.6): not read.
@@ -860,5 +860,6 @@ Codex reviews this document against the code, with a reading plan it can finish.
 | 5 | 8/10 | `COACH-5.md` | 2, one about the RFC and one about the wording of the plan; the grader confirmed 17 of the 18 claims | one question with two answers: the grader's `HOME` was private in one sentence and real in another. §4.5.4 now has one row per process for the three values, the wrapper gives every child a private home, and the contract sends the grader to the wrapper. Other members from the coach: the coach read a scratch worktree the grader had written in (it is put back to the commit first, §4.3.1); the state `coached` and the shape of the commit are exact for the first round and for a round at the bar (§4.1.1, §4.1.3) |
 
 | 6 | 9/10 | — (the bar was reached; no coach was run) | 1; the grader confirmed the 16 claims of the plan | a rule with two answers: on a resume the final checks ran the suite and the sweep again before they read the record. They now read it before anything starts and again after both runs (§4.1.2, §4.1.4, §4.5.6) |
+| 7 | 8/10 | `COACH-7.md` | 2; the grader confirmed 8 of the 9 claims of the plan and marked one wrong (a count of the plan that the RFC does not state) | a sentence about every run that holds for some only: a resumed run goes on from where it stopped, and only one that reaches the final checks reads the record there; the suite and the sweep run at most once in a run (§4.1.2, §4.1.4). From the coach: `resume --accept` says from which state the run goes on, and a run stopped by the lead is not resumed (§4.9) |
 
 The record gets one row per round. The full answers are in `CODEX/ANSWERS.md` of the worktree where the RFC was written; that folder is not committed.
