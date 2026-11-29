@@ -9,8 +9,12 @@
  *      range the buffer rounds to whole units (v ~ U u; `.` after ~ and r).
  *  13. The text changed under the cursor (%s) and the column stayed.
  *  14. f and t compared one code unit at a time; transpose-chars swapped two.
+ *  15. The word scans read one UTF-16 unit at a time: a word stopped at the
+ *      accent of its last letter (dw left the blank after it) or at the
+ *      selector of a keycap.
+ *  16. C-a took the 1 of a keycap for a number.
  *
- * Before the fixes (main 4e73b8a8, these very tests): 141 tests, 120 FAIL,
+ * Before the fixes (main 4e73b8a8, these very tests): 147 tests, 126 FAIL,
  * 21 pass. Those that passed are the guards (a range between two units is
  * not widened, `~` on a unit of no case) and the tests of typing that the
  * runtime's joiners already let through (cause 11, the first key).
