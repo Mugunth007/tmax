@@ -620,8 +620,12 @@ exists check and the rename read the same path."
         ;; destination link is taken, not free).
         (message (concat "dired: rename refused — destination exists: " target)))
       (t
-        (let ((res (funcall "rename-file-do" src target)))
-          (if (string= (buffer-current) "*Dired*") (dired-refresh) t)
+        ;; #387: a protected source opens a warning instead. The command
+        ;; answers a string while the question is open — so nothing says
+        ;; "done" — and the answer calls the refresh given as the third
+        ;; argument (a function: file-ops does not see dired's names).
+        (let ((res (funcall "rename-file-do" src target (lambda () (dired-refresh)))))
+          (if (and (stringp res) (string= (buffer-current) "*Dired*")) (dired-refresh) t)
           (message (if (stringp res) res "rename-file: done")))))))
 
 (defun dired-copy-entry ()
@@ -666,8 +670,9 @@ the same path."
         ;; Round 14: same lstat-shaped taken-test as rename.
         (message (concat "dired: copy refused — destination exists: " target)))
       (t
-        (let ((res (funcall "copy-file-do" src target)))
-          (if (string= (buffer-current) "*Dired*") (dired-refresh) t)
+        ;; #387: as with the rename — the answer refreshes the listing.
+        (let ((res (funcall "copy-file-do" src target (lambda () (dired-refresh)))))
+          (if (and (stringp res) (string= (buffer-current) "*Dired*")) (dired-refresh) t)
           (message (if (stringp res) res "copy-file: done")))))))
 
 ;; ── refresh ───────────────────────────────────────────────────────────

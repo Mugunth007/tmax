@@ -328,15 +328,12 @@ A grading loop is `grader → fix`, repeated. On one issue a tab fixed one examp
 2. **Close the class, not the example.** When two rounds name findings of the same class, the next fix closes the class: one validator at the one door where the data enters; accessors that return no value for a wrong kind instead of throwing; a test that runs every case of the class before the grader does.
 
 **Rule:** never run `grader → fix`. Run `grader → coach → fix`. Give the coach the findings of the round and of the rounds before, and ask it to name the one door of each class and the members the grader did not report. Before the next round, write the test that covers every case of each class and run it.
+## A protected folder as the SOURCE of a rename or a copy asks first (#387, ADR-0332)
 
-## Workflow: two rules of the user for every grading loop (2026-11-30, evening)
+1. A destructive command asks in its `-do` function, not only in its prompt: `rename-file-do` and `copy-file-do` are called from the prompts, from dired and from code — a question placed in the prompt's accept handler is skipped by the other two callers. The work itself lives in functions that never ask (`rename-file-run`, `copy-file-run`).
+2. The refusals come BEFORE the question (empty path, missing source, taken destination): a command that is refused anyway does not ask. And `yes` carries out only what the warning named: the source must still be the entry it was (identity read when the question opened) and the destination must still be free.
+3. A command that opens a question from a function another caller prints the result of must answer a STRING (`"<command>: waiting for a confirmation"`), or the caller says "done" (dired printed `rename-file: done` while the question was open). Put it on the status line too: a direct call of the function shows only what `message` says.
+4. `funcall` with a NAME resolves it in the CALLING module's scope: `file-ops` cannot `(funcall "dired-refresh")` (dired requires `file-ops`, not the other way) and a swallowed `condition-case` hid it. Pass a function VALUE — dired passes `(lambda () (dired-refresh))` as the third argument.
+5. T-Lisp facts: a `cond` clause holds exactly ONE expression after its condition (wrap a body in `progn`); `funcall` takes a function value; `&optional` works in `defun`.
+6. Testing a command that moves a PROTECTED folder: only the private HOME the test file makes is ever driven; for `/` and the working folder ask the predicate and nothing else (a red run would move them). The editor reads `process.env.HOME` when it starts or when the form runs — set the private HOME BEFORE the editor is made, and use `realpathSync` on the root: `/var/...` and `/private/var/...` are different strings for the warning's text.
 
-**Context:** #408 went 8, 8, 5 in three rounds and each round widened the change (a row moved out of the unit suite became a validator of result files). The user ended the loop by decision: the whole file left the unit suite and the issue landed; the three open findings went to a new issue (#410).
-
-**Rules:**
-1. **RECORDED LIVE EVIDENCE.** Codex stays in its sandbox, which cannot open a socket. The agent runs the tests and the tries that need an editor itself, behind the guard that proves the socket, the temp folder and the home folder are private, and gives codex the logs and the script that produced them. The grading prompt says: these logs are the evidence of the live half; the grader reads every test and may not take points off because it did not run them itself.
-2. **SMALLER PIECES.** A part too large for one reading is landed in pieces that each mean something on their own. Each piece is graded whole, with its own count of ten rounds, and lands on its own at 9.
-
-**How to apply:** before round 1 of anything, ask whether the change fits one reading; if not, split it by meaning, not by file. In the prompt of every round: a section "the evidence of the live half" with the log paths and the script.
-
-**Rule:** a round that adds a new validator, a new check or a new surface to answer a finding is a signal that the piece is too large — split it, or ask whether the finding belongs to the issue at all.

@@ -1,8 +1,9 @@
 (defmodule editor/commands/file-ops
   (export mkdir mkdir-accept mkdir-do
           delete-file delete-file-accept delete-file-do
-          rename-file rename-file-accept rename-file-dest-accept rename-file-do
-          copy-file copy-file-accept copy-file-dest-accept copy-file-do
+          rename-file rename-file-accept rename-file-dest-accept rename-file-do rename-file-run
+          copy-file copy-file-accept copy-file-dest-accept copy-file-do copy-file-run
+          file-ops-protected-name file-ops-protected-answer
           delete-directory delete-directory-accept delete-directory-confirm-accept delete-directory-do
           file-ops-yes-no-table file-ops-destructive-p file-ops-typed-path)
 
@@ -166,6 +167,149 @@ delete-directory is the directory command."
 (defvar rename-file-pending-source nil
   "The source awaiting rename-file's destination prompt (ADR-0168).")
 
+;; ── a protected folder as the SOURCE asks first (#387, ADR-0332) ──────
+;;
+;; `rename-file-do "~" "<dest>"` moved the home folder without a word
+;; (#376 closed one way to reach a protected folder; the direct form was
+;; never guarded). Now the source of a rename — and of a copy — that is
+;; the home folder, `/` or the working folder, named directly or through
+;; a path, is warned about and asked. The question lives in the two `-do`
+;; functions, so every caller gets it: the prompts, dired's `R` and `C`,
+;; and code. The checks that refuse a command anyway come first: a command
+;; that is refused does not ask.
+
+(defvar file-ops-asking-verb nil
+  "What the open warning will do on \"yes\": \"rename\" or \"copy\" (#387).")
+
+(defvar file-ops-asking-source nil
+  "The protected source awaiting the yes of rename-file or copy-file (#387).")
+
+(defvar file-ops-asking-source-id nil
+  "The identity of that source when the warning opened (#387): \"yes\"
+moves or copies that entry and no other.")
+
+(defvar file-ops-asking-dest nil
+  "The destination awaiting the same yes (#387).")
+
+(defvar file-ops-asking-after nil
+  "What to call once the yes of #387 has done its work — a function the
+caller passed (dired passes one that refreshes its listing: the entry
+is gone, or copied — and the listing must not be refreshed, nor be told
+\"done\", before the answer). A function VALUE, not a name: this
+module does not see dired's functions.")
+
+(defun file-ops-protected-name (path)
+  "WHICH of the three protected trees PATH is, for the warning of
+rename-file and copy-file (#387): \"the root folder\", \"the home
+folder\" or \"the working folder\"; nil for any other path. Judged as
+file-ops-destructive-p judges it — by identity first, then by
+file-realpath — so the two never disagree."
+  (if (string= path "")
+    nil
+    (let ((id (file-ops-denoted-id path))
+          (real (file-realpath path)))
+      (cond
+        ((and id (file-ops-id-equal id (file-ops-denoted-id "/")))
+          "the root folder")
+        ((and id (file-ops-id-equal id (file-ops-denoted-id "~")))
+          "the home folder")
+        ((and id (file-ops-id-equal id (file-ops-denoted-id (process-cwd))))
+          "the working folder")
+        ;; file-realpath returns \"\" when it fails: two failed
+        ;; resolutions must not read as a match (#376).
+        ((and (> (length real) 0) (string= real "/"))
+          "the root folder")
+        ((and (> (length real) 0) (string= real (file-realpath "~")))
+          "the home folder")
+        ((and (> (length real) 0) (string= real (file-realpath (process-cwd))))
+          "the working folder")
+        (t
+          nil)))))
+
+(defun file-ops-command-name (verb)
+  "The name of the command a warning of #387 belongs to."
+  (if (string= verb "rename") "rename-file" "copy-file"))
+
+(defun file-ops-same-entry-p (path id)
+  "Whether PATH is still the entry whose identity is ID: nil when
+nothing is there or ID was never read."
+  (let ((now (file-entry-id path)))
+    (and (stringp now) (stringp id) (string= now id))))
+
+(defun file-ops-ask-protected-source (verb source dest after)
+  "Open the warning for a protected SOURCE (#387). AFTER, when given,
+is a function to call once \"yes\" has done its work. It names the folder
+and what will happen — moved or copied, and where — and only the exact
+word \"yes\" carries it out; anything else, and Enter on the empty
+input, cancels (the rule of #372: the question opens EMPTY). Returns
+what the command says meanwhile: a string, so that a caller who prints
+\"done\" when nothing is said (dired) does not say it. It is put on
+the status line too."
+  (setq file-ops-asking-verb verb)
+  (setq file-ops-asking-source source)
+  ;; The entry that will be moved or copied, as named: lstat lets the
+  ;; system resolve a link and a later `..`.
+  (setq file-ops-asking-source-id (file-entry-id source))
+  (setq file-ops-asking-dest dest)
+  (setq file-ops-asking-after after)
+  (read-from-minibuffer
+    (concat "Warning: " source " is " (file-ops-protected-name source)
+            ". " (if (string= verb "rename") "Rename" "Copy")
+            " it to " dest "? Type yes to confirm: ")
+    ""
+    "file-ops-history"
+    "file-ops-protected-answer")
+  ;; Said on the status line, and answered as a value for a caller that
+  ;; prints what the command answered (dired).
+  (let ((said (concat (file-ops-command-name verb) ": waiting for a confirmation")))
+    (message said)
+    said))
+
+(defun file-ops-protected-answer (answer)
+  "The answer to the warning of #387. \"yes\" carries out what the
+warning said and only that: the source must still be the entry it was
+when the warning opened, and the destination must still be free —
+anything else is refused and said. The source is not asked about again:
+the user confirmed this very entry."
+  (let ((verb file-ops-asking-verb)
+        (source file-ops-asking-source)
+        (id file-ops-asking-source-id)
+        (dest file-ops-asking-dest)
+        (after file-ops-asking-after)
+        (name nil)
+        (said nil))
+    (setq file-ops-asking-verb nil)
+    (setq file-ops-asking-source nil)
+    (setq file-ops-asking-source-id nil)
+    (setq file-ops-asking-dest nil)
+    (setq file-ops-asking-after nil)
+    (setq name (file-ops-command-name verb))
+    (if (not (string= answer "yes"))
+      (message "Cancelled")
+      (cond
+        ((not (file-ops-same-entry-p source id))
+          (message (concat name ": refused — the source changed: " source)))
+        ((file-entry-id dest)
+          ;; renameSync and a copy write over an existing destination:
+          ;; taken is an ENTRY of that name (lstat), a dangling link too.
+          (message (concat name ": destination exists — not overwriting " dest)))
+        (t
+          ;; (A cond clause holds one expression: the body is a progn.)
+          (progn
+            (setq said (if (string= verb "rename")
+                         (rename-file-run source dest)
+                         (copy-file-run source dest)))
+            ;; The caller's own follow-up (dired refreshes its listing: the
+            ;; entry is gone, or copied). Its failure must not lose the
+            ;; message of the work that was done.
+            (if after
+              (condition-case err
+                (funcall after)
+                (error (e)
+                  nil))
+              t)
+            said))))))
+
 (defun rename-file (&optional source)
   "Rename (move) a file (#361). Prompts for the source, then for the
 destination. ~ expands to $HOME in both."
@@ -204,35 +348,44 @@ typed by the user, so it counts from the directory of the current buffer."
     (setq rename-file-pending-source nil)
     (rename-file-do source (file-ops-typed-path dest))))
 
-(defun rename-file-do (source dest)
-  "Rename SOURCE to DEST and report. file-rename signals errors
-(EACCES, missing source, existing destination); the condition-case
-turns them into a visible status-line message. A relative SOURCE or
-DEST counts from the process working folder (#374: a path passed by
-code is not resolved against the buffer's directory; the prompts'
-accepts do that)."
-  (let ((source source)
-        (dest dest))
-      (cond
-        ((or (string= source "") (string= dest ""))
-          (message "rename-file: empty path"))
-        ((and (not (file-exists-p source)) (not (file-symlink-p source)))
-          ;; file-exists-p FOLLOWS links — a dangling symlink is still a
-          ;; renameable directory entry (coach r3).
-          (message (concat "rename-file: no such file " source)))
-        ((file-entry-id dest)
-          ;; Safety pass + round 14: renameSync SILENTLY OVERWRITES an existing
-          ;; destination. Taken = a DIRECTORY ENTRY of that name exists (lstat
-          ;; identity, following nothing) — file-exists-p follows links, so a
-          ;; DANGLING destination link read as free and the rename replaced it.
-          (message (concat "rename-file: destination exists — not overwriting " dest)))
-        (t
-          (condition-case err
-            (progn
-              (file-rename source dest)
-              (message (concat "Renamed " source " to " dest)))
-            (error (e)
-              (message (concat "rename-file: failed to rename " source))))))))
+(defun rename-file-do (source dest &optional after)
+  "Rename SOURCE to DEST and report — unless the source is a protected
+folder: then a warning is shown and only \"yes\" carries it out
+(#387). A relative SOURCE or DEST counts from the process working
+folder (#374: a path passed by code is not resolved against the
+buffer's directory; the prompts' accepts do that). The refusals come
+first, so a command that is refused anyway does not ask. AFTER, when
+given, is a function called once a confirmed rename has done its work;
+the command answers a string meanwhile (it waits for the answer)."
+  (cond
+    ((or (string= source "") (string= dest ""))
+      (message "rename-file: empty path"))
+    ((and (not (file-exists-p source)) (not (file-symlink-p source)))
+      ;; file-exists-p FOLLOWS links — a dangling symlink is still a
+      ;; renameable directory entry (coach r3).
+      (message (concat "rename-file: no such file " source)))
+    ((file-entry-id dest)
+      ;; Safety pass + round 14: renameSync SILENTLY OVERWRITES an existing
+      ;; destination. Taken = a DIRECTORY ENTRY of that name exists (lstat
+      ;; identity, following nothing) — file-exists-p follows links, so a
+      ;; DANGLING destination link read as free and the rename replaced it.
+      (message (concat "rename-file: destination exists — not overwriting " dest)))
+    ((file-ops-protected-name source)
+      (file-ops-ask-protected-source "rename" source dest after))
+    (t
+      (rename-file-run source dest))))
+
+(defun rename-file-run (source dest)
+  "Rename SOURCE to DEST and report, without asking (#387: the question
+is rename-file-do's). file-rename signals errors (EACCES, missing
+source, existing destination); the condition-case turns them into a
+visible status-line message."
+  (condition-case err
+    (progn
+      (file-rename source dest)
+      (message (concat "Renamed " source " to " dest)))
+    (error (e)
+      (message (concat "rename-file: failed to rename " source)))))
 
 (defvar copy-file-pending-source nil
   "The source awaiting copy-file's destination prompt (ADR-0168).")
@@ -275,27 +428,36 @@ typed by the user, so it counts from the directory of the current buffer."
     (setq copy-file-pending-source nil)
     (copy-file-do source (file-ops-typed-path dest))))
 
-(defun copy-file-do (source dest)
-  "Copy SOURCE to DEST and report. file-copy returns an honest
-boolean (#361 fixed the swallowed sync-path failures). A relative SOURCE
-or DEST counts from the process working folder (#374: a path passed by
-code is not resolved against the buffer's directory; the prompts'
-accepts do that)."
-  (let ((source source)
-        (dest dest))
-      (cond
-        ((or (string= source "") (string= dest ""))
-          (message "copy-file: empty path"))
-        ((not (file-exists-p source))
-          (message (concat "copy-file: no such file " source)))
-        ((file-entry-id dest)
-          ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
-          ;; a dangling destination link is TAKEN, not free.
-          (message (concat "copy-file: destination exists — not overwriting " dest)))
-        ((file-copy source dest)
-          (message (concat "Copied " source " to " dest)))
-        (t
-          (message (concat "copy-file: failed to copy " source))))))
+(defun copy-file-do (source dest &optional after)
+  "Copy SOURCE to DEST and report — unless the source is a protected
+folder: then a warning is shown and only \"yes\" carries it out
+(#387). file-copy returns an honest boolean (#361 fixed the swallowed
+sync-path failures). A relative SOURCE or DEST counts from the process
+working folder (#374: a path passed by code is not resolved against the
+buffer's directory; the prompts' accepts do that). The refusals come
+first, so a command that is refused anyway does not ask. AFTER, when
+given, is a function called once a confirmed copy has done its work;
+the command answers a string meanwhile (it waits for the answer)."
+  (cond
+    ((or (string= source "") (string= dest ""))
+      (message "copy-file: empty path"))
+    ((not (file-exists-p source))
+      (message (concat "copy-file: no such file " source)))
+    ((file-entry-id dest)
+      ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
+      ;; a dangling destination link is TAKEN, not free.
+      (message (concat "copy-file: destination exists — not overwriting " dest)))
+    ((file-ops-protected-name source)
+      (file-ops-ask-protected-source "copy" source dest after))
+    (t
+      (copy-file-run source dest))))
+
+(defun copy-file-run (source dest)
+  "Copy SOURCE to DEST and report, without asking (#387: the question is
+copy-file-do's)."
+  (if (file-copy source dest)
+    (message (concat "Copied " source " to " dest))
+    (message (concat "copy-file: failed to copy " source))))
 
 ;; ── delete-directory (#361 tier 2, guarded) ───────────────────────────
 

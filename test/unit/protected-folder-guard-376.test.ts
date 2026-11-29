@@ -252,9 +252,11 @@ describe("#376: delete-file — the home folder through a link and `..`", () => 
 });
 
 describe("#376: rename-file and copy-file — a destination or a source through a link and `..`", () => {
-  // These two commands do not call the guard: a destination that exists is
-  // refused ("destination exists — not overwriting"), and a source that
-  // cannot be renamed or copied fails. Both leave the home folder as it was.
+  // These two commands do not refuse a protected SOURCE outright (#387, the
+  // user's decision): a source that names the home folder is warned about
+  // and asked, and nothing moves before the answer. A destination that
+  // exists is refused ("destination exists — not overwriting"). Both leave
+  // the home folder as it was.
   for (const [command, verb] of [["rename-file", "rename"], ["copy-file", "copy"]] as const) {
     test(`guard: ${command} — a destination that names the home folder is refused; nothing is ${verb === "rename" ? "moved" : "copied"} into it`, { timeout: 30_000 }, async () => {
       const ed = await createStartedEditor("");
@@ -265,13 +267,17 @@ describe("#376: rename-file and copy-file — a destination or a source through 
       expect(homeSnapshot()).toBe(before);
     });
 
-    test(`guard: ${command} — a source that names the home folder fails; the home folder stays where it is`, { timeout: 30_000 }, async () => {
+    test(`guard (#387): ${command} — a source that names the home folder asks first; cancelled, the home folder stays where it is`, { timeout: 30_000 }, async () => {
       const ed = await createStartedEditor("");
       const before = homeSnapshot();
       executeTlisp(ed, `(editor/commands/file-ops/${command}-do "${HOME_BY_LINK()}" "${vault}/taken-${command}")`);
-      expect(status(ed)).toMatch(new RegExp(`${command}: failed to ${verb}`));
+      // The warning is open and nothing has been done: the command waits for the answer.
+      expect(status(ed)).toContain("waiting for a confirmation");
+      expect(prompt(ed)).toContain("home folder");
       expect(existsSync(`${vault}/taken-${command}`)).toBe(false);
       expect(existsSync(home)).toBe(true);
+      // Escape cancels the question (as Enter on the empty input does).
+      executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
       expect(homeSnapshot()).toBe(before);
     });
 
