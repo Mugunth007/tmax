@@ -44,7 +44,7 @@ describe("#301 the schedule the ladder actually uses (injected timers)", () => {
       return id;
     };
     clearTimeoutFn = (handle: unknown): void => { this.cleared.push(handle as number); };
-    opts = () => ({ setTimeoutFn: this.setTimeoutFn, clearTimeoutFn: this.clearTimeoutFn, now: () => this.now });
+    opts = () => ({ setTimeoutFn: this.setTimeoutFn, clearTimeoutFn: this.clearTimeoutFn });
     /** Timers still armed (not fired, not cleared). */
     get live(): number { return this.timers.filter((t) => !this.cleared.includes(t.id)).length; }
     async advance(ms: number): Promise<void> {

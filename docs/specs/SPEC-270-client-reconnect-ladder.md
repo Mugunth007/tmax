@@ -47,6 +47,16 @@ named follow-ups, out of v1 scope per the issue.)
   ladder takes its next step. Before, one such attempt held the whole 30
   seconds (one request timeout): no banner, no retry, then "daemon
   disconnected". A healthy daemon answers a handshake in milliseconds.
+- **The banner and the limit each have a clock of their own** (the
+  review before landing, 2026-11-29). The banner is ticked once every
+  elapsed second, at that second, whatever the attempts do — refused at
+  once, failing late, or hanging; before, it was ticked only when an
+  attempt failed, so seconds came in bursts and a hanging attempt held
+  it back. And the ladder ends AT 30 seconds: before, the limit was
+  checked only between attempts, so connect attempts refused at once
+  carried it to 31.75 seconds, and an attempt begun before the limit
+  could succeed after it. An attempt still in flight at the limit is
+  abandoned; nothing is left armed when the ladder ends.
 
 ## Completion criteria
 
@@ -96,8 +106,9 @@ named follow-ups, out of v1 scope per the issue.)
 Named follow-ups (v1 scope per the issue + gate polish notes):
 daemon-restart recovery; in-flight turn continuation; a client-side
 messages note on permanent failure; banner-at-t=0 (a sub-750ms recovery
-reconnects bannerless) and exhaustion firing up to one 2s backoff past
-the 30s mark. Keystrokes typed in the first milliseconds after the first
+reconnects bannerless). (The ladder's exhaustion up to one backoff past
+the 30 seconds was such a note too; it is fixed — the limit has a clock of
+its own.) Keystrokes typed in the first milliseconds after the first
 frame is drawn are dropped: the client draws before it switches the
 terminal to raw mode and attaches its key listener. That predates this
 issue and is unchanged here.

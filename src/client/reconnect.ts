@@ -39,61 +39,68 @@ export interface LadderHandle {
   readonly running: boolean;
 }
 
+export interface LadderTimerOptions {
+  setTimeoutFn?: (fn: () => void, ms: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+}
+
 /**
  * Run the ladder. Exactly one terminal callback fires (onSuccess or
  * onExhausted) unless cancelled first.
+ *
+ * The banner and the limit each have a clock of their own, apart from the
+ * attempts (grading round 1): the banner is ticked once every elapsed second
+ * whether the attempts are refused at once, fail late or hang, and the 30
+ * seconds end the ladder AT 30 seconds. An attempt that is still in flight
+ * then is abandoned — its later success is nothing. Every timer still armed
+ * is cleared when the ladder ends, by success, by exhaustion or by a cancel.
  */
 export function runReconnectLadder(
   events: ReconnectLadderEvents,
-  opts: { setTimeoutFn?: (fn: () => void, ms: number) => void; now?: () => number } = {},
+  opts: LadderTimerOptions = {},
 ): LadderHandle {
   const setT = opts.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms));
-  const now = opts.now ?? (() => Date.now());
-  const start = now();
+  const clearT = opts.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  const armed = new Set<unknown>();
   let attempt = 0;
   let lastTickSecond = 0;
   let active = true;
 
-  const stop = () => { active = false; };
-  const expired = (): boolean => now() - start >= RECONNECT_TOTAL_MS;
+  const arm = (fn: () => void, ms: number): void => {
+    let handle: unknown;
+    handle = setT(() => {
+      armed.delete(handle);
+      if (active) fn();
+    }, ms);
+    armed.add(handle);
+  };
+  const stop = (): void => {
+    active = false;
+    for (const handle of armed) clearT(handle);
+    armed.clear();
+  };
   const exhaust = (): void => { stop(); events.onExhausted(); };
 
-  const schedule = (): void => {
-    if (!active) return;
-    const elapsed = now() - start;
-    if (expired()) {
-      exhaust();
-      return;
-    }
-    // Emit EVERY crossed second — schedule() runs at backoff granularity
-    // (up to 2s), but the banner promise is per-second (verify-gate r2:
-    // half the seconds never rendered).
-    const elapsedSeconds = Math.floor(elapsed / 1000);
-    while (lastTickSecond < elapsedSeconds) {
-      lastTickSecond++;
-      events.onTick(lastTickSecond, RECONNECT_TOTAL_MS / 1000);
-    }
-    setT(runAttempt, reconnectDelayMs(attempt));
+  const TOTAL_SECONDS = RECONNECT_TOTAL_MS / 1000;
+  const tick = (): void => {
+    lastTickSecond++;
+    events.onTick(lastTickSecond, TOTAL_SECONDS);
+    // The limit's own timer ends the ladder at the 30th second: that second has no tick.
+    if (lastTickSecond < TOTAL_SECONDS) arm(tick, 1000);
   };
 
   const runAttempt = (): void => {
-    if (!active) return;
-    // The limit is also kept when an attempt is DUE, not only when one is scheduled. A
-    // backoff can carry the ladder past it; without this check the attempt it armed began
-    // after the 30 seconds and could hold its whole deadline on top of them.
-    if (expired()) {
-      exhaust();
-      return;
-    }
     // ECONNREFUSED and every other failure takes the NEXT step — never an
     // immediate permanent failure (a restarting daemon has no listener).
     void events.attempt().then(
       () => { if (active) { stop(); events.onSuccess(); } },
-      () => { if (active) { attempt++; schedule(); } },
+      () => { if (active) { attempt++; arm(runAttempt, reconnectDelayMs(attempt)); } },
     );
   };
 
-  schedule();
+  arm(tick, 1000);
+  arm(exhaust, RECONNECT_TOTAL_MS);
+  arm(runAttempt, reconnectDelayMs(0));
   return {
     cancel: stop,
     get running() { return active; },

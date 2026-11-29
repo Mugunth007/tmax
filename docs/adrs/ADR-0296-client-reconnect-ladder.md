@@ -65,6 +65,12 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   The deadline belongs to the ladder, so it covers re-attach attempts only:
   at first contact a daemon that accepts and never answers still costs one
   request timeout before "Cannot connect" (the startup path, unchanged).
+- **The banner and the limit each have a clock of their own** (the
+  review before landing, 2026-11-29). The banner is ticked once every
+  elapsed second whatever the attempts do, and the ladder ends AT 30
+  seconds — an attempt still in flight is abandoned, its later success
+  is nothing. Before, both hung on the attempts' rhythm: the banner in
+  bursts, the limit up to one backoff late.
 
 ## Lessons (2026-11-24, replay onto main)
 
