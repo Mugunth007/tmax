@@ -476,3 +476,91 @@ describe("#374, grading round 1: a buffer whose file name is a bare relative nam
     executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
   });
 });
+
+describe("#374 on the current main — grading round 1: the rule reaches the two places it did not", () => {
+  // Codex, grading on main f492239e: (1) write-file / save-file / `:w name`
+  // still saved a bare name in the working folder and gave the buffer that
+  // relative name; (2) dired listed the working folder's idea of a path that
+  // goes through a link and `..` — it folded `..` by hand, as the first
+  // version of this work did.
+
+  test("red first: write-file and save-file with a bare name save next to the current file; the buffer is named by the absolute path", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(write-file "saved.md")');
+    expect(existsSync(join(dirA, "saved.md"))).toBe(true);
+    expect(existsSync(join(root, "saved.md"))).toBe(false);
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "saved.md"));
+    open(ed, join(dirA, "sibling.md"));
+    executeTlisp(ed, '(save-file "saved-2.md")');
+    expect(existsSync(join(dirA, "saved-2.md"))).toBe(true);
+    expect(existsSync(join(root, "saved-2.md"))).toBe(false);
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "saved-2.md"));
+  });
+
+  test("guard: `:w` on the command line saves the buffer's own file, where it is", async () => {
+    // (There is no `:w <name>` on the command line; write-file and save-file
+    // are the save-as commands.)
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(cursor-move 0 3)');
+    executeTlisp(ed, '(buffer-insert "changed")');
+    executeTlisp(ed, '(editor-dispatch-command-line "w")');
+    expect(readFileSync(join(dirA, "one.md"), "utf8")).toBe("onechanged\n");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "one.md"));
+  });
+
+  test("red first: a buffer without a file: write-file with a bare name saves in the working folder and the buffer is named by the absolute path", async () => {
+    const ed = await createStartedEditor("text");
+    executeTlisp(ed, '(write-file "no-file-buffer.md")');
+    expect(existsSync(join(root, "no-file-buffer.md"))).toBe(true);
+    expect(str(ed, "(buffer-filename)")).toBe(join(root, "no-file-buffer.md"));
+  });
+
+  test("red first: a primitive that resolves a path WITHOUT folding `..`: file-canonical-path", async () => {
+    mkdirSync(join(dirB, "nested"));
+    writeFileSync(join(dirB, "nested", "file.md"), "file\n");
+    symlinkSync(join(dirB, "nested"), join(dirA, "link"));
+    const throughLink = dirA + "/link/../file.md"; // names b/file.md — joined as a string: path.join would fold it
+    const ed = await createStartedEditor("");
+    expect(str(ed, `(file-canonical-path "${throughLink}")`)).toBe(join(dirB, "file.md"));
+    expect(str(ed, `(file-canonical-path "${dirA}/link")`)).toBe(join(dirB, "nested"));
+    expect(str(ed, `(file-canonical-path "${dirA}/one.md")`)).toBe(join(dirA, "one.md"));
+    expect(str(ed, `(file-canonical-path "${dirA}/no-such")`)).toBe(""); // nothing there: empty, as file-realpath
+    expect(str(ed, `(file-realpath "${throughLink}")`)).toBe(join(dirA, "file.md")); // what the old primitive does (the reason for the new one)
+  });
+
+  test("red first: dired with no path, from a buffer whose file name goes through a link and `..`, lists the folder the name denotes", async () => {
+    mkdirSync(join(dirB, "nested"));
+    writeFileSync(join(dirB, "nested", "file.md"), "file\n");
+    symlinkSync(join(dirB, "nested"), join(dirA, "link"));
+    const ed = await createStartedEditor("");
+    open(ed, dirA + "/link/../file.md"); // the buffer's file is b/nested/file.md
+    expect(str(ed, "(buffer-text)")).toBe("file\n");
+    executeTlisp(ed, "(dired)");
+    expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirB, "nested"));
+    const listing = str(ed, "(buffer-text)");
+    expect(listing).toContain("file.md");
+    expect(listing).not.toContain("one.md");
+  });
+
+  test("red first: dired with a RELATIVE path, from a buffer in another folder, lists that folder's subfolder", async () => {
+    mkdirSync(join(dirA, "sub"));
+    writeFileSync(join(dirA, "sub", "inside.md"), "inside\n");
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(dired "sub")');
+    expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "sub"));
+    expect(str(ed, "(buffer-text)")).toContain("inside.md");
+  });
+
+  test("guard: dired with an absolute path is as before", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, `(dired "${dirB}")`);
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirB));
+    expect(str(ed, "(buffer-text)")).toContain("three.md");
+  });
+});
