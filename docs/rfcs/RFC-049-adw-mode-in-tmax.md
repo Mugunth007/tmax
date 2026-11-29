@@ -929,3 +929,24 @@ Grade of the third review, round 1: 8/10.
 | 2 | The key table said that `o` in a detail buffer stops the output. The coach buffer is a detail buffer and has no output to stop | low | one cell for two buffers, where the action holds for one | The cell says: stop the output in the output buffer; nothing in the coach buffer |
 
 **The hashes of this record.** A rebase gives every commit of a branch a new hash. The commits named above, from `22a6fd18` on, are those of the branch before it was rebased onto `main`. After the rebase they are not on `main`. The record keeps their old hashes.
+
+Reviewed by: codex (the third review, round 2, on commit `bebdbcce`)
+
+The plan had 20 claims (C57 to C60 on the text, D1 to D8 on the design against itself, T1 to T8 on the code) and the seven searches on the design. The reviewer used 57,492 tokens and confirmed all twenty claims. No claim was left unchecked. All eight claims on the code were confirmed again. Of the seven searches, five found nothing.
+
+Grade of the third review, round 2: 8/10.
+
+| # | Finding | Severity | What it is | What was done |
+|---|---|---|---|---|
+| 1 | §5.1, the reading L2, says "one small read for each changed file", and §6.4 says that the list reads the state file of each run. A refresh that one changed file started reads every state file | low | A shorter statement of a rule, which gives another result in a case. In the text of round 4 | Nothing: the two rounds that the order allows were used. The smaller wording is "one small read for each file the view needs" |
+| 2 | §4, row 6, promises the diff that is under grade, and no buffer and no action of §6.2 and §6.5 shows it | medium | A promise without a read. In the text of round 4. The later text had a buffer of a diff, in phase 3: it is the ninth part of RFC-050 | Nothing, for the same reason |
+
+**The end of the third review.** The order allowed one round, and a second only after a coach if the first was below 9. The two gave 8 and 8. The user decided that the RFC is landed on `main` as a proposal, with RFC-050 beside it, whatever the grade. The two findings above stand in the design as it was graded.
+
+**The grades of the three reviews.**
+
+| Review | Rounds | Grades |
+|---|---|---|
+| The first, on the text that grew | 10 | 7, 9, 8, 10, 9, 7, 8, 7, 6, 8 |
+| The second, on the cut-back text | 2 | 7, 8 |
+| The third, after the two fixes | 2 | 8, 8 |
