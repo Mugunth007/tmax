@@ -1,7 +1,7 @@
 # RFC-014: Workspace System — Native tmux Replacement
 
 **Date:** 2026-06-12
-**Status:** Proposed
+**Status:** Proposed. On 2026-11-30, against the code: built are the named persisted workspaces and their calls (`src/core/workspace.ts:100`, `src/server/rpc/router.ts:273-280`), the split window tree (`src/core/contracts/editor.ts:175-187`) and the move of a window to another workspace (`src/server/rpc/router.ts:280`). Not built is the agent-aware process monitoring of this RFC; it is RFC-042 §4 and #362.
 **Author:** Mekael Turner
 **Scope:** Umbrella RFC — defines long-term architecture for replacing tmux dependency with native workspace management; implementation staged via sub-RFCs
 
@@ -15,8 +15,8 @@ This RFC is too large to implement as a single unit. It is split into separately
 
 | Sub-RFC | Scope | Dependencies | Status |
 |---------|-------|-------------|--------|
-| **[RFC-014A](RFC-014A-shell-mode.md): shell-mode** | Interactive terminal emulator: PTY allocation, ANSI passthrough, shell buffer, process management | Editor core, window splitting | Proposed |
-| **[RFC-014B](RFC-014B-project-mode.md): project-mode** | Project root detection, file finding, search, `.project` config, workspace-project binding | Workspace core (this RFC) | Proposed |
+| **[RFC-014A](RFC-014A-shell-mode.md): shell-mode** | Interactive terminal emulator: PTY allocation, ANSI passthrough, shell buffer, process management | Editor core, window splitting | Proposed; partly built (its status line, 2026-11-30) |
+| **[RFC-014B](RFC-014B-project-mode.md): project-mode** | Project root detection, file finding, search, `.project` config, workspace-project binding | Workspace core (this RFC) | Proposed; partly built (its status line, 2026-11-30) |
 
 ### What This RFC Covers (Not Delegated to Sub-RFCs)
 
@@ -339,3 +339,4 @@ Editor primitives            Workspace core                 Agent orchestration
 - [RFC-002: Server/Client Architecture](RFC-002-server-client-architecture.md) — daemon/client foundation
 - [RFC-013: Fikra AI Harness](RFC-013-fikra-ai-harness.md) — AI agent integration
 - [modes.md](../modes.md) — mode inventory with shell-mode and project-mode entries
+- [RFC-042: Agent-aware workspaces](RFC-042-agent-aware-workspaces.md) — layout tabs, agent-status detection, control verbs, terminal normal mode; its §3 was decided on 2026-11-27 and no code of it is built

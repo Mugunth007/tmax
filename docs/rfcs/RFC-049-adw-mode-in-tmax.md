@@ -219,7 +219,7 @@ RFC-048 §1.5 reads the two rows "A child gets the environment of its parent" an
 | The client draws the screen of the PTY | `client/tui-client.ts:73-87` |
 | The `-t` flag of `tmax` is accepted and does nothing: the comment says "open terminal frame", which is the usual window | `cli/launcher.ts:204` |
 
-RFC-042 §1 says that claude and codex run in such a window, verified live. Its §2 is dated 2026-11-27 and says there is no detection of the state of an agent.
+RFC-042 §1 says that claude and codex run in a terminal, verified live, and (since 2026-11-30) that the terminal is not a window among others: it takes the whole frame. Its §2 was brought up to date on 2026-11-30 and says there is no detection of the state of an agent.
 
 ## 4. What "observability" means here
 

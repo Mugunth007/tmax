@@ -1,7 +1,7 @@
 # RFC-014A: shell-mode — Interactive Terminal Emulator
 
 **Date:** 2026-06-12
-**Status:** Proposed
+**Status:** Proposed. On 2026-11-30, against the code: built are the PTY (`src/core/pty.ts:57-89`), the manager with its screen and its scrollback (`src/core/terminal-manager.ts:14-21`), the entry by `SPC !` (`src/tlisp/core/commands/shell.tlisp:41`), keys to the PTY and `C-\` back to the editor (`src/editor/handlers/terminal-handler.ts:67-71`, `:86-91`). Not built: a terminal as one window among others (it takes the whole frame: `src/client/tui-client.ts:75-86`), the terminal normal mode of lines 139 to 142 with its scroll, search and yank (#366), and the agent awareness of lines 148 to 150 (#362, #351). RFC-042 §2 has the table.
 **Author:** Mekael Turner
 **Parent:** [RFC-014: Workspace System](RFC-014-workspace-system.md)
 
@@ -238,3 +238,4 @@ The MVP must display shell applications correctly in split windows. This require
 - [RFC-014B: project-mode](RFC-014B-project-mode.md) — project root becomes default shell CWD
 - [RFC-013: Fikra AI Harness](RFC-013-fikra-ai-harness.md) — AI agents run in shell-mode windows
 - [modes.md](../modes.md) — shell-mode entry (interactive terminal, not `.sh` file editing)
+- [RFC-042: Agent-aware workspaces](RFC-042-agent-aware-workspaces.md) — its §7 finishes the terminal normal mode of this RFC (#366); its §2 says what is built

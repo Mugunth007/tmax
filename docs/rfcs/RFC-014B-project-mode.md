@@ -1,7 +1,7 @@
 # RFC-014B: project-mode — Project Awareness and File Management
 
 **Date:** 2026-06-12
-**Status:** Proposed
+**Status:** Proposed. On 2026-11-30, against the code: built are the commands `project-root`, `project-root-set`, `project-files-list`, `project-find-file`, `project-search-cmd`, `project-dired` and `project-status` (`src/tlisp/core/commands/project.tlisp:14-93`) on the primitives `project-detect-root`, `project-files-walk` and `project-search` (`src/editor/api/project-ops.ts:36`, `:58`, `:86`). Of the API table of this RFC (lines 119 to 129), `project-name`, `project-bind`, `project-unbind` and `project-refresh` are in no file under `src/`.
 **Author:** Mekael Turner
 **Parent:** [RFC-014: Workspace System](RFC-014-workspace-system.md)
 
@@ -221,3 +221,4 @@ The system maintains a project → workspace mapping for fast switching. If no w
 - [RFC-014: Workspace System](RFC-014-workspace-system.md) — parent RFC, workspace persistence
 - [RFC-014A: shell-mode](RFC-014A-shell-mode.md) — shell CWD defaults to project root
 - [modes.md](../modes.md) — project-mode entry and shell-mode (interactive) entry
+- [RFC-042: Agent-aware workspaces](RFC-042-agent-aware-workspaces.md) — layout tabs, each with a working folder; its §3 was decided on 2026-11-27 and no code of it is built
