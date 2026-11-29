@@ -65,6 +65,12 @@ live re-attach and the typed `PROTOCOL_MISMATCH`.
   The deadline belongs to the ladder, so it covers re-attach attempts only:
   at first contact a daemon that accepts and never answers still costs one
   request timeout before "Cannot connect" (the startup path, unchanged).
+- **Deaf means deaf.** Under the banner the client drops the start of
+  an escape sequence with every other key, and the start typed before
+  the loss: nothing typed around an outage is completed into a key
+  afterwards. The banner is never cut to nothing (one column shows one
+  character), and the banner the client gave up with stays through every
+  redraw, a protocol mismatch's included (the review before landing).
 - **The banner and the limit each have a clock of their own** (the
   review before landing, 2026-11-29). The banner is ticked once every
   elapsed second whatever the attempts do, and the ladder ends AT 30

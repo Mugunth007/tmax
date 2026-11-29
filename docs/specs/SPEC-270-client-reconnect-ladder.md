@@ -27,7 +27,12 @@ named follow-ups, out of v1 scope per the issue.)
   a client-side messages note is a named follow-up below, not v1) and a
   protocol/version mismatch (typed `PROTOCOL_MISMATCH`; banner names it; no retry loop).
 - **Passenger semantics**: during reconnecting, input other than q/Esc
-  is banner-swallowed — nothing queues (no lost-input illusion).
+  is banner-swallowed — nothing queues (no lost-input illusion). That
+  includes the start of an escape sequence: it is dropped with the rest,
+  so bytes typed after the recovery never complete it into a key (the
+  review before landing, 2026-11-29). The banner is never cut to nothing
+  — a one-column terminal shows its first character — and after a
+  protocol mismatch it stays that mismatch's banner through every redraw.
 - **A loss during startup is a loss too.** The handshake and the three
   startup events complete BEFORE the poll loop and the key loop exist.
   A socket that drops inside that window used to end the client ("Fatal

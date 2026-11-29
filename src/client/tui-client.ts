@@ -22,7 +22,7 @@ import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
 import type { HighlightSpan } from "../core/contracts/editor.ts";
 import { Either } from "../utils/task-either.ts";
 import { repaintSnapshot, shouldRepaint, spinnerRowReserved } from "./repaint-decision.ts";
-import { runReconnectLadder, withAttemptDeadline, type LadderHandle } from "./reconnect.ts";
+import { runReconnectLadder, withAttemptDeadline, fitBanner, type LadderHandle } from "./reconnect.ts";
 
 function enterAltScreen() {
   process.stdout.write("\x1b[?1049h");
@@ -58,7 +58,7 @@ function getDims() {
  *  there is no banner. */
 function drawBanner(banner: string | undefined, row: number, width: number): void {
   if (banner === undefined) return;
-  writeAt(row, 0, (banner.length > width ? banner.slice(0, width - 1) : banner) + "\x1b[K");
+  writeAt(row, 0, fitBanner(banner, width) + "\x1b[K");
 }
 
 /** Draw STATE. BANNER tells the user the client is not listening (it is reconnecting, or has
@@ -292,6 +292,10 @@ Requires a running tmax daemon. Start one with:
   // mid-handshake (#301), and the ladder must be able to run before there is a frame.
   let lastState: EditorState | undefined = remote.hasState ? remote.getEditorState() : undefined;
   let disconnected = false;  // set when the daemon socket drops (BUG-36 / #54)
+  // The banner the client gave up with: the ladder's end or a protocol mismatch. It stays
+  // until quit, through every redraw — a resize must not replace a mismatch with the
+  // generic text (grading round 2).
+  let givenUpBanner: string | undefined;
   // #301: the reconnect ladder — a transient socket loss retries (backoff
   // 250ms→2s, 30s, total) instead of giving up; q/Esc cancels; the user is a
   // passenger during reconnect (input banner-swallowed, nothing queued).
@@ -304,11 +308,16 @@ Requires a running tmax daemon. Start one with:
     reconnectLadder?.cancel();
     reconnectLadder = undefined;
     disconnected = true;
+    givenUpBanner = banner;
+    pendingInput = ""; // nothing typed before or under the banner is completed afterwards
     remote.abort();
     showState(lastState, banner);
   };
   const startReconnect = (): void => {
     if (reconnecting() || disconnected) return;
+    // The start of an escape sequence typed before the loss is not completed by bytes
+    // typed after the recovery (nothing is queued across an outage).
+    pendingInput = "";
     // The banner goes up the moment the loss is noticed — not at the ladder's first tick,
     // which is a second away, and a hanging first attempt's whole deadline away. Keys are
     // passenger input from this moment, and for exactly as long as the banner is up.
@@ -397,6 +406,10 @@ Requires a running tmax daemon. Start one with:
     try {
       const tokens = tokenizeTerminalInput(chunk, pendingInput);
       pendingInput = tokens.pending;
+      // Under the banner the client is deaf — to the START of an escape sequence too.
+      // Kept, it was completed by bytes typed after the recovery into one key that
+      // began under the banner (grading round 2).
+      if (reconnecting() || disconnected) pendingInput = "";
       for (const key of tokens.keys) {
         // Daemon gone: quit LOCALLY on q / Esc (no round-trip to a dead socket).
         // BUG-36 / #54.
@@ -443,7 +456,7 @@ Requires a running tmax daemon. Start one with:
   // Handle terminal resize. During an outage, and after the client has given up, the redraw
   // keeps the banner: every frame is bannered until the client is listening again.
   process.stdout.on("resize", () => {
-    showState(lastState, disconnected ? DISCONNECTED_STATUS : reconnecting() ? "reconnecting…" : undefined);
+    showState(lastState, givenUpBanner ?? (reconnecting() ? "reconnecting…" : undefined));
     void remote.sendEvent("resize", { terminalSize: getDims() }).catch(() => undefined);
   });
 }

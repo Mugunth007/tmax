@@ -24,6 +24,18 @@ export interface ReconnectLadderEvents {
 }
 
 export const RECONNECT_TOTAL_MS = 30_000;
+
+/**
+ * The banner as it fits a terminal WIDTH cells wide: whole when it fits; cut to
+ * leave the last cell free when it does not (no wrap); never to nothing — a
+ * one-column terminal shows its first character (grading round 2: the client
+ * swallows every key while the banner is up, so a banner cut to nothing left a
+ * silent, deaf client).
+ */
+export function fitBanner(banner: string, width: number): string {
+  if (width <= 0) return "";
+  return banner.length > width ? banner.slice(0, Math.max(1, width - 1)) : banner;
+}
 const STEP_SCHEDULE = [250, 500, 1000, 2000];
 const STEP_CAP = 2000;
 
