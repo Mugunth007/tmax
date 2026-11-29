@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29. Not approved. No implementation before the user decides. The user asked for this RFC and said that its "big thing" is more observability in a light and dynamic TUI. Nothing else is decided. The questions in §8.4 are open.
 
-**Related:** RFC-048 (the pipeline as a program: in writing, in the worktree `tmax.wt-rfc048`; not on `main`), [RFC-047](RFC-047-daemon-as-agent-control-surface.md) (§4.9, the window policy; its calls), [RFC-042](RFC-042-agent-aware-workspaces.md) (layout tabs: decided, not built), [RFC-046](RFC-046-fikra-shared-machinery-modules.md), [RFC-020](RFC-020-adw-observability.md) (observability of the pipeline in tmux), [RFC-017](RFC-017-agent-activity-log.md), `adws/README.md`, #329 (a file-watching primitive: open, blocked), #365 (control verbs), #351 (exit status of a terminal), ADR-0094, ADR-0106
+**Related:** RFC-048 (the pipeline as a program: proposed, not on `main`; its branch `rfc048-pipeline-as-program`, at `8b31e65b`), [RFC-047](RFC-047-daemon-as-agent-control-surface.md) (§4.9, the window policy; its calls), [RFC-042](RFC-042-agent-aware-workspaces.md) (layout tabs: decided, not built), [RFC-046](RFC-046-fikra-shared-machinery-modules.md), [RFC-020](RFC-020-adw-observability.md) (observability of the pipeline in tmux), [RFC-017](RFC-017-agent-activity-log.md), `adws/README.md`, #329 (a file-watching primitive: open, blocked), #365 (control verbs), #351 (exit status of a terminal), ADR-0094, ADR-0106
 
 Every line number is from this worktree, at `b501b897`. Paths without a directory are under `src/`. A path under `tmax.wt-*` is a sibling worktree, read only.
 
@@ -27,7 +27,7 @@ The proposal is one editor mode. It reads what the pipeline program writes and s
 | 1 | The state of a run is in files with different names and places | One mode reads the files of a run folder, each through one reader (§6.1, §6.2) |
 | 2 | Nothing updates itself | A slow poll while follow is on and a buffer of the mode is open, and only then (§6.3) |
 | 3 | The user reads messages to steer | Keys on the buffers of the mode call the commands of the program, started outside the editor (§6.5) |
-| 4 | Reports name issues by number | Every row says what it is in words, read from a file first and from the board second (§6.2) |
+| 4 | Reports name issues by number | Each row of the list says what its run is in words when a source gives them, and the number otherwise: read from a file first and from the board second (§6.2) |
 
 ## 2. Who uses it, and for what
 
@@ -59,7 +59,7 @@ Three folders show the last two rows (read on 2026-11-29; the folders are live a
 | `tmax.wt-rundown/GRADE/380` | `round-1.grade` to `round-8.grade` | line 1 (`round-8.grade`: `GRADE: 9/10`) | `COACH-1.md` to `COACH-3.md` |
 | `tmax.wt-rundown/GRADE/341` | `round-1.grade` to `round-8.grade` | line 1 (`round-1.grade`: `GRADE: 7/10`; `round-8.grade`: `GRADE: 10/10`), line 3 (`round-4.grade`: `GRADE: 8/10`; `round-5.grade`: `GRADE: 8/10`) | none: the folder holds no file whose name starts with `COACH` or `coach` |
 
-So a reader of today's files has to know, per tab, the name of the verdict file and where its grade line is. RFC-048 replaces this with one record per run, with a required shape for each result (RFC-048 §4.1.3, §4.6). RFC-048 is in writing and may change.
+So a reader of today's files has to know, per tab, the name of the verdict file and where its grade line is. RFC-048 replaces this with one record per run, with a required shape for each result (RFC-048 §4.1.3, §4.6). RFC-048 is proposed and not approved: it ended its own review on 2026-11-29 at the cap of ten rounds, with 8/10 by its own record (RFC-048 §7). It may change.
 
 ### 2.3 What the words of an issue are, today
 
@@ -309,16 +309,17 @@ Until RFC-048 lands, the mode can read the four files that exist on `main` (§2.
 | `*ADW-<run>-coach-<r>*` | the coach document of one round | yes |
 | `*ADW-<run>-output*` | the live output of one step | yes |
 
-Each buffer is drawn again from the files at each refresh, as the status buffer of stagehand is (`stagehand/status.tlisp:591-618`). The cursor stays on the row that has the same reference (a run id, a round number, a step name), as dired keeps the same entry (`dired.tlisp:668-695`).
+The list, the run and the coach buffers are drawn again from the files at each refresh, as the status buffer of stagehand is (`stagehand/status.tlisp:591-618`). The output buffer is not: its text is what its `tail` process writes. The cursor stays on the row that has the same reference (a run id, a round number, a step name), as dired keeps the same entry (`dired.tlisp:668-695`). When that row is gone, or the buffer has no reference, the cursor stays where it was, on the nearest row.
 
 **What a refresh reads.** A refresh is one pass that reads what the view needs and draws the buffer again from what it read. The key `g` starts a refresh at any time. The poll of §6.3 starts one only when a watched file changed, and it reads then the same files.
 
 | Buffer | Reads at each refresh | By what |
 |---|---|---|
-| `*ADW*` | for each run: its state file; its `run.json` when there is one; the names in its folder, to find the verdict of the last round; that verdict file when there is one; the spec it names, for its first heading, when the row has no title from the two files before | `read-file-content`, `read-dir`. None of these files grows |
-| `*ADW-<run>*` | the state file; `run.json`; `gate.json`, `final.json` and the verdict of each round when they exist; the name of each coach document | the same |
+| `*ADW*` | for each run: its state file; its `run.json` when there is one; the names in its folder, to find the verdict of the last round; that verdict file when there is one; the spec it names, when that spec exists and the row has no title from the two files before | `read-file-content`, `read-dir`. None of these files grows |
+| `*ADW-<run>*` | the state file; `run.json` when there is one; `gate.json`, `final.json` and the verdict of each round when they exist; the name of each coach document. A field whose file is absent is shown as absent, and nothing takes its place | the same |
 | `*ADW-<run>*`, its block of events | the last 200 lines of the event log | `tail -n 200` through `make-process` |
 | `*ADW-<run>-coach-<r>*` | one coach document | `read-file-content` |
+| `*ADW-<run>-output*` | nothing. Its text is what its `tail -n 200 -f` writes. Each line that arrives lifts the read-only flag, is appended, and the flag is put back, as fikra does (`fikra/event.tlisp:631-635`) | `make-process`. One process, started by `o` |
 
 | What a refresh never does | Why |
 |---|---|
@@ -326,9 +327,9 @@ Each buffer is drawn again from the files at each refresh, as the status buffer 
 | call `shell-exec` | it stops the editor (§6.5) |
 | ask the board | the title of the board comes from a process of its own (below). A refresh uses a title that arrived already, and never waits for one |
 
-**What the mode keeps in memory.** Two small tables, and nothing else: the modification time of each watched file (§6.3), and the titles of the board that arrived. No text of a file is kept. A row is drawn again from the files at each refresh.
+**What the mode keeps in memory.** Two small tables, and nothing else: the modification time of each watched file (§6.3), and the titles of the board that arrived. No text of a file is kept. A row of the list, of a run or of a coach buffer is drawn again from the files at each refresh.
 
-A row carries a reference at its end, in a fixed form: `@run <id>`, `@round <r>`, `@coach <r>`, `@file <path>:<line>`, `@step <name>`. Enter reads the reference of the row under the cursor. The form is what fikra does with a path on a line (`chat.tlisp:231-237`), made one rule for every row.
+A row of the list and a row of a run carry a reference at their end, in a fixed form: `@run <id>`, `@round <r>`, `@coach <r>`, `@file <path>:<line>`, `@step <name>`. Enter reads the reference of the row under the cursor, when the row has one. The rows of a coach buffer and of the output buffer carry none: Enter does nothing there. The form is what fikra does with a path on a line (`chat.tlisp:231-237`), made one rule for every row that has one.
 
 **Example of `*ADW*`** (the rows are invented; the shape is the proposal):
 
@@ -344,26 +345,30 @@ ADW runs                                2 run, 2 wait for you, 1 done    follow:
  Enter open · g refresh · r follow on/off · q leave
 ```
 
-**Keys.** Proposed. A key has one meaning in the mode. The table says in which buffers a key acts, and what it does there. Three groups:
+**Keys.** Proposed. A key has one meaning in the mode. The table says in which buffers a key acts, and what it does there. Five groups:
 
 | Group | Keys | What holds |
 |---|---|---|
-| the same in every buffer | `j`, `k`, `g` | one row down or up; read the files again |
-| one meaning, by the buffer it is in | `Enter`, `b`, `q`, `Escape`, `o` | `Enter` follows the reference under the cursor (a run in the list, a row in a run). `b` and `q` go back one level. `o` acts on the live output: it opens it where a step is under the cursor, and stops it where the output is shown. `Escape` does what `q` does |
-| in some buffers only | `r`, `n`, `p`, `c`, `s`, `t` | `r` turns follow on or off in the list and in a run. `n` and `p` move between findings. `c` opens the coach document. `s` and `t` stop and resume a run (phase 3). The table gives each its buffers |
+| the same in every buffer | `j`, `k` | one row down or up |
+| the same in every buffer but the output buffer | `g` | read the files again |
+| one meaning, by the buffer it is in | `Enter`, `b`, `q`, `Escape` | `Enter` follows the reference of the row under the cursor, when the row has one. `b` goes back one level where there is one. `q` and `Escape` go back one level where there is one, and leave the mode in the list. The table of "How it is closed" says which |
+| the live output only | `o` | in a run: start the live output of the step under the cursor. In the output buffer: stop its `tail`, and keep the buffer with the text it has |
+| in some buffers only | `r`, `n`, `p`, `c`, `s`, `t` | `r` turns follow on or off in the list and in a run. `n` and `p` move between findings, in a run. `c` opens the coach document, in a run. `s` and `t` stop and resume a run (phase 3), in a run |
 
-| Key | In `*ADW*` | In `*ADW-<run>*` | In a detail buffer |
-|---|---|---|---|
-| `j`, `k` | one row down, one row up | the same | the same |
-| `Enter` | open the run | follow the reference of the row: a round, its coach document, a file and line, the output of a step | the same |
-| `g` | read the files again, now | the same | the same |
-| `r` | follow on or off (live updates, §6.3) | the same | — |
-| `n`, `p` | — | the next finding, the previous finding | the same |
-| `c` | — | the coach document of the round under the cursor | — |
-| `o` | — | the live output of the step under the cursor | stop the output |
-| `b` | — | back to `*ADW*` | back to the run |
-| `q`, `Escape` | leave | back to `*ADW*`; leave when the run was opened directly | back one buffer |
-| `s`, `t` (phase 3) | — | `s` stop the run, after a question in the minibuffer. `t` resume the run (`t` for "take it up again") | — |
+There are two kinds of detail buffer, a coach buffer and the output buffer. Two keys do not act the same in both: `g` and `o`. In the output buffer, `q` also stops the `tail`. The table has a cell for each kind.
+
+| Key | In `*ADW*` | In `*ADW-<run>*` | In a coach buffer | In the output buffer |
+|---|---|---|---|---|
+| `j`, `k` | one row down, one row up | the same | the same | the same |
+| `Enter` | open the run | follow the reference of the row: a round, its coach document, a file and line, the output of a step | nothing: no row has a reference | nothing: no row has a reference |
+| `g` | read the files again, now | the same | read the document again | nothing: the text comes from the `tail` |
+| `r` | follow on or off (live updates, §6.3) | the same | — | — |
+| `n`, `p` | — | the next finding, the previous finding | — | — |
+| `c` | — | the coach document of the round under the cursor | — | — |
+| `o` | — | start the live output of the step under the cursor | — | stop the `tail`; the buffer stays |
+| `b` | — | back to `*ADW*` | back to the run | back to the run |
+| `q`, `Escape` | leave | back to `*ADW*`; leave when the run was opened directly | back one buffer | back one buffer, which also stops the `tail` |
+| `s`, `t` (phase 3) | — | `s` stop the run, after a question in the minibuffer. `t` resume the run (`t` for "take it up again") | — | — |
 
 Three rules of today hold.
 
@@ -373,14 +378,22 @@ Three rules of today hold.
 | `q` and `Escape` leave | help, man and info bind both (`describe.tlisp:450-452`, `:884`, `:891`; `man.tlisp:188-190`) |
 | `Enter` follows a reference | help, info, man, dired, grep and stagehand (`describe.tlisp:446`, `:885`; `man.tlisp:186`; `dired.tlisp:715`; `grep.tlisp:569`; `status.tlisp:702`) |
 
-**What a row says, in words.** When the words of the subject are available, a row names them before the number of the issue or the RFC. When no source gives words yet, the row shows what it has: the number alone while the title of the board is on its way, or else the id of the run. The words come in this order, and the first that exists is used.
+**What a row says, in words.** When the words of the subject are available, a row names them before the number of the issue or the RFC. When a source gives no words yet, the row shows what the sources before it gave, else the number of the issue, else the id of the run. The words come in this order, and the first that exists is used.
 
 | Order | Source | How it is read |
 |---|---|---|
 | 1 | the title in `run.json` (§6.1) | a file |
-| 2 | the first heading of the spec that the run names (`spec_path`, `dispatcher-runtime.ts:404`) | a file |
-| 3 | the title of the issue on the board, when the run names an issue | `gh issue view <n> --json title`, through `make-process`, once for an issue. It needs the network, so a row shows the number alone until the title arrives |
+| 2 | the first heading of the spec that the run names, when that spec exists and has a heading (`spec_path`, `dispatcher-runtime.ts:404`) | a file |
+| 3 | the title of the issue on the board, when the run names an issue | `gh issue view <n> --json title`, through `make-process`, once for an issue. A refresh that finds a row without words from the two sources before starts that process, when none was started for the issue. It needs the network, so it arrives later. A row never waits for it: until it arrives, the row shows what the rule above says. When it has arrived, a row shows it at its next refresh |
 | 4 | the id of the run | — |
+
+**Where a run is.** The column that says where a run is shows the state the program computed. The mode computes none of it. Each word of the example comes from a record:
+
+| Shown as | The record that says so |
+|---|---|
+| run: fix, round N; waits: coach; done | the state of the run in the answer of `status` (RFC-048 §4.9): `coached` and `fixed` are shown as "run: fix" with the round; `graded` below the bar as "waits: coach"; `done` as "done". The round is "the number of valid verdicts of the run, plus one" (RFC-048 §4.1.1) |
+| waits: you | the stopped states in the same answer (RFC-048 §4.1.1); `status: "planned"` in the state file of a run of the pipeline of today (`dispatcher-runtime.ts:400`); a start line without an end line in the record of the door (RFC-048 §4.5.6) |
+| build | the stages that completed and the stage that failed in the state file of the pipeline of today (`dispatcher-runtime.ts:400-403`) |
 
 **A key of the mode against a vim key.** `r`, `n`, `p`, `c`, `o`, `b`, `s` and `t` may also be bound in normal mode. Each is bound in the mode, and the first rule of the table before runs the binding of the mode first.
 
@@ -394,7 +407,9 @@ Three rules of today hold.
 |---|---|
 | in a detail buffer | go back one buffer, to the run |
 | in `*ADW-<run>*` opened from `*ADW*` | go back to `*ADW*` |
-| in `*ADW*`, or in a run opened directly | **leave the mode.** Give the identity and the cursor recorded at the open to `bury-buffer-and-switch` (`commands/buffers.tlisp:311-333`), so the buffer of before is shown where it was. Then kill every buffer of the mode and stop the timer of §6.3 |
+| in `*ADW*`, or in a run opened directly | **leave the mode.** Give the identity and the cursor recorded at the open to `bury-buffer-and-switch` (`commands/buffers.tlisp:311-333`), so the buffer of before is shown where it was. Then kill every buffer of the mode. What stops with the last buffer is said below |
+
+**What stops when the last buffer closes.** The mode owns three things: its timer, its `tail` processes and its `gh` processes. When the last buffer of the mode closes, all three stop, and what they were going to deliver is dropped: no late line of output, no late title. The commands of the program (phase 3 and phase 4) are not owned by the mode. They run in tmux, outside the editor. They go on without the mode, which neither cancels them nor waits for them.
 
 The buffers are drawn from files, so nothing is lost when they are killed.
 
@@ -415,11 +430,11 @@ Four ways.
 
 **Recommendation: B, with A always there.** Three reasons.
 
-1. B stops completely when no buffer of the mode is open, and while follow is off. That is L3, as far as a poll can hold it: the tick itself is not zero (§5.1).
+1. With follow off, the poll stops, and no new refresh starts from it. A refresh that had begun before may still land (M11). When no buffer of the mode is open, everything of the mode has stopped (§6.2). That is L3, as far as a poll can hold it: the tick itself is not zero (§5.1).
 2. B needs one small primitive, and nothing from a blocked issue.
 3. D couples the program to the editor of the user, and gives it the power to start an editor and to write into a window. RFC-048 §4.8 asks the opposite: the pipeline imports no tmax code. A socket is not an import, but it is the same dependence.
 
-**What the tick watches.** The files a change of which must reach the screen, and no others.
+**What the tick watches.** The files the tick watches, and the one it leaves out on purpose.
 
 | Watched | Why | Count |
 |---|---|---|
@@ -462,7 +477,7 @@ The nearest measure of step 3 is the `render` benchmark: about 0.3 ms a frame (`
 
 The mode adds no call on the wire: the client polls as it does today.
 
-**The idle cost.** Before the mode is first opened: no timer of the mode, no read of the mode, no code of the mode loaded. With every buffer of the mode closed: no timer of the mode and no read of the mode. The timer of fikra is not the timer of the mode, and can run on its own (`tlisp-api.ts:155-177`). The module stays loaded after the first open. The client polls as it does today.
+**The idle cost.** Before the mode is first opened: no timer of the mode, no read of the mode, no code of the mode loaded. With every buffer of the mode closed: no timer of the mode, no read of the mode, and no process of the mode (§6.2). The timer of fikra is not the timer of the mode, and can run on its own (`tlisp-api.ts:155-177`). The module stays loaded after the first open. The client polls as it does today.
 
 ### 6.5 Actions
 
@@ -486,9 +501,9 @@ Four rules for every action that starts a process of the pipeline. `o` is not on
 | 3. One heavy run at a time | the suite and the sweep are heavy | RFC-048 §4.5.2, the door. Not on `main` |
 | 4. Nothing is started before RFC-048 step 1 | the door and the private environment are step 1 of RFC-048 | RFC-048 §5 |
 
-So the first version has no action that starts a process of the pipeline. `o` starts one process of the mode's own: `tail -n 200 -f <file>`, with its arguments as a list. The mode ends that process when its buffer is closed.
+So the first version has no action that starts a process of the pipeline. `o` starts one process of the mode's own: `tail -n 200 -f <file>`, with its arguments as a list. A second `o` stops that process and keeps the buffer, with the text it has. The closing of that buffer, or of the last buffer of the mode, ends the process too.
 
-Two more rules for every command the mode starts.
+Two more rules for every process the mode itself starts (its `tail` processes and its `gh` processes). The commands of the program are not among them: the launcher starts them, in tmux, outside the editor.
 
 | Rule | Why | Evidence |
 |---|---|---|
@@ -565,12 +580,12 @@ Three relations are possible. The question is Q7.
 
 ## 7. The phases
 
-Each phase is usable on its own.
+Each planned phase (1 to 4) is usable on its own, once what it needs exists. Phase 5 is not planned here: its row says what it waits for.
 
 | Phase | What the user can do | What it needs from RFC-048 | How it is checked |
 |---|---|---|---|
 | 1. A read-only view | open `*ADW*`; see the runs and their state; open a run and see its steps and its events from the files of `main`; press `g`; leave and come back to the same buffer and cursor. A round, a coach document and a finding are shown when the run has the files of RFC-048 | nothing for the files of `main`. The rounds and the coach documents need its steps 2 and 3 | unit tests on a folder of fixture runs, one test per file shape, each with a well-formed and a malformed file; the measures M1 to M5 and M8 of §8.2; a playbook of tmax-use that opens, presses Enter, presses `q`, and expects the buffer and the cursor of the start |
-| 2. Live updates | `r` turns follow on. A change in a watched file (§6.3) is on screen without a key. `o` shows the tail of the output of a step | nothing | no timer of the mode runs after the last buffer of the mode closes, and none after `r` turned follow off (M6); the time from an event to its row on screen is measured as M9 says, against its target of 2 s; the tick makes no read when no file changed (M7); the benchmark `render` stays within its floor; no timer of the mode runs after a reload of the module |
+| 2. Live updates | `r` turns follow on. A change in a watched file (§6.3) is on screen without a key. `o` shows the tail of the output of a step | nothing | no timer of the mode runs after the last buffer of the mode closes, and none after `r` turned follow off (M6); no process of the mode runs after the last buffer closes (M3); the time from an event to its row on screen is measured as M9 says, against its target of 2 s; the tick makes no read when no file changed (M7); the benchmark `render` stays within its floor; no timer of the mode runs after a reload of the module |
 | 3. Actions | stop a run, resume a run, record a decision of the lead. Each asks a question in the minibuffer first | its commands `stop`, `resume`, `resume --accept`, `status` (steps 2 and 3) | each action writes one line in `*Messages*` with the command it started; a test that no process of the pipeline is a child of the editor; the file of the default socket is the same before and after a run that a test starts from the mode; the three paths of the private environment are in the environment of the process (RFC-048 §4.5.4) |
 | 4. A run per project, and other projects | start a run from a task head of the project; see the runs of each root of `adw-project-roots` | `start`, `next` (steps 2 and 3); the door and the private environment (step 1); `run.json` | a second project with a fixture folder; the rules 1 to 4 of §6.5, each with a test |
 | 5. The agents inside tmax | an agent works in a terminal window of tmax, next to the buffer of the mode | nothing | waits for Q6, RFC-042 (#362 to #366), #351, and the window policy of RFC-047 §4.9 (steps 13 to 15): no agent types in a window without the permission of its human. Not planned here |
@@ -592,7 +607,7 @@ Phase 3 waits for RFC-048. Phase 2 does not. So the order can be 1, 2, 3, 4, or 
 | 7 | A run started from the mode gives the tests the socket of the user | the rules 1 to 4 of §6.5, each with a test (phase 4) |
 | 8 | A path from a file that an agent wrote breaks out of its quotes | a list for every command; the lesson of stagehand (`stagehand/status.tlisp:554-559`) |
 | 9 | A read of a long file stops the editor: `read-file-content` reads the whole file (`api/file-ops.ts:162-204`) | the module never reads an event log or a raw output with it; M7 |
-| 10 | The titles of the board need the network and `gh` | they come through `make-process`, once for an issue, and are kept for the session. Until a title arrives, or when there is none, a row shows the first of the other sources of §6.2 that gives words, else the number, else the id of the run |
+| 10 | The titles of the board need the network and `gh` | they come through `make-process`, once for an issue. A title that arrived while a buffer of the mode was open is kept for the session. Until a title arrives, or when there is none, a row shows the first of the other sources of §6.2 that gives words, else the number, else the id of the run |
 | 11 | A row grows out of date | the mode looks for a change every second. A read, a slow answer of the daemon or a reconnection makes a row older than that. `g` reads now |
 | 12 | Two windows show one buffer of the mode | both show the same rows. The cursor of each window is its own (RFC-047 §4.9 part 2) |
 
@@ -606,7 +621,7 @@ The numbers are proposals. The user decides them with Q1 and Q2.
 |---|---|
 | M1 | The module is not loaded until the mode is opened. A search of the files of the start finds no `require-module` of the mode |
 | M2 | The benchmark `startup` does not rise by more than 5 % (the determinism of the harness, `bench/README.md:110`) |
-| M3 | With no buffer of the mode open, no timer of the mode runs. It is watched at the starts and stops of that timer, as the row L3 of §6.4 says |
+| M3 | With no buffer of the mode open, no timer of the mode and no process of the mode run. The timer is watched at its starts and stops, as the row L3 of §6.4 says; the processes at their starts and their ends |
 | M4 | One refresh of the list reads what the table "What a refresh reads" of §6.2 names, and nothing else. On a fixture of 20 runs, each with a state file of about 1 KB and a `run.json` of about 1 KB that holds its title, and with no verdict yet, one refresh returns about 40 KB to the mode, and the names of 20 folders. On another fixture the bytes of every file the refresh needs are counted |
 | M5 | A refresh uses no `shell-exec` and no `read-file-content` on a file that grows |
 | M8 | The module of phases 1 to 3 has at most 1,500 lines of T-Lisp |
@@ -618,7 +633,7 @@ The numbers are proposals. The user decides them with Q1 and Q2.
 | M6 | The timer runs while follow is on and a buffer of the mode is open. It stops when follow is turned off, and when the last buffer of the mode closes. No timer of the mode runs then, watched as M3 says |
 | M7 | A tick with no change makes one `stat` call per watched file and no read. The calls are counted at the calls the tick itself makes |
 | M9 | A target, not a bound. From an event written by the program to its row on screen: at most 2 s, measured in a test with the client connected and a daemon that answers at once. The time counts the tick (one tick of 1 s), the reads, the poll (200 ms), the answer of the daemon and the render. A slow daemon or a reconnection makes it longer |
-| M10 | After a refresh, the cursor is on the row that has the reference it had |
+| M10 | After a refresh, the cursor is on the row that has the reference it had. When that row is gone, the cursor is on the row nearest to where it was |
 | M11 | With follow off, the rows of the mode get no automatic refresh until `g` or another key of the mode. A refresh that had begun before follow was turned off may still land |
 
 ### 8.3 Out of scope
@@ -717,7 +732,7 @@ Each question gives its options. The recommendation is marked "proposed". None i
 - I did not read `fikra/thread.tlisp`, `fikra/approvals.tlisp` and `fikra/checkpoint.tlisp` beyond the lines cited.
 - I did not read how the client draws several windows. §3.4 describes the rows the client writes and the split primitives.
 - I did not check that `buffer-append-to` and the other primitives that write into a buffer that is not the current one work from a callback in a daemon with a window attached. Risk 3 and its test are the first work of phase 1.
-- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29, in its worktree. It changed while this RFC was written: a second read of its §4.1.3, §4.5 and §4.9 was made before the first review, and a third read of its §4.5.4 and §4.9 before the fourth review. Its section numbers held. Its last commit when this line was written is `3ec5f109`, on the branch `rfc048-pipeline-as-program`. It is in writing: its names and shapes may change.
+- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29, in its worktree. It changed while this RFC was written: a second read of its §4.1.3, §4.5 and §4.9 was made before the first review, and a third read of its §4.5.4 and §4.9 before the fourth review, and a fourth read of its status, its §4.1.1 (the states) and its review record before the eighth review. Its section numbers held. Its last commit when this line was written is `8b31e65b`, on the branch `rfc048-pipeline-as-program`: the end of its own review, at the cap of ten rounds. It is proposed and not approved: its names and shapes may change.
 - I did not read RFC-020 and RFC-017 beyond their lines in `docs/rfcs/index.md`.
 - I did not reproduce the check of RFC-042 that claude and codex run in a terminal of tmax.
 - I did not check which keys the configuration of the user binds. Question 9 rests on a search of `src/tlisp/core`.
@@ -808,3 +823,20 @@ Grade of round 6: 7/10.
 | 3 | M4 said a refresh of the list reads the state file of each run "and nothing else". §6.2 takes the title of a row from `run.json` and from the spec | medium | a measure or a rule on what a refresh reads that leaves out a source the view needs | §6.2 has a table of what a refresh reads and of what it never does, and says what the mode keeps in memory (two small tables). The row L2 of §6.4 and M4 say the same as that table. Other members, found by the coach: the rule that each buffer "is drawn again from the files at each refresh" against a poll that reads only after a change (§6.2 now says: the tick decides whether a refresh starts; a refresh always reads what the view needs) |
 | 4 | The check of phase 2 said "no timer of the mode runs after `q`". In a run opened from the list, `q` goes back to the list, and a buffer of the mode stays open | medium | a rule of life and death that names a key where it should name the event | The event is named: the timer stops when the last buffer of the mode closes. Changed: the check of phase 2, the row L3 of §6.4, risk 2, M6 and Question 12 (c) |
 | 5 | Found by the coach, not by the reviewer: the promise of phase 2 covered every change of a run, and the poll watched two files only | medium | a promise wider than what the design detects | §6.3 has a table of what the tick watches (the state file and the folder of each run, the event log of the open run, the root of the runs) and says what it does not watch (the spec). The promise of phase 2 speaks of a watched file. The count is given: 42 files for 20 runs and one open |
+
+Reviewed by: codex (round 7, on commit `5d839af7`)
+
+This round read the whole RFC again and ran the seven searches a third time, pointed at the text that changed after round 6. The plan had 9 claims (C17 to C23 on the text that changed, D12 and D13). The reviewer used 44,508 tokens. It confirmed 8 claims. It marked one wrong (C21): the plan said that a search prints two lines of §9, and it prints three. That is an error of the plan. No claim was left unchecked. The search for two statements that disagree found three, where round 6 had found three and the coach five.
+
+The coach ran between the grader and the fix (CODEX/COACH-7.md, read-only). It found eleven more rules said of a whole set where one member behaves otherwise, and five cases described in two places.
+
+Grade of round 7: 8/10.
+
+| # | Finding of round 7 | Severity | The class (the coach) | What changed |
+|---|---|---|---|---|
+| 1 | The process `gh issue view`, that gives a title, had no rule saying it stops when the last buffer of the mode closes. The `tail` process had one | medium | something the mode starts that has no rule for its end | §6.2 has one rule: the mode owns its timer, its `tail` processes and its `gh` processes; when the last buffer closes, all stop and what they were going to deliver is dropped. The commands of the program are not owned by the mode: they run in tmux and go on. The idle cost, M3 and the check of phase 2 say that no process of the mode runs then. `o` stops the `tail` and keeps the buffer; the closing of that buffer ends the process too. A title that arrives after the last buffer closed is dropped (risk 10) |
+| 2 | "Each buffer is drawn again from the files at each refresh", and the table of what a refresh reads had no row for the output buffer | medium | a rule said of a whole set, where one member behaves otherwise and the exception is not named | The list, the run and the coach buffers are drawn again; the output buffer is fed by its `tail`. The table has a row for it. Other members, found by the coach: `g` in the output buffer (it does nothing there); `Enter` in a coach buffer and in the output buffer (the rows have no reference, so it does nothing); `n` and `p` (in a run only); `o` (the output buffer only); the cursor after a refresh (the nearest row when its row is gone: M10); `run.json` and the spec (read when they exist: a field whose file is absent is shown as absent); the table of what the tick watches (it names its one exception); the two rules of §6.5 (for the processes the mode itself starts); "each phase is usable on its own" (the planned phases 1 to 4); the summary of §0 (a row says what its run is in words when a source gives them) |
+| 3 | The board-title row said that a row shows "the number alone until the title arrives". The rule above it puts the heading of the spec before the board | low | one case described in two places, with two results | The row agrees with the rule: a row shows what the sources before give, else the number, else the id. Other members, found by the coach: a run without `run.json` or without a spec (§6.2 says what is shown); what "where a run is" means (§6.2 has a table that names the record behind each word of the example); and "B stops completely" while follow is off (the poll stops and no new refresh starts; a refresh that had begun may land, as M11 says) |
+| 4 | The plan said that a search prints two lines of §9; it prints three | low | an error of the plan | Nothing in the RFC |
+
+Changed in the same revision: RFC-048 ended its own review on 2026-11-29, at the cap of ten rounds, with 8/10 by its own record (its commit `8b31e65b`). RFC-049 cites it as proposed and not approved. Its states were read again: it has no state `fixing`, and the table "Where a run is" names its states as they are now.
