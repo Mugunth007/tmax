@@ -24,6 +24,14 @@ Three ways to lose the file were found in the code:
    socket (17 test files: `new TmaxServer(undefined, true, …)`).
 3. `TmaxInstance.launch()` without a socket path evaluates
    `(editor-quit)` on the default socket, then removes the file.
+4. The cause of the removals on 2026-11-28 and 2026-11-29 (found on
+   2026-11-29): `test/unit/sweep-reap-escalation.test.ts` ran a real sweep
+   with `apply: true` and no folder to look in. The sweep scanned the real
+   `/tmp`, and because the test's `ps` listed only its own process, it
+   judged every lock stale — the user's `server.lock` among them — and
+   removed the lock and the socket beside it. A private `TMAX_SOCKET`,
+   `TMPDIR` and `HOME` do not protect against that: the sweep reads `/tmp`
+   by its literal name.
 
 ## Decision
 
@@ -71,6 +79,11 @@ need a "default socket" use a stand-in
 that has no account (`SUDO_UID`), in a folder the test process reserves
 with an exclusive `mkdir` — never the user's path, and never a folder
 another process made.
+
+A test that runs a real sweep names the folder the sweep may look in, and
+gives it a uid that has no account; `test/unit/sweep-test-scan-root.test.ts`
+runs the sweep test and checks that a planted lock and socket in another
+tmax folder survive.
 
 ## Consequences
 

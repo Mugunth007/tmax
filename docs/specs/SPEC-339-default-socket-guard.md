@@ -52,6 +52,16 @@ under Completion criteria):
 - **`TmaxInstance.launch()` without a socket path** evaluates
   `(editor-quit)` on the default socket, then removes the file and the
   lock beside it — the default socket whenever `TMAX_SOCKET` is not set.
+- **THE CAUSE of the removals (found 2026-11-29, 11:59:38).**
+  `test/unit/sweep-reap-escalation.test.ts` runs a real sweep with
+  `apply: true` and gives it no folder to look in. The sweep then scans the
+  real `/tmp` — every folder whose name starts with `tmax` — and, because the
+  test's own `ps` lists only the process the test spawned, judges every lock
+  it finds stale and removes the lock and the socket beside it. The socket
+  beside the user's `server.lock` is the socket of the editor the user is
+  running. It does not depend on `TMAX_SOCKET`, `TMPDIR` or `HOME`. The full
+  unit suite of #382 (main's code, private variables set) removed it within
+  ten seconds of its start while a watcher looked at that one path.
 - **The end-to-end sweep wrote into the default folder**
   (`/tmp/tmax-<uid>/tmax-use-<id>/`) whatever `TMAX_SOCKET` said. The
   issue saw the folder change at 14:28 and 17:48 while it ran.
@@ -112,6 +122,12 @@ has one fails and names the file.
 - [ ] The tests work on a stand-in that one test process reserves for
       itself alone (a folder made with an exclusive `mkdir`): a folder
       that exists already is never used and never removed.
+- [ ] The sweep test (`sweep-reap-escalation.test.ts`) tells the sweep which
+      folder to look in (its own) and gives it a uid that has no account.
+- [ ] `test/unit/sweep-test-scan-root.test.ts` runs that test as a child and
+      checks that a lock and a socket planted in ANOTHER tmax folder under
+      `/tmp` (the stand-in's) are still there afterwards. On the code before
+      the fix the planted lock is removed.
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

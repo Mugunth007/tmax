@@ -4,15 +4,29 @@
  * traps SIGTERM must actually die under `runSweep --apply` (escalation to
  * SIGKILL), and the reaped verdict must be honest (no false "reaped" while
  * the process lives, no zombie misread).
+ *
+ * #380: both sweeps are told WHICH folder to look in (the test's own) and
+ * are given a uid that has no account. Until then they scanned the real
+ * `/tmp` — every folder whose name starts with `tmax` — and, since the `ps`
+ * below lists only the process this test spawned, judged every lock they
+ * found stale and removed the lock and the socket beside it: among them the
+ * socket of the editor the user was running. On 2026-11-29 the full unit
+ * suite removed it within ten seconds of its start. That removal does not
+ * depend on TMAX_SOCKET, TMPDIR or HOME.
+ * `test/unit/sweep-test-scan-root.test.ts` runs this file and checks that a
+ * lock and a socket planted in another tmax folder survive.
  */
 
 import { describe, test, expect } from "bun:test";
 import { spawn, spawnSync } from "child_process";
 import { mkdtempSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { runSweep } from "../../src/server/sweep.ts";
+
+/** A uid that has no account: the sweep looks for the canonical socket of this uid, which is nobody's. */
+const NOBODY = 999999;
 
 /** True when `ps` still lists the pid (any state). */
 function psLists(pid: number): boolean {
@@ -53,7 +67,9 @@ describe("Sweep reap escalation (issue #251) — real processes", () => {
       const report = await runSweep({
         apply: true,
         force: false,
-        uid: userInfo().uid,
+        uid: NOBODY,
+        // Look in this test's own folder only (#380): never in the real /tmp.
+        scanRoot: dir,
         // Inject discovery so ONLY our trapper is a candidate (real kill/now/sleep).
         deps: {
           ps: () => [{ pid, ppid: 1, command: "bun src/server/server.ts" }],
@@ -88,7 +104,8 @@ describe("Sweep reap escalation (issue #251) — real processes", () => {
       const report = await runSweep({
         apply: true,
         force: false,
-        uid: userInfo().uid,
+        uid: NOBODY,
+        scanRoot: dir,
         deps: {
           ps: () => [{ pid, ppid: 1, command: "bun src/server/server.ts" }],
           canonicalPids: () => new Set<number>(),
