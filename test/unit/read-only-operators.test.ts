@@ -1,0 +1,182 @@
+/**
+ * @file read-only-operators.test.ts
+ * @description #341 — the operators of normal and visual mode respect
+ *   `buffer-set-read-only`.
+ *
+ *   The read-only flag used to be asked by five primitives only
+ *   (`buffer-insert`, `buffer-delete-range`, ...). Every operator that goes
+ *   through another primitive changed a flagged buffer anyway: `D`, `J`,
+ *   `cw`, `p`, and with them `dw`, `~`, `S`, `r`, `>>`, `gUU`, the visual
+ *   `d`/`c`/`x`/`r` and more. Now every primitive that changes the text of
+ *   the CURRENT buffer asks first (`src/editor/api/buffer-readonly.ts`).
+ *
+ *   Every key goes through the key handler of a started editor. Each row
+ *   runs twice: on a read-only buffer (the text must not change, and the
+ *   status must say why) and on a writable one (the same keys must change
+ *   the text — otherwise the row would prove nothing).
+ */
+
+import { describe, test, expect } from "bun:test";
+import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
+
+type Editor = Awaited<ReturnType<typeof createStartedEditor>>;
+
+const TEXT = "hello\nworld\nthird line here\n";
+
+/** `buffer-text` of the editor, as a string. */
+const text = (ed: Editor): string => {
+  const r = executeTlisp(ed, "(buffer-text)");
+  return r?.type === "string" ? String(r.value) : JSON.stringify(r?.value ?? r);
+};
+
+/** One row: keys pressed in normal mode at 0:1 of a fresh buffer with `text` (TEXT when not given). */
+type Row = { name: string; keys: string[]; yankFirst?: boolean; text?: string };
+
+const UPPER = "HELLO\nworld\nthird line here\n";
+const INDENTED = "  hello\nworld\nthird line here\n";
+
+const ROWS: Row[] = [
+  // The four of the issue.
+  { name: "D (delete to end of line)", keys: ["D"] },
+  { name: "J (join lines)", keys: ["J"] },
+  { name: "cw (change word)", keys: ["c", "w"] },
+  { name: "p (paste after a yank)", keys: ["p"], yankFirst: true },
+  // Measured on *Info*, *Help* and *Dired* (the comment of 2026-11-28).
+  { name: "dw", keys: ["d", "w"] },
+  { name: "~ (toggle case)", keys: ["~"] },
+  { name: "S (substitute line)", keys: ["S"] },
+  { name: ">> (indent line)", keys: [">", ">"] },
+  { name: "<< (outdent line)", keys: ["<", "<"], text: INDENTED },
+  { name: "r + a character", keys: ["r", "x"] },
+  { name: "v e d (visual delete)", keys: ["v", "e", "d"] },
+  { name: "V d (line-wise visual delete)", keys: ["V", "d"] },
+  // Found with the same measurement on a plain buffer.
+  { name: "C (change to end of line)", keys: ["C"] },
+  { name: "s (substitute character)", keys: ["s"] },
+  { name: "gUU (uppercase line)", keys: ["g", "U", "U"] },
+  { name: "g~~ (toggle case of line)", keys: ["g", "~", "~"] },
+  { name: "guu (lowercase line)", keys: ["g", "u", "u"], text: UPPER },
+  { name: "d$ (delete to end of line)", keys: ["d", "$"] },
+  { name: "c$ (change to end of line)", keys: ["c", "$"] },
+  { name: "dG (delete to the end)", keys: ["d", "G"] },
+  { name: "cG (change to the end)", keys: ["c", "G"] },
+  { name: "R then a character (replace mode)", keys: ["R", "X"] },
+  { name: "x", keys: ["x"] },
+  { name: "dd", keys: ["d", "d"] },
+  { name: "daw", keys: ["d", "a", "w"] },
+  { name: "ciw", keys: ["c", "i", "w"] },
+  { name: "v e c (visual change)", keys: ["v", "e", "c"] },
+  { name: "v e x (visual x)", keys: ["v", "e", "x"] },
+  { name: "v e ~ (visual toggle case)", keys: ["v", "e", "~"] },
+  { name: "v e > (visual indent)", keys: ["v", "e", ">"] },
+  { name: "v e r x (visual replace)", keys: ["v", "e", "r", "x"] },
+  { name: "v e u (visual lowercase)", keys: ["v", "e", "u"], text: UPPER },
+  { name: "v e U (visual uppercase)", keys: ["v", "e", "U"] },
+  { name: "Ctrl-v j r x (block replace)", keys: ["Ctrl-v", "j", "r", "x"] },
+  { name: "yyp (paste a yanked line)", keys: ["y", "y", "p"] },
+  { name: "P (paste before a yank)", keys: ["P"], yankFirst: true },
+];
+
+/** A started editor on TEXT, cursor at 0:1, read-only when `readOnly`; `yankFirst` yanks the line first (in a writable buffer). */
+async function editorFor(row: Row, readOnly: boolean): Promise<Editor> {
+  const ed = await createStartedEditor(row.text ?? TEXT);
+  executeTlisp(ed, "(cursor-move 0 1)");
+  if (row.yankFirst) {
+    for (const key of ["y", "y"]) await ed.handleKey(key);
+    // The yank itself changed nothing.
+    expect(text(ed)).toBe(row.text ?? TEXT);
+  }
+  if (readOnly) {
+    executeTlisp(ed, "(buffer-set-read-only t)");
+  }
+  return ed;
+}
+
+describe("#341 — every operator refuses a read-only buffer, and works on a writable one", () => {
+  for (const row of ROWS) {
+    test(`read-only: ${row.name} changes nothing and says why`, { timeout: 30_000 }, async () => {
+      const ed = await editorFor(row, true);
+      for (const key of row.keys) await ed.handleKey(key);
+      expect(text(ed)).toBe(row.text ?? TEXT);
+      expect(String(ed.getState().statusMessage ?? "")).toContain("read-only");
+    });
+
+    test(`writable: ${row.name} changes the text`, { timeout: 30_000 }, async () => {
+      const ed = await editorFor(row, false);
+      for (const key of row.keys) await ed.handleKey(key);
+      expect(text(ed)).not.toBe(row.text ?? TEXT);
+    });
+  }
+});
+
+describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
+  /** Call a T-Lisp form on a read-only buffer at 0:1 of TEXT and report text and error. */
+  async function onReadOnly(form: string): Promise<{ text: string; error: string }> {
+    const ed = await createStartedEditor(TEXT);
+    executeTlisp(ed, "(cursor-move 0 1)");
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    // The interpreter's own answer: `executeTlisp` throws on an error, and the error is what is measured here.
+    const r = ed.getInterpreter().execute(form) as { _tag: string; left?: unknown };
+    const error = r?._tag === "Left" ? String((r.left as { message?: string } | undefined)?.message ?? JSON.stringify(r.left)) : "";
+    return { text: text(ed), error };
+  }
+
+  test("a primitive that changes the current buffer answers 'Buffer is read-only' and changes nothing", async () => {
+    const forms = [
+      "(delete-to-line-end)",
+      "(delete-word)",
+      "(change-word)",
+      "(change-to-line-end)",
+      '(buffer-replace-range 0 1 0 3 "XX")',
+      "(indent-apply-line 0)",
+      "(transpose-chars)",
+    ];
+    for (const form of forms) {
+      const { text: after, error } = await onReadOnly(form);
+      expect(after, form).toBe(TEXT);
+      expect(error, form).toContain("read-only");
+    }
+  });
+
+  test("the flag is per editor and per buffer: another editor, and another buffer, stay writable", async () => {
+    const a = await createStartedEditor(TEXT);
+    const b = await createStartedEditor(TEXT);
+    executeTlisp(a, '(buffer-create "*Other*")');
+    const first = executeTlisp(a, "(buffer-current)");
+    const firstName = first?.type === "string" ? String(first.value) : "";
+    executeTlisp(a, "(buffer-set-read-only t)");
+    expect(executeTlisp(a, "(buffer-read-only-p)")).toEqual({ type: "boolean", value: true });
+
+    // Another buffer of the same editor is writable.
+    executeTlisp(a, '(buffer-switch "*Other*")');
+    expect(executeTlisp(a, "(buffer-read-only-p)")).toEqual({ type: "boolean", value: false });
+    // Another editor is not affected by the first one's flag: its buffer can be changed.
+    expect(executeTlisp(b, "(buffer-read-only-p)")).toEqual({ type: "boolean", value: false });
+    executeTlisp(b, "(delete-to-line-end)");
+    expect(text(b)).not.toBe(TEXT);
+    // And the first editor's flagged buffer is still refused.
+    executeTlisp(a, `(buffer-switch "${firstName}")`);
+    const refused = a.getInterpreter().execute("(delete-to-line-end)") as { _tag: string; left?: { message?: string } };
+    expect(refused._tag).toBe("Left");
+    expect(String(refused.left?.message)).toContain("read-only");
+  });
+
+  test("the flag still lifts for the code that renders a generated buffer: set to nil, write, set back", async () => {
+    const ed = await createStartedEditor(TEXT);
+    const first = executeTlisp(ed, "(buffer-current)");
+    const firstName = first?.type === "string" ? String(first.value) : "";
+    executeTlisp(ed, '(buffer-create "*Generated*")');
+    executeTlisp(ed, '(buffer-switch "*Generated*")');
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    // What help, dired and the others do around their own writes.
+    executeTlisp(ed, "(buffer-set-read-only nil)");
+    // executeTlisp throws on an error: this call did not.
+    executeTlisp(ed, '(buffer-insert "rendered")');
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    expect(text(ed)).toBe("rendered");
+    // Read-only is per buffer: the first one is writable.
+    executeTlisp(ed, `(buffer-switch "${firstName}")`);
+    const ro = executeTlisp(ed, "(buffer-read-only-p)");
+    expect(ro).toEqual({ type: "boolean", value: false });
+  });
+});

@@ -278,18 +278,19 @@ describe("item 5a: RET, and the scroll keys in the read-only buffer", () => {
     expect(node(ed)).toBe("Node: Top");
   });
 
-  test("known gap, NOT this item: cw changes the text of a read-only buffer", { timeout: 30_000 }, async () => {
-    // Measured on *Info*, *Help* and *Dired*: the read-only flag refuses
-    // x, dd and p, but cw, dw, J, ~, S, D, >>, <<, r<char> and the visual d
-    // get through. That is in the vim operators, not in the info reader
-    // (FIX-REPORT.md, FOUND ON THE WAY). Pinned so that a fix of the flag
-    // changes this test on purpose.
-    const ed = await infoEditor();
-    executeTlisp(ed, "(cursor-move 0 0)");
-    await ed.handleKey("c");
-    await ed.handleKey("w");
-    await ed.handleKey("Escape");
-    expect(node(ed)).not.toBe("Node: Top");
+  test("guard (#341): cw, D and J do not change the read-only text either", { timeout: 30_000 }, async () => {
+    // Until #341 the read-only flag refused x, dd and p, but cw, dw, J, ~,
+    // S, D, >>, <<, r<char> and the visual d got through (measured on
+    // *Info*, *Help* and *Dired*). The table of every operator is
+    // test/unit/read-only-operators.test.ts; this pins it on the real manual.
+    for (const keys of [["c", "w"], ["D"], ["J"], ["~"], [">", ">"], ["r", "x"]]) {
+      const ed = await infoEditor();
+      const before = text(ed);
+      executeTlisp(ed, "(cursor-move 0 2)");
+      for (const key of keys) await ed.handleKey(key);
+      expect(text(ed), keys.join(" ")).toBe(before);
+      expect(node(ed), keys.join(" ")).toBe("Node: Top");
+    }
   });
 });
 
