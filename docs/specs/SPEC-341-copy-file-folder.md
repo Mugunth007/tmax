@@ -29,7 +29,8 @@ More rules of the copy, taken because the issue left them open:
   that refuses a taken name (ADR-0331, rule 6). Every entry made is
   written down before the call that identifies it. The mode of a made
   folder goes through a descriptor of that folder. A copy that fails
-  removes what it made and only that; what stays is named in an error.
+  removes what it made and only that, at the names it recorded; what
+  stays there is named in an error.
 - The copy has the mode of its source (the root folder of a copied tree
   too). A destination written with a trailing slash asks for a folder: a
   plain file is not copied there. The missing parent folders of a
@@ -160,15 +161,30 @@ More rules of the copy, taken because the issue left them open:
           inside it replaced between the look and the open fail before
           that destination is made; a link inside the source replaced
           between its look and its reading fails the copy; a source whose
-          identification fails is closed; a source that is a device is
-          not copied and fails;
+          identification fails is closed;
+    - [ ] *An entry the copy cannot make:* a pipe and a socket inside the
+          source, and (by a look given to the copy by the test) an entry
+          of any other kind, make the copy fail with the entry named,
+          nothing of the copy staying, and the entry never opened; a
+          pipe as the source does the same; a device as the source and a
+          pipe inside the source do the same through the primitive both
+          ways and through the command.
     - [ ] *SAID, of the source:* a folder of the source replaced between
           its identification and the listing of its children: the copy
           holds the children of the folder that has the name then; the
           root of the source put at its resolved name before the first
           look is the source the copy sees.
-  - [ ] *What is left to the name of a path* — of the copy three things,
-        of the source four — are pinned by name (ADR-0331).
+    - [ ] *What the undo finds at the recorded name of a made entry*, for
+          a made file and for a made empty folder: the same entry (it is
+          removed); another entry (it stays, and the folder that holds
+          it is named); nothing, the original removed; nothing, the
+          original moved by somebody else; another entry, the original
+          moved. And SAID, NOT CLOSED: an entry of the copy moved by
+          somebody else is not looked for under its new name — also
+          while the copy is writing it.
+  - [ ] *What is left to the name of a path* — of the copy three things
+        and its recorded names, of the source four — are pinned by name
+        (ADR-0331).
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

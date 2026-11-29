@@ -36,7 +36,9 @@ describes the rules that close each kind as a whole.
      back in by the folder's name — names what it named before: the
      original, or whatever is at that place beside the copy.
 
-   A pipe, a socket or a device inside the folder is not copied.
+   An entry inside the folder that is neither a file, a folder nor a
+   link (a pipe, a socket, a device) makes the copy FAIL, with that
+   entry named: a copy cannot make it (rule 6, item 5).
 3. **A source that is a link to a folder is copied as the folder it
    leads to.** The source is read through its links; dired already
    treats a copy as following the link.
@@ -74,13 +76,15 @@ describes the rules that close each kind as a whole.
       name. So there is no look before a write that another process
       could slip an entry into.
    2. *Every entry made is written down first*, before the call that
-      identifies it. When its identity cannot be read, the copy fails;
-      the undo does not remove what it cannot tell from another's, and
-      names it. The undo removes an entry only while it is still that
-      entry (same device, inode and time of birth). An entry somebody
-      else put at the name is left alone. An entry somebody put INTO a
-      folder of the copy stays with its folder. Every entry that stayed
-      is named.
+      identifies it — with its name. When its identity cannot be read,
+      the copy fails; the undo does not remove what it cannot tell from
+      another's, and names it. The undo removes an entry only while the
+      entry AT ITS RECORDED NAME is still the one the copy made (same
+      device, inode and time of birth). An entry somebody else put at
+      the name is left alone. An entry somebody put INTO a folder of the
+      copy stays with its folder. Every recorded name at which an entry
+      of the copy stayed, or could not be told from another's, is
+      named — and no other: see "What is left to the name of a path".
    3. *The mode of a made folder goes through a descriptor of that
       folder*: it is opened, identified through the descriptor, and
       changed through the same descriptor — so the folder changed is the
@@ -95,15 +99,23 @@ describes the rules that close each kind as a whole.
       anything is made from it. A file is read through that same
       descriptor, and closed on every way out. A link inside the source
       is looked at, read, and looked at again: another link there is not
-      copied. A pipe, a socket or a device inside the source is not
-      opened and not copied; as the source itself, it fails the copy.
-   5. *Every byte read is written.* The loop that reads and writes a
+      copied.
+   5. *An entry of the source that is neither a file, a folder nor a
+      link* — a pipe, a socket, a device, anything else the platform
+      knows — makes the copy FAIL, with the entry's path named. Bun has
+      no call that makes such an entry, so a copy cannot bring it
+      along; the copy does not say "Copied" without it. The entry is
+      never opened. This holds inside a folder and for the source
+      itself.
+   6. *Every byte read is written.* The loop that reads and writes a
       file, one block at a time, lives in the procedure; a driver only
       answers how many bytes it read or wrote. A write that makes no
       progress, or claims more than was asked, fails the copy.
-   6. *A failure is all or said.* A copy that failed and left nothing
-      answers `false`. One that left something of its own behind answers
-      an error that names it; the command shows it.
+   7. *A failure is said.* A copy that failed and left nothing at its
+      recorded names answers `false`. One that left something of its own
+      behind at a recorded name answers an error that names it; the
+      command shows it. One that was refused (an entry it cannot make)
+      answers an error that says why and names the entry.
 
    The modes are the source's. A folder is made with the owner's
    permissions on (so that it can be filled) and gets the mode of its
@@ -150,6 +162,14 @@ and `test/unit/copy-file-calls.test.ts`):
 What a descriptor closes, for the copy: the mode of a folder is put on
 the folder that was identified, never on whatever has the name later.
 
+**Of the copy, its recorded names are all the undo can look at.** A look
+at a recorded name says what is at that name then — the copy's entry,
+somebody else's, or nothing — and not where the copy's entry is. When
+somebody else moves an entry the copy made to another name, the copy
+can neither find nor remove it, and does not name it: an empty residue
+list says that nothing of the copy stays at its recorded names; it does
+not say that no entry of the copy remains elsewhere.
+
 **Of the source**, the same three reach it too, and four more are its own
 (each is pinned by a row that says what it is):
 
@@ -186,9 +206,14 @@ descriptor and compared with the look.
   one; each one the copy made is removed again when the copy fails. A
   plain file still needs its folder.
 - A copy of a folder can be seen half-way by another process, as with
-  `cp -R`. When the copy fails, what it made is removed; when something
-  of it stays, the primitive answers an error that names it, and the
-  command shows it after its own words.
+  `cp -R`. When the copy fails, what it made is removed at its recorded
+  names; when something of it stays there, the primitive answers an
+  error that names it, and the command shows it after its own words.
+- A source that holds a pipe, a socket or a device is not copied: the
+  copy fails and names the entry. (`cp -R` can make a pipe with
+  `mkfifo`; Bun gives no call for it, and a socket's name belongs to a
+  live listener.) Whether a copy may instead succeed and say what it
+  left out is a rule for the user (the report names it).
 - A copy keeps the special bits of the modes of its source (set-id,
   sticky).
 - `copyHooks` in `src/editor/api/file-ops.ts` is the one place where a

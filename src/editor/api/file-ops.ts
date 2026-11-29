@@ -173,11 +173,14 @@ function destinationInsideSource(source: string, dest: string): boolean {
 //    name: there is no look before a write that another process could
 //    slip an entry into.
 // 2. EVERY ENTRY MADE IS WRITTEN DOWN FIRST (`note`), before the call
-//    that identifies it. An entry whose identity was not read is not
-//    removed by the undo, and is reported. An entry is removed only
-//    while it is still the entry the copy made (same device, inode and
-//    time of birth); an entry somebody else put at the name is left
-//    alone, and so is whatever somebody put into a folder of the copy.
+//    that identifies it — WITH ITS NAME: the undo looks at that name
+//    only. An entry whose identity was not read is not removed, and its
+//    name is reported. An entry is removed only while the entry at its
+//    name is still the one the copy made (same device, inode and time of
+//    birth); an entry somebody else put at the name is left alone, and
+//    so is whatever somebody put into a folder of the copy. An entry of
+//    the copy that somebody else moved to another name is not found and
+//    not named (`CopyOutcome`).
 // 3. THE MODE OF A MADE FOLDER IS PUT ON THROUGH A DESCRIPTOR of that
 //    folder (`modeOf`): the folder is opened, identified through the
 //    descriptor, and changed through the same descriptor — so the folder
@@ -239,8 +242,15 @@ export type CopyOp =
   | { op: "unlink"; path: string }
   | { op: "rmdir"; path: string };
 
-/** What a copy ended in. `residue` names the entries the copy made and did not remove. */
-export type CopyOutcome = { ok: true } | { ok: false; residue: string[] };
+/**
+ * What a copy ended in. `residue` names the RECORDED NAMES of the copy at
+ * which an entry stayed or could not be told from another's — the undo
+ * looks at those names only: an entry of the copy moved by somebody else
+ * to another name is not found, and an empty `residue` does not say that
+ * no entry of the copy remains elsewhere. `reason` says why the copy was
+ * refused (an entry of the source the copy cannot make).
+ */
+export type CopyOutcome = { ok: true } | { ok: false; residue: string[]; reason?: string };
 
 export interface CopyHooks {
   /** Called before each call of the copy. What it throws is that call's failure. */
@@ -280,7 +290,8 @@ type Steps = Generator<CopyOp, CopyOutcome, unknown>;
  * Copy `source` (a real path) to `target` (a name no entry has), making
  * the folders of `parents` first. The source is a folder when
  * `sourceIsFolder`. Yields every call in order; a failed call is thrown
- * back in (`Generator.throw`), and the undo follows.
+ * back in (`Generator.throw`), and the undo follows — at the recorded
+ * names of the copy (`CopyOutcome`).
  */
 export function* copySteps(source: string, target: string, sourceIsFolder: boolean, parents: string[] = []): Steps {
   const made: Made[] = [];
@@ -343,9 +354,13 @@ export function* copySteps(source: string, target: string, sourceIsFolder: boole
         residue.push(entry.path);
       }
     }
-    return { ok: false, residue };
+    return refused(error) ? { ok: false, residue, reason: String((error as Error).message) } : { ok: false, residue };
   }
 }
+
+/** Mark an error the copy answers with its reason (an entry of the source that cannot be copied). */
+const refuse = (error: unknown): unknown => Object.assign(error as Error, { refusal: true });
+const refused = (error: unknown): boolean => (error as { refusal?: boolean } | null)?.refusal === true;
 
 /**
  * Write an entry the copy just made down — FIRST, before anything else is
@@ -391,8 +406,7 @@ function* modeOf(entry: Made, mode: number): Generator<CopyOp, void, unknown> {
  * identified through the descriptor: when it is not the entry that was
  * looked at, the copy fails before anything is made from it. A file is
  * read through that same descriptor. `root` says that `from` is the
- * source itself (a source that is neither a file nor a folder is not
- * copied: the copy fails).
+ * source itself.
  */
 function* fill(from: string, to: string, folder: boolean, made: Made[], root = false): Generator<CopyOp, void, unknown> {
   const look = (yield { op: "lstat", path: from }) as Entry;
@@ -408,10 +422,12 @@ function* fill(from: string, to: string, folder: boolean, made: Made[], root = f
     yield* note(made, { path: to, id: null, folder: false });
     return;
   }
-  // A pipe, a socket or a device is not copied (ADR-0331) — and is not opened.
+  // An entry that is neither a file, a folder nor a link — a pipe, a socket,
+  // a device, anything else the platform knows — cannot be made by a copy:
+  // Bun has no call for it. The copy fails and names the entry, and never
+  // opens it (opening a pipe waits; a device can have effects).
   if (!look.folder && !look.file) {
-    if (root) throw new Error("file-copy: the source is not a file or a folder");
-    return;
+    throw refuse(new Error(`file-copy: the source holds an entry that is neither a file, a folder nor a link — a copy cannot make it: ${from}`));
   }
   const source = (yield { op: "openSource", path: from, folder: look.folder }) as Opened;
   let sourceOpen = true;
@@ -900,21 +916,32 @@ export function createFileOps(
     if (where.parents.length > 0 && !sourceIsFolder) return Either.right(createBoolean(false));
 
     // A copy that failed and left something of its own behind is an error
-    // that names what stayed; a copy that failed cleanly is a plain false
-    // (#361: the honest boolean).
+    // that names what stayed; a copy that was refused is an error that
+    // says why; a copy that failed cleanly is a plain false (#361: the
+    // honest boolean).
     const residueError = (residue: string[]): AppError =>
       createValidationError('ConstraintViolation', residueMessage(residue), 'dest', destArg.value, 'a destination where a failed copy leaves nothing');
 
+    // A copy that was refused names why (an entry of the source the copy cannot make).
+    const refusalError = (reason: string): AppError =>
+      createValidationError('ConstraintViolation', reason, 'dest', destArg.value, 'a source whose every entry is a file, a folder or a link');
+    const failureOf = (outcome: CopyOutcome): AppError | undefined =>
+      outcome.ok ? undefined : outcome.reason !== undefined ? refusalError(outcome.reason) : outcome.residue.length > 0 ? residueError(outcome.residue) : undefined;
+
     if (isAsyncMode(context)) {
       return Either.right(createPromise(copy(realSource, target, sourceIsFolder, where.parents, copyHooks).then((outcome) => {
-        if (!outcome.ok && outcome.residue.length > 0) throw residueError(outcome.residue);
+        const failure = failureOf(outcome);
+        if (failure) throw failure;
         return createBoolean(outcome.ok);
       })));
     }
 
     const outcome = copySync(realSource, target, sourceIsFolder, where.parents, copyHooks);
-    if (!outcome.ok && outcome.residue.length > 0) return Either.left(residueError(outcome.residue));
-    return Either.right(createBoolean(outcome.ok));
+    if (!outcome.ok) {
+      const failure = failureOf(outcome);
+      return failure ? Either.left(failure) : Either.right(createBoolean(false));
+    }
+    return Either.right(createBoolean(true));
   });
 
   api.set("make-backup-file", (args: TLispValue[], context?: EvalContext): Either<AppError, TLispValue> => {

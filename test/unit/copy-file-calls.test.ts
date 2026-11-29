@@ -23,12 +23,19 @@
  *      left something behind.
  */
 
-import { describe, test, expect } from "bun:test";
+import { afterAll, describe, test, expect } from "bun:test";
 import { chmodSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { copyHooks, readDestination, type CopyHooks, type CopyOp } from "../../src/editor/api/file-ops.ts";
 import { abc, actBefore, callPrimitive, callTheCommand, changes, diskKeepsSetId, drop, DRIVERS, failIdentityAfter, failure, full, NOTHING, onTheMadeFile, patternFile, plan, SANDBOX_KEEPS_SET_ID, sandbox, snapshot } from "../helpers/copy-file-sandbox.ts";
 import { tmpdir } from "node:os";
+import { execSync } from "node:child_process";
+import { createServer } from "node:net";
+
+/** Why a failed copy was refused; "" when it was not a refusal. */
+function reasonOf(outcome: { ok: boolean; reason?: string }): string {
+  return outcome.ok ? "" : outcome.reason ?? "";
+}
 
 /** What the kernel says of a spelling: "a folder", "not there", or its error code. */
 function kernelAnswer(spelling: string): string {
@@ -648,17 +655,6 @@ describe("#369 — a source entry is looked at, opened as what it was seen to be
     }
   });
 
-  test("a source that is neither a file nor a folder (a device): the copy fails and makes nothing", async () => {
-    const root = sandbox();
-    try {
-      const before = snapshot(root);
-      expect(await callPrimitive("/dev/null", join(root, "the-copy"), "sync")).toEqual({ value: false });
-      expect(await callPrimitive("/dev/null", join(root, "the-copy"), "async")).toEqual({ value: false });
-      expect(changes(before, snapshot(root))).toEqual(NOTHING);
-    } finally {
-      drop(root);
-    }
-  });
 });
 
 // ── 5. modes and failures ──────────────────────────────────────────────────
@@ -865,3 +861,215 @@ describe("#369 — the primitive and the command, asked what they say about a co
     }
   });
 });
+
+// ── 8. what the undo finds at the recorded name of a made entry ─────────────
+
+describe("#369 — what the undo finds at the RECORDED NAME of a made entry (ADR-0331: the recorded names are all it can look at)", () => {
+  /** A source with an empty folder and a file: the copy makes the folder `inner`, then the file; the file's making fails. */
+  function folderAndFile(root: string): string {
+    const source = join(root, "tree");
+    mkdirSync(join(source, "inner"), { recursive: true });
+    writeFileSync(join(source, "z-last.txt"), "z");
+    return source;
+  }
+
+  /** What is put in place of a made entry: a file with other bytes, or an empty folder. */
+  const anotherEntry = (at: string, kind: "a file" | "a folder"): void => {
+    rmSync(at, { recursive: true, force: true });
+    if (kind === "a file") writeFileSync(at, "user");
+    else mkdirSync(at);
+  };
+  const asPut = (at: string, kind: "a file" | "a folder"): unknown => (kind === "a file" ? readFileSync(at, "utf8") : readdirSync(at));
+
+  /**
+   * The states of a made entry at its recorded name when the undo looks. A
+   * file is looked at by name only in the undo, and an empty made folder
+   * too (it is identified through its descriptor): the hook acts right
+   * before that first look.
+   */
+  const STATES: { name: string; act: (at: string, moved: string, kind: "a file" | "a folder") => void; said: boolean; holdsAReplacement: boolean }[] = [
+    { name: "the same entry", act: () => {}, said: false, holdsAReplacement: false },
+    { name: "another entry, the original removed", act: (at, _moved, kind) => anotherEntry(at, kind), said: false, holdsAReplacement: true },
+    { name: "nothing, the original removed", act: (at) => rmSync(at, { recursive: true, force: true }), said: false, holdsAReplacement: false },
+    { name: "nothing: the original was MOVED to another name", act: (at, moved) => renameSync(at, moved), said: true, holdsAReplacement: false },
+    { name: "another entry: the original was MOVED to another name", act: (at, moved, kind) => { renameSync(at, moved); anotherEntry(at, kind); }, said: true, holdsAReplacement: true },
+  ];
+
+  for (const driver of DRIVERS) {
+    for (const state of STATES) {
+      for (const kind of ["a file", "a folder"] as const) {
+        test(`${driver.name}: ${kind} the copy made, and at its recorded name ${state.name}: ${state.holdsAReplacement ? "the other entry stays and the folder that holds it is said" : "nothing is said"}${state.said ? " — SAID, NOT CLOSED: the copy does not look for its entry under another name" : ""}`, async () => {
+          const root = sandbox();
+          try {
+            const source = kind === "a file" ? abc(root) : folderAndFile(root);
+            // (The copy fails on the making of its last file: that is the destination's name.)
+            const last = kind === "a file" ? join(root, "the-copy", "c.txt") : join(root, "the-copy", "z-last.txt");
+            const made = kind === "a file" ? join(root, "the-copy", "a.txt") : join(root, "the-copy", "inner");
+            const moved = join(root, "moved-away");
+            const target = join(root, "the-copy");
+            let fired = 0;
+            const hooks: CopyHooks = { before: (call) => {
+              // The copy fails on its last file; the undo starts.
+              if (call.op === "open" && call.path === last) throw failure("EIO");
+              if (call.op === "lstat" && call.path === made) { fired += 1; if (fired === 1) state.act(made, moved, kind); }
+            } };
+            const outcome = await driver.run({ ...plan(source, target), hooks });
+            expect(fired, "the hook acted at the undo's look").toBeGreaterThan(0);
+            expect(outcome).toEqual(state.holdsAReplacement ? { ok: false, residue: [target] } : { ok: false, residue: [] });
+            if (state.holdsAReplacement) {
+              // The entry at the name is somebody's: as it was put, and not called the copy's.
+              expect(asPut(made, kind)).toEqual(kind === "a file" ? "user" : []);
+              expect(residueOf(outcome)).not.toContain(made);
+            } else {
+              expect(existsSync(made)).toBe(false);
+            }
+            // The entry the copy made, moved by somebody else: it is where it was put. The copy does not know.
+            expect(existsSync(moved)).toBe(state.said);
+          } finally {
+            drop(root);
+          }
+        });
+      }
+    }
+
+    test(`${driver.name}: SAID, NOT CLOSED — the file the copy is writing is moved by somebody else, and the write fails: the file is where it was put, and nothing is said`, async () => {
+      const root = sandbox();
+      try {
+        const source = abc(root);
+        const target = join(root, "the-copy");
+        const made = join(target, "a.txt");
+        const moved = join(root, "moved-away");
+        let fired = 0;
+        const hooks: CopyHooks = { before: (call) => {
+          if (call.op === "write") { renameSync(made, moved); fired += 1; throw failure("EIO"); }
+        } };
+        const outcome = await driver.run({ ...plan(source, target), hooks });
+        expect(fired).toBe(1);
+        // An empty list says that nothing stays AT THE RECORDED NAMES — not that the copy's file is gone.
+        expect(outcome).toEqual({ ok: false, residue: [] });
+        expect(existsSync(made)).toBe(false);
+        expect(existsSync(moved)).toBe(true);
+      } finally {
+        drop(root);
+      }
+    });
+  }
+});
+
+// ── 9. an entry of the source the copy cannot make ──────────────────────────
+
+describe("#369 — an entry of the source that is neither a file, a folder nor a link: the copy fails and names it", () => {
+  const canMkfifo = (() => { try { execSync("command -v mkfifo", { stdio: "ignore" }); return true; } catch { return false; } })();
+  /** A folder as the source, holding a file and the special entry. */
+  const sourceWith = (root: string, make: (at: string) => void): { source: string; special: string } => {
+    const source = join(root, "tree");
+    mkdirSync(source);
+    writeFileSync(join(source, "a.txt"), "a");
+    const special = join(source, "the-special");
+    make(special);
+    return { source, special };
+  };
+  const SPECIAL: { name: string; need: boolean; make: (at: string) => void; after?: () => void }[] = [
+    { name: "a pipe", need: canMkfifo, make: (at) => execSync(`mkfifo ${JSON.stringify(at)}`) },
+    { name: "a socket", need: true, make: (at) => { const server = createServer(() => undefined); server.listen(at); closeListens.push(() => server.close()); } },
+  ];
+  const closeListens: (() => void)[] = [];
+  afterAll(() => { for (const close of closeListens) close(); });
+
+  /** What a failure for a special entry says: the source path, and what the entry is. */
+  const saysItIsSpecial = (text: string, path: string): boolean => text.includes(path) && text.includes("neither a file, a folder nor a link");
+
+  for (const driver of DRIVERS) {
+    for (const special of SPECIAL) {
+      test.skipIf(!special.need)(`${driver.name}: ${special.name} inside the source: the copy fails and names it, nothing of the copy stays, and it is not opened${special.need ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
+        const root = sandbox();
+        try {
+          const { source, special: at } = sourceWith(root, special.make);
+          const target = join(root, "the-copy");
+          const log: CopyOp[] = [];
+          const outcome = await driver.run({ ...plan(source, target), hooks: { before: (call) => { log.push(call); } } });
+          expect(outcome.ok).toBe(false);
+          expect(residueOf(outcome)).toEqual([]);
+          expect(saysItIsSpecial(reasonOf(outcome), at), reasonOf(outcome)).toBe(true);
+          expect(existsSync(target)).toBe(false);
+          expect(log.some((call) => call.op === "openSource" && call.path === at), "the special entry is not opened").toBe(false);
+        } finally {
+          drop(root);
+        }
+      });
+    }
+
+    test(`${driver.name}: an entry the platform knows and this copy does not (its look says: not a file, not a folder, not a link): the copy fails and names it — the classification is given to the look by the test`, async () => {
+      const root = sandbox();
+      try {
+        const { source, special: at } = sourceWith(root, (path) => writeFileSync(path, "a file, as far as the disk is concerned"));
+        const target = join(root, "the-copy");
+        const hooks: CopyHooks = {
+          answer(call, perform) {
+            const answer = perform();
+            if (call.op === "lstat" && call.path === at) return { ...(answer as object), folder: false, link: false, file: false };
+            return answer;
+          },
+        };
+        const outcome = await driver.run({ ...plan(source, target), hooks });
+        expect(outcome.ok).toBe(false);
+        expect(saysItIsSpecial(reasonOf(outcome), at), reasonOf(outcome)).toBe(true);
+        expect(existsSync(target)).toBe(false);
+      } finally {
+        drop(root);
+      }
+    });
+
+    test.skipIf(!canMkfifo)(`${driver.name}: a pipe AS THE SOURCE: the copy fails and names it, and it is not opened${canMkfifo ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
+      const root = sandbox();
+      try {
+        const at = join(root, "the-pipe");
+        execSync(`mkfifo ${JSON.stringify(at)}`);
+        const target = join(root, "the-copy");
+        const log: CopyOp[] = [];
+        // (`plan` reads the source's real name; what the copy is told is only that name.)
+        const outcome = await driver.run({ ...plan(join(root, "file.txt"), target), source: realpathSync(at), hooks: { before: (call) => { log.push(call); } } });
+        expect(outcome.ok).toBe(false);
+        expect(saysItIsSpecial(reasonOf(outcome), realpathSync(at)), reasonOf(outcome)).toBe(true);
+        expect(log.some((call) => call.op === "openSource"), "the pipe is not opened").toBe(false);
+        expect(existsSync(target)).toBe(false);
+        expect(lstatSync(at).isFIFO()).toBe(true);
+      } finally {
+        drop(root);
+      }
+    });
+  }
+
+  test("through the primitive, both ways, and the command: a device as the source, and a pipe inside the source", async () => {
+    const root = sandbox();
+    try {
+      // A device as the source: there is one on every macOS and Linux, and it is only looked at.
+      const before = snapshot(root);
+      for (const way of ["sync", "async"] as const) {
+        const answer = await callPrimitive("/dev/null", join(root, `the-copy-${way}`), way);
+        expect(answer.value).toBeUndefined();
+        expect(saysItIsSpecial(answer.error ?? "", "/dev/null"), answer.error).toBe(true);
+      }
+      expect(changes(before, snapshot(root))).toEqual(NOTHING);
+      const command = await callTheCommand("/dev/null", join(root, "the-copy-command"));
+      expect(command).toContain("copy-file: failed to copy");
+      expect(command).toContain("/dev/null");
+      // A pipe inside the source.
+      if (canMkfifo) {
+        const { source, special } = sourceWith(root, (at) => execSync(`mkfifo ${JSON.stringify(at)}`));
+        for (const way of ["sync", "async"] as const) {
+          const answer = await callPrimitive(source, join(root, `tree-copy-${way}`), way);
+          expect(saysItIsSpecial(answer.error ?? "", special), answer.error).toBe(true);
+          expect(existsSync(join(root, `tree-copy-${way}`))).toBe(false);
+        }
+        const inside = await callTheCommand(source, join(root, "tree-copy-command"));
+        expect(inside).toContain("copy-file: failed to copy");
+        expect(inside).toContain("the-special");
+        expect(existsSync(join(root, "tree-copy-command"))).toBe(false);
+      }
+    } finally {
+      drop(root);
+    }
+  });
+});
+
