@@ -1,7 +1,7 @@
 (defmodule editor/commands/find-file
   (export find-file-accept find-file find-file-open
           find-file-read-only find-file-read-only-accept
-          insert-file insert-file-accept)
+          insert-file insert-file-accept insert-file-do)
 
 ;; find-file.tlisp — find-file command composed from primitives
 
@@ -92,7 +92,7 @@ Prompts via minibuffer when called without a path. Does not switch
 buffers or change the current buffer's filename."
   (interactive)
   (if path
-    (insert-file-accept path)
+    (insert-file-do path)
     (completing-read
       "Insert file: "
       "file-completion-table"
@@ -103,14 +103,20 @@ buffers or change the current buffer's filename."
       "insert-file-accept")))
 
 (defun insert-file-accept (path)
-  "Read PATH and insert its contents at point in the current buffer.
-Messages 'no such file' when PATH is missing or not valid UTF-8 and
-leaves the buffer unchanged."
-  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
-    (let ((content (read-file-content target)))
-      (if content
-        (progn
-          (buffer-insert content)
-          (message (concat "Inserted " target)))
-        (message (concat "insert-file: no such file " target)))))))
+  "Minibuffer accept handler: insert PATH. It was typed by the user, so a
+relative path is made absolute against the directory of the current
+buffer first (#374)."
+  (insert-file-do (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+
+(defun insert-file-do (path)
+  "Read PATH — as it is given (#374: a path passed by code counts from the
+process working folder) — and insert its contents at point in the
+current buffer. Messages 'no such file' when PATH is missing or not
+valid UTF-8 and leaves the buffer unchanged."
+  (let ((content (read-file-content path)))
+    (if content
+      (progn
+        (buffer-insert content)
+        (message (concat "Inserted " path)))
+      (message (concat "insert-file: no such file " path))))))
 
