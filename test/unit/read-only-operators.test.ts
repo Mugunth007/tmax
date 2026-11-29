@@ -23,6 +23,15 @@ type Editor = Awaited<ReturnType<typeof createStartedEditor>>;
 
 const TEXT = "hello\nworld\nthird line here\n";
 
+/** A T-Lisp string form of the editor, as a string (JSON for anything else). */
+const str = (ed: Editor, form: string): string => {
+  const r = executeTlisp(ed, form);
+  return r?.type === "string" ? String(r.value) : JSON.stringify(r?.value ?? r);
+};
+
+/** The T-Lisp form that reads the unnamed register (its name is the quote character). */
+const UNNAMED_REGISTER = '(get-register "' + "\\" + '"' + '")';
+
 /** `buffer-text` of the editor, as a string. */
 const text = (ed: Editor): string => {
   const r = executeTlisp(ed, "(buffer-text)");
@@ -75,6 +84,8 @@ const ROWS: Row[] = [
   { name: "Ctrl-v j r x (block replace)", keys: ["Ctrl-v", "j", "r", "x"] },
   { name: "yyp (paste a yanked line)", keys: ["y", "y", "p"] },
   { name: "P (paste before a yank)", keys: ["P"], yankFirst: true },
+  // The text objects have primitives of their own.
+  { name: "diw (delete inner word)", keys: ["d", "i", "w"] },
 ];
 
 /** A started editor on TEXT, cursor at 0:1, read-only when `readOnly`; `yankFirst` yanks the line first (in a writable buffer). */
@@ -130,12 +141,50 @@ describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
       '(buffer-replace-range 0 1 0 3 "XX")',
       "(indent-apply-line 0)",
       "(transpose-chars)",
+      "(delete-inner-word)",
+      "(delete-around-word)",
+      "(change-inner-paren)",
+      "(change-around-double-quote)",
     ];
     for (const form of forms) {
       const { text: after, error } = await onReadOnly(form);
       expect(after, form).toBe(TEXT);
       expect(error, form).toContain("read-only");
     }
+  });
+
+  test("a paste from a named register is refused and leaves the unnamed register as it was", async () => {
+    for (const keys of [['"', "a", "p"], ['"', "a", "P"]]) {
+      const ed = await createStartedEditor(TEXT);
+      const label = keys.join("");
+      // The unnamed register gets the first line (a yank); the named one holds something else,
+      // so a swap left behind by a refused paste could be seen.
+      for (const key of ["y", "y"]) await ed.handleKey(key);
+      executeTlisp(ed, '(set-register "a" "named")');
+      const unnamed = str(ed, UNNAMED_REGISTER);
+      // Linewise: the yank keeps the end of the line.
+      expect(unnamed, label).toBe("hello\n");
+      executeTlisp(ed, "(buffer-set-read-only t)");
+      for (const key of keys) await ed.handleKey(key);
+      expect(text(ed), label).toBe(TEXT);
+      expect(String(ed.getState().statusMessage ?? ""), label).toContain("read-only");
+      expect(str(ed, UNNAMED_REGISTER), label).toBe(unnamed);
+      expect(str(ed, '(get-register "a")'), label).toBe("named");
+    }
+  });
+
+  test("yank-pop is refused before the kill ring turns", async () => {
+    const ed = await createStartedEditor("first\nsecond\nthird\n");
+    // Two yanks, then a paste: yank-pop is armed.
+    for (const key of ["y", "y", "j", "y", "y", "p"]) await ed.handleKey(key);
+    const pasted = text(ed);
+    const top = str(ed, UNNAMED_REGISTER);
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    const r = ed.getInterpreter().execute("(yank-pop)") as { _tag: string; left?: { message?: string } };
+    expect(r._tag).toBe("Left");
+    expect(String(r.left?.message)).toContain("read-only");
+    expect(text(ed)).toBe(pasted);
+    expect(str(ed, UNNAMED_REGISTER)).toBe(top);
   });
 
   test("the flag is per editor and per buffer: another editor, and another buffer, stay writable", async () => {

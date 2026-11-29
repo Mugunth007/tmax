@@ -23,6 +23,7 @@ import {
   createValidationError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 import type { KillRingOps } from "./kill-ring.ts";
 
 /**
@@ -133,6 +134,9 @@ export function createYankPopOps(
   // EditorModel; writes stay on the supplied setter to preserve side effects.
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   api.set("yank-pop", (args: TLispValue[]): Either<AppError, TLispValue> => {
@@ -144,6 +148,9 @@ export function createYankPopOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    // #341: asked before anything changes — also before the kill ring turns.
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
     const result = ops.perform(currentBuffer!, setCurrentBuffer);
     if (Either.isLeft(result)) {
       return Either.left(result.left);

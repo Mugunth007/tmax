@@ -20,7 +20,9 @@ would have left the next primitive open in the same way.
    Every primitive that changes the text of the CURRENT buffer asks
    `readOnlyRefusal(...)` (`src/editor/api/buffer-readonly.ts`) and
    returns `Buffer is read-only` when the answer is yes. The operators
-   in T-Lisp are not changed: they refuse because the primitive refuses.
+   in T-Lisp are not changed, with one exception (rule 5): they refuse
+   because the primitive refuses. The text-object primitives and
+   `yank-pop` ask as well.
 2. **The names are kept once per editor**, under the editor's
    model-held session state — the object every operator factory reaches
    through its model access, and the one object the model snapshots
@@ -29,8 +31,17 @@ would have left the next primitive open in the same way.
    the name it has in the editor's buffer map (found by object), as
    `buffer-read-only-p` has judged it since #135.
 4. **A primitive that writes ANOTHER buffer by name is not concerned.**
-   `buffer-append-to` keeps lifting the flag for its target, and the code
-   that renders a generated buffer keeps lifting it around its own write.
+   `buffer-append-to` keeps lifting the flag for its target (also when
+   that buffer is the one shown: the log of `*Messages*` is written
+   whatever buffer is displayed), and the code that renders a generated
+   buffer keeps lifting it around its own write. The dired primitives
+   are the listing's own writer and do not ask.
+5. **One operator asks before it touches anything else.** A paste from a
+   named register swaps the unnamed register for the named one, pastes,
+   and swaps back. A refused paste would leave the swap in place, so
+   `vim-paste-after` and `vim-paste-before` ask `buffer-read-only-p`
+   before the swap. The primitive still asks: it is the one every other
+   caller has.
 
 ## Consequences
 

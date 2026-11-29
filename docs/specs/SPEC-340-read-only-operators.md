@@ -27,16 +27,21 @@ then act on the wrong row.
 
 - [ ] `test/unit/read-only-operators.test.ts`: for each row of the table
       (the four keys of the issue, the keys measured on `*Info*`,
-      `*Help*` and `*Dired*`, and those found by the same measurement on
-      a plain buffer), the keys pressed in a read-only buffer change no
-      text and the status says "read-only"; the same keys pressed in a
-      writable buffer change the text (30 rows, 60 tests).
+      `*Help*` and `*Dired*`, those found by the same measurement on a
+      plain buffer, and `diw`), the keys pressed in a read-only buffer
+      change no text and the status says "read-only"; the same keys
+      pressed in a writable buffer change the text (37 rows, 74 tests).
 - [ ] The primitives T-Lisp calls answer `Buffer is read-only` and change
       nothing: `delete-to-line-end`, `delete-word`, `change-word`,
       `change-to-line-end`, `buffer-replace-range`, `indent-apply-line`,
-      `transpose-chars`.
+      `transpose-chars`, and the text-object primitives
+      (`delete-inner-word`, `delete-around-word`, `change-inner-paren`,
+      `change-around-double-quote`). `yank-pop` is refused before the
+      kill ring turns.
 - [ ] The flag is per editor and per buffer (another buffer of the same
       editor and another editor stay writable).
+- [ ] A paste from a named register (`"a p`, `"a P`) is refused and leaves
+      the unnamed register as it was.
 - [ ] The code that renders a generated buffer still works: it lifts the
       flag around its own write (`buffer-set-read-only nil`, write,
       `buffer-set-read-only t`), and `buffer-append-to` still writes
@@ -60,3 +65,10 @@ then act on the wrong row.
   character refused.
 - Found on the way: `Ctrl-v j d` and `Ctrl-v j c` change nothing on a
   writable buffer either.
+- Not asked, on purpose: the dired primitives (they are the listing's
+  own writer: a mark must be togglable on the read-only listing), and
+  `buffer-append-to` (it writes a buffer BY NAME and lifts the flag for
+  its target, also when that buffer is the one shown: the log of
+  `*Messages*` is written whatever buffer is displayed).
+- A refused operator leaves the undo bookend it opened with `undo-begin`
+  uncommitted. That was already so for `x` and `dd`; not changed.

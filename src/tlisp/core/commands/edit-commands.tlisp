@@ -58,6 +58,9 @@ SPEC-044 Phase 2.4: for + or * registers, pull from the OS clipboard
 (clipboard-get primitive) instead of the in-memory register."
   (progn
     (undo-begin)
+    ;; #341: asked here as well as by the primitive. A refused paste must not
+    ;; leave the unnamed register swapped for the named one.
+    (if (buffer-read-only-p) (error "Buffer is read-only"))
     (let ((register (vim-consume-pending-register)))
       (if register
         (let ((saved (get-register "\"")))
@@ -92,6 +95,8 @@ first pasted character after paste-after/paste-before."
 register-prefix swap-and-restore logic."
   (progn
     (undo-begin)
+    ;; #341: asked here as well as by the primitive (see vim-paste-after).
+    (if (buffer-read-only-p) (error "Buffer is read-only"))
     (let ((register (vim-consume-pending-register)))
       (if register
         (let ((saved (get-register "\"")))

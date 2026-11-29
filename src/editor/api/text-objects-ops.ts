@@ -12,6 +12,7 @@ import type { TextBuffer } from "../../core/contracts/buffer.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { Either } from "../../utils/task-either.ts";
 import type { AppError } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 import { createTextObjectsHelpers } from "./text-objects.ts";
 import type { EditorSession } from "../functional/domain-state.ts";
 
@@ -68,6 +69,9 @@ export function createTextObjectsOps(
     changeAroundTag,
     textObjectRegion,
   } = createTextObjectsHelpers({ registerDelete: session.registers.del, setDeleteRegister: session.deleteRegister.set });
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const ops = new Map<string, TLispFunctionImpl>();
 
   /**
@@ -80,6 +84,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const count = optionalCount(args);
     const result = deleteInnerWord(buffer, getCursorLine(), getCursorColumn(), count);
@@ -101,6 +108,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const count = optionalCount(args);
     const result = deleteAroundWord(buffer, getCursorLine(), getCursorColumn(), count);
@@ -121,6 +131,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const count = optionalCount(args);
     const result = changeInnerWord(buffer, getCursorLine(), getCursorColumn(), count);
@@ -142,6 +155,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const count = optionalCount(args);
     const result = changeAroundWord(buffer, getCursorLine(), getCursorColumn(), count);
@@ -163,6 +179,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerSingleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -182,6 +201,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundSingleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -201,6 +223,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerDoubleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -220,6 +245,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundDoubleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -239,6 +267,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerSingleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -259,6 +290,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundSingleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -279,6 +313,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerDoubleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -299,6 +336,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundDoubleQuote(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -319,6 +359,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerParen(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -338,6 +381,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerParen(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -358,6 +404,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundParen(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -377,6 +426,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundParen(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -397,6 +449,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerBrace(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -416,6 +471,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerBrace(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -436,6 +494,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundBrace(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -455,6 +516,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundBrace(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -475,6 +539,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerBracket(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -494,6 +561,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerBracket(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -514,6 +584,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundBracket(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -533,6 +606,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundBracket(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -553,6 +629,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerAngle(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -572,6 +651,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerAngle(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -592,6 +674,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundAngle(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -611,6 +696,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundAngle(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -631,6 +719,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteInnerTag(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -650,6 +741,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeInnerTag(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -670,6 +764,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = deleteAroundTag(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
@@ -689,6 +786,9 @@ export function createTextObjectsOps(
     if (!buffer) {
       return Either.right(createNil());
     }
+    // #341: a read-only buffer is not changed.
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const result = changeAroundTag(buffer, getCursorLine(), getCursorColumn());
     if (Either.isLeft(result)) {
