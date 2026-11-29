@@ -595,13 +595,17 @@ describe("#379 — the hardware cursor is where the block is (grading round 5, f
       const s = state("x".repeat(40), 25, { lineNumbers });
       (s as { viewportLeft?: number }).viewportLeft = 10;
       const rows = renderBufferLines(s, 20, 3);
-      // The row starts with `«`; the hardware cursor is on the block's cell.
-      // (On main as here, in a row the editor has scrolled, the block sits
-      // one cell left of the cursor's character: outside this family, found
-      // on the way — RENDER-REPORT section 11.)
+      // The row starts with `«`, which takes one cell. The cursor's character
+      // (column 25, scrolled by 10) is the 16th cell of the content. Without a
+      // gutter the row (20 cells) shows it: the block is there. With a gutter
+      // the row has 16 cells and shows 14 characters and then `»`: the
+      // character lies beyond the right edge, so the block goes on the row's
+      // last unit, the `»` (rule 3). In both the hardware cursor is on the
+      // block's cell. (#382 fixed the cell the block is painted at in a
+      // scrolled row; before, it was one cell left of the cursor's character.)
       expect(stripAnsi(rows[0]!).includes("«")).toBe(true);
       const at = cursorCell(rows[0]!)!.at;
-      expect(at).toBe(g(lineNumbers) + 15);
+      expect(at).toBe(lineNumbers ? g(lineNumbers) + 15 : 16);
       expect(getCursorScreenOffset(s, 3, 20).col).toBe(at);
     }
   });

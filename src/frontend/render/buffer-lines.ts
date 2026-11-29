@@ -383,7 +383,11 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   // same row text and the same unit (rule 1: a cell, not a character count;
   // rule 3: past the end of the row, its last unit). The ghost text is not
   // counted: it is spliced into the drawn row only.
-  const col = gw + blockCellOf(cursorRowText(lineText, cw, viewportLeft), Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft));
+  // #382: a scrolled row starts with the `«` marker (one cell), which the
+  // row text has and the cell did not count: the block was painted one cell
+  // right of the hardware cursor.
+  const marker = viewportLeft > 0 ? 1 : 0;
+  const col = gw + blockCellOf(cursorRowText(lineText, cw, viewportLeft), marker + Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft));
   return { row, col };
 }
 
@@ -685,6 +689,9 @@ function renderSingleWindow(
 
     // #379 rule 1: the cursor's SCREEN CELL (the visible width of the text
     // before the column), then the horizontal scroll, which is in cells too.
+    // This is the cell in the UNSCROLLED row. A scrolled row starts with the
+    // `«` marker, which takes one cell: the block cursor there is painted at
+    // this cell + 1 (#382: it was painted one cell left of the character).
     const effectiveCursorCol = isCurrentLine
       ? Math.max(0, cursorCellOf(displayLine, displayCursor) - viewportLeft)
       : -1;
@@ -706,7 +713,7 @@ function renderSingleWindow(
           .map(s => ({ ...s, start: Math.max(0, s.start), end: Math.min(s.end, display.length) }));
         const highlighted = applyHighlights(display, shifted);
         const padded = padAnsiToWidth(highlighted, cw);
-        const rendered = isCurrentLine ? renderWithBlockCursorAnsi(padded, effectiveCursorCol) : padded;
+        const rendered = isCurrentLine ? renderWithBlockCursorAnsi(padded, effectiveCursorCol + 1) : padded;
         lines.push(gutter + rendered);
       } else {
         const truncated = stringWidth(displayLine) > cw
@@ -729,7 +736,7 @@ function renderSingleWindow(
         } else {
           display = fitToWidth("\u00AB" + sliced, cw);
         }
-        const rendered = isCurrentLine ? renderWithBlockCursorAnsi(display, effectiveCursorCol) : display;
+        const rendered = isCurrentLine ? renderWithBlockCursorAnsi(display, effectiveCursorCol + 1) : display;
         lines.push(gutter + rendered);
       } else {
         const lineContent = fitToWidth(displayLine, cw);

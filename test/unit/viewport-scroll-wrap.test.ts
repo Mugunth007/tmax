@@ -135,17 +135,19 @@ describe("Horizontal scroll: cursor screen offset", () => {
       viewportLeft: 20,
     });
     const offset = getCursorScreenOffset(state, 24, 80);
-    expect(offset.col).toBe(5);
+    // 25 - 20 for the scroll, + 1 for the `«` the scrolled row starts with (#382).
+    expect(offset.col).toBe(6);
     expect(offset.row).toBe(0);
   });
 
-  test("getCursorScreenOffset clamps negative col to 0", () => {
+  test("getCursorScreenOffset clamps negative col to the first cell of the scrolled row", () => {
     const state = makeState("test", {
       cursorPosition: { line: 0, column: 5 },
       viewportLeft: 20,
     });
     const offset = getCursorScreenOffset(state, 24, 80);
-    expect(offset.col).toBe(0);
+    // The scrolled row starts with `«`, which takes cell 0 (#382).
+    expect(offset.col).toBe(1);
   });
 });
 
