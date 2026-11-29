@@ -115,7 +115,9 @@ describes the rules that close each kind as a whole.
       recorded names answers `false`. One that left something of its own
       behind at a recorded name answers an error that names it; the
       command shows it. One that was refused (an entry it cannot make)
-      answers an error that says why and names the entry.
+      answers an error that says why and names the entry. One that was
+      both answers ONE error that says both: nothing the copy knows is
+      left out of the message.
 
    The modes are the source's. A folder is made with the owner's
    permissions on (so that it can be filled) and gets the mode of its

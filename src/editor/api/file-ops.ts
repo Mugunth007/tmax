@@ -917,16 +917,21 @@ export function createFileOps(
 
     // A copy that failed and left something of its own behind is an error
     // that names what stayed; a copy that was refused is an error that
-    // says why; a copy that failed cleanly is a plain false (#361: the
-    // honest boolean).
+    // says why; a copy that both was refused and left something behind is
+    // an error that says both; a copy that failed cleanly is a plain
+    // false (#361: the honest boolean).
     const residueError = (residue: string[]): AppError =>
       createValidationError('ConstraintViolation', residueMessage(residue), 'dest', destArg.value, 'a destination where a failed copy leaves nothing');
 
-    // A copy that was refused names why (an entry of the source the copy cannot make).
-    const refusalError = (reason: string): AppError =>
-      createValidationError('ConstraintViolation', reason, 'dest', destArg.value, 'a source whose every entry is a file, a folder or a link');
-    const failureOf = (outcome: CopyOutcome): AppError | undefined =>
-      outcome.ok ? undefined : outcome.reason !== undefined ? refusalError(outcome.reason) : outcome.residue.length > 0 ? residueError(outcome.residue) : undefined;
+    // What a failed copy knows is said whole, in one message: why it was
+    // refused (an entry of the source the copy cannot make), and every
+    // recorded name at which something of the copy stayed. Both when both
+    // happened; nothing, and so a plain false, when neither did.
+    const failureOf = (outcome: CopyOutcome): AppError | undefined => {
+      if (outcome.ok) return undefined;
+      const said = [outcome.reason, outcome.residue.length > 0 ? residueMessage(outcome.residue) : undefined].filter((part) => part !== undefined);
+      return said.length === 0 ? undefined : createValidationError('ConstraintViolation', said.join(' '), 'dest', destArg.value, 'a copy that is made whole, or refused');
+    };
 
     if (isAsyncMode(context)) {
       return Either.right(createPromise(copy(realSource, target, sourceIsFolder, where.parents, copyHooks).then((outcome) => {

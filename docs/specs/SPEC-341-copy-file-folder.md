@@ -174,6 +174,13 @@ More rules of the copy, taken because the issue left them open:
           holds the children of the folder that has the name then; the
           root of the source put at its resolved name before the first
           look is the source the copy sees.
+    - [ ] *Every way a copy can end*, through the primitive both ways and
+          through the command: nothing stayed and no refusal (a plain
+          `false`, and the command's own words); something stayed and no
+          refusal (every recorded name that stayed); a refusal and
+          nothing stayed (the entry and why); a refusal and something
+          stayed (the entry, why, and every recorded name that stayed —
+          one message says both).
     - [ ] *What the undo finds at the recorded name of a made entry*, for
           a made file and for a made empty folder: the same entry (it is
           removed); another entry (it stays, and the folder that holds

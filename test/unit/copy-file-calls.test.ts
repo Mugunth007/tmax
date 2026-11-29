@@ -25,7 +25,7 @@
 
 import { afterAll, describe, test, expect } from "bun:test";
 import { chmodSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { copyHooks, readDestination, type CopyHooks, type CopyOp } from "../../src/editor/api/file-ops.ts";
 import { abc, actBefore, callPrimitive, callTheCommand, changes, diskKeepsSetId, drop, DRIVERS, failIdentityAfter, failure, full, NOTHING, onTheMadeFile, patternFile, plan, SANDBOX_KEEPS_SET_ID, sandbox, snapshot } from "../helpers/copy-file-sandbox.ts";
 import { tmpdir } from "node:os";
@@ -960,6 +960,22 @@ describe("#369 — what the undo finds at the RECORDED NAME of a made entry (ADR
 
 describe("#369 — an entry of the source that is neither a file, a folder nor a link: the copy fails and names it", () => {
   const canMkfifo = (() => { try { execSync("command -v mkfifo", { stdio: "ignore" }); return true; } catch { return false; } })();
+  /** Can a socket be listened on under the temp folder of this run? (A sandbox can forbid it.) */
+  const canListen = (() => {
+    const dir = mkdtempSync(join(tmpdir(), "tmax-369-listen-"));
+    const server = createServer(() => undefined);
+    return (() => {
+      try {
+        server.listen(join(dir, "s"));
+        return true;
+      } catch {
+        return false;
+      } finally {
+        server.close();
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* nothing to remove */ }
+      }
+    })();
+  })();
   /** A folder as the source, holding a file and the special entry. */
   const sourceWith = (root: string, make: (at: string) => void): { source: string; special: string } => {
     const source = join(root, "tree");
@@ -971,7 +987,7 @@ describe("#369 — an entry of the source that is neither a file, a folder nor a
   };
   const SPECIAL: { name: string; need: boolean; make: (at: string) => void; after?: () => void }[] = [
     { name: "a pipe", need: canMkfifo, make: (at) => execSync(`mkfifo ${JSON.stringify(at)}`) },
-    { name: "a socket", need: true, make: (at) => { const server = createServer(() => undefined); server.listen(at); closeListens.push(() => server.close()); } },
+    { name: "a socket", need: canListen, make: (at) => { const server = createServer(() => undefined); server.listen(at); closeListens.push(() => server.close()); } },
   ];
   const closeListens: (() => void)[] = [];
   afterAll(() => { for (const close of closeListens) close(); });
@@ -981,7 +997,7 @@ describe("#369 — an entry of the source that is neither a file, a folder nor a
 
   for (const driver of DRIVERS) {
     for (const special of SPECIAL) {
-      test.skipIf(!special.need)(`${driver.name}: ${special.name} inside the source: the copy fails and names it, nothing of the copy stays, and it is not opened${special.need ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
+      test.skipIf(!special.need)(`${driver.name}: ${special.name} inside the source: the copy fails and names it, nothing of the copy stays, and it is not opened${special.need ? "" : special.name === "a socket" ? " — SKIPPED: a socket cannot be listened on here" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
         const root = sandbox();
         try {
           const { source, special: at } = sourceWith(root, special.make);
@@ -1067,6 +1083,132 @@ describe("#369 — an entry of the source that is neither a file, a folder nor a
         expect(inside).toContain("the-special");
         expect(existsSync(join(root, "tree-copy-command"))).toBe(false);
       }
+    } finally {
+      drop(root);
+    }
+  });
+});
+
+// ── 10. what the primitive and the command say for every way a copy can end ──
+
+describe("#369 — what the primitive and the command say for EVERY way a copy can end (a refusal and a residue are both said)", () => {
+  const canMkfifo = (() => { try { execSync("command -v mkfifo", { stdio: "ignore" }); return true; } catch { return false; } })();
+  /** The three ways a copy is asked for: the primitive's two, and the command. */
+  const WAYS = ["sync", "async", "command"] as const;
+
+  /**
+   * Run the same copy three times under the same intervention: the
+   * primitive's synchronous way, its asynchronous way, and the command —
+   * each to a destination of its own, `asked-<way>`. What each answered.
+   */
+  async function askAll(source: string, hooks: CopyHooks): Promise<Record<typeof WAYS[number], string>> {
+    copyHooks.before = hooks.before;
+    copyHooks.answer = hooks.answer;
+    try {
+      const answers = {} as Record<typeof WAYS[number], string>;
+      for (const way of WAYS) {
+        if (way === "command") answers[way] = await callTheCommand(source, join(dirname(source), "asked-command"));
+        else {
+          const answer = await callPrimitive(source, join(dirname(source), `asked-${way}`), way);
+          answers[way] = answer.error ?? `value ${String(answer.value)}`;
+        }
+      }
+      return answers;
+    } finally {
+      copyHooks.before = undefined;
+      copyHooks.answer = undefined;
+    }
+  }
+
+  /** A source folder holding `a.txt` and `z-last.txt` and, with `withPipe`, a pipe whose name sorts after both. */
+  function sourceWithPipe(root: string, withPipe: boolean): { source: string; pipe: string } {
+    const source = join(root, "tree");
+    mkdirSync(source);
+    writeFileSync(join(source, "a.txt"), "aaa");
+    writeFileSync(join(source, "z-last.txt"), "zzz");
+    const pipe = join(source, "z-pipe");
+    if (withPipe) execSync(`mkfifo ${JSON.stringify(pipe)}`);
+    return { source, pipe };
+  }
+  const WHY = "neither a file, a folder nor a link";
+  const place = (source: string, way: string, inside = ""): string => join(dirname(source), `asked-${way}`, inside);
+
+  test("nothing stayed and no refusal: the primitive answers false both ways, and the command says only its own words", async () => {
+    const root = sandbox();
+    try {
+      const { source } = sourceWithPipe(root, false);
+      let fired = 0;
+      const answers = await askAll(source, { before: (call) => { if (call.op === "write") { fired += 1; throw failure("EIO"); } } });
+      expect(fired, "the hook acted in each of the three runs").toBe(3);
+      expect(answers.sync).toBe("value false");
+      expect(answers.async).toBe("value false");
+      expect(answers.command).toContain("copy-file: failed to copy");
+      expect(answers.command).not.toContain("left behind");
+    } finally {
+      drop(root);
+    }
+  });
+
+  test("something stayed and no refusal: the error names every recorded name that stayed, both ways, and the command shows them", async () => {
+    const root = sandbox();
+    try {
+      const { source } = sourceWithPipe(root, false);
+      let fired = 0;
+      // The copy makes `a`, fails on the making of `z-last`, and cannot remove `a` in the undo.
+      const answers = await askAll(source, { before: (call) => {
+        if (call.op === "open" && call.path.endsWith("z-last.txt")) throw failure("EIO");
+        if (call.op === "unlink" && call.path.endsWith("a.txt")) { fired += 1; throw failure("EACCES"); }
+      } });
+      expect(fired, "the hook acted in each of the three runs").toBe(3);
+      for (const way of WAYS) {
+        expect(answers[way], `${way}: the file`).toContain(place(source, way, "a.txt"));
+        expect(answers[way], `${way}: the folder that holds it`).toContain(place(source, way));
+        expect(answers[way], `${way}: said as what stayed`).toContain("left behind");
+        expect(answers[way], `${way}: no refusal happened`).not.toContain(WHY);
+        expect(readFileSync(place(source, way, "a.txt"), "utf8")).toBe("aaa");
+      }
+    } finally {
+      drop(root);
+    }
+  });
+
+  test.skipIf(!canMkfifo)(`a refusal and nothing stayed: the error names the entry and says why, both ways, and the command shows it${canMkfifo ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
+    const root = sandbox();
+    try {
+      const { source, pipe } = sourceWithPipe(root, true);
+      const answers = await askAll(source, {});
+      for (const way of WAYS) {
+        expect(answers[way], `${way}: the entry`).toContain(pipe);
+        expect(answers[way], `${way}: why`).toContain(WHY);
+        expect(answers[way], `${way}: nothing stayed`).not.toContain("left behind");
+        expect(existsSync(place(source, way))).toBe(false);
+      }
+    } finally {
+      drop(root);
+    }
+  });
+
+  test.skipIf(!canMkfifo)(`a refusal AND something stayed: the error names the entry, says why, and names every recorded name that stayed — both ways, and the command shows all of it${canMkfifo ? "" : " — SKIPPED: this machine has no mkfifo"}`, async () => {
+    const root = sandbox();
+    try {
+      const { source, pipe } = sourceWithPipe(root, true);
+      let fired = 0;
+      // The copy makes `a` and `z-last`, is refused on the pipe, and cannot remove `a` in the undo.
+      const answers = await askAll(source, { before: (call) => {
+        if (call.op === "unlink" && call.path.endsWith("a.txt")) { fired += 1; throw failure("EACCES"); }
+      } });
+      expect(fired, "the hook acted in each of the three runs").toBe(3);
+      for (const way of WAYS) {
+        const text = answers[way];
+        expect(text, `${way}: the entry`).toContain(pipe);
+        expect(text, `${way}: why`).toContain(WHY);
+        // Every recorded name that stayed: the file, and the folder that holds it.
+        expect(text, `${way}: the file`).toContain(place(source, way, "a.txt"));
+        expect(text, `${way}: the folder that holds it`).toContain(place(source, way));
+        expect(text, `${way}: said as what stayed`).toContain("left behind");
+        expect(readFileSync(place(source, way, "a.txt"), "utf8")).toBe("aaa");
+      }
+      expect(answers.command).toContain("copy-file: failed to copy");
     } finally {
       drop(root);
     }
