@@ -899,3 +899,16 @@ Grade of the second review, round 1: 7/10.
 | 5 | §3.3 said of the window policy of RFC-047 "Decided by the user", which reads as a decision about this RFC | low | an attribution that does not name its subject | "The user decided it for RFC-047; it is not built." Nothing was added to "Words of the user" |
 
 Three of the nine corrections of the table above were worded again in this round, by the same rule: the first (the keys), the fourth (a reference has a fixed form) and the fifth (a refreshed buffer). The row of the index that said "each usable on its own" says "each adding something usable".
+
+Reviewed by: codex (the second review, round 2, the last allowed, on commit `61ceee03`)
+
+The plan had 19 claims (C48 to C51 on the text, D1 to D7 on the design against itself, T1 to T8 on the code) and the seven searches on the design. The reviewer used 55,280 tokens and confirmed all nineteen claims. No claim was left unchecked. Of the seven searches, five found nothing: a statement the code contradicts; a path to the socket, the window or the thread of the user; a place where the mode decides; a decision of the user about this RFC; a number without a source.
+
+Grade of the second review, round 2: 8/10.
+
+| # | Finding | Severity | What it is | What was done |
+|---|---|---|---|---|
+| 1 | The table of what a row says gives "the number" as what a row shows while the title of the board is pending. The fourth row of the summary and the risk 10 say "the run id" | low | Two fallbacks for one case. The two sentences were worded again in the round before, from the coach, and the table was not brought to agree | Nothing. The order allows two rounds, and both were used. The table is the fuller statement: the number while the title is pending, and the run id when no source gives words |
+| 2 | §4, row 8, promises the load, the swap, and who holds the heavy run. The load and the holder have a source. The swap has none | medium | A promise without a read, in the text of round 4. The coach of round 8 of the first review found it, and the text of that time said that the swap is not shown | Nothing, for the same reason |
+
+**The end of the second review.** The order allowed one round, and a second only if the first was below 9. The first gave 7/10 and the second 8/10. So the bar of 9 was not met on the cut-back text either. The two findings of the last round stand in the design as it was graded: nothing in the design was changed after that grade. This record is the only change after it.
