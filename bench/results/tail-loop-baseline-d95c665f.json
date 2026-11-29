@@ -1,0 +1,1201 @@
+{
+  "schema": 1,
+  "benchmark": "tail-loop",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:36:42.822Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    14.9375,
+    13.6494140625,
+    13.63427734375
+  ],
+  "loadAverageAtStart": [
+    6.80908203125,
+    10.12841796875,
+    13.08544921875
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "interpreter",
+    "reportsOpened": null
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "sync-1000",
+      "workload": "tail-loop:v2:7b1beaccc6d0",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            63248698,
+            63249963,
+            63250507,
+            63244341,
+            63244485
+          ],
+          "median": 63248698,
+          "p95": 63250507
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            4817,
+            4225,
+            4465,
+            3937,
+            3905
+          ],
+          "median": 4225,
+          "p95": 4817
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            3465,
+            3465,
+            4329,
+            3465,
+            3465
+          ],
+          "median": 3465,
+          "p95": 4329
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            1352,
+            760,
+            136,
+            472,
+            440
+          ],
+          "median": 472,
+          "p95": 1352
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -38642,
+            -38194,
+            -38722,
+            -38322,
+            -38322
+          ],
+          "median": -38322,
+          "p95": -38194
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -38151,
+            -38135,
+            -44365,
+            -38087,
+            -38087
+          ],
+          "median": -38135,
+          "p95": -38087
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -491,
+            -59,
+            5643,
+            -235,
+            -235
+          ],
+          "median": -235,
+          "p95": 5643
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            4817,
+            4225,
+            4465,
+            3937,
+            3905
+          ],
+          "median": 4225,
+          "p95": 4817
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            3.2404949999999957,
+            3.4607109999999963,
+            3.300181000000002,
+            3.2956470000000024,
+            3.173887999999998
+          ],
+          "median": 3.2956470000000024,
+          "p95": 3.4607109999999963
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            70.45922,
+            56.441157,
+            51.276749,
+            57.639519,
+            53.301321
+          ],
+          "median": 56.441157,
+          "p95": 70.45922
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 1000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 6278
+      }
+    },
+    {
+      "name": "sync-10000",
+      "workload": "tail-loop:v2:bbcf37dfa14b",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            63376628,
+            63201968,
+            63202884,
+            63173984,
+            63181820
+          ],
+          "median": 63201968,
+          "p95": 63376628
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            -169237,
+            4483,
+            4083,
+            4179,
+            4695
+          ],
+          "median": 4179,
+          "p95": 4695
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            3531,
+            3514,
+            3513,
+            3513,
+            3725
+          ],
+          "median": 3514,
+          "p95": 3725
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -172768,
+            969,
+            570,
+            666,
+            970
+          ],
+          "median": 666,
+          "p95": 970
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -180072,
+            -37934,
+            -38386,
+            -38130,
+            -38174
+          ],
+          "median": -38174,
+          "p95": -37934
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -38873,
+            -38086,
+            -38151,
+            -67341,
+            -37939
+          ],
+          "median": -38151,
+          "p95": -37939
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -141199,
+            152,
+            -235,
+            29211,
+            -235
+          ],
+          "median": -235,
+          "p95": 29211
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            -169237,
+            4483,
+            4083,
+            4179,
+            4695
+          ],
+          "median": 4179,
+          "p95": 4695
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            29.067759999999993,
+            25.886811,
+            30.922534,
+            24.896327000000007,
+            25.148322
+          ],
+          "median": 25.886811,
+          "p95": 30.922534
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            99.241327,
+            86.012668,
+            96.419167,
+            80.491336,
+            82.475048
+          ],
+          "median": 86.012668,
+          "p95": 99.241327
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 10000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 29402
+      }
+    },
+    {
+      "name": "sync-100000",
+      "workload": "tail-loop:v2:9feecf02ff3a",
+      "ops": 100000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            63127654,
+            62886498,
+            62886642,
+            62887010,
+            62887154
+          ],
+          "median": 62887010,
+          "p95": 63127654
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            -233648,
+            4854,
+            4886,
+            4358,
+            4070
+          ],
+          "median": 4358,
+          "p95": 4886
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            3721,
+            3721,
+            3721,
+            3721,
+            3721
+          ],
+          "median": 3721,
+          "p95": 3721
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -237369,
+            1133,
+            1165,
+            637,
+            349
+          ],
+          "median": 637,
+          "p95": 1165
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -280114,
+            -38177,
+            -38177,
+            -38177,
+            -38177
+          ],
+          "median": -38177,
+          "p95": -38177
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -37943,
+            -37943,
+            -37943,
+            -37943,
+            -37943
+          ],
+          "median": -37943,
+          "p95": -37943
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -242171,
+            -234,
+            -234,
+            -234,
+            -234
+          ],
+          "median": -234,
+          "p95": -234
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            -233648,
+            4854,
+            4886,
+            4358,
+            4070
+          ],
+          "median": 4358,
+          "p95": 4886
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            304.864688,
+            352.802073,
+            342.046319,
+            295.514117,
+            362.095967
+          ],
+          "median": 342.046319,
+          "p95": 362.095967
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            362.102468,
+            429.879913,
+            401.59314,
+            359.323987,
+            422.336143
+          ],
+          "median": 401.59314,
+          "p95": 429.879913
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 100000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 0
+      }
+    },
+    {
+      "name": "sync-1000000",
+      "workload": "tail-loop:v2:879d2fdb6902",
+      "ops": 1000000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            62694634,
+            62677346,
+            62475882,
+            62017740,
+            61771306
+          ],
+          "median": 62475882,
+          "p95": 62694634
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            2715,
+            -203419,
+            -87719,
+            10710,
+            -1629
+          ],
+          "median": -1629,
+          "p95": 10710
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            3721,
+            3721,
+            4666,
+            18374,
+            3370
+          ],
+          "median": 3721,
+          "p95": 18374
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -1006,
+            -207140,
+            -92385,
+            -7664,
+            -4999
+          ],
+          "median": -7664,
+          "p95": -1006
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -39854,
+            -245897,
+            -130240,
+            -30658,
+            -42874
+          ],
+          "median": -42874,
+          "p95": -30658
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -53318,
+            -38547,
+            -36767,
+            -23054,
+            -38213
+          ],
+          "median": -38213,
+          "p95": -23054
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            13464,
+            -207350,
+            -93473,
+            -7604,
+            -4661
+          ],
+          "median": -7604,
+          "p95": 13464
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            2715,
+            -203419,
+            -87719,
+            10710,
+            -1629
+          ],
+          "median": -1629,
+          "p95": 10710
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            3539.720744,
+            3466.216481,
+            3566.535892,
+            3440.197141,
+            3541.3235609999997
+          ],
+          "median": 3539.720744,
+          "p95": 3566.535892
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            3607.312894,
+            3534.885824,
+            3629.138568,
+            3495.653527,
+            3596.288679
+          ],
+          "median": 3596.288679,
+          "p95": 3629.138568
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "steps": 1000000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 30264
+      }
+    },
+    {
+      "name": "async-1000",
+      "workload": "tail-loop:v2:48a8f51a7084",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            61791017,
+            61780984,
+            61780958,
+            61439247,
+            61361775
+          ],
+          "median": 61780958,
+          "p95": 61791017
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            2507780,
+            2508036,
+            2508030,
+            2513303,
+            2507831
+          ],
+          "median": 2508030,
+          "p95": 2513303
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            -2562,
+            7685,
+            8315,
+            7685,
+            6805
+          ],
+          "median": 7685,
+          "p95": 8315
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            2510342,
+            2500351,
+            2499715,
+            2505618,
+            2501026
+          ],
+          "median": 2501026,
+          "p95": 2510342
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -34975,
+            -34719,
+            -34453,
+            -75685,
+            1899
+          ],
+          "median": -34719,
+          "p95": 1899
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -8350,
+            1625,
+            2527,
+            -322884,
+            1081
+          ],
+          "median": 1081,
+          "p95": 2527
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -26625,
+            -36344,
+            -36980,
+            247199,
+            818
+          ],
+          "median": -26625,
+          "p95": 247199
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            2507780,
+            2508036,
+            2508030,
+            2513303,
+            2507831
+          ],
+          "median": 2508030,
+          "p95": 2513303
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            13.350767000000005,
+            14.012525999999994,
+            13.928938000000002,
+            15.00883300000001,
+            13.614784
+          ],
+          "median": 13.928938000000002,
+          "p95": 15.00883300000001
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            76.588841,
+            80.342547,
+            75.542196,
+            91.566111,
+            77.817342
+          ],
+          "median": 77.817342,
+          "p95": 91.566111
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 1000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 325411
+      }
+    },
+    {
+      "name": "async-10000",
+      "workload": "tail-loop:v2:2c7e665e1280",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            61279107,
+            61341622,
+            61341667,
+            61342713,
+            61342607
+          ],
+          "median": 61341667,
+          "p95": 61342713
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            24832309,
+            24827895,
+            24828030,
+            24827764,
+            23728488
+          ],
+          "median": 24827895,
+          "p95": 24832309
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            7679,
+            7685,
+            7678,
+            7476,
+            7687
+          ],
+          "median": 7679,
+          "p95": 7687
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            24824630,
+            24820210,
+            24820352,
+            24820288,
+            23720801
+          ],
+          "median": 24820288,
+          "p95": 24824630
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            6829,
+            -34548,
+            -34452,
+            -34702,
+            -1190030
+          ],
+          "median": -34548,
+          "p95": 6829
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            1891,
+            1625,
+            1890,
+            1624,
+            1899
+          ],
+          "median": 1890,
+          "p95": 1899
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            4938,
+            -36173,
+            -36342,
+            -36326,
+            -1191929
+          ],
+          "median": -36326,
+          "p95": 4938
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            24832309,
+            24827895,
+            24828030,
+            24827764,
+            23728488
+          ],
+          "median": 24827895,
+          "p95": 24832309
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            155.70556900000003,
+            153.001639,
+            163.97053699999998,
+            149.36034199999997,
+            160.07454800000002
+          ],
+          "median": 155.70556900000003,
+          "p95": 163.97053699999998
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            257.505843,
+            255.270075,
+            299.737062,
+            261.876677,
+            328.675084
+          ],
+          "median": 261.876677,
+          "p95": 328.675084
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 10000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 275
+      }
+    },
+    {
+      "name": "async-100000",
+      "workload": "tail-loop:v2:ae52bb20c3c8",
+      "ops": 100000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            59608886,
+            59629021,
+            59612275,
+            59626835,
+            59590870
+          ],
+          "median": 59612275,
+          "p95": 59629021
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            248010435,
+            248011119,
+            248004736,
+            248027763,
+            248028065
+          ],
+          "median": 248011119,
+          "p95": 248028065
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            7481,
+            7468,
+            7679,
+            7778,
+            7689
+          ],
+          "median": 7679,
+          "p95": 7778
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            248002954,
+            248003651,
+            247997057,
+            248019985,
+            248020376
+          ],
+          "median": 248003651,
+          "p95": 248020376
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -16104,
+            -14988,
+            -20903,
+            -72304,
+            -35426
+          ],
+          "median": -20903,
+          "p95": -14988
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            1901,
+            1888,
+            1891,
+            1622,
+            1901
+          ],
+          "median": 1891,
+          "p95": 1901
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -18005,
+            -16876,
+            -22794,
+            -73926,
+            -37327
+          ],
+          "median": -22794,
+          "p95": -16876
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            248010435,
+            248011119,
+            248004736,
+            248027763,
+            248028065
+          ],
+          "median": 248011119,
+          "p95": 248028065
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            2171.889804,
+            2769.79908,
+            2653.419924,
+            2876.223349,
+            2804.623563
+          ],
+          "median": 2769.79908,
+          "p95": 2876.223349
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            2863.99554,
+            3468.789827,
+            3464.713366,
+            3599.908108,
+            3642.138817
+          ],
+          "median": 3468.789827,
+          "p95": 3642.138817
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 100000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 279
+      }
+    },
+    {
+      "name": "async-1000000",
+      "workload": "tail-loop:v2:eb63a6f4c75a",
+      "ops": 1000000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            59380920,
+            59382396,
+            59366483,
+            59402772,
+            59402028
+          ],
+          "median": 59382396,
+          "p95": 59402772
+        },
+        {
+          "metric": "live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            2480013832,
+            2480004458,
+            2480017227,
+            2480020568,
+            2480024076
+          ],
+          "median": 2480017227,
+          "p95": 2480024076
+        },
+        {
+          "metric": "control_live_at_last_step_bytes",
+          "unit": "bytes",
+          "samples": [
+            -3673,
+            20611,
+            8433,
+            9041,
+            10841
+          ],
+          "median": 9041,
+          "p95": 20611
+        },
+        {
+          "metric": "live_at_last_step_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            2480017505,
+            2479983847,
+            2480008794,
+            2480011527,
+            2480013235
+          ],
+          "median": 2480011527,
+          "p95": 2480017505
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -12339,
+            -24531,
+            -11138,
+            -44600,
+            -40990
+          ],
+          "median": -24531,
+          "p95": -11138
+        },
+        {
+          "metric": "control_retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -11909,
+            11976,
+            -12,
+            216,
+            2254
+          ],
+          "median": 216,
+          "p95": 11976
+        },
+        {
+          "metric": "retained_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            -430,
+            -36507,
+            -11126,
+            -44816,
+            -43244
+          ],
+          "median": -36507,
+          "p95": -430
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            2480013832,
+            2480004458,
+            2480017227,
+            2480020568,
+            2480024076
+          ],
+          "median": 2480017227,
+          "p95": 2480024076
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            33252.862021,
+            34790.677544,
+            33943.671822,
+            31312.999743,
+            29980.608584
+          ],
+          "median": 33252.862021,
+          "p95": 34790.677544
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            40686.659627,
+            42369.216468,
+            41105.703417,
+            38483.954865,
+            36217.028349
+          ],
+          "median": 40686.659627,
+          "p95": 42369.216468
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "steps": 1000000,
+        "program": "(bench-tail n 0), a tail-recursive loop; returns n",
+        "observation": "on the last step: one collection, then the reading",
+        "control": "a zero-step call (bench-tail 0 0) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its readings are taken off the run's",
+        "controlSpreadBytes": 23885
+      }
+    }
+  ]
+}

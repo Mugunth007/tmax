@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "benchmark": "buffer",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:37:01.346Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    16.58544921875,
+    14.05615234375,
+    13.77685546875
+  ],
+  "loadAverageAtStart": [
+    14.28662109375,
+    13.56787109375,
+    13.60498046875
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "interpreter",
+    "reportsOpened": null
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "small",
+      "workload": "buffer:v1:9108c94a205d",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            7.89487,
+            10.04329,
+            18.073947,
+            4.734013,
+            7.238746
+          ],
+          "median": 7.89487,
+          "p95": 18.073947
+        }
+      ],
+      "notes": {
+        "workload": "1000 insert/delete pairs"
+      }
+    },
+    {
+      "name": "medium",
+      "workload": "buffer:v1:97e8d7da7844",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            65.086206,
+            67.531307,
+            72.601831,
+            71.709699,
+            60.915069
+          ],
+          "median": 67.531307,
+          "p95": 72.601831
+        }
+      ],
+      "notes": {
+        "workload": "1000 insert/delete pairs"
+      }
+    },
+    {
+      "name": "large",
+      "workload": "buffer:v1:3488cc179afa",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            107.071735,
+            128.497292,
+            169.907003,
+            155.885111,
+            147.227181
+          ],
+          "median": 147.227181,
+          "p95": 169.907003
+        }
+      ],
+      "notes": {
+        "workload": "1000 insert/delete pairs"
+      }
+    }
+  ]
+}

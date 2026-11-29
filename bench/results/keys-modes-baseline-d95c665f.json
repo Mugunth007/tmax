@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "benchmark": "keys-modes",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:29:38.020Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    6.41650390625,
+    10.22314453125,
+    13.1708984375
+  ],
+  "loadAverageAtStart": [
+    5.8681640625,
+    10.24853515625,
+    13.21484375
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "editor",
+    "reportsOpened": 0
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "normal",
+      "workload": "keys-modes:v1:3f133a44a254",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            902.844843,
+            983.77147,
+            955.183935,
+            899.370949,
+            891.005049
+          ],
+          "median": 902.844843,
+          "p95": 983.77147
+        },
+        {
+          "metric": "ms_per_key",
+          "unit": "ms",
+          "samples": [
+            0.902844843,
+            0.98377147,
+            0.955183935,
+            0.899370949,
+            0.891005049
+          ],
+          "median": 0.902844843,
+          "p95": 0.98377147
+        }
+      ],
+      "notes": {
+        "keys": "j k l h",
+        "fixture": "small"
+      }
+    },
+    {
+      "name": "insert",
+      "workload": "keys-modes:v1:9317f18ef375",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            261.454015,
+            234.860953,
+            247.93671,
+            218.104582,
+            303.086569
+          ],
+          "median": 247.93671,
+          "p95": 303.086569
+        },
+        {
+          "metric": "ms_per_key",
+          "unit": "ms",
+          "samples": [
+            0.26145401500000004,
+            0.23486095299999998,
+            0.24793671,
+            0.218104582,
+            0.303086569
+          ],
+          "median": 0.24793671,
+          "p95": 0.303086569
+        }
+      ],
+      "notes": {
+        "keys": "a s Backspace Backspace",
+        "fixture": "small"
+      }
+    },
+    {
+      "name": "replace",
+      "workload": "keys-modes:v1:3b36351e590f",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            92.04247,
+            107.764443,
+            108.167601,
+            79.396589,
+            93.64245
+          ],
+          "median": 93.64245,
+          "p95": 108.167601
+        },
+        {
+          "metric": "ms_per_key",
+          "unit": "ms",
+          "samples": [
+            0.09204247,
+            0.107764443,
+            0.108167601,
+            0.079396589,
+            0.09364245
+          ],
+          "median": 0.09364245,
+          "p95": 0.108167601
+        }
+      ],
+      "notes": {
+        "keys": "a Backspace s Backspace",
+        "fixture": "small"
+      }
+    },
+    {
+      "name": "visual",
+      "workload": "keys-modes:v1:d0fa3329f4c5",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            153.122677,
+            203.148066,
+            145.063079,
+            108.187344,
+            115.740593
+          ],
+          "median": 145.063079,
+          "p95": 203.148066
+        },
+        {
+          "metric": "ms_per_key",
+          "unit": "ms",
+          "samples": [
+            0.153122677,
+            0.203148066,
+            0.14506307899999998,
+            0.10818734399999999,
+            0.115740593
+          ],
+          "median": 0.14506307899999998,
+          "p95": 0.203148066
+        }
+      ],
+      "notes": {
+        "keys": "j k l h",
+        "fixture": "small"
+      }
+    },
+    {
+      "name": "command",
+      "workload": "keys-modes:v1:707d90992387",
+      "ops": 1000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            18.532919,
+            15.274564,
+            16.417127,
+            15.252216,
+            14.969011
+          ],
+          "median": 15.274564,
+          "p95": 18.532919
+        },
+        {
+          "metric": "ms_per_key",
+          "unit": "ms",
+          "samples": [
+            0.018532919,
+            0.015274564,
+            0.016417127,
+            0.015252216,
+            0.014969011
+          ],
+          "median": 0.015274564,
+          "p95": 0.018532919
+        }
+      ],
+      "notes": {
+        "keys": "w a Backspace Backspace",
+        "fixture": "small"
+      }
+    }
+  ]
+}

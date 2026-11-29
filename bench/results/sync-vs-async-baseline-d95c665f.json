@@ -1,0 +1,288 @@
+{
+  "schema": 1,
+  "benchmark": "sync-vs-async",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:29:54.574Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    6.80908203125,
+    10.12841796875,
+    13.08544921875
+  ],
+  "loadAverageAtStart": [
+    6.966796875,
+    10.21533203125,
+    13.13330078125
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "interpreter",
+    "reportsOpened": null
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "arithmetic",
+      "workload": "sync-vs-async:v1:e99d01e3a2b6",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "sync_ms",
+          "unit": "ms",
+          "samples": [
+            53.178821,
+            49.366124,
+            47.048286,
+            28.038775,
+            29.095036
+          ],
+          "median": 47.048286,
+          "p95": 53.178821
+        },
+        {
+          "metric": "async_ms",
+          "unit": "ms",
+          "samples": [
+            73.503459,
+            112.796277,
+            69.103982,
+            83.961761,
+            72.18349
+          ],
+          "median": 73.503459,
+          "p95": 112.796277
+        },
+        {
+          "metric": "async_over_sync",
+          "unit": "ratio",
+          "samples": [
+            1.3821942197627888,
+            2.2848923079316497,
+            1.4687885122956446,
+            2.994487490983468,
+            2.4809555141983672
+          ],
+          "median": 2.2848923079316497,
+          "p95": 2.994487490983468
+        }
+      ],
+      "notes": {
+        "steps": 10000,
+        "evaluators": "execute (sync) and executeAsync (async), taking turns going first"
+      }
+    },
+    {
+      "name": "tail-loop",
+      "workload": "sync-vs-async:v1:4b8384724d49",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "sync_ms",
+          "unit": "ms",
+          "samples": [
+            32.0375,
+            57.946291,
+            48.937131,
+            95.585096,
+            24.72417
+          ],
+          "median": 48.937131,
+          "p95": 95.585096
+        },
+        {
+          "metric": "async_ms",
+          "unit": "ms",
+          "samples": [
+            170.094122,
+            178.610531,
+            165.027102,
+            180.616699,
+            208.266347
+          ],
+          "median": 178.610531,
+          "p95": 208.266347
+        },
+        {
+          "metric": "async_over_sync",
+          "unit": "ratio",
+          "samples": [
+            5.309219570815451,
+            3.0823462195362943,
+            3.3722267453725476,
+            1.8895906010284285,
+            8.423593067027124
+          ],
+          "median": 3.3722267453725476,
+          "p95": 8.423593067027124
+        }
+      ],
+      "notes": {
+        "steps": 10000,
+        "evaluators": "execute (sync) and executeAsync (async), taking turns going first"
+      }
+    },
+    {
+      "name": "mapcar",
+      "workload": "sync-vs-async:v1:4aa8faa9fd96",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "sync_ms",
+          "unit": "ms",
+          "samples": [
+            7.672909,
+            8.041194,
+            19.119608,
+            10.774846,
+            43.621732
+          ],
+          "median": 10.774846,
+          "p95": 43.621732
+        },
+        {
+          "metric": "async_ms",
+          "unit": "ms",
+          "samples": [
+            8.512393,
+            8.876867,
+            26.194632,
+            8.336273,
+            9.575105
+          ],
+          "median": 8.876867,
+          "p95": 26.194632
+        },
+        {
+          "metric": "async_over_sync",
+          "unit": "ratio",
+          "samples": [
+            1.1094088304709464,
+            1.10392399437198,
+            1.3700402225819692,
+            0.7736790855293895,
+            0.21950309079887062
+          ],
+          "median": 1.10392399437198,
+          "p95": 1.3700402225819692
+        }
+      ],
+      "notes": {
+        "steps": 10000,
+        "evaluators": "execute (sync) and executeAsync (async), taking turns going first"
+      }
+    },
+    {
+      "name": "filter",
+      "workload": "sync-vs-async:v1:2364768c3181",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "sync_ms",
+          "unit": "ms",
+          "samples": [
+            29.156284,
+            24.075109,
+            34.527198,
+            12.536201,
+            36.117308
+          ],
+          "median": 29.156284,
+          "p95": 36.117308
+        },
+        {
+          "metric": "async_ms",
+          "unit": "ms",
+          "samples": [
+            23.058144,
+            22.306636,
+            17.829155,
+            11.560405,
+            11.058104
+          ],
+          "median": 17.829155,
+          "p95": 23.058144
+        },
+        {
+          "metric": "async_over_sync",
+          "unit": "ratio",
+          "samples": [
+            0.7908464604062713,
+            0.9265435101456861,
+            0.5163800143874983,
+            0.922161745811191,
+            0.3061718774832277
+          ],
+          "median": 0.7908464604062713,
+          "p95": 0.9265435101456861
+        }
+      ],
+      "notes": {
+        "steps": 10000,
+        "evaluators": "execute (sync) and executeAsync (async), taking turns going first"
+      }
+    },
+    {
+      "name": "small-calls",
+      "workload": "sync-vs-async:v1:8457d9711773",
+      "ops": 10000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "sync_ms",
+          "unit": "ms",
+          "samples": [
+            31.109191,
+            82.29997,
+            85.849042,
+            26.357872,
+            31.435123
+          ],
+          "median": 31.435123,
+          "p95": 85.849042
+        },
+        {
+          "metric": "async_ms",
+          "unit": "ms",
+          "samples": [
+            237.405459,
+            192.316963,
+            201.010128,
+            200.935656,
+            238.826122
+          ],
+          "median": 201.010128,
+          "p95": 238.826122
+        },
+        {
+          "metric": "async_over_sync",
+          "unit": "ratio",
+          "samples": [
+            7.631360744803683,
+            2.336780475132615,
+            2.341437054125776,
+            7.623364131975449,
+            7.597429219538921
+          ],
+          "median": 7.597429219538921,
+          "p95": 7.631360744803683
+        }
+      ],
+      "notes": {
+        "steps": 10000,
+        "evaluators": "execute (sync) and executeAsync (async), taking turns going first"
+      }
+    }
+  ]
+}

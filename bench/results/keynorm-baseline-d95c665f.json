@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "benchmark": "keynorm",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:42:05.728Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    11.0087890625,
+    12.40576171875,
+    13.1064453125
+  ],
+  "loadAverageAtStart": [
+    11.69482421875,
+    13.03466796875,
+    13.396484375
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "editor",
+    "reportsOpened": 0
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "small",
+      "workload": "keynorm:v1:09fb6c9ee334",
+      "ops": 300,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            300.174157,
+            289.356158,
+            267.146492,
+            256.198237,
+            285.721119
+          ],
+          "median": 285.721119,
+          "p95": 300.174157
+        }
+      ],
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode"
+      }
+    },
+    {
+      "name": "medium",
+      "workload": "keynorm:v1:85d0fc3c0977",
+      "ops": 300,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            155.500816,
+            176.952699,
+            177.868609,
+            146.478194,
+            148.164317
+          ],
+          "median": 155.500816,
+          "p95": 177.868609
+        }
+      ],
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode"
+      }
+    },
+    {
+      "name": "large",
+      "workload": "keynorm:v1:e0f4714a2dc3",
+      "ops": 300,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            154.220272,
+            176.848968,
+            180.828458,
+            194.988976,
+            178.573241
+          ],
+          "median": 178.573241,
+          "p95": 194.988976
+        }
+      ],
+      "notes": {
+        "workload": "300 keys (j k l h) in normal mode"
+      }
+    }
+  ]
+}

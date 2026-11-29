@@ -1,0 +1,301 @@
+{
+  "schema": 1,
+  "benchmark": "deep-recursion",
+  "commit": "d95c665f",
+  "date": "2026-11-29T18:36:59.297Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-7920HQ CPU @ 3.10GHz",
+    "logicalCpus": 8,
+    "memoryBytes": 17179869184
+  },
+  "bunVersion": "1.4.5",
+  "loadAverage": [
+    14.28662109375,
+    13.56787109375,
+    13.60498046875
+  ],
+  "loadAverageAtStart": [
+    14.9375,
+    13.6494140625,
+    13.63427734375
+  ],
+  "loadAbove2": true,
+  "debugger": {
+    "phase1": "interpreter",
+    "reportsOpened": null
+  },
+  "warmupRuns": 3,
+  "measuredRuns": 5,
+  "rows": [
+    {
+      "name": "sync",
+      "workload": "deep-recursion:v2:9a36035cd30e",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            59671638,
+            59678842,
+            59679082,
+            59684288,
+            59684756
+          ],
+          "median": 59679082,
+          "p95": 59684756
+        },
+        {
+          "metric": "live_at_deepest_bytes",
+          "unit": "bytes",
+          "samples": [
+            4379818,
+            4375008,
+            4373600,
+            4372441,
+            4377888
+          ],
+          "median": 4375008,
+          "p95": 4379818
+        },
+        {
+          "metric": "control_live_at_top_bytes",
+          "unit": "bytes",
+          "samples": [
+            13699,
+            8401,
+            8401,
+            8246,
+            8456
+          ],
+          "median": 8401,
+          "p95": 13699
+        },
+        {
+          "metric": "live_at_deepest_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            4366119,
+            4366607,
+            4365199,
+            4364195,
+            4369432
+          ],
+          "median": 4366119,
+          "p95": 4369432
+        },
+        {
+          "metric": "live_after_return_bytes",
+          "unit": "bytes",
+          "samples": [
+            9254,
+            8572,
+            8348,
+            8565,
+            8348
+          ],
+          "median": 8565,
+          "p95": 9254
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -38550,
+            -39418,
+            -39610,
+            -39418,
+            -39610
+          ],
+          "median": -39418,
+          "p95": -38550
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            9254,
+            8572,
+            8348,
+            8565,
+            8348
+          ],
+          "median": 8565,
+          "p95": 9254
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            48.87171999999998,
+            35.21908499999995,
+            30.590374999999995,
+            35.66036699999995,
+            46.74365799999998
+          ],
+          "median": 35.66036699999995,
+          "p95": 48.87171999999998
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            628.143645,
+            607.383379,
+            583.739293,
+            585.42806,
+            710.537931
+          ],
+          "median": 607.383379,
+          "p95": 710.537931
+        }
+      ],
+      "notes": {
+        "evaluator": "sync",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth; returns depth*(depth+1)/2",
+        "observation": "on entering every 1000th frame, on entering the last frame, and after the return: one collection, then the reading",
+        "observations": 7,
+        "control": "the same program at depth 0 (no frame on the stack) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its reading at the top is taken off the run's",
+        "liveByDepth": "5000 frames: 4366119 bytes (p95 4369432); 4000 frames: 3496303 bytes (p95 3499880); 3000 frames: 2626920 bytes (p95 2628033); 2000 frames: 1758472 bytes (p95 1759960); 1000 frames: 889251 bytes (p95 889665); 0 frames: -9 bytes (p95 146)"
+      }
+    },
+    {
+      "name": "async",
+      "workload": "deep-recursion:v2:10e9d1976e41",
+      "ops": 5000,
+      "ran": true,
+      "metrics": [
+        {
+          "metric": "heap_before_bytes",
+          "unit": "bytes",
+          "samples": [
+            59688469,
+            59689601,
+            59689445,
+            59653085,
+            59613912
+          ],
+          "median": 59688469,
+          "p95": 59689601
+        },
+        {
+          "metric": "live_at_deepest_bytes",
+          "unit": "bytes",
+          "samples": [
+            19473790,
+            19474078,
+            19474518,
+            19398770,
+            19459796
+          ],
+          "median": 19473790,
+          "p95": 19474518
+        },
+        {
+          "metric": "control_live_at_top_bytes",
+          "unit": "bytes",
+          "samples": [
+            13114,
+            13150,
+            14051,
+            13152,
+            13114
+          ],
+          "median": 13150,
+          "p95": 14051
+        },
+        {
+          "metric": "live_at_deepest_adjusted_bytes",
+          "unit": "bytes",
+          "samples": [
+            19460676,
+            19460928,
+            19460467,
+            19385618,
+            19446682
+          ],
+          "median": 19460467,
+          "p95": 19460928
+        },
+        {
+          "metric": "live_after_return_bytes",
+          "unit": "bytes",
+          "samples": [
+            -26270,
+            -26318,
+            -26262,
+            -65323,
+            -40327
+          ],
+          "median": -26318,
+          "p95": -26262
+        },
+        {
+          "metric": "retained_bytes",
+          "unit": "bytes",
+          "samples": [
+            -36560,
+            -36608,
+            -36520,
+            -75625,
+            -50617
+          ],
+          "median": -36608,
+          "p95": -36520
+        },
+        {
+          "metric": "heap_after_bytes",
+          "unit": "bytes",
+          "samples": [
+            -26270,
+            -26318,
+            -26262,
+            -65323,
+            -40327
+          ],
+          "median": -26318,
+          "p95": -26262
+        },
+        {
+          "metric": "program_ms",
+          "unit": "ms",
+          "samples": [
+            120.65847899999994,
+            161.75676299999998,
+            128.75256000000002,
+            126.04708299999999,
+            144.69679500000007
+          ],
+          "median": 128.75256000000002,
+          "p95": 161.75676299999998
+        },
+        {
+          "metric": "wall_ms",
+          "unit": "ms",
+          "samples": [
+            704.834925,
+            685.383081,
+            613.404495,
+            608.747977,
+            723.621472
+          ],
+          "median": 685.383081,
+          "p95": 723.621472
+        }
+      ],
+      "notes": {
+        "evaluator": "async",
+        "depthReached": 5000,
+        "program": "(bench-deep depth), a non-tail recursion to a fixed depth; returns depth*(depth+1)/2",
+        "observation": "on entering every 1000th frame, on entering the last frame, and after the return: one collection, then the reading",
+        "observations": 7,
+        "control": "the same program at depth 0 (no frame on the stack) on a fresh interpreter of the same evaluator, paired with each sample, taking turns going first; its reading at the top is taken off the run's",
+        "liveByDepth": "5000 frames: 19460467 bytes (p95 19460928); 4000 frames: 15572896 bytes (p95 15572992); 3000 frames: 11684896 bytes (p95 11684992); 2000 frames: 7796849 bytes (p95 7796992); 1000 frames: 3908896 bytes (p95 3908992); 0 frames: -41 bytes (p95 27)"
+      }
+    }
+  ]
+}
