@@ -390,7 +390,7 @@ The door is one TypeScript module, `scripts/heavy-lock.ts`. The wrapper, `script
 **Two things hold the rule, and each covers what the other cannot.**
 
 1. **The port.** The door listens on one fixed port of the loopback address (`127.0.0.1`), which only this machine can reach, and it listens without port sharing. The operating system lets one listener have a port, and it takes the port back when the listener ends. The port says who holds the lock now.
-2. **The record.** The door appends a line to its record before it starts a heavy run and a line after the run ends (§4.5.6). A start line without an end line means that a door died at its post. The port alone cannot tell that a child of that door runs still. The record says what started and did not end.
+2. **The record.** The door appends a line to its record before it starts a heavy run and a line after the run ends (§4.5.6). A start line without an end line means that a door died at its post, or could not write the end line. The port alone cannot tell that a child of that door runs still. The record says what started and did not end.
 
 The record has the scope of the port. The port is one for the machine, so the record is one file for the machine, and every door that contends for the port reads it: every door of every account, in every checkout and clone (§4.5.6, Q5). A record of a narrower scope would let a door that cannot see an open start take the port while the child of a dead door runs still.
 
@@ -485,7 +485,7 @@ The record is one file for the machine. Lines are appended to it and never rewri
 
 **The record is made once, by hand, and never by a door.** When the door is installed, a person makes the folder and the empty file, readable and writable by every account that will use the door. A door that finds the record missing, unreadable or not writable stops before it starts anything, and says which. It does not make the file: a record that was made new would be a clean one, and a clean record says that nothing runs.
 
-A heavy run has two lines, joined by an id that the door makes (its time and its pid):
+A heavy run has two lines when all goes well, joined by an id that the door makes (its time and its pid). A start line can fail to be written: then the run does not start. An end line can fail to be written: then the start stays without an end (§4.5.2, steps 5 and 7).
 
 | Line | What it holds | When it is written |
 |---|---|---|
@@ -560,7 +560,7 @@ The RFC-036 document is not on main (§2.4). This RFC uses its rules as `docs/ag
 
 This is the decision of the user. The line is drawn by one sentence: **PureScript decides. TypeScript does.**
 
-There is one exception, and it is not under `adws/`: the door of a heavy run (§4.5.2). It is tmax's test tooling, in TypeScript under `scripts/`, and it decides for every caller, a tab or a pipeline: who waits, who runs, what the record says. The engine only reads its answer and its record. The reason is the other decision of the user: tmax stays without PureScript, so the test runner of tmax cannot call the engine. Whether that is right is a question (Q12).
+There are two exceptions, and neither is under `adws/`. One is the door of a heavy run (§4.5.2): tmax's test tooling, in TypeScript under `scripts/`, which decides for every caller, a tab or a pipeline, who waits, who runs, and what the record says. The engine only reads its answer and its record. The other is the guard of §4.5.5, which lives in the preload of Bun, a TypeScript file under `test/fixtures/`: it decides whether a full `bun test` starts or stops. The reason for both is the other decision of the user: tmax stays without PureScript, so the test tooling of tmax cannot call the engine. Whether that is right is a question (Q12).
 
 #### 4.7.1 The line
 
@@ -569,7 +569,7 @@ There is one exception, and it is not under `adws/`: the door of a heavy run (§
 | The engine | PureScript | `adws/engine/src/` | the state machine (§4.1); the validation of every result (§4.1.3); the reading of a verdict and of a coach document (§4.3.2); the class and matrix checks (§4.4); the rule of the door's answer and of its record (go on, or stop by rule with the reason: busy, load, a suite that ran in the middle); the record (the shape of a line, the chain, the fold on resume); the rule of the private environment (accept or refuse); the check of a task head and the count of its claims; the assembly of a prompt from its three parts (§4.3.3) |
 | Compiled engine | JavaScript, committed | `adws/engine/dist/`, one file | what Bun runs. A plain checkout needs no PureScript toolchain |
 | The launcher | TypeScript | `adws/loop.ts`, `adws-modules/loop-*.ts` | starts codex, claude, bun, tmux; may stop a process that it started, at a time limit (as the test stage does today: `adws/README.md:203`, ADR-0104), and nothing else; writes the raw files; computes a hash; calls git; calls the door for a heavy run; makes the private folders; makes the scratch worktree of a grade and removes it. After every result it gives the bytes to the engine and does what the engine says |
-| The door of a heavy run | TypeScript | `scripts/heavy-lock.ts` (new), called by `scripts/run-unit-tests.ts` and, as a command, by the launcher or a tab | the lock (a port), the load gate and the record of heavy runs, with their numbers (§4.5). It is tmax's test tooling. It stays TypeScript because tmax stays without PureScript, and it imports nothing from `adws/` |
+| The door of a heavy run, and the guard of `bun test` | TypeScript | `scripts/heavy-lock.ts` (new), called by `scripts/run-unit-tests.ts` and, as a command, by the launcher or a tab; and the guard in the preload (`test/fixtures/`, §4.5.5) | the lock (a port), the load gate and the record of heavy runs, with their numbers (§4.5); whether a full `bun test` starts or stops. Both are tmax's test tooling. They stay TypeScript because tmax stays without PureScript, and they import nothing from `adws/` |
 | tmax | TypeScript and T-Lisp | `src/`, `bin/tmax`, `bin/tmaxclient`, `bin/tlisp`, `dist/`, `tmax-use/` | **not touched.** No dependency on PureScript, no import from `adws/` |
 | The tests of the editor, the benchmarks | TypeScript, T-Lisp | `test/`, `bench/` | **not rewritten** |
 
@@ -786,8 +786,8 @@ None is answered. The letter marked "proposed" is the one the text above assumes
 - (b) by the exit code of the wrapper only.
 - (c) by the lead, who reads `final.json`.
 
-**Q12. The door of a heavy run is TypeScript, under `scripts/`, outside the engine. Is that right?**
-- (a) (proposed) yes. `scripts/heavy-lock.ts` is the door. The wrapper calls it; the launcher and a tab call it as a command. The engine only reads its answer and its record.
+**Q12. The door of a heavy run and the guard of `bun test` are TypeScript, outside the engine. Is that right?** (§4.7)
+- (a) (proposed) yes. `scripts/heavy-lock.ts` is the door, and the guard is in the preload of Bun (`test/fixtures/`). The wrapper calls the door; the launcher and a tab call it as a command. The engine only reads its answer and its record.
 - (b) the door is a PureScript module, and the wrapper imports its committed JavaScript. Then the test runner of tmax depends on a build of the pipeline.
 - (c) the door lives in the pipeline only; the wrapper has none.
 
@@ -863,5 +863,6 @@ Codex reviews this document against the code, with a reading plan it can finish.
 | 7 | 8/10 | `COACH-7.md` | 2; the grader confirmed 8 of the 9 claims of the plan and marked one wrong (a count of the plan that the RFC does not state) | a sentence about every run that holds for some only: a resumed run goes on from where it stopped, and only one that reaches the final checks reads the record there; the suite and the sweep run at most once in a run (§4.1.2, §4.1.4). From the coach: `resume --accept` says from which state the run goes on, and a run stopped by the lead is not resumed (§4.9) |
 | 8 | 9/10 | — (the round is not below the bar) | 1, low; the grader confirmed the 10 claims of the plan and counted the rows itself | a promise that holds only when the write succeeds: an end line is promised only when it is written; a start without an end is a lock that is held (§4.1.2, rule 5) |
 | 9 | 9/10 | — (the round is not below the bar) | 1, low; the grader confirmed 5 of the 6 claims of the plan and marked one wrong, which is the same finding | the same class as in round 8, in the new sentence and in step 3 of §4.5.6: a line is promised only as what the door appends, never as what must be there. From the author's own search for sentences of the class: the list of the steps `next` runs, and the sentence that said every heavy run passes a door (§4.2, §4.5) |
+| 10 | 8/10 | — (the cap of ten rounds is reached; no coach was run) | 3, all low; the grader confirmed 6 of the 7 claims of the plan and marked one wrong, which is the first finding | the class of rounds 8 and 9, in three more places: "a heavy run has two lines" (§4.5.6), "a start without an end means that a door died" (§4.5.2), and the guard of §4.5.5 named as a second exception of §4.7. These three were fixed after round 10 and no round graded the fix |
 
 The record gets one row per round. The full answers are in `CODEX/ANSWERS.md` of the worktree where the RFC was written; that folder is not committed.
