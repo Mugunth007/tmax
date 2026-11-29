@@ -218,6 +218,23 @@ export function getVisibleViewportLeft(state: EditorState, contentWidth: number)
   return viewportLeft;
 }
 
+/**
+ * Where a scrolled row really starts (#382). The editor asks for a cut at
+ * cell VIEWPORTLEFT; the slice keeps whole characters only, so a cut that
+ * falls inside a wide character drops that character and the row starts
+ * one cell further right. The cursor's cell is counted from where the row
+ * really starts, not from the cut that was asked for: else the block sat
+ * one character right of the cursor's.
+ */
+function retainedScroll(text: string, viewportLeft: number): number {
+  if (viewportLeft <= 0) return 0;
+  const sliced = sliceFromVisualOffset(text, viewportLeft);
+  const keptFrom = text.length - sliced.length;
+  // Nothing of the text is left (the cut lies past its end): the cut that
+  // was asked for stands.
+  return keptFrom <= 0 || keptFrom >= text.length ? viewportLeft : cursorCellOf(text, keptFrom);
+}
+
 /** The row the cursor's line is drawn as when nothing wraps it — the text
  *  the renderer paints the block on (renderSingleWindow): the line cut to
  *  the content width with dots, or, when the editor has scrolled it, from
@@ -387,7 +404,8 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   // row text has and the cell did not count: the block was painted one cell
   // right of the hardware cursor.
   const marker = viewportLeft > 0 ? 1 : 0;
-  const col = gw + blockCellOf(cursorRowText(lineText, cw, viewportLeft), marker + Math.max(0, cursorCellOf(lineText, cursorColumn) - viewportLeft));
+  const scroll = retainedScroll(lineText, viewportLeft);
+  const col = gw + blockCellOf(cursorRowText(lineText, cw, viewportLeft), marker + Math.max(0, cursorCellOf(lineText, cursorColumn) - scroll));
   return { row, col };
 }
 
@@ -693,7 +711,7 @@ function renderSingleWindow(
     // `«` marker, which takes one cell: the block cursor there is painted at
     // this cell + 1 (#382: it was painted one cell left of the character).
     const effectiveCursorCol = isCurrentLine
-      ? Math.max(0, cursorCellOf(displayLine, displayCursor) - viewportLeft)
+      ? Math.max(0, cursorCellOf(displayLine, displayCursor) - retainedScroll(rawLine, viewportLeft))
       : -1;
 
     if (displaySpans && displaySpans.length > 0) {

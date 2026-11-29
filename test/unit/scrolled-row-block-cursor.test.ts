@@ -128,3 +128,119 @@ describe("#382 — the same with a highlight", () => {
     expect(getCursorScreenOffset(state, 5, 80).col).toBe(block.cell);
   });
 });
+
+describe("#382 — a cut inside a wide character", () => {
+  // Cells: a 0, b 1, 界 2-3, c 4, d 5, e 6 ...
+  const LINE = "ab界cdefghijklmnop";
+
+  test("the cut drops the wide character, and the block is on the cursor's character, not one further", () => {
+    for (const showLineNumbers of [false, true]) {
+      const state = makeState(LINE, { line: 0, column: 4 }, 3, showLineNumbers); // the cursor is on `d`
+      const rows = renderBufferLines(state, 20, 3);
+      const row = rows[0]!;
+      const stripped = stripAnsi(row);
+      const content = stripped.slice(stripped.indexOf("«"));
+      expect(content.startsWith("«cd")).toBe(true);
+      const block = blockCell(row);
+      expect(block.char).toBe("d");
+      expect(block.cell).toBe(cells(stripped.slice(0, stripped.indexOf("«"))) + 2);
+      expect(getCursorScreenOffset(state, 3, 20).col).toBe(block.cell);
+    }
+  });
+
+  test("the cut at the wide character's first cell keeps it, and the cursor's cell is counted from there", () => {
+    const state = makeState(LINE, { line: 0, column: 4 }, 2, false);
+    const rows = renderBufferLines(state, 20, 3);
+    const row = rows[0]!;
+    expect(stripAnsi(row).startsWith("«界")).toBe(true);
+    // Cells: `«` 0, 界 1-2, `c` 3, `d` 4.
+    expect(blockCell(row)).toEqual({ cell: 4, char: "d" });
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(4);
+  });
+
+  test("the cursor on the wide character the cut dropped: the block is on the first character the row shows", () => {
+    const state = makeState(LINE, { line: 0, column: 3 }, 3, false);
+    const row = renderBufferLines(state, 20, 3)[0]!;
+    expect(blockCell(row)).toEqual({ cell: 1, char: "c" });
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(1);
+  });
+
+  test("a cut at a combining mark drops the base with it: the block is on the cursor's character", () => {
+    // Columns: a 0, b 1, e 2, its mark 3, c 4, d 5. Cells: a 0, b 1, e 2, c 3.
+    const line = "abe\u0301cdefghijklmnop";
+    const state = makeState(line, { line: 0, column: 4 }, 3, false); // the cursor is on `c`
+    const row = renderBufferLines(state, 20, 3)[0]!;
+    expect(stripAnsi(row).startsWith("«cd")).toBe(true);
+    expect(blockCell(row)).toEqual({ cell: 1, char: "c" });
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(1);
+  });
+});
+
+describe("#382 — a scrolled row with the » marker, and in a split screen", () => {
+  const LINE = "x".repeat(40);
+
+  for (const showLineNumbers of [false, true]) {
+    test(`a narrow screen: the row ends with », and the block is on the cursor's character (${showLineNumbers ? "with" : "without"} a gutter)`, () => {
+      const state = makeState(LINE, { line: 0, column: 25 }, 10, showLineNumbers);
+      const rows = renderBufferLines(state, 20, 3);
+      const row = rows[0]!;
+      const stripped = stripAnsi(row);
+      expect(stripped.includes("»")).toBe(true);
+      const content = stripped.slice(stripped.indexOf("«"));
+      expect(cells(content)).toBe(showLineNumbers ? 16 : 20);
+      const block = blockCell(row);
+      const gutter = cells(stripped.slice(0, stripped.indexOf("«")));
+      // The cursor's character is the 16th cell of the content. Without a gutter the row
+      // shows 18 characters before `»`: the block is on it. With a gutter the content is 16
+      // cells and shows 14: the character lies past the right edge, and the block goes on
+      // the row's last unit, the `»` (the rule of renderWithBlockCursorAnsi).
+      expect(block).toEqual(showLineNumbers ? { cell: gutter + 15, char: "»" } : { cell: gutter + 16, char: "x" });
+      expect(getCursorScreenOffset(state, 3, 20).col).toBe(block.cell);
+    });
+  }
+
+  test("the cursor past the right edge of a scrolled row: the block is on the row's last unit, the » (and the hardware cursor with it)", () => {
+    const state = makeState(LINE, { line: 0, column: 39 }, 10, false);
+    const row = renderBufferLines(state, 20, 3)[0]!;
+    const block = blockCell(row);
+    expect(block.char).toBe("»");
+    expect(block.cell).toBe(19);
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(19);
+  });
+
+  test("in a split screen the focused pane is scrolled too: its block is on the cursor's character", () => {
+    const buffer = TextBufferImpl.create(LINE + "\nsecond");
+    const other = TextBufferImpl.create("other pane\n");
+    const windows = [
+      { id: "w0", buffer, cursorLine: 0, cursorColumn: 12, viewportTop: 0, viewportLeft: 0, splitType: "vertical" as const, width: 19 },
+      { id: "w1", buffer: other, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" as const, width: 19 },
+    ];
+    const base = makeState(LINE, { line: 0, column: 12 }, 10, false);
+    const state = { ...base, currentBuffer: buffer, windows, currentWindowIndex: 0, windowWrap: { w0: false, w1: false } } as unknown as EditorState;
+    const rows = renderBufferLines(state, 40, 3);
+    const row = rows[0]!;
+    const stripped = stripAnsi(row);
+    expect(stripped.startsWith("«")).toBe(true);
+    expect(stripped.includes("»")).toBe(true);
+    const block = blockCell(row);
+    expect(block.char).toBe("x");
+    // The cursor's character is the third of the content: cell 3 (the `«` is cell 0).
+    expect(block.cell).toBe(3);
+  });
+});
+
+describe("#382 — a scroll that lies past the end of the line", () => {
+  test("the row shows the marker only; the block and the hardware cursor are still together", () => {
+    for (const showLineNumbers of [false, true]) {
+      const state = makeState("test", { line: 0, column: 4 }, 20, showLineNumbers);
+      const row = renderBufferLines(state, 20, 3)[0]!;
+      const stripped = stripAnsi(row);
+      const gutter = stripped.slice(0, stripped.indexOf("«"));
+      expect(stripped.slice(gutter.length).trim()).toBe("«");
+      const block = blockCell(row);
+      expect(block.cell).toBeGreaterThanOrEqual(cells(gutter) + 1);
+      expect(getCursorScreenOffset(state, 3, 20).col).toBe(block.cell);
+    }
+  });
+});
+
