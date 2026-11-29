@@ -31,7 +31,7 @@
  * INSIDE a character was taken ((buffer-insert-at-position 0 2 "x") on a😀b
  * gave a, the high half, x, the low half, b). The four tests after the
  * creation tests refuse it (the first failed before the fix; the three
- * others are its guards).
+ * others are its guards). With the 14 final tests on main's sources: 10 fail.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
