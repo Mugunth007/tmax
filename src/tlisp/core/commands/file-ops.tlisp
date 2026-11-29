@@ -316,28 +316,39 @@ and equal. A missing identity (nil) never equals anything."
     nil
     (string= a b)))
 
+(defun file-ops-denoted-id (path)
+  "The identity of the folder PATH DENOTES — that of `PATH/.`. When
+PATH is a link, the system goes through it: a link that names a
+folder, `..` after a link, a folder whose own path is a link. (lstat
+of PATH alone gives a LINK's identity — grading round 1 of #376.)
+nil when nothing is there."
+  (file-entry-id (concat path "/.")))
+
 (defun file-ops-protected-by-id-p (path)
   "Whether PATH is one of the three protected trees BY IDENTITY (#376):
-its kind, device and inode (file-entry-id, from lstat) equal those of
-/, ~ or the process working directory. lstat lets the SYSTEM resolve
-the path, so `..` after a link is the parent of the link's target:
-a/link-home/.. is the home folder. (file-realpath folds `..` by hand
-and reads that path as a.) nil when the path does not exist."
-  (let ((id (file-entry-id path)))
-    (and id
-      (or
-        (file-ops-id-equal id (file-entry-id "/"))
-        (file-ops-id-equal id (file-entry-id "~"))
-        (file-ops-id-equal id (file-entry-id (process-cwd)))))))
+the folder it denotes has the kind, device and inode of /, ~ or the
+process working directory. lstat lets the SYSTEM resolve the path, so
+`..` after a link is the parent of the link's target: a/link-home/..
+is the home folder. (file-realpath folds `..` by hand and reads that
+path as a.) nil for an empty path or one that denotes nothing."
+  (if (string= path "")
+    nil
+    (let ((id (file-ops-denoted-id path)))
+      (and id
+        (or
+          (file-ops-id-equal id (file-ops-denoted-id "/"))
+          (file-ops-id-equal id (file-ops-denoted-id "~"))
+          (file-ops-id-equal id (file-ops-denoted-id (process-cwd))))))))
 
 (defun file-ops-destructive-p (path)
   "Refuse the three protected trees (#361): /, $HOME, and the process
 working directory. Two comparisons; either is enough (#376). (1) The
-entry's identity (file-ops-protected-by-id-p): catches a link
-followed by `..`. (2) file-realpath: catches a link that names a
-protected tree itself, and a protected tree whose own path is a link
-(lstat does not follow the last part). GUARD ONLY — callers must never
-pass the resolved form on as the operand (codex r1 finding 1)."
+folder the path denotes, by identity (file-ops-protected-by-id-p):
+catches a link followed by `..`, a link that names a protected tree
+itself, and a protected tree whose own path is a link. (2)
+file-realpath, the comparison of #361, kept as it was. GUARD ONLY —
+callers must never pass the resolved form on as the operand (codex r1
+finding 1)."
   (or
     (file-ops-protected-by-id-p path)
     (file-ops-protected-by-realpath-p path)))
@@ -348,13 +359,16 @@ process working directory."
   (let ((real (file-realpath path)))
     ;; Coach r3: compare the RESOLVED operand against resolved forms —
     ;; process-cwd can itself sit behind a symlink. file-realpath returns
-    ;; "" on failure; a failed resolution never equals a protected path
-    ;; (the exists/directory checks reject such operands downstream), and
-    ;; the protected roots always resolve.
-    (or
-      (string= real "/")
-      (string= real (file-realpath "~"))
-      (string= real (file-realpath (process-cwd))))))
+    ;; "" on failure, and the roots do not always resolve (a HOME that
+    ;; names no folder): two failed resolutions must not read as a match
+    ;; (grading round 1 of #376) — an operand that resolves to nothing is
+    ;; not protected.
+    (and
+      (> (length real) 0)
+      (or
+        (string= real "/")
+        (string= real (file-realpath "~"))
+        (string= real (file-realpath (process-cwd)))))))
 
 (defun file-ops-plist-get (plist key)
   "Fetch KEY's value from the (key value key value ...) list that

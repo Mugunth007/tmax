@@ -394,3 +394,40 @@ describe("#376, grading round 1: a HOME that names no folder", () => {
     expect(status(ed)).not.toMatch(PROTECTED);
   });
 });
+
+describe("#376: the same paths with a trailing slash", () => {
+  // delete-directory strips trailing slashes before the guard; the other
+  // callers do not. Written to see whether `link/../` with `.` appended
+  // (`link/..//.`) names a level higher — it does not: the empty part
+  // between the two slashes is nothing, so the path is still the tree.
+  test("guard: the predicate — the home folder, / and the working folder, each with a trailing slash", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    expect(truthy(ed, `(file-ops-destructive-p "${HOME_BY_LINK()}/")`)).toBe(true);
+    expect(truthy(ed, `(file-ops-destructive-p "${a}link-root/../")`)).toBe(true);
+    expect(truthy(ed, `(file-ops-destructive-p "${a}link-cwd/../")`)).toBe(true);
+  });
+
+  test("guard: delete-file with a trailing slash — no question is asked for the home folder", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    executeTlisp(ed, `(delete-file "${HOME_BY_LINK()}/")`);
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(homeSnapshot()).toBe(before);
+  });
+
+  test("guard: delete-directory with a trailing slash is refused too", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    executeTlisp(ed, `(delete-directory "${HOME_BY_LINK()}/")`);
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(homeSnapshot()).toBe(before);
+  });
+
+  test("guard: the root with a trailing slash is still the root", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    expect(truthy(ed, '(file-ops-destructive-p "/")')).toBe(true);
+    expect(existsSync("/")).toBe(true);
+  });
+});
