@@ -6,6 +6,9 @@
           dired-mkdir-accept dired-rename-accept dired-copy-accept
           dired-execute-ask dired-plan-cancel dired-destructive-p)
 
+;; The guard of the protected trees is the file-ops family's (dired-destructive-p).
+(require-module editor/commands/file-ops)
+
 ;; dired.tlisp — directory editor, RFC-041 #360 PHASE 1 (minimum usable
 ;; dired). Vim-motion keymap (user-fixed): j/k entry motion, l descend/open,
 ;; h parent, RET/o alias l, q quit, + mkdir, d/u/x delete marks, R rename,
@@ -295,13 +298,13 @@ list in T-Lisp and every dolist over the marks must keep working."
       (cons (car records) (dired-records-remove (cdr records) name)))))
 
 (defun dired-destructive-p (path)
-  "Refuse the protected trees (same rule as the file-ops family): /,
-$HOME, and the process working directory, compared on realpath."
-  (let ((real (file-realpath path)))
-    (or
-      (string= real "/")
-      (string= real (file-realpath "~"))
-      (string= real (file-realpath (process-cwd))))))
+  "Refuse the protected trees: /, $HOME, and the process working
+directory. The rule lives in ONE place, the file-ops family's guard
+(#376: it compares the entry's identity too, so a link followed by `..`
+that names a protected tree is refused). A dired entry cannot be such
+a path — it is one name under the listed folder, and `..` is refused
+before this — but the rule is not kept in two copies."
+  (editor/commands/file-ops/file-ops-destructive-p path))
 
 (defun dired-execute-deletions ()
   "Carry out the marked deletions (x), behind ONE yes/no confirm for

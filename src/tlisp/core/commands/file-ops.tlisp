@@ -309,11 +309,42 @@ must keep seeing it). A trailing slash defeats symlink-as-link removal
         (set! p (substring p 0 (- (length p) 1))))
       p)))
 
+(defun file-ops-id-equal (a b)
+  "Whether A and B are the same entry identity: both must be STRINGS
+and equal. A missing identity (nil) never equals anything."
+  (if (or (not (stringp a)) (not (stringp b)))
+    nil
+    (string= a b)))
+
+(defun file-ops-protected-by-id-p (path)
+  "Whether PATH is one of the three protected trees BY IDENTITY (#376):
+its kind, device and inode (file-entry-id, from lstat) equal those of
+/, ~ or the process working directory. lstat lets the SYSTEM resolve
+the path, so `..` after a link is the parent of the link's target:
+a/link-home/.. is the home folder. (file-realpath folds `..` by hand
+and reads that path as a.) nil when the path does not exist."
+  (let ((id (file-entry-id path)))
+    (and id
+      (or
+        (file-ops-id-equal id (file-entry-id "/"))
+        (file-ops-id-equal id (file-entry-id "~"))
+        (file-ops-id-equal id (file-entry-id (process-cwd)))))))
+
 (defun file-ops-destructive-p (path)
   "Refuse the three protected trees (#361): /, $HOME, and the process
-working directory. Comparison is on file-realpath, so symlinked and
-tilde forms are caught too. GUARD ONLY — callers must never pass the
-resolved form on as the operand (codex r1 finding 1)."
+working directory. Two comparisons; either is enough (#376). (1) The
+entry's identity (file-ops-protected-by-id-p): catches a link
+followed by `..`. (2) file-realpath: catches a link that names a
+protected tree itself, and a protected tree whose own path is a link
+(lstat does not follow the last part). GUARD ONLY — callers must never
+pass the resolved form on as the operand (codex r1 finding 1)."
+  (or
+    (file-ops-protected-by-id-p path)
+    (file-ops-protected-by-realpath-p path)))
+
+(defun file-ops-protected-by-realpath-p (path)
+  "The comparison of #361: file-realpath of PATH against /, ~ and the
+process working directory."
   (let ((real (file-realpath path)))
     ;; Coach r3: compare the RESOLVED operand against resolved forms —
     ;; process-cwd can itself sit behind a symlink. file-realpath returns
