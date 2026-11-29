@@ -33,16 +33,16 @@
  * Recorded on 2026-11-29, before any fix. A CASE is one command at one
  * cursor position with one count, on one unit.
  *   tests .......... 471: 289 pass, 182 FAIL
- *   cases .......... 1 910 ran, 334 FAIL — on the 8 units of more than one
+ *   cases .......... 1 895 ran, 332 FAIL — on the 8 units of more than one
  *                    UTF-16 unit
  *                    (the one-unit units 中, 《 and % fail nothing)
- *   what the 334 cases show (a case can show several):
+ *   what the 332 cases show (a case can show several):
  *     a lone surrogate half left in the text ........ 100
  *     a lone surrogate half in the register .......... 55
  *     the cursor inside a unit ...................... 99
  *     the cursor on a boundary, but not where the
- *     rule says ..................................... 104
- *     the text is not what the rule says ............ 229
+ *     rule says ..................................... 103
+ *     the text is not what the rule says ............ 227
  *     the register is not what the rule says ........ 120
  *   where:
  *     x, X, s, dl, dh, yl — one UTF-16 unit is taken for one character, so
