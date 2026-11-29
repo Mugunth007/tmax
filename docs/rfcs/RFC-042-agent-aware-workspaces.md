@@ -14,7 +14,7 @@ Each document named here exists on main at `51be0464`, under the path its link g
 
 tmax can already host agent TUIs (claude, codex) in a terminal. That was verified live on 2026-08-19 (`docs/specs/BUG-84-shell-mode-unusable.md:30`, `:33`). A fact corrected on 2026-11-30: that terminal is not a window among others. It takes the whole frame, under the status line (`src/client/tui-client.ts:75-86`).
 
-What tmax cannot do is *supervise* them. There is no herdr-style surface where tabs are agent-aware (idle/working/blocked/done at a glance). There is no call of the daemon for pane control: from outside the window, text reaches a terminal and its screen is read only through `eval` and the primitives of §2. And the workspace/tab hierarchy does not yet model "one tab = one agent session". This arc builds that oversight layer.
+What tmax cannot do is *supervise* them. There is no herdr-style surface where tabs are agent-aware (a state among idle, working, blocked, done and unknown at a glance). There is no call of the daemon for pane control: from outside the window, text reaches a terminal and its screen is read only through `eval` and the primitives of §2. And the workspace/tab hierarchy does not yet model "one tab = one agent session". This arc builds that oversight layer.
 
 It was scoped as the step **before** the full fikra package: everything here (panes, status detection, control verbs) is fikra's substrate, without fikra's hard parts (threads, approvals, backends, streaming).
 
