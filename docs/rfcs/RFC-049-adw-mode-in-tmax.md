@@ -235,7 +235,7 @@ A list of things the user can see. "Today" is where it can be seen now.
 | 6 | The diff that is under grade | the commit the round graded: the head in the verdict file; `git diff` in that worktree | by hand |
 | 7 | The live output of one step | `raw-output.jsonl` of the stage (`adws/README.md:131-139`, `:144`) | the window of tmux |
 | 8 | The state of the machine: the load, the swap, who holds the lock of a heavy run | the record of the door (RFC-048 §4.5.6, proposed); the load from `uptime` | by hand. No lock exists on `main` |
-| 9 | The checkpoints that wait for the user | a run in a stopped state (RFC-048 §4.1.1); a run with `status: "planned"` (`dispatcher-runtime.ts:400`); an approval that waits in fikra (`fikra/approvals.tlisp:137`) | by a message |
+| 9 | The checkpoints that wait for the user | a run in a stopped state (RFC-048 §4.1.1); a run with `status: "planned"` (`dispatcher-runtime.ts:400`); a heavy run whose line in the record of the door has no end, which stops every later heavy run until a person runs `recover` (RFC-048 §4.5.6); an approval that waits in fikra (`fikra/approvals.tlisp:137`) | by a message |
 | 10 | Which issue or RFC each row is, in words | the first heading of the spec the run names (`spec_path`, `dispatcher-runtime.ts:404`); then the title on the board | the board, by number |
 
 Row 8 has no file today. Row 10 has two sources and the mode reads the file first (§6.2).
@@ -420,7 +420,7 @@ The mode adds no call on the wire: the client polls as it does today.
 | Refresh now | phase 1 | `g` | — |
 | Stop a run | phase 3 | `stop <run> --reason "<text>"` (RFC-048 §4.9) | the command runs outside the editor (below) |
 | Resume a run | phase 3 | `resume <run>` (RFC-048 §4.9) | the same |
-| Allow a landing | phase 3 | a decision of the lead, recorded by the program: `resume <run> --accept "<reason>"` after a stop by rule (RFC-048 §4.9). The mode makes no git operation | the same |
+| Allow a landing | phase 3 | a decision of the lead, recorded by the program: `resume <run> --accept "<reason>"` after a stop by rule, and not after a stop for a line of another suite or sweep in the record of the door (RFC-048 §4.9). The mode makes no git operation | the same |
 | Start a run | phase 4 | `start --task <file> --worktree <path>`, then `next <run>` (RFC-048 §4.9), through the launcher of the pipeline in tmux (`adws/adw-launch.ts:57-59`) | the same, and the rules below |
 | Take back the window an agent types in | not in this RFC | `agent-revoke` in the window, and `client-drop` (RFC-047 §4.9, steps 13 and 15) | both are proposals. The window policy of RFC-047 builds them |
 
@@ -508,7 +508,7 @@ Three relations are possible. The question is Q7.
 |---|---|
 | (a) A separate mode that shares the primitives | the mode reads the records of the program. Fikra reads its own. No record is shared |
 | (b) A view of the same records | the program writes its events in the form of fikra, and a run is a thread. The chat of fikra shows a run |
-| (c) A separate mode, and one shared thing: the row "waits for the user" | the mode reads the records of the program. One registry says what waits: a stopped run, a run that is `planned`, an approval of fikra. `*ADW*` shows all three |
+| (c) A separate mode, and one shared thing: the row "waits for the user" | the mode reads the records of the program. One registry says what waits: a stopped run, a run that is `planned`, a heavy run that waits for `recover`, an approval of fikra. `*ADW*` shows all four |
 
 ## 7. The phases
 
@@ -664,7 +664,7 @@ Each question gives its options. The recommendation is marked "proposed". None i
 - I did not read `fikra/thread.tlisp`, `fikra/approvals.tlisp` and `fikra/checkpoint.tlisp` beyond the lines cited.
 - I did not read how the client draws several windows. §3.4 describes the rows the client writes and the split primitives.
 - I did not check that `buffer-append-to` and the other primitives that write into a buffer that is not the current one work from a callback in a daemon with a window attached. Risk 3 and its test are the first work of phase 1.
-- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29. It is in writing: its names and shapes may change.
+- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29, in its worktree. It changed while this RFC was written: a second read of its §4.1.3, §4.5 and §4.9 was made before the first review. Its last commit when this line was written is `d608211c`, on the branch `rfc048-pipeline-as-program`. It is in writing: its names and shapes may change.
 - I did not read RFC-020 and RFC-017 beyond their lines in `docs/rfcs/index.md`.
 - I did not reproduce the check of RFC-042 that claude and codex run in a terminal of tmax.
 - I did not check which keys the configuration of the user binds. Question 9 rests on a search of `src/tlisp/core`.
