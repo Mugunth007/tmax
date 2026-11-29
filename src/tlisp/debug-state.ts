@@ -69,8 +69,8 @@ class FrameRing {
   private count = 0;
   /**
    * The calls that are live and whose frame the limit removed. It grows when
-   * the stack is full and a frame is pushed. It does not shrink when a frame
-   * leaves: a frame that was removed is not brought back.
+   * the stack is full and a frame is pushed, and it goes down when such a call
+   * returns. A frame that was removed is not brought back.
    */
   private removed = 0;
 
@@ -95,12 +95,19 @@ class FrameRing {
   }
 
   /**
-   * Take the newest frame off the stack. Nothing happens when the stack is empty.
+   * Take the newest frame off the stack. When no frame is retained and a call
+   * whose frame was removed is live, that call is the one that returns: the
+   * count of the removed frames goes down by one. A push and a pop stay in
+   * step, so the count is always the number of live calls below the retained
+   * ones. Nothing happens when no call is live.
    */
   pop(): void {
-    if (this.count === 0) return;
-    this.count -= 1;
-    this.slots[(this.head + this.count) % MAX_STACK_DEPTH] = undefined;
+    if (this.count > 0) {
+      this.count -= 1;
+      this.slots[(this.head + this.count) % MAX_STACK_DEPTH] = undefined;
+      return;
+    }
+    if (this.removed > 0) this.removed -= 1;
   }
 
   /**
@@ -487,14 +494,18 @@ export class DebugState {
    * @param revisions - The revisions that the report names. A revision that the report before named, and this one does not, is released.
    */
   recordOwnerReport(owner: string, identity: string, report: TLispValue, revisions: readonly SourceRevision[]): void {
-    const before = this.ownerReports.get(owner);
-    for (const revision of revisions) this.retainRevision(revision);
-    if (before) {
-      for (const revision of before.revisions) {
-        if (!revisions.includes(revision)) this.releaseRevision(revision);
-      }
+    // Each report holds one reference to each revision it names: a revision
+    // the report before named and this one names too keeps its reference.
+    // A revision the report names more than once is stored once.
+    const named = [...new Set(revisions)];
+    const before = this.ownerReports.get(owner)?.revisions ?? [];
+    for (const revision of named) {
+      if (!before.includes(revision)) this.retainRevision(revision);
     }
-    this.ownerReports.set(owner, { identity, count: this.countOfOwnerReport(owner, identity) + 1, report, revisions });
+    for (const revision of before) {
+      if (!named.includes(revision)) this.releaseRevision(revision);
+    }
+    this.ownerReports.set(owner, { identity, count: this.countOfOwnerReport(owner, identity) + 1, report, revisions: named });
   }
 
   /**

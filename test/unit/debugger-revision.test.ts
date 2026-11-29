@@ -1,9 +1,12 @@
 import { describe, test, expect } from "bun:test";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
+import { TLispInterpreterImpl } from "../../src/tlisp/interpreter.ts";
 import type { Editor } from "../../src/editor/editor.ts";
 import type { EvalError } from "../../src/error/types.ts";
 import type { TLispValue } from "../../src/tlisp/types.ts";
 import { runInScope } from "../../src/tlisp/evaluation-scope.ts";
+import { createSourceRevision, type SourceRevision } from "../../src/tlisp/source-identity.ts";
+import { createNil } from "../../src/tlisp/values.ts";
 
 /**
  * RFC-043, Phase 1, items 11 and 12: what T-Lisp needs to open a location
@@ -139,6 +142,93 @@ describe("RFC-043 phase 1: a revision is kept as long as a report refers to it",
 
     editor.getInterpreter().getDebugState().forgetOwner("frame-2");
     expect(executeTlisp(editor, `(debugger-revision-text "${handle}")`).type).toBe("nil");
+  });
+});
+
+describe("RFC-043 phase 1: each report holds one reference to each revision it names", () => {
+  // Item 6. The door is `recordOwnerReport`, with `forgetOwner`. A revision
+  // is released when no report names it, and only then.
+  const revision = (text: string): SourceRevision =>
+    createSourceRevision({ module: text, origin: "string", location: text }, text);
+
+  /** A fresh debug state with handles that tell whether a revision is retained. */
+  const setup = () => {
+    const debugState = new TLispInterpreterImpl().getDebugState();
+    const retained = new Map<SourceRevision, string>();
+    return {
+      retained,
+      report: (owner: string, revisions: SourceRevision[]): void => {
+        // A report takes the handle of each revision it names, as the reporting function does.
+        for (const rev of revisions) retained.set(rev, debugState.handleOfRevision(rev));
+        debugState.recordOwnerReport(owner, "identity", createNil(), revisions);
+      },
+      forget: (owner: string): void => debugState.forgetOwner(owner),
+      /** Whether a revision is still retained, by the handle its first report gave it. */
+      kept: (rev: SourceRevision): boolean =>
+        debugState.textOfRevision(retained.get(rev) ?? "") !== null,
+    };
+  };
+
+  test("the same report again, then the owner goes: the revision is released", () => {
+    const a = revision("a");
+    const state = setup();
+    state.report("owner", [a]);
+    state.report("owner", [a]);
+    state.report("owner", [a]);
+    expect(state.kept(a)).toBe(true);
+    state.forget("owner");
+    expect(state.kept(a)).toBe(false);
+  });
+
+  test("A, A again, then B: A is released when B replaces the report, and B is kept", () => {
+    const a = revision("a");
+    const b = revision("b");
+    const state = setup();
+    state.report("owner", [a]);
+    state.report("owner", [a]);
+    state.report("owner", [b]);
+    expect(state.kept(a)).toBe(false);
+    expect(state.kept(b)).toBe(true);
+    state.forget("owner");
+    expect(state.kept(b)).toBe(false);
+  });
+
+  test("A, then A and B, then B: a revision that stays keeps its handle, the other is released", () => {
+    const a = revision("a");
+    const b = revision("b");
+    const state = setup();
+    state.report("owner", [a]);
+    state.report("owner", [a, b]);
+    expect(state.kept(a)).toBe(true);
+    expect(state.kept(b)).toBe(true);
+    const handleOfB = state.retained.get(b);
+    state.report("owner", [b]);
+    expect(state.kept(a)).toBe(false);
+    expect(state.kept(b)).toBe(true);
+    expect(state.retained.get(b)).toBe(handleOfB);
+  });
+
+  test("two owners name one revision: it is released after the last owner goes", () => {
+    const a = revision("a");
+    const state = setup();
+    state.report("first", [a]);
+    state.report("second", [a]);
+    state.report("first", [a]);
+    state.report("first", [a]);
+    state.forget("first");
+    expect(state.kept(a)).toBe(true);
+    state.report("second", [a]);
+    state.forget("second");
+    expect(state.kept(a)).toBe(false);
+  });
+
+  test("a report that names a revision more than once holds one reference", () => {
+    const a = revision("a");
+    const state = setup();
+    state.report("owner", [a, a, a]);
+    state.report("owner", [a]);
+    state.forget("owner");
+    expect(state.kept(a)).toBe(false);
   });
 });
 
