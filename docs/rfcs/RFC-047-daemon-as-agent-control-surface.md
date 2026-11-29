@@ -22,7 +22,7 @@ An agent controls tmax through a Unix socket: it starts or finds an editor, send
 | 2 | No identity | The lock file has four fields; no answer, no list and no window shows which editor answers (§3.2) | One identity record per editor, in every answer and in one list command (§4.2) |
 | 3 | The socket is fragile | Five places in the code remove a socket file; #380 closes the two in the server and has its own review to finish (§3.3) | Land #380; build on it; two decisions stay open (§4.3) |
 | 4 | Too few control calls, one exit code | No call waits; `--capture` ignores `--frame`; the client flattens every error to one string and exit code 1 (§3.4) | A `wait` call, a receipt, a code per kind of failure (§4.4) |
-| 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | `budgetMs` on every call, and `cancel` (§4.6) |
+| 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | A budget a client can count on, then a budget in the evaluator and `cancel` (§4.6) |
 | 6 | No way to watch without being able to change | No call checks a right; every connection can do everything (§4.7) | A read-only connection (§4.7) |
 | 7 | No defined context for a call | A call that names no frame acts on the window that was active (§4.8) | A context for every call; a scratch context for a headless call (§4.8) |
 
@@ -284,7 +284,7 @@ R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue
 
 **The exit status of a terminal.** #351: the helper that drives a terminal passes on whatever Bun's callback gives it (`core/pty.ts:85-86`), and that is 0 for a child that exits with 1, 3 or 7. An agent that runs a command in a terminal window cannot read its status. RFC-042 §8 names #351 a dependency of the control verbs.
 
-**What an agent does today.** It polls `status`, `frames` or `capture` until a predicate holds, as tmax-use does. It reads the exit status of a command from the screen, with the trick #351 records. It reads a diagnostic through `--last-error`.
+**What an agent does today.** It polls `status`, `frames` or `capture` until a predicate holds, as tmax-use does. It reads the exit status of a command from the screen, with the trick #351 records. It reads a diagnostic through `--last-error` or `--backtrace` (`client/cli.ts:574-603`).
 
 ### 3.6 Three things the lead also named
 
@@ -517,29 +517,36 @@ Nothing cancels a call. When the client closes its connection, the request runs 
 
 So the lead's question has one answer: there is one `timeoutMs` in the router, and it is not a budget for a call.
 
-**Proposed.**
+**One fact that shapes the design.** While the thread is blocked, the daemon can do nothing: no timer fires and no message is read. A budget or a cancel that needs the daemon to act during a blocking evaluation cannot work. And the requests of one connection are handled one after the other (`server.ts:1157-1252`), so a cancel sent on the connection that waits for the evaluation is read only after it.
 
-- A call may carry `budgetMs`. A call that carries one is answered with the error kind `timeout` when the budget has passed.
-- A client may cancel a call it started: `cancel` with the id of the call, on the same connection.
-- What the daemon does when the budget passes or the cancel comes, in three levels. Each level is work of its own:
+**Proposed**, in three levels. Each level is work of its own.
 
-| Level | What the daemon does | What it protects |
-|---|---|---|
-| 1 | stops waiting, answers `timeout` or `cancelled`, and says in the answer that the work goes on (`data.stillRunning: true`). The evaluation runs to its end | the agent: it gets an answer it can act on |
-| 2 | the evaluator looks at a flag between two steps and at every function call. A set flag ends the evaluation with an error | the user: the window does not freeze behind the evaluation of a script |
-| 3 | a `shell-command` cannot be stopped while it blocks. On the asynchronous path it becomes a child process, which the daemon can terminate | the user, for shell commands |
+| Level | How it works | A budget | A cancel | What it protects |
+|---|---|---|---|---|
+| 1 | The client stops waiting. `tmaxclient --budget MS` ends the command when the time has passed | yes, for every call, because it needs nothing from the daemon while the call runs | no | the agent: it gets an answer in time |
+| 2 | The evaluator reads the clock between two steps and at every function call. A deadline that has passed ends the evaluation with an error | yes: `budgetMs` on the call, answered by the daemon. Not inside a primitive that blocks, such as `shell-command` | only for an evaluation that waits on something: a `cancel` on another connection sets a flag, and the evaluator sees the flag when the thread is free | the window of the user, except during a primitive that blocks |
+| 3 | On the asynchronous path `shell-command` becomes a child process, which the daemon can terminate | yes, also during a shell command | yes | the window of the user, also during a shell command |
+
+Level 1 changes nothing on the wire. The client prints one line and exits with the code of `timeout`:
+
+```text
+tmax: no answer from editor pid 4242 on /tmp/tmax-501/server within 1000 ms; the work may go on
+```
+
+The client says "may go on" because it cannot know: it has no answer. From level 2 on, the daemon answers itself:
 
 ```json
-{ "jsonrpc": "2.0", "id": 8, "method": "eval", "protocolVersion": 2,
+{ "jsonrpc": "2.0", "id": 8, "method": "eval", "protocolVersion": 3,
   "params": { "code": "(long-work)", "budgetMs": 1000 } }
 { "jsonrpc": "2.0", "id": 8,
   "error": { "code": -32010, "message": "eval: budget of 1000 ms passed",
-             "data": { "kind": "timeout", "stillRunning": true } } }
+             "data": { "kind": "timeout", "stopped": true } } }
 ```
 
-**What a cancel does not do.** It does not undo. A buffer written before the cancel stays written.
+**What a budget or a cancel does not do.** It does not undo. A buffer written before the evaluation ended stays written.
 
-**For the three users.** For a user who types `tmax file`: level 1 changes nothing; levels 2 and 3 protect the window of the user. For a script: a budget is optional, and a call without one behaves as today. For the tests: new tests for level 1. Level 2 is a change of the evaluator, and `docs/learnings.md` asks for the broad regression of the editor with every such change.
+**For the three users.** For a user who types `tmax file`: level 1 changes nothing for the user; levels 2 and 3 protect the window of the user. For a script: a budget is optional, and a command without one behaves as today. For the tests: new tests for level 1. Level 2 is a change of the evaluator, and `docs/learnings.md` asks for the broad regression of the editor with every such change.
+
 
 ### 4.7 A read-only connection
 
@@ -614,7 +621,7 @@ One more fact, for the word "session": a process has one editor and one session.
 | `status`, `clients`, `frames`, `ping`, `server-identity` | the server | unchanged |
 | `client-event` | the frame of the connection | unchanged |
 | `workspace-list`, `-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` | the active workspace, or the one named | unchanged |
-| `confirmation/mediate`, `connect-frame`, `cancel` | the call's own fields | unchanged |
+| `confirmation/mediate`, `connect-frame` | the call's own fields | unchanged |
 
 **For the three users.** For a user who types `tmax file`: the typing is a `keypress` with a frame, and nothing changes. What changes is that a script's `tmax -e` no longer changes the buffer, the cursor or the mode of the window of the user. For a script: a script that sent headless keys to a window has to name the frame from now on. For tmax-use: a run without a window is unchanged, because there is no window to protect. A headed step attaches a terminal and then sends headless keys (`tmax-use/test/headed.ts:129`, `:225`); the two headed steps of the playbooks are read when the step is written. For the tests: `test/unit/server-frame-sync.test.ts` pins which calls copy what (`router.ts:12-14`). It changes with this step.
 
@@ -639,7 +646,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
 | 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. `(editor-quit)` by `eval` is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
-| 10. Budget and cancel | `budgetMs` on every call, `cancel`, the kinds `timeout` and `cancelled`, at level 1 of §4.6 | `tmax file` is untouched: a keypress carries no budget | new tests, seen to fail first: a slow evaluation with a budget gets `timeout` and `stillRunning: true`; `cancel` gets `cancelled` | the version (new kinds), the manual, the two READMEs of tmax-use |
+| 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
 | 11. The observer role | The `hello` line with a role; the router refuses a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused; a connection without `hello` behaves as before | the manual: the role. No version change |
 | 12. The scratch context | A headless call gets the scratch context. `context: "active-window"` names the window on purpose. A headless `keypress` is refused when a window is attached (§4.8) | the typing of the user is a `keypress` with a frame, and does not change | `server-frame-sync.test.ts` changes with the step. New tests: a headless evaluation that switches the buffer leaves the buffer of the window; a call with `context: "active-window"` reaches the window; with no window attached, a headless key goes to the editor as before | the manual: the table of §4.8. The version: the refusal of the headless `keypress` |
 
@@ -677,7 +684,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 6 | The `data.kind` is on every `-32010` answer |
 | 7 | The manual lists `--frames`, `--key`, `--keys`, `--capture`, `--json`, `--editors` and `wait` |
 | 8 | #380 is landed, with its grade |
-| 9 | `budgetMs` and `cancel` exist, each with a test |
+| 9 | `tmaxclient --budget` exists, with a test. `budgetMs` on the wire and `cancel` exist when levels 2 and 3 land (Question 9) |
 | 10 | An observer connection gets `refused` for every call of the "may not" column of §4.7, with a test per call |
 | 11 | The table of contexts of §4.8 is in the manual, with a test per row |
 | 12 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
@@ -740,8 +747,8 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 
 **Question 9. The time budget.**
 
-- (a) `budgetMs` is optional on every call. Level 1 lands as step 10. Levels 2 and 3 are work of their own.
-- (b) Nothing lands before level 2 exists, so that "budget passed" always means "stopped".
+- (a) Level 1 lands as step 10: the client's `--budget`. Levels 2 and 3, which bring `budgetMs` on the wire and `cancel`, are work of their own.
+- (b) Nothing lands before level 2 exists, so that a budget always means that the evaluation was stopped.
 - (c) As (a), and a call from a connection without a frame has a budget by default, of 30 seconds.
 
 **Question 10. What a cancel leaves behind.**
@@ -789,7 +796,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 
 Reviewed by: codex (`codex exec --sandbox read-only`, round 1, on commit `c1f67378`)
 
-The prompt gave a reading plan of 74 claims, each with its file and its lines. The reviewer checked 69 of them and marked 5 as not checked (C13, C14, D2, F6, and part of C11). It searched for a call or a flag the RFC missed, for a place where the design breaks the start of the editor, and for a claim about the branch of #380 that the diff contradicts. It ran no test.
+The prompt gave a reading plan of 62 numbered claims, each with its file and its lines. The reviewer fully checked 57 of them. It did not check four (C13, C14, D2, F6) and checked one in part (C11). It searched for a call or a flag the RFC missed, for a place where the design breaks the start of the editor, and for a claim about the branch of #380 that the diff contradicts. It ran no test.
 
 Grade of round 1: 6/10.
 
@@ -799,6 +806,19 @@ Grade of round 1: 6/10.
 | 2 | The RFC overstated #380: without `lsof`, a lock that is missing or names a dead pid does not keep the file. | high | Fixed in §4.3, with the limit of the branch. |
 | 3 | The RFC said `--capture` starts an editor when none answers. It is a diagnostic flag and never starts one. | medium | Fixed in §2.2, §3.1, §3.5 and §4.1. Four commands start an editor, not five. The lead's list named `--capture` too. |
 | 4 | The candidate for "each `tmax -e` sees its own session" said that a call without a `frameId` copies nothing. It copies the active frame. | medium | Fixed in §3.6. |
-| 5 | Five claims were not checked. | — | They are the first claims of the plan of round 2. |
+| 5 | Five claims were not checked, and one only in part. | — | They are the first claims of the plan of round 2, which checked all of them. |
 
 Changed in the same revision, from the reviewer's notes on claims it marked as confirmed with a qualification: `status` has the mode of the editor and not the mode of the server; a `frameId` that names no frame gives no frame; a call with a workspace override writes back to every frame; the sweep collects the files that end in `.lock`.
+
+Reviewed by: codex (round 2, on commit `6cc2def9`)
+
+The plan had 74 numbered claims: the 62 of round 1 and 12 on the text that changed. The reviewer reported every claim as checked. It said that some of its batched file output was truncated, so that its confirmations of the claims of round 1 also rest on the record of round 1. It ran no test.
+
+Grade of round 2: 7/10.
+
+| # | Finding of round 2 | Severity | What changed |
+|---|---|---|---|
+| 1 | Level 1 of the budget promised an answer from the daemon while the thread is blocked. No timer fires and no message is read then. The design could not work. | high | Fixed with another design in §4.6. Level 1 is the client's own `--budget`: it needs nothing from the daemon. A budget answered by the daemon and a cancel come with level 2, and each says what it cannot do. |
+| 2 | The record above counted the claims of round 1 wrong. | low | Fixed: 62 claims, 57 fully checked. |
+
+Also changed: the list of the ways an agent reads a diagnostic names `--backtrace`.
