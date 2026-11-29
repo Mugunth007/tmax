@@ -546,6 +546,23 @@ describe("#374 on the current main — grading rounds 1 to 3: where a relative p
     expect(str(ed, "(buffer-text)")).toBe("code\n");
   });
 
+  test("guard (the user's decision on F9): insert-file with a path — passed by code — reads from the working folder (grading round 3, finding 1)", async () => {
+    // Two files of the same name, different content: only the rule decides which is read.
+    writeFileSync(join(root, "same-name.md"), "from the working folder\n");
+    writeFileSync(join(dirA, "same-name.md"), "from the folder of the buffer\n");
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(insert-file "same-name.md")');
+    expect(str(ed, "(buffer-text)")).toBe("one\nfrom the working folder\n");
+    // … while the same name TYPED at the prompt reads the buffer's folder
+    const typed = await createStartedEditor("");
+    open(typed, join(dirA, "one.md"));
+    executeTlisp(typed, "(insert-file)");
+    expect(typed.getState().minibufferView?.input).toBe(dirA + "/");
+    answer(typed, "same-name.md");
+    expect(str(typed, "(buffer-text)")).toBe("one\nfrom the folder of the buffer\n");
+  });
+
   test("red first: `:e name` typed on the command line, from a buffer in another folder, opens the file next to it", async () => {
     const ed = await createStartedEditor("");
     open(ed, join(dirA, "one.md"));
