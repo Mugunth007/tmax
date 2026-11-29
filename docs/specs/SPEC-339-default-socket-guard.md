@@ -87,22 +87,22 @@ file. From now on a run that has such a step fails and names the file.
 
 ## Completion criteria
 
-- [ ] `scripts/run-unit-tests.ts` refuses a run whose `TMAX_SOCKET` is
+- [x] `scripts/run-unit-tests.ts` refuses a run whose `TMAX_SOCKET` is
       the default socket (exit 1), and gives a private `TMAX_SOCKET` to
       its children when the caller set none.
-- [ ] `scripts/run-unit-tests.ts` fails (exit 1) when the default socket
+- [x] `scripts/run-unit-tests.ts` fails (exit 1) when the default socket
       file changed during the run.
-- [ ] A test file after which the default socket file was removed,
+- [x] A test file after which the default socket file was removed,
       replaced or created fails itself (`test-isolation-preload.ts`), so
       a parallel run names the file.
-- [ ] A stand-in test: a child test file that removes a stand-in file at
+- [x] A stand-in test: a child test file that removes a stand-in file at
       the default path fails and the wrapper fails; a child that does
       not touch it passes. The stand-in is the default path of a uid
       that does not exist (`SUDO_UID`), never the user's path.
-- [ ] `TmaxServer.startSocket()` leaves a socket file in place when a
+- [x] `TmaxServer.startSocket()` leaves a socket file in place when a
       server on it accepts the connection, also when it answers later
       than 500 ms.
-- [ ] After a refused connection it removes the file only when nobody
+- [x] After a refused connection it removes the file only when nobody
       holds it. First witness: `lsof`. A pid in its output is a holder,
       whatever the exit status; only "exit 1 and not a word on either
       stream" means nobody; anything else is "not known". Second witness,
@@ -111,40 +111,47 @@ file. From now on a run that has such a step fails and names the file.
       number later from the daemon that wrote the lock); a lock that is
       missing, unreadable, written for another socket or without a live
       pid gives no reason to keep it. "Not known" keeps the file.
-- [ ] A socket whose path has 104 bytes or more: lsof is not asked
+- [x] A socket whose path has 104 bytes or more: lsof is not asked
       (`witnessDepsOf` answers "not known" for it), so its silence is never
       read as "nobody"; the lock decides. Measured with a real listener on
       a 104-byte path, and with given answers for 103, 104 and 165 bytes
       and for two-byte characters (`test/unit/socket-holders.test.ts`).
-- [ ] `tmax --stop` leaves a socket in place (the "unresponsive" row, exit
+- [x] `tmax --stop` leaves a socket in place (the "unresponsive" row, exit
       1) when a witness says a process still holds it after two refused
       connections.
-- [ ] `TmaxInstance.launch()` and `connect()` refuse to work on the
+- [x] `TmaxInstance.launch()` and `connect()` refuse to work on the
       default socket when `TMAX_SOCKET` does not name it, under any
       spelling of its path (`/./`, `..`, a link, a link followed by `..`,
       the real name of `/tmp`), with a default socket file and without:
       nothing is evaluated on it, nothing removed. The wrapper refuses
       such a `TMAX_SOCKET` too.
-- [ ] The end-to-end sweep puts its per-run folder beside the private
+- [x] The end-to-end sweep puts its per-run folder beside the private
       socket when `TMAX_SOCKET` is set — never in the folder of the
       default socket, and only when the socket name stays under 100 bytes
       (counted in bytes); else in the temp folder, else in `/tmp`. The
       folder is made with `mkdtemp`, so the sweep only ever removes a
       folder it made, and a launch that fails removes it.
-- [ ] `tmax --stop` says "Daemon stopped" only when no daemon runs under
+- [x] `tmax --stop` says "Daemon stopped" only when no daemon runs under
       the identified pid: the pid is gone, or its command line is not a
       daemon's. A daemon that still runs without its socket file gets the
       warning row and exit 1; a command line that cannot be read gets the
       "could not tell" row and exit 1.
-- [ ] The tests work on a stand-in that one test process reserves for
+- [x] The tests work on a stand-in that one test process reserves for
       itself alone (a folder made with an exclusive `mkdir`): a folder
       that exists already is never used and never removed.
-- [ ] The sweep test (`sweep-reap-escalation.test.ts`) tells the sweep which
+- [x] The sweep test (`sweep-reap-escalation.test.ts`) tells the sweep which
       folder to look in (its own) and gives it a uid that has no account.
-- [ ] `test/unit/sweep-test-scan-root.test.ts` runs that test as a child and
+- [x] `test/unit/sweep-test-scan-root.test.ts` runs that test as a child and
       checks that a lock and a socket planted in ANOTHER tmax folder under
       `/tmp` (the stand-in's) are still there afterwards. On the code before
       the fix the planted lock is removed.
-- [ ] Typecheck passes for the four projects.
-- [ ] Full unit suite: the failures are exactly the known set of #345
+- [x] Typecheck passes for the four projects.
+- [x] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).
+
+Done on 2026-11-29, on `3f636147` (rebased on main `541a5c11`): the full
+unit suite gave 6011 pass, 16 fail, 6028 tests across 377 files — the
+known set of #345 and nothing else. `tmax-use` gave 60 passed, 2 failed
+(#343, #344). The two runs of the suite before, on the code of round 7
+and once on this head, each had load failures besides the known set
+(a hook that timed out); every one of them passes alone.
