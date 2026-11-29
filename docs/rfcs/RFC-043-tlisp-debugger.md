@@ -1,14 +1,38 @@
 # RFC-043: A T-Lisp debugger inside tmax
 
-**Status:** Proposed 2026-11-27. The two design decisions in §5.1 and §5.2 are approved by the user. The requirements list in §4.1 is approved by the user (2026-11-27). Implementation is tracked in #367. Findings and directions from a later study: §7. Review record: §11.
+**Status:** Proposed 2026-11-27. The two design decisions in §5.1 and §5.2 are approved by the user. The requirements list in §4.1 is approved by the user (2026-11-27). The base of the debugger is design A, decided on 2026-11-29. Phase 1 is partly built; what is built is in section 6.4. Implementation is tracked in #367. Findings and directions from a later study: §7. Review record: §11.
 
 **Related:** #367 (the issue), [RFC-042](RFC-042-agent-aware-workspaces.md) (agent-aware workspaces: a pause in one tab must not stop the others), `src/tlisp/evaluator.ts` (`debugState`, the trace hooks), `src/tlisp/interpreter.ts`, `src/tlisp/core/commands/describe.tlisp` (source links), `docs/learnings.md`, `src/tlisp/CLAUDE.md`
 
 ---
 
+## Decisions of the user
+
+This section says what the user decided, and what is still open. It is written from the comments on #367 and from nothing else. No other part of this document may call something a decision of the user.
+
+**Decided on 2026-11-27.** The two design decisions of 5.1 and 5.2. The requirements R1 to R10 (section 4.1) and the four phases. Both readings of 5.1 (section 8, question 7).
+
+**Decided on 2026-11-29.** Each through a question with options. Quoted:
+
+1. "The base of the debugger is design A: every T-Lisp form on the key path returns a promise. The debugger keeps the approved design of the nested command loop. The performance limits must hold before the runtime change lands; if they do not hold, a stack-machine proof is built on the same workloads."
+2. "The phase 1 work that a tab built on the local branch `rfc043-phase1` is reviewed, graded to 9 or more, and phase 1 continues from there."
+3. "The scheduler (phase 1, item 2) is designed first: the design is written and reviewed, the user reads it, and only then the code is built."
+
+In this document: decision 1 is 7.9, decision 1 and section 8, question 6. Decision 2 is 7.9, decision 5. Decision 3 is 7.9, decision 8.
+
+**Still open.** The user decided none of these. Each is in section 7.9 with its options, and section 5.15 says what waits for it:
+
+- Tail calls on the converted key path (7.9, decision 2).
+- The loading of a module on the sync evaluator: a documented exception, or suspendable (7.9, decision 3).
+- When the runtime change lands (7.9, decision 4).
+- The revisions of R4 and R9 (7.9, decision 6, and section 4.1.1).
+- The exception for promise values, which is a change of the language (7.9, decision 7, and section 5.13).
+
+**A correction of 2026-11-29.** Until that day this document said that the user decided the five open questions on 2026-11-28, and that phase 1 starts at once. A tab wrote that, in the commit "docs(rfc): RFC-043 — decisions of the user, 2026-11-28". The user decided none of it on that day. Every such sentence is corrected here: the three decisions above are dated 2026-11-29, and each other claim is an open question again. Section 11 has the record.
+
 ## 1. Summary
 
-**What it is.** A debugger for T-Lisp inside tmax: a stack buffer that opens on an error, a pause with the program alive, a line to type code in the frame under the cursor, breakpoints, and stepping. No source code is written for it yet. This document is the design.
+**What it is.** A debugger for T-Lisp inside tmax: a stack buffer that opens on an error, a pause with the program alive, a line to type code in the frame under the cursor, breakpoints, and stepping. This document is the design. The code of phase 1 that is built is listed in section 6.4.
 
 **What is approved.** The two decisions of section 5: the pause is a nested command loop (5.1), and a variable switches stops off inside the debugger (5.2). The ten requirements of section 4.1, R1 to R10.
 
@@ -21,10 +45,12 @@
 
 **What was decided in review.** The user confirmed on 2026-11-27 both readings of 5.1 (section 8, question 7). The first grading loop ended at 7 out of 10 after ten rounds, and the regrade after the restructure at 7 out of 10 after eight rounds (section 11).
 
-**The decisions (section 7.9).** The user decided all of them on 2026-11-28. The base of the runtime is design A, the async evaluator. Constant-space tail calls are kept on the converted key path. The loading of a module stays a documented exception. The change of the runtime lands on its own, before any pause is built. Phase 1 starts now. The revisions of R4 and R9 are accepted (section 4.1.1), and so is the change of the language for promise values (section 5.13).
-1. The runtime base: A, the async evaluator. Every form on the key path returns a promise. Sections 5.3 to 5.15 and phases 2 and 3 are written under it.
-2. The work goes in this order: the change of the runtime first, then the pause (phase 2), then the stops that the user chooses (phase 3).
-3. Phase 1 (see the stack) starts now, because R4 and R9 are settled.
+**The decisions (the section "Decisions of the user" at the top, and section 7.9).** Three were decided by the user on 2026-11-29, each through a question with options:
+1. The base of the debugger is design A: every form on the key path returns a promise. The performance limits must hold before the runtime change lands; if they do not hold, a stack-machine proof is built on the same workloads.
+2. The phase 1 work built on the branch `rfc043-phase1` is reviewed, graded to 9 or more, and phase 1 continues from there.
+3. The scheduler (phase 1, item 2) is designed first: the design is written and reviewed, the user reads it, and only then the code is built.
+
+Still open, each with its options in section 7.9: tail calls on the converted key path, the loading of a module on the sync evaluator, when the runtime change lands, the revisions of R4 and R9 (section 4.1.1), and the exception for promise values (section 5.13).
 
 ## 2. Problem
 
@@ -137,7 +163,7 @@ Ordered by how often users name them.
 
 **Later, as a fourth phase:** go back to an earlier frame and run it again (Smalltalk, IntelliJ "drop frame"). It is loved, it is the hardest to do correctly, and no tool undoes side effects.
 
-**R4 and R9 are revised.** The user accepted the two revisions on 2026-11-28. The revised wording is in section 4.1.1, and it is the requirement. The rows above keep the text as it was approved on 2026-11-27.
+**Two revisions of R4 and R9 are proposed.** They are in section 4.1.1. The user has not decided on them (open: 7.9, decision 6). The rows above are the requirement as it was approved on 2026-11-27. Until the user decides, the tests use the limits of section 4.1.1, and they do not show that R4 and R9 as approved are met.
 #### 4.1.1 Guarantees, limits, and acceptance
 
 Each promise of the debugger has a scope, a limit that can be seen, and the test that checks it. This is the one place where the three are stated together. The phases test them (section 6), and the tracker copy summarizes them.
@@ -146,13 +172,13 @@ Each promise of the debugger has a scope, a limit that can be seen, and the test
 |---|---|---|---|---|
 | Values are shown well (R1) | the first display of a value: one line of at most 80 characters, two levels deep, and ten elements of a list, with a marker for a cycle and a marker for a cut | to unfold shows one more level of the data that the immutable snapshot holds. It never recovers a node or text that the shared budget of the capture left out. The display says what was left out, and which limit was reached | 6.4, check 55 | none |
 | The debugger does not break itself (R8) | the failures that are guarded, as 5.3 lists them: the entry of the debugger and its commands, the typed expressions, the conditions of the breakpoints, the log marks, the handler of a failure, the construction of a report, and its publication | a recovery from a damaged interpreter or from a damaged editor is outside this scope | 6.5, the checks of the failures | none |
-| The report lists the stack | the frames that were retained, in the order of the calls, with file and line where they are known. The functions of the user come first, and the frames of the editor are folded | at most 256 frames for each error, the newest. A frame, a binding or a value that the limits leave out is marked, with the limit that was reached. One budget of text and of nodes for all the frames. A tail call that replaced its caller has no frame of the caller | 6.4, checks 5 and 45 to 47 | decided on 2026-11-28: the revision of R4 below is the requirement |
-| A pause does not stop the other tabs | a paused evaluation does not by itself keep the other tabs from working. The target of one second for a stop holds while the execution is at a boundary of an expression or of a native call that can be suspended | a native operation that blocks the event loop is documented. While it runs, it blocks all the tabs and the input of the debugger, until it returns. The audit of 5.6 names each operation of that kind with its consequence | 6.4, checks 38 and 42. 6.5, the checks of the tabs and of the interrupt | decided on 2026-11-28: the revision of R9 below is the requirement |
-| Tail calls | what a tail call shows follows the evaluator path that runs it | today the trampoline of the sync path removes the frame of the caller before it runs the next call (`evaluator.ts:334`). A call on the async path keeps its caller across the call that is awaited (`:1855`). A key command can reach either path, also through a special form that the async evaluator hands to the sync one (`:781`) | 6.4, check 6 | decided on 2026-11-28: constant-space tail calls are kept on the converted key path, so there a tail call replaces its caller, as on the sync path (7.9, decisions 1 and 2) |
-| The cost of the conversion of the runtime | the keys of five modes, hooks, and T-Lisp that is heavy on callbacks, before and after the conversion | the median at most 5 percent slower in each workload, in two paired runs. The baselines agree within 3 percent | 6.3 and 5.13 | a failure needs an investigation and an explicit decision |
+| The report lists the stack | the frames that were retained, in the order of the calls, with file and line where they are known. The functions of the user come first, and the frames of the editor are folded | at most 256 frames for each error, the newest. A frame, a binding or a value that the limits leave out is marked, with the limit that was reached. One budget of text and of nodes for all the frames. A tail call that replaced its caller has no frame of the caller | 6.4, checks 5 and 45 to 47 | open: the revision of R4 below is proposed, and the user has not decided on it (7.9, decision 6) |
+| A pause does not stop the other tabs | a paused evaluation does not by itself keep the other tabs from working. The target of one second for a stop holds while the execution is at a boundary of an expression or of a native call that can be suspended | a native operation that blocks the event loop is documented. While it runs, it blocks all the tabs and the input of the debugger, until it returns. The audit of 5.6 names each operation of that kind with its consequence | 6.4, checks 38 and 42. 6.5, the checks of the tabs and of the interrupt | open: the revision of R9 below is proposed, and the user has not decided on it (7.9, decision 6) |
+| Tail calls | what a tail call shows follows the evaluator path that runs it | today the trampoline of the sync path removes the frame of the caller before it runs the next call (`evaluator.ts:334`). A call on the async path keeps its caller across the call that is awaited (`:1855`). A key command can reach either path, also through a special form that the async evaluator hands to the sync one (`:781`) | 6.4, check 6 | open (7.9, decision 2): whether constant-space tail calls are kept on the converted key path. If they are kept, a tail call replaces its caller there, as on the sync path |
+| The cost of the conversion of the runtime | the keys of five modes, hooks, and T-Lisp that is heavy on callbacks, before and after the conversion | the median at most 5 percent slower in each workload, in two paired runs. The baselines agree within 3 percent | 6.3 and 5.13 | a failure needs an investigation and an explicit decision. The limits must hold before the runtime change lands (decided on 2026-11-29) |
 | The cost of the completed debugger | the debugger on and no stop armed, against the baseline after the conversion and before the instrumentation: the keys of five modes, hooks, and T-Lisp that is heavy on callbacks | the same thresholds. The change from the original baseline, before the conversion, is reported too | 6.6, check 13 | a failure needs an investigation and an explicit decision |
 
-**Two revisions of the requirements, accepted by the user on 2026-11-28.** The text of 4.1 is the text that was approved on 2026-11-27. Review showed two requirements that promise more than the limits above can hold. The revised wording is the requirement.
+**Two revisions of the requirements, proposed to the user.** The text of 4.1 is the text that was approved on 2026-11-27. Review showed two requirements that promise more than the limits above can hold. The proposed revised wording is below. It is the requirement only if the user accepts it, and the user has not decided (7.9, decision 6). The options are there.
 - **R4, revised:** "Show the retained frames in call order, with file and line where known. Put the user's functions first and fold editor-internal frames. When capture limits omit frames, bindings, or values, visibly identify the truncation and its limit. A tail call that replaces its caller has no caller frame."
 - **R9, revised:** "A paused evaluation does not itself prevent other tabs from working. Responsiveness and the one-second stop target apply while execution is at suspendable expression or native boundaries. A documented native operation that blocks the event loop temporarily blocks all tabs and debugger input until it returns."
 
@@ -247,7 +273,7 @@ This section holds the two decisions that the user approved (5.1 and 5.2), and t
 
 **5.2 A variable switches tracing off inside the debugger.** The debugger's own commands are T-Lisp and run inside the nested loop. A variable turns tracing and breakpoints off while the debugger's own code runs, as Emacs binds `inhibit-trace`. The debugger can never stop inside its own breakpoint.
 
-The two decisions above are not changed by review. Sections 5.3 to 5.15 say what they mean in this codebase. The user confirmed the two readings of 5.1 on 2026-11-27 (section 8, question 7). The decision that 5.1 needs was made by the user on 2026-11-28 (question 6): design A.
+The two decisions above are not changed by review. Sections 5.3 to 5.15 say what they mean in this codebase. The user confirmed the two readings of 5.1 on 2026-11-27 (section 8, question 7). The decision that 5.1 needs was made by the user on 2026-11-29 (question 6): design A.
 
 ### 5.3 How 5.1 works in tmax
 
@@ -691,7 +717,7 @@ This comes in Phase 1. The table above says "frame" where it means the tab view 
 | An expression visit | at the internal expression evaluator of its path (section 5.11) | when the expression has its value. It gives back the active environment it changed. It never pops the frame of a call | yes (Phase 2) | the value goes to the expression around it | the failure snapshot first, then the error goes on, or the program pauses | it passes with the normal cleanup. No snapshot |
 | A function call | one frame is pushed, after the arguments are evaluated | that frame is popped exactly once | yes, at its entry (Phase 3) and in its body | the value goes to the caller | the snapshot is taken before the frame is popped, then the error goes on, or the program pauses | it passes. The frame is popped once |
 | An inline `defmodule` that an async evaluation reaches | when the form is evaluated on the async path | after its last body form | yes. Breakpoints, steps and error pauses work in its body forms | as today: registration, exports and order are kept | a report or a pause, as in any other form | it passes |
-| The load of a module through the sync loader (`src/tlisp/module-loader.ts:107`) | at the sync `execute` | when the module is loaded | no | as today | a report of Phase 1 | it passes. The load cannot be interrupted until it returns |
+| The load of a module through the sync loader (`src/tlisp/module-loader.ts:107`) | at the sync `execute` | when the module is loaded | no | as today | a report of Phase 1 | it passes. The load cannot be interrupted until it returns. Whether it stays a boundary is open (7.9, decision 3) |
 
 ### 5.13 Execution and debugger compatibility contracts
 
@@ -717,7 +743,7 @@ Four contracts say what stays the same for the program and for the editor while 
 - **Each operand keeps its rule of today.** An origin that is async does not make every operand that is nested behave as if it had always been evaluated on the async path. Today `setq` hands its operand to the evaluator of the sync path (`evaluator.ts:782`, `:2112`). So, with a promise `p` that is bound and not resolved, `(setq saved p)` stores the object of the promise in `saved`. The evaluation of the async origin around it opens its own returned value afterwards (`:369`). Measured: `saved` is the object of the promise before and after `p` is resolved, and the outer result is the resolved value. On a rejection, `saved` is still the object of the promise, and the outer result is the error. When the operand is made suspendable, that stored identity is kept. A suspension of the runtime is apart from the opening of a promise of T-Lisp (5.14). The other boundaries of the sync path that are converted are audited for the same distinction. A change of the language that is intended is proposed on its own, for approval.
 - **The fixtures.** The differential fixtures run the same programs on the path before the conversion and on the path after it. They assert this contract: a promise as a literal and a promise that a function returns, in an assignment, as an argument and in a consumer of promises; in a test for truth; at each boundary of an `async-let` that exists; on a rejection; and for the order of the side effects. Each difference that is intended is recorded for approval.
 - **The gate.** The conversion has a gate of its own before any instrumentation of the debugger: paired benchmarks before and after, for the keys of normal, insert, replace, visual and command-line mode, for representative hooks, and for T-Lisp that is heavy on callbacks. The threshold is that of the cost of Phase 3 (section 6.6, check 13): the median at most 5 percent slower in each workload, in two paired runs, with the same rule of 3 percent for the stability of the baseline. A failure needs an investigation and an explicit decision before the work goes on. The gate of Phase 3 stays a measurement of its own, against the baseline after the conversion. The implementation of this contract is a gate for the runtime that is chosen.
-- **An exception that the user approved on 2026-11-28, as a change of the language.** In an origin that is async, the bodies of `when` that are converted and the callbacks of the higher-order builtins inherit the context of the evaluation that is async. So a builtin that is async only, reached there, can succeed where it reports an error of async evaluation today. Today that behavior comes from three places: the special forms of the sync path that the async evaluator falls back to (`evaluator.ts:781-782`), the callback of the higher-order builtins that has no context (`src/tlisp/stdlib.ts:322-327`), and the error of the sync path in `make-promise` (`stdlib.ts:440-445`). This exception does not change the rules that keep the object of a promise for an origin that is sync, nor the rules of the other operands that are converted. The gate of the conversion verifies two kinds of fixtures on its own: the fixtures of what is preserved, and the fixtures of the change that is approved.
+- **A proposed exception, as a change of the language. It is open (7.9, decision 7).** In an origin that is async, the bodies of `when` that are converted and the callbacks of the higher-order builtins inherit the context of the evaluation that is async. So a builtin that is async only, reached there, can succeed where it reports an error of async evaluation today. Today that behavior comes from three places: the special forms of the sync path that the async evaluator falls back to (`evaluator.ts:781-782`), the callback of the higher-order builtins that has no context (`src/tlisp/stdlib.ts:322-327`), and the error of the sync path in `make-promise` (`stdlib.ts:440-445`). This exception does not change the rules that keep the object of a promise for an origin that is sync, nor the rules of the other operands that are converted. The gate of the conversion verifies two kinds of fixtures on its own: the fixtures of what is preserved, and the fixtures of the change that is proposed.
 - **The gate of the completed debugger.** With the debugger on and no stop armed, paired benchmarks run against the baseline after the conversion and before the instrumentation. The workloads are the same, with the same fixtures and the same environment. For each workload, the median may be at most 5 percent slower in each of two paired runs, and the baselines must agree within 3 percent. A failure needs an investigation and an explicit decision before the gate is declared passed. The gate of the conversion stays on its own, and the change from the original baseline, before the conversion, is reported. Section 4.1.1 has both gates side by side.
 
 **The implementation of a macro and the code it generates.** A step stops at the macro call. A breakpoint and an ordinary step do not stop in the implementation of the macro or in the syntax it generated. An eligible error in either one still pauses the program, and it reports its real location. An ordinary function that the generated syntax calls can still be stepped into. The provenance of section 5.11 is the mechanism.
@@ -735,19 +761,19 @@ One table says what crosses each boundary of an execution, and what another eval
 
 ### 5.15 Decision gates and execution contract
 
-The experience of the debugger is approved. The machinery that delivers it was decided by the user on 2026-11-28: design A, the async evaluator. The interface of the scheduler in 5.5 is still a proposal to validate. This section links each decision to the checks that depend on it, so that no check claims more than its decision allows. Section 6 and the tracker copy refer to it.
+The experience of the debugger is approved. The machinery that delivers it was decided by the user on 2026-11-29: design A, the async evaluator. The scheduler is designed first, and the user reads its design, before its code is built. The interface of the scheduler in 5.5 is still a proposal to validate. This section links each decision to the checks that depend on it, so that no check claims more than its decision allows. Section 6 and the tracker copy refer to it.
 
 | The decision | Who decides | What waits for it | What a phase may claim until then |
 |---|---|---|---|
-| The base of the runtime (7.9, decision 1) | the user, decided on 2026-11-28: A, the async evaluator | nothing more | phases 2 and 3, as they are written |
-| Tail calls on the converted path (7.9, decision 2) | the user, decided on 2026-11-28: constant-space tail calls are kept | the driver of the async path that carries the next call as a raw result (6.5, step 1) | a tail call will replace its caller on the converted path, as it does on the sync path |
-| The loading of a module (7.9, decision 3) | the user, decided on 2026-11-28: a documented exception | nothing more | no stop is taken while a module loads |
-| The order of work (7.9, decision 4) | the user, decided on 2026-11-28: the change of the runtime lands on its own first | nothing more | the gate of the conversion comes before any instrumentation |
-| Whether phase 1 waits (7.9, decision 5) | the user. On 2026-11-27 phase 1 waited; on 2026-11-28 it starts, because R4 and R9 are settled | nothing more | phase 1 can be built |
-| The revisions of R4 and R9 (4.1.1) | the user, decided on 2026-11-28: both are accepted | nothing more | the checks 5 and 45 to 47, and the checks 38, 42 and 50, are tests of the requirements as revised |
-| The interface of the scheduler (5.5) | a proposal to validate | the checks 51 to 54 of phase 1, and the check 66 of phase 2 | nothing. The interface does not exist today |
-| The contract for promise values (5.13) | a proposal; a change of the language needs its own approval, which the user gave on 2026-11-28 for the exception below | the fixtures of 6.5, check 11 | the behavior of the paths of today, and the change that is approved |
-| The exception for promise values (5.13): in an origin that is async, a converted `when` body and a callback of a higher-order builtin inherit the context that is async | the user, decided on 2026-11-28: approved, as a change of the language | the check 3 of the step 1 tests in 6.5, and the gate of the conversion | a converted `when` body and a callback of a higher-order builtin inherit the context that is async |
+| The base of the runtime (7.9, decision 1) | the user, decided on 2026-11-29: A, the async evaluator | the performance limits must hold before the runtime change lands. If they do not hold, a stack-machine proof is built on the same workloads | phases 2 and 3, as they are written |
+| Tail calls on the converted path (7.9, decision 2) | the user. Open | the driver of the async path that carries the next call as a raw result (6.5, step 1), and the two checks of phase 3 that depend on it | nothing about a tail call on the converted key path. The paths of today are in section 8, question 3 |
+| The loading of a module (7.9, decision 3) | the user. Open | whether the load of a module is a boundary that is documented, or is made suspendable (5.6, 5.12, 6.5 step 1) | the load of a module is a boundary today (5.12). That is a fact of the code, not a decision |
+| When the runtime change lands (7.9, decision 4) | the user. Open | its place in the order of the phases | the conversion has a gate of its own before any instrumentation of the debugger (5.13, 6.3). When it lands is not decided |
+| Phase 1 (7.9, decision 5) | the user, decided on 2026-11-29: the phase 1 work built on the branch is reviewed, graded to 9 or more, and phase 1 continues from there | nothing more | phase 1 can be built, and is partly built (section 6.4) |
+| The revisions of R4 and R9 (4.1.1) | the user. Open (7.9, decision 6) | whether R4 and R9 are read with the limits of 4.1.1 | the checks 5 and 45 to 47, and the checks 38, 42 and 50, test the proposed revisions. They do not show that R4 and R9 as approved are met |
+| The interface of the scheduler (5.5) | decided on 2026-11-29: the scheduler is designed first. Its design is written and reviewed, the user reads it, and only then the code is built. The interface itself is a proposal to validate | the checks 51 to 54 of phase 1, and the check 66 of phase 2 | nothing. The interface does not exist today |
+| The contract for promise values (5.13) | a proposal; a change of the language needs its own approval. The exception below is open (7.9, decision 7) | the fixtures of 6.5, check 11 | the behavior of the paths of today |
+| The exception for promise values (5.13): in an origin that is async, a converted `when` body and a callback of a higher-order builtin inherit the context that is async | the user. Open (7.9, decision 7) | the check 3 of the step 1 tests in 6.5, and the gate of the conversion | nothing. The behavior of the paths of today stands until the exception is approved |
 
 **The interface of the scheduler, and the tests of it.** The three operations of 5.5 (`admit`, `publishAndRelease`, `resume`) are tested with the daemon, with a client, and with the single-process editor:
 - Two owners that overlap: 6.4, check 51.
@@ -760,7 +786,7 @@ The experience of the debugger is approved. The machinery that delivers it was d
 
 ## 6. Phases (each one usable on its own)
 
-This section says what each phase builds, and how each requirement is checked. Phases 2 and 3 are written under design A, the async evaluator, because the first ten rounds were written before the comparison existed. The user chose design A on 2026-11-28 (section 7.9).
+This section says what each phase builds, and how each requirement is checked. Phases 2 and 3 are written under design A, the async evaluator, because the first ten rounds were written before the comparison existed. The user chose design A on 2026-11-29 (section 7.9).
 
 The phases use the contract of sections 5.4, 5.6, 5.7, 5.11 and 5.12 and do not redefine it.
 
@@ -797,12 +823,12 @@ The tracker has three phases.
 
 The issue had its phases in another order: its Phase 2 had the breakpoints, and its Phase 3 the use in the TUI. The local copy of the tracker now follows the three bullets above. It asks for the local variables of the snapshot in Phase 1, and for the breakpoints and the stepping in Phase 3.
 
-The tracker names design points to settle first. Three are designed here: the pause in section 5.3, keys during a pause in section 5.3, and the line between TypeScript and T-Lisp in section 5.9. The fourth, the base of the runtime, was decided on 2026-11-28: design A (section 7.9). What a tail call shows is described in section 8, question 3. Constant-space tail calls are kept on the converted path (7.9, decision 2). Its test rule is kept.
+The tracker names design points to settle first. Three are designed here: the pause in section 5.3, keys during a pause in section 5.3, and the line between TypeScript and T-Lisp in section 5.9. The fourth, the base of the runtime, was decided on 2026-11-29: design A (section 7.9). What a tail call shows is described in section 8, question 3. Whether constant-space tail calls are kept on the converted path is open (7.9, decision 2). The test rule names the path.
 
 **The tracker was corrected in review rounds 3 to 5.** The local copy `ISSUE-367.md` matches this RFC. The GitHub issue is not changed by this review. The corrections:
 1. "A hook at every function call." A function that the higher-order helper calls has no frame today (`src/tlisp/stdlib.ts:322-336`, section 3.2). The copy names that exception.
 2. "`Enter` on a frame jumps to its source line, the way `describe-function` does." `describe-function` shows a file and a line (`src/tlisp/core/commands/describe.tlisp:50-57`). `help-follow` describes the word at point (`describe.tlisp:349-356`). Two commands do open a file at a line: `helpgrep-jump` (`describe.tlisp:434`) and `grep-ret` (`src/tlisp/core/commands/grep.tlisp:417`). The copy says that the debugger connects its own locations to that navigation.
-3. "A tail call shows no frame for the function that made the call." That is true on the sync path only. On the async path the caller has a frame (section 8, question 3). A key command can reach either path today. The test in the copy names the path. On the converted key path a tail call will replace its caller too (decided on 2026-11-28, section 4.1.1).
+3. "A tail call shows no frame for the function that made the call." That is true on the sync path only. On the async path the caller has a frame (section 8, question 3). A key command can reach either path today. The test in the copy names the path. What a tail call does on the converted key path depends on the decision on tail calls, which is open (section 4.1.1, and 7.9, decision 2).
 4. "The interpreter is synchronous." Some key handlers start on the async evaluator and some on the sync one (section 3.2). Phase 2, step 1 makes them all async.
 5. The two other ways to pause (return a special value and continue later; a second interpreter). Section 5.1 replaces them.
 6. "Stop" from the TUI client. The copy says that it is a pause that the user asks for.
@@ -818,6 +844,33 @@ The tracker names design points to settle first. Three are designed here: the pa
 ### 6.4 Phase 1: see the stack
 
 No pause. The control flow of the evaluator does not change. The request handling of the daemon changes: the scheduler and the cooperative wait of section 5.6 come in this phase. The single-process editor uses the same scheduler with its local owner.
+
+**What is built (2026-11-29).** This was checked against the code of the branch `rfc043-phase1`, item by item, and not against the titles of the commits.
+
+| Item | State | Where |
+|---|---|---|
+| 1. A stack for each evaluation | built | `EvaluationRecord` and `beginEvaluation` (`src/tlisp/debug-state.ts`); `evaluationOf` (`src/tlisp/evaluator.ts`) |
+| 2. The scheduler and the cooperative wait | not built | By decision of the user (2026-11-29) its design is written and reviewed first, and the user reads it. The third part of the audit (the native calls that block) is written with that design |
+| 3. The failure snapshot | built, with one limit | `captureFailure` (`debug-state.ts`), `captureFailureSnapshot` (`src/tlisp/debug-snapshot.ts`), `captureAtExpression` and `captureAtCall` (`evaluator.ts`). The limit is below (e) |
+| 4. The arguments and the active environment of a frame | built | `args`, `env` and `activeEnv` on `DebugFrameRecord`, `setTopFrameEnv` and `setCallerActiveEnv` (`debug-state.ts`) |
+| 5. The newest frames are kept | built | `FrameRing` and `omitted` (`debug-state.ts`) |
+| 6. Three locations, each with its source identity | built | `SourceIdentity` and `SourceRevision` (`src/tlisp/source-identity.ts`); `definitionLocation` on a function (`src/tlisp/types.ts`); the revision of a module (`ModuleRecord.revision`, `src/tlisp/module-registry.ts`) |
+| 7. Two facts for the classification of a frame | built | `native` and `definition` on a frame (`debug-state.ts`) |
+| 8. The phase of an error | built | `DebugPhase` and `withPhase` (`debug-state.ts`); `readError` (`src/tlisp/interpreter.ts`); the positions of a failure of the reader (`src/tlisp/parser.ts`, `src/tlisp/tokenizer.ts`) |
+| 9. The reporting function | built | `ErrorReporter` (`src/editor/error-report.ts`); `EvaluationScope` (`src/tlisp/evaluation-scope.ts`); `reportError` (`src/editor/editor.ts`); the handler of `eval` and the handler of a key press (`src/server/rpc/handlers/editing.ts`) |
+| 10. `--backtrace` | built | `tlisp-backtrace` (`interpreter.ts`) reads the snapshot of the latest error |
+| 11. The report buffer | built, with the limits (a) to (c) below | `src/tlisp/core/commands/debugger.tlisp` |
+| 12. When the buffer opens | built | the same module |
+
+The limits of what is built:
+
+- (a) The report opens in the window that is current when the error is reported. Windows belong to the workspace today (5.12), so that is not always a window of the frame that ran the command. A window of each frame waits for item 2.
+- (b) `q` puts back the buffer and the point of that window, and not a layout.
+- (c) TypeScript looks the hook `debugger-on-error` up in the global environment. The module binds it there with a string that it evaluates at its end.
+- (d) The unit tests cover the reporting function at the command boundary. The places that call it in the daemon (the handler of `eval`, the handler of a key press) and the two callback sites (a process filter and a sentinel, `src/editor/tlisp-api.ts`) have no test of their own.
+- (e) On the sync path the snapshot of an error that an expression makes is taken at `eval`, the entry of the evaluation. The failure location can then be the enclosing form, and not the expression that failed. Check 33 asks for the expression on both paths.
+
+The tests are `test/unit/debugger-*.test.ts` and `test/unit/debug-snapshot.test.ts`. A test that stands for one of the checks below names that check. This list does not say that a check is passed: the checks that need the scheduler (12, 13, 24, 25, 38, 42 and 51 to 54) have no test until item 2 is built.
 
 Built, in TypeScript:
 1. **A stack for each evaluation.** This comes first. Each top-level evaluation gets its own stack and an ID.
@@ -882,7 +935,7 @@ Checks for Phase 1. Each one is a test.
 3. An error in a function that `mapcar` calls: the row of that function is there, and the error in the buffer is the original one, with its code and its message.
 4. An error inside a `when` form: the row of the function that failed is there, with its location.
 5. A recursion of 400 calls: the report has the newest 256 frames and the number of the others.
-6. A tail call, on both paths of today (section 8, question 3): the sync path leaves no frame of the caller, and the async path keeps it. On the converted key path, a tail call will replace its caller, because constant-space tail calls are kept there (section 4.1.1, and 7.9, decision 2).
+6. A tail call, on both paths of today (section 8, question 3): the sync path leaves no frame of the caller, and the async path keeps it. What a tail call does on the converted key path depends on the decision on tail calls, which is open (section 4.1.1, and 7.9, decision 2).
 7. The same error inside `condition-case`: no buffer.
 8. A parameter is shadowed by two nested `let` forms, and the body of the inner `let` is a name that is not defined. No function is called inside the `let` forms. The report holds the inner value of the shadowed name, and the other local variables of the frame. On the sync path and on the async path.
 9. Module A calls a function that is defined in module B, on another line, and the failure is inside that function. `Enter` on the row opens A at the call. `Enter` on the first line opens B at the failure. The same with A from the embedded text and B from a user root, and with both from disk.
@@ -933,7 +986,7 @@ Checks for Phase 1. Each one is a test.
 54. Exactly one answer for each request (section 5.5), and no late overwrite of a state after a pause or after the end of the request.
 55. The scope of R1 (section 4.1.1). The first display of a value is one line of at most 80 characters, two levels deep, and ten elements of a list. A long list, a structure that is nested, a cycle, and a value that the budget of the capture has cut: each is checked before and after an unfold. To unfold shows one more level of what the snapshot holds, and it does not recover what the capture left out. The display says what was left out, and which limit was reached.
 
-**What these checks are.** The checks 5, 45, 46 and 47 test R4 as the user revised it on 2026-11-28. The checks 38, 42 and 50 test R9 as the user revised it (section 4.1.1). The requirements as they were approved on 2026-11-27, without those limits, are not tested, because they are not the requirement any more.
+**What these checks are.** The checks 5, 45, 46 and 47 test R4 with the proposed revision of section 4.1.1. The checks 38, 42 and 50 test R9 with its proposed revision. The user has not decided on the revisions (7.9, decision 6). The requirements as they were approved on 2026-11-27, without those limits, are not tested: a report cannot show a frame that was not retained. If the user does not accept a revision, its checks must be read again.
 
 ### 6.5 Phase 2: stop and look
 
@@ -944,12 +997,12 @@ Built, in TypeScript:
    - **The forms that evaluate an expression of the program** get handlers on the async path, as `if`, `let`, `cond`, `progn` and `while` have them (`evaluator.ts:768-780`): `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq` and `set!`, `defvar`, `return-from`, `assert-type` and `assert-error`. And `unquote` and `unquote-splicing`, which today call the sync one (`evaluator.ts:1439`, `:1507`).
    - **The higher-order builtins.** `funcall`, `apply`, `mapcar`, `filter`, `sort` and `stable-sort` call the function through the traced async call boundary (`stdlib.ts:479-524`). The thunk of `make-promise` and the continuation of `promise-then` do the same, under the ID of their evaluation. Today they call the function directly (`stdlib.ts:419-423`, `:462-467`). `run-hooks` runs each hook function through the same boundary (`src/editor/api/hook-ops.ts:157`).
    - **Macros.** A macro call is expanded on the async path. The macro function gets an async form, as a lambda has one (`createMacro`, `evaluator.ts:1677`). Today the expansion is a sync call on both paths (`src/tlisp/evaluator/function-calls.ts:75`).
-   - **Tail calls.** Constant-space tail calls are kept on the converted path. The driver of the async path carries the next call as a raw result, as the trampoline of the sync path does. Decided by the user on 2026-11-28 (7.9, decision 2). Codex favors the same driver (7.8, item 3). A recursion that is deep and in tail position keeps a stack of one frame, as on the sync path. This is a check of step 1.
+   - **Tail calls.** Whether constant-space tail calls are kept on the converted path is open (7.9, decision 2). Codex favors an async driver that carries the next call as a raw result, as the trampoline of the sync path does (7.8, item 3). If they are kept, a recursion that is deep and in tail position keeps a stack of one frame, as on the sync path. This is a check of step 1.
    - **An inline `defmodule`.** A `defmodule` that an async evaluation reaches evaluates its body forms in order through the boundary of an expression visit, in the environment of the module and in the evaluation context that is current. What it can do is in the boundary table of section 5.12. The registration of the module, its exports, its failure state and the order are kept. Today its body forms are evaluated with the sync `evalForm` (`src/tlisp/evaluator/module-forms.ts:265`).
-   - **What stays sync.** Two kinds, each with its reason and its test. (a) The entry point `execute` itself, for callers that are not an editor command: the CLI, the tests, and the load of a module through the sync loader, which uses it (`src/tlisp/module-loader.ts:107`). The body of a loaded module can hold any form, and those forms run sync. The outcomes are in the boundary table of section 5.12. (b) A native call into T-Lisp that cannot run the code of the user. The audit of the entry points names each one before step 1 is built. A start of T-Lisp that is not on that list is a defect of step 1.
+   - **What stays sync.** Two kinds, each with its reason and its test. (a) The entry point `execute` itself, for callers that are not an editor command: the CLI, the tests, and the load of a module through the sync loader, which uses it (`src/tlisp/module-loader.ts:107`). The body of a loaded module can hold any form, and those forms run sync. The outcomes are in the boundary table of section 5.12. (b) A native call into T-Lisp that cannot run the code of the user. The audit of the entry points names each one before step 1 is built. A start of T-Lisp that is not on that list is a defect of step 1. Whether the load of a module stays such a boundary is open (7.9, decision 3).
    - **Quasiquote.** On the async path, `quasiquote` gets an async traversal. Today it returns sync results and evaluates its unquotes sync (`evaluator.ts:1439`, `:1507`). The traversal keeps the nesting depth. It evaluates each active `unquote` and `unquote-splicing` through the boundary of an expression visit, in order. A nested unquote that is not active stays data. The sync path keeps its sync traversal.
    - **Errors that a form consumes.** Each form that consumes an error on purpose registers a boundary while it runs, as section 5.11 says. The audit of step 1 finds every other form of that kind, and registers it.
-   - The forms that still use the sync list evaluator at run time are the ones that only define: `quote`, `defmacro`, `lambda`, `defun`, `current-module`, `provide`, `featurep`, and the two forms that load, `require` and `require-module`.
+   - The forms that still use the sync list evaluator at run time are the ones that only define: `quote`, `defmacro`, `lambda`, `defun`, `current-module`, `provide`, `featurep`, and the two forms that load, `require` and `require-module`. Whether the two forms that load stay there is open (7.9, decision 3).
 2. **The evaluation context** holds the stack, the variable of 5.2, the open `condition-case` clauses, the origin, the owner and the interrupt flag (section 5.4). The stack and the ID are already there from Phase 1.
 3. **The stop points, the pause function and the pause record** (section 5.3). Each live frame gives the pause record its active environment.
 4. **The yield point and the interrupt flag** (section 5.6). The scheduler and the cooperative wait are already there from Phase 1.
@@ -980,7 +1033,7 @@ Built, in T-Lisp:
 Checks for Phase 2, step 1 (one evaluator on the key path). Each one is a test.
 1. The audit: a list of every start of T-Lisp that a key press can reach, with the kind of each one. The forms that still use the sync evaluator are the ones that only define. Every other form goes through the async evaluator, in each of `when`, `unless`, `and`, `or`, `condition-case`, `dolist`, `setq`, `defvar` and `return-from`. This is the measurement of section 3.2 with the opposite result.
 2. The same through `funcall`, `apply`, `mapcar`, `filter`, `sort`, `run-hooks`, a macro body, `unquote`, `unquote-splicing`, the thunk of `make-promise` and the continuation of `promise-then`.
-3. Under `async-let`, a thunk of `make-promise` that gives 7, reached inside `when` and inside a function that `mapcar` calls, gives 7 after the opening of the promise that is async (section 3.2 and 5.13). Before the conversion, both fixtures give "make-promise requires async evaluation; use async-let". After the conversion, both succeed: the user approved the exception of section 5.13 on 2026-11-28. The fixtures have one expected result for each version, and they are not in a group that asserts the same behavior before and after.
+3. Under `async-let`, a thunk of `make-promise` that gives 7, reached inside `when` and inside a function that `mapcar` calls, gives 7 after the opening of the promise that is async (section 3.2 and 5.13). Before the conversion, both fixtures give "make-promise requires async evaluation; use async-let". After the conversion, both succeed if the proposed exception of section 5.13 is approved (7.9, decision 7). The fixtures have one expected result for each version, and they are not in a group that asserts the same behavior before and after.
 4. `return-from` inside `when` leaves the function with its value.
 5. The full test suite passes.
 6. `quasiquote` on the async path: a pause and a resume inside an `unquote` and inside an `unquote-splicing`; a quasiquote two levels deep, where only the inner unquote is active; the order of two splices; an error inside an unquote. The result and the side effects equal those of the sync traversal.
@@ -1104,7 +1157,7 @@ Built, in T-Lisp:
    | over | the next eligible line in the selected call or in a call above it, skipping the calls that are deeper and the visits left on the same line (above) |
    | out | the next eligible expression in a frame above the selected frame. The selected frame and the frames below it are passed |
 
-   When the stopped line is reached again in a new encounter of the body of a loop, it is eligible, although its number is the same. A step that reaches the end of the program ends without a stop. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained, or until the end of the evaluation. It does not make the frame that was replaced again (section 8, question 3). The user decided on 2026-11-28 that constant-space tail calls are kept on the converted key path (section 4.1.1).
+   When the stopped line is reached again in a new encounter of the body of a loop, it is eligible, although its number is the same. A step that reaches the end of the program ends without a stop. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained, or until the end of the evaluation. It does not make the frame that was replaced again (section 8, question 3). Whether a tail call replaces its caller on the converted key path depends on the decision on tail calls, which is open (section 4.1.1, and 7.9, decision 2).
 
    For the fixture below: the argument `i` inside `(child i)` is skipped, and the second entry into the body of the loop is the next stop of `over`. From `child`, `out` skips the rest of the encounter of line 5 in the caller.
 
@@ -1221,9 +1274,9 @@ Rule from codex: "Do not silently change these language rules as part of debugge
 
 #### 7.3.1 Runtime decision: common contracts and comparison (added in the regrade, round 2)
 
-The experience of the debugger is approved: 5.1, 5.2, the requirements, and the phases. The execution design that carries it was chosen on 2026-11-28: design A, the async evaluator. Sections 5.3 to 5.15 and phases 2 and 3 (section 6) are written under it.
+The experience of the debugger is approved: 5.1, 5.2, the requirements, and the phases. The execution design that carries it was chosen on 2026-11-29: design A, the async evaluator. Sections 5.3 to 5.15 and phases 2 and 3 (section 6) are written under it.
 
-**The decision.** The debugger runtime base was an open decision among A, an async evaluator; C1, an explicit stack machine; and E, an evaluator returning a value or suspension. The user chose A on 2026-11-28. Tail-call behavior, module-loading boundaries and work order were decided on the same day (7.9).
+**The decision.** The debugger runtime base was an open decision among A, an async evaluator; C1, an explicit stack machine; and E, an evaluator returning a value or suspension. The user chose A on 2026-11-29. Tail-call behavior, the loading of a module and the time of the runtime change are open (7.9).
 
 **The contracts that hold for every design.** A comparison is fair only when every design is judged under the same assumptions.
 - **Live records of the Lisp stack.** The frames and the environments of the Lisp stack are kept as explicit records, apart from the frames of the host. The records of the trace of today show that this is possible (`src/tlisp/debug-state.ts:23`, `src/tlisp/evaluator/function-calls.ts:110`). No design below depends on a stack trace of the host for the stack of the debugger.
@@ -1254,9 +1307,9 @@ The experience of the debugger is approved: 5.1, 5.2, the requirements, and the 
 **Three readings corrected.**
 - **The callback (7.6).** The gotcha says that a timer or an output of a process sees the buffer of the debugger. The policy: an independent callback captures the session of the editor that started it, its workspace, and a view of its own: its current buffer, its window, its cursor and the state of its context. It never inherits the report buffer because the debugger is visible. At each scheduled slice the view of the callback is loaded. Its changes are published to that view before a yield or before the end, and then the view of the debugger of the owner is put back. When the callback goes on, the latest view that it published is loaded again. The contents of the buffers stay shared by the rules of the workspace. The selection of the view and the state of the cursor are apart. When the captured buffer or window was deleted, the policy of the editor for a target that is not valid applies. Added in the regrade, round 3. The contract is in section 5.14.
 - **Generators (C2).** The frames of a JavaScript generator are opaque. Explicit records of the frames and the environments of the Lisp stack can still give inspection and a change of bindings. They do not give a rewrite of the execution of the host that is pending, and they do not give a restart of a frame.
-- **A worker (D).** To move the one interpreter into a worker does not need a second interpreter. The primitives of the editor and the callbacks need a protocol across threads. The pause, the interrupt, the owner and the state of the editor that is shared still need a design. The option d of the review is another design, a separate interpreter in a worker. That one contradicts the "no second interpreter" of 5.1. The main table in 7.4 was corrected on 2026-11-28, by decision of the user.
+- **A worker (D).** To move the one interpreter into a worker does not need a second interpreter. The primitives of the editor and the callbacks need a protocol across threads. The pause, the interrupt, the owner and the state of the editor that is shared still need a design. The option d of the review is another design, a separate interpreter in a worker. That one contradicts the "no second interpreter" of 5.1. The main table in 7.4 was corrected on 2026-11-28 in review.
 
-**One current statement for each candidate.** Added in the regrade, round 5, and made current in round 6. These statements agree with the table of the capabilities of a frame and with the readings corrected above. The main table in 7.4 and the bullet in 7.5 were corrected on 2026-11-28, by decision of the user. They agree with the statements here now.
+**One current statement for each candidate.** Added in the regrade, round 5, and made current in round 6. These statements agree with the table of the capabilities of a frame and with the readings corrected above. The main table in 7.4 and the bullet in 7.5 were corrected on 2026-11-28 in review. They agree with the statements here now.
 - **A restart with A.** Not automatic. Possible with more machinery: a signal of a restart that aims at one frame, an entry record, a cleanup exactly once, and policies for the environments and for the side effects.
 - **A restart with C1.** Not from frames of plain data alone. It needs an entry continuation, transitions that are validated, a cleanup, and a policy for the environments and for the side effects.
 - **Inspection with C2.** The frames of a generator are opaque. Records of the frames and of the environments of the Lisp stack, kept apart, give inspection and a change of bindings.
@@ -1270,10 +1323,10 @@ The experience of the debugger is approved: 5.1, 5.2, the requirements, and the 
 
 #### 7.3.2 How to read the execution and comparison contracts (added in the regrade, round 6)
 
-- **Sections 5.3 to 5.15 describe design A**, the async evaluator. The user chose it on 2026-11-28 (7.9, decision 1). They can be built. The change of the runtime lands on its own first (7.9, decision 4).
-- **What needed an approval.** Three texts of this document were proposals and are decided now: the exception for promise values of section 5.13, a change of the language that the user approved on 2026-11-28; the revisions of R4 and R9 of section 4.1.1, which the user accepted; and any other change of a rule of the language, which still needs an approval on its own. Section 5.15 lists them.
+- **Sections 5.3 to 5.15 describe design A**, the async evaluator. The user chose it on 2026-11-29 (7.9, decision 1). They can be built. The performance limits must hold before the runtime change lands, and when it lands is open (7.9, decision 4).
+- **What needs an approval.** Three texts of this document are proposals that wait for the user: the exception for promise values of section 5.13, a change of the language (7.9, decision 7); the revisions of R4 and R9 of section 4.1.1 (7.9, decision 6); and any other change of a rule of the language, which needs an approval on its own. Section 5.15 lists them.
 - **The columns of the comparison.** A capability is "automatic" when the design gives it from what it holds. It is "possible with more machinery" when a mechanism that is not part of the design can give it. The tables say which of the two they mean. For a restart of a frame, no design is automatic.
-- **The current contracts.** The table in 7.4 is the current comparison, with the summary and the matrix below it and the details in 7.3.1. It was corrected in place on 2026-11-28, by decision of the user. The tables in 7.3.1 and the sections 5.3 to 5.15 are the contracts that hold now. What a statement said before it was corrected is in the record of the regrade in section 11.
+- **The current contracts.** The table in 7.4 is the current comparison, with the summary and the matrix below it and the details in 7.3.1. It was corrected in place on 2026-11-28 in review. The tables in 7.3.1 and the sections 5.3 to 5.15 are the contracts that hold now. What a statement said before it was corrected is in the record of the regrade in section 11.
 - **One sequence for a publication and for a promise that rejects.** The three parts (the evaluator, the scheduler and the two frontends) each hold their inventory in sections 3 and 5. Here they are one sequence.
   1. A promise of T-Lisp is made. The expression that made it, its location in the source, its active lexical environment and the ID of the evaluation are retained.
   2. The opening of the promise releases the slice while it waits.
@@ -1288,10 +1341,10 @@ The experience of the debugger is approved: 5.1, 5.2, the requirements, and the 
 |---|---|
 | The requirements as the user approved them | 4.1. The text is not changed |
 | The limits of what a requirement can mean, and the revisions that wait for an approval | 4.1.1 |
-| The experience of the debugger as it is designed, under candidate A | sections 5.3 to 5.15 |
+| The experience of the debugger as it is designed, under design A, chosen by the user on 2026-11-29 | sections 5.3 to 5.15 |
 | The tests that can be seen | section 6, and the tracker copy, which summarizes the same tests |
 | The comparison of the candidates | the table in 7.4, with the summary and the matrix below it, and the details in 7.3.1 |
-| The decisions | 7.9, with 5.15. All were decided on 2026-11-28 |
+| The decisions | the section "Decisions of the user" at the top, with 7.9 and 5.15. Decided on 2026-11-29: the base, phase 1, the scheduler first. Open: tail calls, the loading of a module, the time of the runtime change, the revisions of R4 and R9, the exception for promise values |
 | What a statement said before it was superseded | section 11 |
 
 ### 7.4 The designs compared
@@ -1300,7 +1353,7 @@ Five designs can make the sync path pausable. "Frame" here means a record of wor
 
 | Design | How it works | Stops anywhere | Can inspect and change the stack | Can rerun a frame | Cost in tmax |
 |---|---|---|---|---|---|
-| **A. Every form returns a promise** | A pause is a promise that resolves on Continue | Yes, except in the loading of a module in sync, and except in a native call that blocks until it is converted | Yes, if live frames are kept | Not automatic. Possible with more machinery: a signal of a restart that aims at one frame | Extend the existing async evaluator. Each sync escape in it must be converted. Tail calls keep constant space if the async driver carries the next call as a raw result (decided on 2026-11-28). Speed not measured. Chosen by the user on 2026-11-28 |
+| **A. Every form returns a promise** | A pause is a promise that resolves on Continue | Yes, except in the loading of a module in sync, and except in a native call that blocks until it is converted | Yes, if live frames are kept | Not automatic. Possible with more machinery: a signal of a restart that aims at one frame | Extend the existing async evaluator. Each sync escape in it must be converted. Tail calls keep constant space if the async driver carries the next call as a raw result (open: 7.9, decision 2). Speed not measured. Chosen by the user on 2026-11-29 |
 | **B. Stop only where the code can already wait** | Leave the interpreter as it is | No | Partly | Not automatic. Not studied | None to build. The debugger has large blind regions |
 | **C1. One explicit stack machine** | `eval` becomes `step(state)`. A pause is "stop calling step" | Yes, at every step, with scheduled yields | Yes, with records of the frames and of the environments. Frames are plain data | Not automatic. It needs an entry record, transitions that are validated, a cleanup, and policies for the environments and for the side effects | A control-flow rewrite of most of the evaluator (about 50 control-flow sites, 20 to 30 frame kinds). Builtins that call Lisp become steps |
 | **C2. Generators** | `eval` yields to pause | Yes | Not from the generator frames alone: they are opaque. With separate live records of the Lisp frames and environments: yes | Not automatic. Not established | A rewrite, and every builtin that calls Lisp becomes a generator |
@@ -1339,7 +1392,7 @@ Five designs can make the sync path pausable. "Frame" here means a record of wor
 - The lifetime of a restart is a proposal of the design: the entry continuation and its arguments are kept until the pause ends, one use for each attempt, a cleanup exactly once, and no undo of the side effects (section 6.7). To use a frame again can call continuations out of their order of allocation, so a continuation cannot be assumed to live as an ordinary frame of a stack (`REVIEW/interpreter-suspension-research.md`, section 1). Added in the regrade, round 7. It rests on the design of the targeted unwind of `DebuggerReturn` (section 5.4): the invocation of an async lambda receives its arguments and evaluates its body (`evaluator.ts:1110`, `:1155`). The code of today does not implement a restart.
 - To rewrite the execution that is pending, in any way one likes, is apart from a restart of one function that was selected.
 
-**The current summary of the comparison.** Added in the regrade, round 7. The main table above was corrected in place on 2026-11-28, by decision of the user, and it agrees with this summary now. The summary adds what each design needs before it can carry the debugger.
+**The current summary of the comparison.** Added in the regrade, round 7. The main table above was corrected in place on 2026-11-28 in review, and it agrees with this summary now. The summary adds what each design needs before it can carry the debugger.
 
 | Design | Where it can stop | Inspect and change the bindings | Restart of a frame | What it needs |
 |---|---|---|---|---|
@@ -1374,7 +1427,7 @@ Five designs can make the sync path pausable. "Frame" here means a record of wor
 - A, C1, C2 and E need the scheduler, the yields, and native bridges that can be suspended.
 - D needs its protocol for the worker, and a design of the owner.
 - B has blind regions wherever the execution that exists cannot wait.
-- For R4 and R9, the M is for the requirements as the user revised them in section 4.1.1 on 2026-11-28. It is not for the requirements as they were approved on 2026-11-27, without their limits.
+- For R4 and R9, the M is for the requirements with the proposed revisions of section 4.1.1. The user has not decided on them (7.9, decision 6). It is not for the requirements as they were approved on 2026-11-27, without their limits.
 - The paragraph above on the ten requirements is the text as the lead wrote it. It names A, C1, B and D. E and C2 were not part of that check.
 
 ### 7.5 What other systems show
@@ -1455,44 +1508,47 @@ No performance number exists for either design in tmax. The benchmark for normal
 
 ### 7.9 The decisions, and how they were decided
 
-All of these went to the user, who decided each one on 2026-11-28. Each item says the decision.
+Three of these are decided by the user: decision 1, decision 5 and decision 8. The others are open: the user decided none of them. Each item says which it is, and each open item gives its options. The words of the decisions are in the section "Decisions of the user" at the top.
 
 1. **The base: A or C1.** Codex recommends A. The research shows the cost of A in other projects and names C1 as the design with more capability and a larger rewrite. The user chose to decide after the trampoline review, which is in 7.7.
    - *Added in the regrade, round 1.* Design E (7.4) is a third option for the base. It needs a revised contract of execution. Codex still recommends A.
-   - *Added in the regrade, round 2: the same decision in one wording.* The debugger runtime base was an open decision among A, an async evaluator; C1, an explicit stack machine; and E, an evaluator returning a value or suspension. The comparison and proposed recommendation are in 7.4 to 7.8. Tail-call behavior, module-loading boundaries and work order remain separate open decisions.
-   - *Decided on 2026-11-28:* A, the async evaluator.
+   - *Added in the regrade, round 2: the same decision in one wording.* The debugger runtime base was an open decision among A, an async evaluator; C1, an explicit stack machine; and E, an evaluator returning a value or suspension. The comparison and proposed recommendation are in 7.4 to 7.8. Tail-call behavior, module-loading boundaries and the time of the runtime change remain separate open decisions.
+   - *Decided on 2026-11-29:* A, the async evaluator. "The base of the debugger is design A: every T-Lisp form on the key path returns a promise. The debugger keeps the approved design of the nested command loop. The performance limits must hold before the runtime change lands; if they do not hold, a stack-machine proof is built on the same workloads."
 2. **Tail calls.** If A is chosen: must constant-space tail calls be kept on the converted paths? The RFC today accepts that async callers are retained and puts a change to async tail calls out of scope (section 9). Keeping them is more work and it is a separate decision.
-   - *Decided on 2026-11-28:* they are kept on the converted paths. A change to tail calls is in scope (section 9).
+   - *Open.* The options: (a) they are kept on the converted paths: the driver of the async path carries the next call as a raw result, and a tail call replaces its caller there. A change to tail calls is then in scope (section 9). (b) They are not kept: the async path retains the callers, a tail call shows its caller (section 8, question 3), and a change to tail calls stays out of scope.
 3. **Sync module loading.** Keep it as a documented exception, or make loading suspendable too.
-   - *Decided on 2026-11-28:* a documented exception.
+   - *Open.* The options: (a) a documented exception: no stop is taken while a module loads, and the status line says so (6.5, check 55). (b) loading is made suspendable too, with a design of its own.
 4. **The order of work.** Codex: the runtime change lands on its own, with the full suite and paired performance measurements, before any pause is built.
-   - *Decided on 2026-11-28:* the runtime change lands on its own, with the full suite and the paired measurements of performance, before any pause is built.
+   - *Decided on 2026-11-29:* "The performance limits must hold before the runtime change lands; if they do not hold, a stack-machine proof is built on the same workloads."
+   - *Open:* when the runtime change lands. The options: (a) on its own, before any pause is built, with the full suite and the paired measurements of performance, as codex recommends; (b) with the first step of phase 2 (6.5), after the rest of phase 1.
 5. **Whether phase 1 waits.** The user decided on 2026-11-27 that phase 1 waits until everything is decided.
-   - *Decided on 2026-11-28:* phase 1 starts now. R4 and R9 are settled.
+   - *Decided on 2026-11-29:* "The phase 1 work that a tab built on the local branch `rfc043-phase1` is reviewed, graded to 9 or more, and phase 1 continues from there."
 6. Two revisions of the approved requirements (added in the regrade, round 4), in section 4.1.1: R4, on the frames that were retained and the limits of the capture, and R9, on the target of one second at the boundaries that can be suspended.
-   - *Decided on 2026-11-28:* both revisions are accepted (section 4.1.1).
+   - *Open.* The options: (a) both revisions are accepted, and the revised wording is the requirement; (b) they are not accepted: R4 and R9 stand as approved on 2026-11-27, and section 4.1.1 must then say how the limits are met, or how they are reported to the user.
 7. *Added after the regrade.* A change of the language for promise values (section 5.13).
-   - *Decided on 2026-11-28:* approved.
+   - *Open.* The options: (a) the exception is approved, as a change of the language: in an origin that is async, a converted `when` body and a callback of a higher-order builtin inherit the context that is async; (b) it is not approved: those places keep the error of async evaluation that they give today (3.2).
+8. *Added on 2026-11-29.* The scheduler of phase 1 (5.5, 5.6, and 6.4, item 2).
+   - *Decided on 2026-11-29:* "The scheduler (phase 1, item 2) is designed first: the design is written and reviewed, the user reads it, and only then the code is built." Its design is `docs/specs/SPEC-DBG-SCHEDULER-DESIGN.md` when it is written.
 
 ## 8. Open questions
 
-This section holds the questions that are answered from the source. The question that waited for the user was decided on 2026-11-28.
+This section holds the questions that are answered from the source. The question that waited for the user was decided on 2026-11-29.
 
-**Statements that were in conflict, and how each one was settled.** During the review, some statements of this document disagreed. Each one is settled now: by a statement of section 7, or by a decision of the user on 2026-11-28.
+**Statements that were in conflict, and how each one was settled.** During the review, some statements of this document disagreed. Each one is settled now: by a statement of section 7; by the decision of the user on the base (2026-11-29); or it is marked open here, with its question in section 7.9.
 
 | Where | One statement | The other | Settled by |
 |---|---|---|---|
 | 3.2 | 1,214 forms is the count of the forms on the path that cannot wait | 7.2: it is a count of how common the forms are. It is not a count of places where the debugger cannot stop | 7.2 |
 | 3.2 | The bindings of normal mode start on the async evaluator | 7.2: normal mode also runs T-Lisp on the sync evaluator before the command | 7.2 |
-| 5.3 | After that change a stop can be taken anywhere in a program | 7.2: the loader of a module stays sync, and the body of a module can hold any form | 7.2, and the decision on 7.9, decision 3 |
+| 5.3 | After that change a stop can be taken anywhere in a program | 7.2: the loader of a module stays sync, and the body of a module can hold any form | 7.2. That the load stays a boundary is open (7.9, decision 3) |
 | 5.3, and 6.5 step 1 | Phase 2 begins with one change: every start of T-Lisp on a key press goes to the async evaluator. That is design A | 7.4 compared five designs, and 7.9 decision 1 was the choice of the user | 7.9, decision 1: the user chose A |
-| 6 | Each phase is usable on its own, and phase 1 comes first | 7.9 decision 5 said that phase 1 waits until everything is decided | 7.9, decision 5: phase 1 starts now |
-| 6.3, and 6.5 step 1 | The change of the runtime is step 1 of phase 2. It ends with the full test suite | 7.8, and 7.9 decision 4: the change lands on its own, before any pause, with paired measurements | 7.9, decision 4, and the gate of 5.13 |
-| 9 | A change to tail calls on the async path is out of scope | 7.9 decision 2: tail calls are a decision for the user | 7.9, decision 2: constant-space tail calls are kept. They are in scope now |
+| 6 | Each phase is usable on its own, and phase 1 comes first | 7.9 decision 5 said that phase 1 waits until everything is decided | 7.9, decision 5 (decided on 2026-11-29): the phase 1 work built on the branch is reviewed and graded, and phase 1 continues from there |
+| 6.3, and 6.5 step 1 | The change of the runtime is step 1 of phase 2. It ends with the full test suite | 7.8, and 7.9 decision 4: the change lands on its own, before any pause, with paired measurements | the gate of 5.13 and 6.3: the conversion has a gate of its own before any instrumentation. When the runtime change lands is open (7.9, decision 4) |
+| 9 | A change to tail calls on the async path is out of scope | 7.9 decision 2: tail calls are a decision for the user | 7.9, decision 2: open. The options are there |
 | 7.5 | The stack across waits is always reconstructed | 5.4 and 5.12: the frames of the debugger are explicit records that are kept across a wait | 7.5, the paragraph on what applies to tmax |
 | 7.4 | A stops anywhere, except in sync module loads | 5.6: a native call that blocks the event loop is another exception until it is converted | 7.4: the row of A says so now |
-| 4.1 | R4: name every frame with file and line | 6.4: at most 256 frames are captured for each error, and a frame can have no location | 4.1.1: the user accepted the revision of R4 |
-| 4.1 | R9: a pause in one tab does not stop the other tabs | 5.6: a native call that blocks stops all the tabs until it returns | 4.1.1: the user accepted the revision of R9 |
+| 4.1 | R4: name every frame with file and line | 6.4: at most 256 frames are captured for each error, and a frame can have no location | 4.1.1 proposes a revision of R4. Open (7.9, decision 6) |
+| 4.1 | R9: a pause in one tab does not stop the other tabs | 5.6: a native call that blocks stops all the tabs until it returns | 4.1.1 proposes a revision of R9. Open (7.9, decision 6) |
 | 7.5 | The yielding design of SqueakJS was about 8 times slower on Chrome | The research report gives 1.6 for the flat JIT and 13.5 for the yielding JIT, in million sends per second. That is the opposite, if its labels are right | 7.5: the sentence was corrected in place. No ratio is quoted |
 
 **What codex requires before it approves design A (7.8), and where this document has it.** This is a cross-check, not a decision.
@@ -1506,7 +1562,7 @@ This section holds the questions that are answered from the source. The question
 | 5. Resumable replacements for the native loops that call back, with sorting | 6.5, step 1, sends the higher-order builtins, the hooks and the quasiquote through the async boundary. That `sort` needs a replacement of its own is in 7.3 and in 5.13 |
 | 6. The checks of owner isolation, responsiveness, debugger failure and performance | 6.4 checks 38 and 42, 6.5 (the interrupt, the failures), 6.6 check 13. The benchmark of 6.6 is for one key of normal mode only (7.8). The gate of the conversion (5.13, 6.3) covers the keys of five modes, hooks and callbacks |
 
-Questions 1 to 5 are answered from the source and from measurements in review round 1. Question 6 was decided by the user on 2026-11-28. Question 7 was decided by the user on 2026-11-27.
+Questions 1 to 5 are answered from the source and from measurements in review round 1. Question 6 was decided by the user on 2026-11-29. Question 7 was decided by the user on 2026-11-27.
 
 1. **Where the stack buffer lives in the TUI. Answered, and made exact in round 4.** A buffer in a window of the frame that ran the command. It is shown the way `*Help*` is shown today (`describe-to-help`, `src/tlisp/core/commands/describe.tlisp:24`). It is not a window over the code. That would need a new kind of window in the client. A buffer needs nothing new. There is one buffer for each owner frame, named `*Backtrace:<owner-id>*`. The frames of a workspace share its buffers (`src/core/contracts/workspace.ts:84`, `:176`), so one buffer with a fixed name would let two frames write into it.
 
@@ -1517,23 +1573,23 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
    - Sync path (the CLI, and the forms of section 3.2 until Phase 2, step 1). The frame of the caller is popped before the next call runs (`evaluator.ts:334-336`; `function-calls.ts:143`). The caller is gone. Measured: a tail call of three levels leaves 0 frames. The buffer shows no frame for the caller, because no frame is there.
    - Async path (the bindings of normal mode today; after Phase 2, step 1, the converted key path, if its tail calls are not changed). There is no tail call. Each call has its own frame (`evaluator.ts:1810-1859`). Measured: the same program leaves 4 frames, the top-level call and one for each of the three calls. The buffer shows the caller, because the caller is really on the stack.
    - So R4 holds on both paths. On the sync path a frame was replaced, and the buffer does not show it. On the async path no frame was replaced, and there is nothing to hide. The tracker's test must name the path (section 6.2).
-   - For stepping. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained. It does not make a frame again, and it does not stop in the frame that was replaced. When no caller is retained, it runs to the boundary of the evaluation. This rule follows the stack that was really retained, and it does not invent a frame (section 6.6). Constant-space tail calls are kept on the converted key path (decided on 2026-11-28).
-   - A key command can reach either path today: a special form that the async evaluator hands to the sync one runs on the sync path (`evaluator.ts:781`). The trampoline leaves the frame of the caller before it runs the next call (`:334`), and the call on the async path keeps its caller across the call that is awaited (`:1855`). On the converted key path a tail call will replace its caller, because the user decided on 2026-11-28 that constant-space tail calls are kept (section 4.1.1, and 7.9, decisions 1 and 2).
-   - A deep tail recursion keeps its callers on the async path, and it does not keep them on the trampoline of the sync path. Item 5 of Phase 1 (section 6.4) keeps the frames nearest to the error. On the converted key path a tail call will replace its caller, because constant-space tail calls are kept there (decided on 2026-11-28, 7.9, decision 2).
+   - For stepping. A step out aims at the nearest caller that was retained. When a tail call has replaced the selected frame, the step out goes on until the control reaches the nearest caller that was retained. It does not make a frame again, and it does not stop in the frame that was replaced. When no caller is retained, it runs to the boundary of the evaluation. This rule follows the stack that was really retained, and it does not invent a frame (section 6.6). What a step out does on the converted key path depends on the decision on tail calls, which is open (7.9, decision 2).
+   - A key command can reach either path today: a special form that the async evaluator hands to the sync one runs on the sync path (`evaluator.ts:781`). The trampoline leaves the frame of the caller before it runs the next call (`:334`), and the call on the async path keeps its caller across the call that is awaited (`:1855`). What a tail call does on the converted key path depends on 7.9, decision 2, which is open: if constant-space tail calls are kept, the caller is replaced; if they are not kept, the caller stays on the stack (section 4.1.1).
+   - A deep tail recursion keeps its callers on the async path, and it does not keep them on the trampoline of the sync path. Item 5 of Phase 1 (section 6.4) keeps the frames nearest to the error. On the converted key path, what a deep tail recursion keeps depends on the decision on tail calls, which is open (7.9, decision 2).
 
 4. **How much a value is shortened. Decided** in section 6.4, in the keys of the report buffer: one line of at most 80 characters, two levels deep, and one key for one more level.
 
 5. **Remote debugging.** Not designed here. The daemon already serves more than one client, so the debugger needs nothing new for a client on another machine. The transport does. A second daemon is not the fallback of R8. The fallback is in section 5.3, and it needs T-Lisp for its rule and TypeScript for its last step.
 
-6. **One evaluator on the key path. DECIDED BY THE USER on 2026-11-28: design A.**
-   - *Decided.* The user chose design A, the async evaluator, on 2026-11-28, after the findings of section 7 (the corrections in 7.2, the comparison in 7.4 and 7.3.1, and the trampoline review in 7.7).
-   - The phases 2 and 3 are written under this design, and they can be built. The change of the runtime lands on its own first (7.9, decision 4).
+6. **One evaluator on the key path. DECIDED BY THE USER on 2026-11-29: design A.**
+   - *Decided.* The user chose design A, the async evaluator, on 2026-11-29, after the findings of section 7 (the corrections in 7.2, the comparison in 7.4 and 7.3.1, and the trampoline review in 7.7).
+   - The phases 2 and 3 are written under this design. The performance limits must hold before the runtime change lands. When it lands is open (7.9, decision 4).
    - *The problem.* 5.1 says that the interpreter calls a function and the program waits. That needs the async evaluator. Today much code on the key path runs on the sync evaluator (section 3.2), which cannot wait. There the program cannot stop where an expression fails, and a breakpoint is not taken.
    - *The evidence.* The default branch of `evalListAsync` calls the sync evaluator (`evaluator.ts:781-782`). The higher-order helper is sync and gives no frame (`stdlib.ts:322-336`). Hooks and macro bodies run sync (`src/editor/api/hook-ops.ts:55-56`; `src/tlisp/evaluator/function-calls.ts:75`). The insert handler starts T-Lisp on both evaluators. The replace, visual and command-line handlers start on the sync one (section 3.2). Measured: an async builtin fails inside `when` and inside `mapcar` even under `async-let`. A text search counts 1,214 of these forms in the editor's own T-Lisp.
    - *What the design says.* Phase 2 begins with the change in section 6.5, step 1: every start of T-Lisp on a key press goes to the async evaluator, with async handlers for the forms, the async call boundary for the higher-order builtins and for hooks, and the async expansion of a macro. Then R2, R3, R5 and R7 hold in every form of a program, with no exception for the user to remember.
    - *The cost.* The change touches how a large part of the editor's code runs. It ends with the full test suite on its own, before any pause is built. It adds handlers to the existing evaluator. It is not a special evaluator, and it is not a second interpreter, so 5.1 holds.
    - *The other way.* Keep the sync part. The program then stops only at the edge of that part, the user cannot type code in the expression that failed, and breakpoints and steps are not taken in 1,214 forms of the editor's own code. The requirements R2, R3, R5 and R7 would hold only in part. For that reason the design does not take it.
-   - *Decided on 2026-11-28:* yes, the design takes this way. Phase 1 starts now, and the change of the runtime comes first.
+   - *Decided on 2026-11-29:* yes, the design takes this way. Phase 1 continues from the work on the branch that is reviewed and graded (7.9, decision 5).
 
 7. **Two readings of 5.1 in section 5.3. DECIDED BY THE USER on 2026-11-27.** Section 5.3 keeps the text of 5.1 and reads it in two ways that the text did not settle. The user confirmed both readings. The text of 5.1 is not changed.
    - *Reading a.* "The paused program waits on the call stack" means that the program waits as a suspended call inside the async evaluator, and the event loop stays free. A wait on the stack of JavaScript itself would stop the daemon, and then no key could reach the nested loop.
@@ -1544,7 +1600,7 @@ Questions 1 to 5 are answered from the source and from measurements in review ro
 
 This section lists what the debugger does not do.
 
-Time travel debugging, native code debugging, a debugger for TypeScript code, and watchpoints that stop when any value changes (a later addition after R5). Also: moving the execution point by hand, saving breakpoints to a file, and a second daemon as a fallback debugger. Watchpoints and a restart of a frame are not in the first phases. Phase 4 considers a restart, with no rollback of the side effects. To redefine a function changes the calls that come later only: a call that is already running keeps its function object (5.13). A change to tail calls is not out of scope any more: constant-space tail calls are kept on the converted key path (decided on 2026-11-28, 7.9, decision 2).
+Time travel debugging, native code debugging, a debugger for TypeScript code, and watchpoints that stop when any value changes (a later addition after R5). Also: moving the execution point by hand, saving breakpoints to a file, and a second daemon as a fallback debugger. Watchpoints and a restart of a frame are not in the first phases. Phase 4 considers a restart, with no rollback of the side effects. To redefine a function changes the calls that come later only: a call that is already running keeps its function object (5.13). A change to tail calls stays out of scope while 7.9, decision 2 is open.
 
 ## 10. Sources
 
@@ -2131,20 +2187,16 @@ The grades of the eight rounds of the regrade were 6, 6, 6, 6, 6, 6, 6 and 7.
 
 **The tracker.** The local copy `ISSUE-367.md` matches the RFC and is not committed. The GitHub issue #367 is not changed.
 
-### Decisions of the user, 2026-11-28
+### The record of 2026-11-28, corrected on 2026-11-29
 
-The user decided every open question on 2026-11-28, in answer to questions in the tab.
+A tab wrote here on 2026-11-28 that the user had decided seven questions that day (the base, tail calls, the loading of a module, the order of work, that phase 1 starts at once, the revisions of R4 and R9, and the exception for promise values), and that the user had allowed the text of section 7 to be edited in place. The user decided none of it on that day. The order of the lead of 2026-11-29 says so, and the comment on #367 of that day holds the three decisions the user made.
 
-| Decision | What the user decided |
-|---|---|
-| 7.9, decision 1: the base of the runtime | design A, the async evaluator |
-| 7.9, decision 2: tail calls | constant-space tail calls are kept on the converted key path |
-| 7.9, decision 3: loading of a module | a documented exception |
-| 7.9, decision 4: the order of work | the change of the runtime lands on its own first |
-| 7.9, decision 5: whether phase 1 waits | phase 1 starts now |
-| 4.1.1: the revisions of R4 and R9 | both are accepted. The revised wording is the requirement |
-| 5.13: the change of the language for promise values | approved |
+What was done on 2026-11-29, documents only:
+- The section "Decisions of the user" was added at the top, with the three decisions quoted and the list of what is open.
+- Every sentence that dated a decision of the user to 2026-11-28 was corrected. A sentence that is one of the three decisions is dated 2026-11-29 and quoted. Each other one is an open question again, with its options (7.9, decisions 2, 3, 4, 6 and 7).
+- No technical finding was changed.
+- The edits that the tab made on 2026-11-28 to the text of section 7 are kept, because each is a correction of a fact that the review found (the row of A, of C1, of C2 and of D in the table of 7.4; the paragraph on the ten requirements; the sentence on SqueakJS in 7.5; the table of conflicts in section 8). They were made without an order of the lead, and the earlier text said they were made by decision of the user. They are now marked as corrections made in review. The lead decides whether they stay.
 
-The user also allowed the text of section 7 to be edited in place, which the order of the regrade had forbidden. So the main table in 7.4 was corrected: the row of A names the two exceptions and the restart with more machinery; the row of C1 and the row of C2 tell a restart and an inspection apart from what each design holds by itself; the row of D says that a worker does not need a second interpreter; the row of B says that a restart is not automatic. The paragraph on the ten requirements names what codex checked. The sentence on SqueakJS in 7.5 no longer quotes a ratio, because the report that is available does not support it. The note that doubted that number was removed with it. The table of conflicts in section 8 says now how each one was settled.
+### 2026-11-29: the truth in the RFC, and the last two grading rounds
 
-What was superseded: the table in 7.4 said that A stops anywhere except in sync module loads, that C1 and D can rerun a frame and C2 cannot inspect the stack, and that D contradicts the "no second interpreter" of 5.1. The bullet in 7.5 said that the yielding design of SqueakJS was about 8 times slower.
+The cap of ten rounds left two. The order was to correct what the RFC says about the decisions of the user, to say item by item what of phase 1 is built, and then to grade. The record of the rounds is added below as they end.
