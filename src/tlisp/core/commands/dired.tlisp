@@ -133,10 +133,12 @@ rows (coach r7 finding 1). nil when DIR cannot be read."
 
 (defun dired (&optional path)
   "Open a directory listing (RFC-041 #360 phase 1).
-With PATH, list it — a relative PATH counts from the directory of the
-current buffer (#374). Without one, list the directory of the current
-buffer: the folder of its file (a bare file name lives in the process
-cwd), or the process working directory when the buffer has no file.
+With PATH, list it as it is given (#374, the user's decision on F9: a
+relative path passed by code counts from the process working folder;
+what the user types on the command line is resolved by the command
+line). Without one, list the directory of the current buffer: the folder of its file (a bare file name lives in
+the process cwd), or the process working directory when the buffer has
+no file.
 The target is made canonical by the SYSTEM (file-canonical-path): a
 link is followed before `..` is taken, so a path that goes through a
 link and `..` lists the folder it names (file-realpath folds `..` by
@@ -144,9 +146,7 @@ hand and listed another folder — #374). / stays /.
 The listing buffer is read-only with dired-mode active; q returns to
 the previous buffer."
   (interactive)
-  (let ((raw (if path
-               (funcall "file-expand-path" path (funcall "buffer-default-directory"))
-               (funcall "buffer-default-directory"))))
+  (let ((raw (or path (funcall "buffer-default-directory"))))
     (let ((dir (file-canonical-path raw)))
       (if (or (string= dir "") (not (dired-real-directory-p dir)))
         (message (concat "dired: cannot read " raw))
@@ -565,8 +565,9 @@ command, prefilled with the listing's directory)."
 
 (defun dired-mkdir-accept (path)
   "mkdir accept: run the #359 worker, refresh, then show the RESULT
-(the refresh must not overwrite it — coach r7 finding 3)."
-  (let ((res (funcall "mkdir-do" path)))
+(the refresh must not overwrite it — coach r7 finding 3). PATH was typed
+by the user: a relative name counts from the LISTED folder (#374)."
+  (let ((res (funcall "mkdir-do" (funcall "file-expand-path" path (buffer-default-directory)))))
     (if (string= (buffer-current) "*Dired*") (dired-refresh) t)
     (message (if (stringp res) res "mkdir: done"))))
 

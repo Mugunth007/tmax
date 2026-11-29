@@ -4,24 +4,18 @@
           save-some-candidate-p save-some-name-of save-some-build-queue
           save-some-yes-no-table save-some-accept save-some-prompt-next)
 
-;; The directory of the current buffer (buffer-default-directory) — the rule of #374.
-(require-module editor/completion/file-table)
-
 ;; Per-buffer mtime tracking for concurrent-modification detection (#65/BUG-55).
 (defvar saved-modtimes (hashmap))
 
 (defun save-buffer (&optional filename force)
   "Save current buffer to its associated file. Refuses if the file changed
 on disk since open/last save — pass t as the second arg to force (:w!).
-With FILENAME (save-as), a relative name is made absolute against the
-directory of the current buffer first (#374): the file is saved next to
-the buffer's file — in the process working folder when the buffer has no
-file — and the buffer is named by the absolute path. A name that starts
-with / or with ~ is used as given."
+FILENAME (save-as) is a path passed by code: a relative one counts from
+the process working folder, as it always did (#374, the user's decision
+on F9: only what the user types is resolved against the directory of the
+current buffer)."
   (interactive)
-  (let ((path (if filename
-                (funcall "file-expand-path" filename (funcall "buffer-default-directory"))
-                (buffer-filename))))
+  (let ((path (or filename (buffer-filename))))
     (unless path
       (message "Buffer has no associated file")
       (return-from save-buffer))

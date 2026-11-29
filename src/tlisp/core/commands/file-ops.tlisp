@@ -4,7 +4,7 @@
           rename-file rename-file-accept rename-file-dest-accept rename-file-do
           copy-file copy-file-accept copy-file-dest-accept copy-file-do
           delete-directory delete-directory-accept delete-directory-confirm-accept delete-directory-do
-          file-ops-yes-no-table file-ops-destructive-p)
+          file-ops-yes-no-table file-ops-destructive-p file-ops-typed-path)
 
 ;; file-ops.tlisp — interactive file management (RFC-041). mkdir (#359)
 ;; established the shared shape: a defun with (interactive), an optional path
@@ -56,17 +56,27 @@ reported, not treated as an error."
       "mkdir-history"
       "mkdir-accept")))
 
+(defun file-ops-typed-path (path)
+  "A path the USER typed at a prompt, made absolute against the directory
+of the current buffer (#374). Only what the user types is resolved (the
+user's decision on F9): a relative path passed by CODE counts from the
+process working folder, as it always did. Joined as typed — nothing is
+folded (file-expand-path)."
+  (funcall "file-expand-path" path (funcall "buffer-default-directory")))
+
 (defun mkdir-accept (path)
-  "Minibuffer accept handler: create PATH."
-  (mkdir-do path))
+  "Minibuffer accept handler: create PATH — typed by the user, so it
+counts from the directory of the current buffer."
+  (mkdir-do (file-ops-typed-path path)))
 
 (defun mkdir-do (path)
   "Create PATH (recursive) and report on the status line.
-A relative PATH counts from the directory of the current buffer (#374).
-file-mkdir returns t on success and nil on failure (#359 gave the
+A relative PATH counts from the process working folder (#374: a path
+passed by code is not resolved against the buffer's directory; the
+prompt's accept does that). file-mkdir returns t on success and nil on failure (#359 gave the
 primitive honest returns); an existing path short-circuits with its own
 message before the call."
-  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
+  (let ((target path))
     (cond
       ((string= target "")
         (message "mkdir: empty path"))
@@ -102,8 +112,9 @@ then asks for confirmation before deleting. ~ expands to $HOME."
       "delete-file-accept")))
 
 (defun delete-file-accept (path)
-  "Minibuffer accept handler: open the delete confirm for PATH."
-  (delete-file-confirm path))
+  "Minibuffer accept handler: open the delete confirm for PATH — typed
+by the user, so it counts from the directory of the current buffer."
+  (delete-file-confirm (file-ops-typed-path path)))
 
 (defun delete-file-confirm (path)
   "Open the literal confirm for deleting PATH — unless PATH resolves
@@ -111,20 +122,18 @@ to a protected tree (coach r3: the same canonical guard
 delete-directory applies, so a symlink to $HOME or the cwd is refused
 here too, before any prompt). Coach r10: the prompt is FREE-FORM
 (read-from-minibuffer) — only the exact string \"yes\" authorizes;
-completion must not turn \"y\" into \"yes\". A relative PATH counts from
-the directory of the current buffer (#374). The question opens with an
+completion must not turn \"y\" into \"yes\". The question opens with an
 EMPTY input, as in Emacs yes-or-no-p (HELP2, the user's decision 7):
 Enter on the empty input cancels."
-  (let ((path (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
-    (if (file-ops-destructive-p path)
-      (message (concat "delete-file: refusing to delete protected path " path))
-      (progn
-        (setq delete-file-pending-path path)
-        (read-from-minibuffer
-          (concat "Delete " path "? Type yes to confirm: ")
-          ""
-          "file-ops-history"
-          "delete-file-do")))))
+  (if (file-ops-destructive-p path)
+    (message (concat "delete-file: refusing to delete protected path " path))
+    (progn
+      (setq delete-file-pending-path path)
+      (read-from-minibuffer
+        (concat "Delete " path "? Type yes to confirm: ")
+        ""
+        "file-ops-history"
+        "delete-file-do"))))
 
 (defun delete-file-do (answer)
   "Confirm accept handler: delete the pending path on \"yes\".
@@ -173,8 +182,9 @@ destination. ~ expands to $HOME in both."
       "rename-file-accept")))
 
 (defun rename-file-accept (source)
-  "Minibuffer accept handler: prompt for the destination of SOURCE."
-  (rename-file-dest-prompt source))
+  "Minibuffer accept handler: prompt for the destination of SOURCE —
+typed by the user, so it counts from the directory of the current buffer."
+  (rename-file-dest-prompt (file-ops-typed-path source)))
 
 (defun rename-file-dest-prompt (source)
   "Open the destination prompt for renaming SOURCE."
@@ -192,16 +202,17 @@ destination. ~ expands to $HOME in both."
   "Destination accept handler: rename the pending source to DEST."
   (let ((source rename-file-pending-source))
     (setq rename-file-pending-source nil)
-    (rename-file-do source dest)))
+    (rename-file-do source (file-ops-typed-path dest))))
 
 (defun rename-file-do (source dest)
   "Rename SOURCE to DEST and report. file-rename signals errors
 (EACCES, missing source, existing destination); the condition-case
 turns them into a visible status-line message. A relative SOURCE or
-DEST counts from the directory of the current buffer (#374)."
-  (let ((dir (funcall "buffer-default-directory")))
-    (let ((source (funcall "file-expand-path" source dir))
-          (dest (funcall "file-expand-path" dest dir)))
+DEST counts from the process working folder (#374: a path passed by
+code is not resolved against the buffer's directory; the prompts'
+accepts do that)."
+  (let ((source source)
+        (dest dest))
       (cond
         ((or (string= source "") (string= dest ""))
           (message "rename-file: empty path"))
@@ -221,7 +232,7 @@ DEST counts from the directory of the current buffer (#374)."
               (file-rename source dest)
               (message (concat "Renamed " source " to " dest)))
             (error (e)
-              (message (concat "rename-file: failed to rename " source)))))))))
+              (message (concat "rename-file: failed to rename " source))))))))
 
 (defvar copy-file-pending-source nil
   "The source awaiting copy-file's destination prompt (ADR-0168).")
@@ -242,8 +253,9 @@ destination. ~ expands to $HOME in both."
       "copy-file-accept")))
 
 (defun copy-file-accept (source)
-  "Minibuffer accept handler: prompt for the destination of SOURCE."
-  (copy-file-dest-prompt source))
+  "Minibuffer accept handler: prompt for the destination of SOURCE —
+typed by the user, so it counts from the directory of the current buffer."
+  (copy-file-dest-prompt (file-ops-typed-path source)))
 
 (defun copy-file-dest-prompt (source)
   "Open the destination prompt for copying SOURCE."
@@ -261,15 +273,16 @@ destination. ~ expands to $HOME in both."
   "Destination accept handler: copy the pending source to DEST."
   (let ((source copy-file-pending-source))
     (setq copy-file-pending-source nil)
-    (copy-file-do source dest)))
+    (copy-file-do source (file-ops-typed-path dest))))
 
 (defun copy-file-do (source dest)
   "Copy SOURCE to DEST and report. file-copy returns an honest
 boolean (#361 fixed the swallowed sync-path failures). A relative SOURCE
-or DEST counts from the directory of the current buffer (#374)."
-  (let ((dir (funcall "buffer-default-directory")))
-    (let ((source (funcall "file-expand-path" source dir))
-          (dest (funcall "file-expand-path" dest dir)))
+or DEST counts from the process working folder (#374: a path passed by
+code is not resolved against the buffer's directory; the prompts'
+accepts do that)."
+  (let ((source source)
+        (dest dest))
       (cond
         ((or (string= source "") (string= dest ""))
           (message "copy-file: empty path"))
@@ -282,7 +295,7 @@ or DEST counts from the directory of the current buffer (#374)."
         ((file-copy source dest)
           (message (concat "Copied " source " to " dest)))
         (t
-          (message (concat "copy-file: failed to copy " source)))))))
+          (message (concat "copy-file: failed to copy " source))))))
 
 ;; ── delete-directory (#361 tier 2, guarded) ───────────────────────────
 
@@ -402,8 +415,9 @@ never its target tree."
       "delete-directory-accept")))
 
 (defun delete-directory-accept (path)
-  "Minibuffer accept handler: run the checks for deleting PATH."
-  (delete-directory-check path))
+  "Minibuffer accept handler: run the checks for deleting PATH — typed
+by the user, so it counts from the directory of the current buffer."
+  (delete-directory-check (file-ops-typed-path path)))
 
 (defun delete-directory-check (path)
   "Guard PATH, then open the confirm stating what will be removed.
@@ -412,10 +426,10 @@ The OPERAND is the user's path with trailing separators stripped
 its target); realpath forms feed only the safety guard. Every case
 confirms (r2 finding 2): symlink, empty directory, or tree. A
 non-directory operand reports visibly instead of crashing on read-dir
-(r1 finding 3). A relative PATH counts from the directory of the current
-buffer (#374)."
-  (let ((p (file-ops-strip-trailing-slashes
-             (funcall "file-expand-path" path (funcall "buffer-default-directory")))))
+(r1 finding 3). A relative PATH counts from the process working folder
+(#374: a path passed by code is not resolved against the buffer's
+directory; the prompt's accept does that)."
+  (let ((p (file-ops-strip-trailing-slashes path)))
     (cond
       ((string= p "")
         (message "delete-directory: empty path"))

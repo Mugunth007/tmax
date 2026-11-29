@@ -88,17 +88,20 @@ substitute/Dired/execute policy."
       ((or (string= line "q") (string= line "q!") (string= line "quit"))
        (editor-quit))
       ;; :e <file> / :edit <file> — open a file (was a TS TODO stub). #60 / BUG-49.
+      ;; :e <file> — the name was typed by the user: a relative one counts
+      ;; from the directory of the current buffer (#374, the user's decision
+      ;; on F9: only what the user types is resolved against it).
       ((string-match "^e[ \t]+(.+)$" line)
-       (open-file (match-string 1)))
+       (open-file (funcall "file-ops-typed-path" (match-string 1))))
       ((string-match "^edit[ \t]+(.+)$" line)
-       (open-file (match-string 1)))
-      ;; :dired            — open the current directory.
+       (open-file (funcall "file-ops-typed-path" (match-string 1))))
+      ;; :dired            — open the current directory: the directory of the
+      ;; current buffer (the working folder when the buffer has no file).
       ((string= line "dired")
-       (dired "."))
-      ;; :dired <dir>      — open the given directory.
+       (dired))
+      ;; :dired <dir>      — open the given directory (typed by the user).
       ((string-match "^dired[ \t]+(.+)$" line)
-       (let ((dir (match-string 1)))
-         (dired (or dir "."))))
+       (dired (funcall "file-ops-typed-path" (or (match-string 1) "."))))
       ;; :bd / :bdelete [name] — kill a buffer (SPEC-071). With no argument
       ;; kills the current buffer; with a name kills that buffer. kill-buffer
       ;; lives in editor/commands/buffers (sibling module), so funcall resolves

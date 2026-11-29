@@ -21,34 +21,36 @@ path; the prompt starts in the directory of the current buffer (#374)."
       "find-file-accept")))
 
 (defun find-file-accept (path)
-  "Minibuffer accept handler: open the chosen PATH."
-  (find-file-open path))
+  "Minibuffer accept handler: open the chosen PATH. It was typed by the
+user, so a relative path is made absolute against the directory of the
+current buffer first (#374): the buffer name and :w are unambiguous."
+  (find-file-open (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
 
 (defun find-file-open (path)
-  "Open PATH into a buffer. A relative PATH is made absolute against the
-directory of the current buffer first (#374), so the buffer name and :w
-are unambiguous; a PATH that starts with / or with ~ is used as given."
-  (let ((target (funcall "file-expand-path" path (funcall "buffer-default-directory"))))
-    (let ((content (read-file-content target)))
-      (if content
-        (progn
-          (buffer-create target)
-          (buffer-switch target)
-          (cursor-move 0 0)
-          (set-buffer-filename target)
-          (buffer-insert content)
-          (cursor-move 0 0)
-          (set-buffer-modified-p false)
-          (major-mode-auto-detect)
-          (message (concat "Opened " target)))
-        (progn
-          (buffer-create target)
-          (buffer-switch target)
-          (cursor-move 0 0)
-          (set-buffer-filename target)
-          (set-buffer-modified-p false)
-          (major-mode-auto-detect)
-          (message (concat "New file " target)))))))
+  "Open PATH into a buffer, as PATH is given (#374, the user's decision
+on F9: only what the user types is resolved against the directory of the
+current buffer — the prompts' accepts do that). A relative PATH passed
+by code counts from the process working folder, as it always did."
+  (let ((content (read-file-content path)))
+    (if content
+      (progn
+        (buffer-create path)
+        (buffer-switch path)
+        (cursor-move 0 0)
+        (set-buffer-filename path)
+        (buffer-insert content)
+        (cursor-move 0 0)
+        (set-buffer-modified-p false)
+        (major-mode-auto-detect)
+        (message (concat "Opened " path)))
+      (progn
+        (buffer-create path)
+        (buffer-switch path)
+        (cursor-move 0 0)
+        (set-buffer-filename path)
+        (set-buffer-modified-p false)
+        (major-mode-auto-detect)
+        (message (concat "New file " path))))))
 
 ;; find-file-read-only — open a file into a read-only buffer (view without editing).
 ;; Composes find-file-open (which establishes the buffer + filename association, the
@@ -72,8 +74,10 @@ reversible: (buffer-set-read-only nil) re-enables editing."
   (buffer-set-read-only t))
 
 (defun find-file-read-only-accept (path)
-  "Minibuffer accept handler for find-file-read-only: open PATH read-only."
-  (find-file-open path)
+  "Minibuffer accept handler for find-file-read-only: open PATH
+read-only. It was typed by the user, so a relative path is made absolute
+against the directory of the current buffer first (#374)."
+  (find-file-open (funcall "file-expand-path" path (funcall "buffer-default-directory")))
   (buffer-set-read-only t))
 
 ;; insert-file — read another file's contents and insert them into the CURRENT
