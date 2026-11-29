@@ -682,7 +682,7 @@ Each question gives its options. The recommendation is marked "proposed". None i
 - I did not read `fikra/thread.tlisp`, `fikra/approvals.tlisp` and `fikra/checkpoint.tlisp` beyond the lines cited.
 - I did not read how the client draws several windows. §3.4 describes the rows the client writes and the split primitives.
 - I did not check that `buffer-append-to` and the other primitives that write into a buffer that is not the current one work from a callback in a daemon with a window attached. Risk 3 and its test are the first work of phase 1.
-- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29, in its worktree. It changed while this RFC was written: a second read of its §4.1.3, §4.5 and §4.9 was made before the first review. Its last commit when this line was written is `d608211c`, on the branch `rfc048-pipeline-as-program`. It is in writing: its names and shapes may change.
+- I did not read RFC-048 §6 (its risks and its questions). RFC-048 was read to the end of its §5, on 2026-11-29, in its worktree. It changed while this RFC was written: a second read of its §4.1.3, §4.5 and §4.9 was made before the first review, and a third read of its §4.5.4 and §4.9 before the fourth review. Its section numbers held. Its last commit when this line was written is `3ec5f109`, on the branch `rfc048-pipeline-as-program`. It is in writing: its names and shapes may change.
 - I did not read RFC-020 and RFC-017 beyond their lines in `docs/rfcs/index.md`.
 - I did not reproduce the check of RFC-042 that claude and codex run in a terminal of tmax.
 - I did not check which keys the configuration of the user binds. Question 9 rests on a search of `src/tlisp/core`.
