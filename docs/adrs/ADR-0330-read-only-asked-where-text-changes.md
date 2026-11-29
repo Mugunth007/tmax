@@ -35,12 +35,16 @@ would have left the next primitive open in the same way.
    that buffer is the one shown: the log of `*Messages*` is written
    whatever buffer is displayed), and the code that renders a generated
    buffer keeps lifting it around its own write.
-5. **One operator asks before it touches anything else.** A paste from a
-   named register swaps the unnamed register for the named one, pastes,
+5. **Two operators ask before they touch anything else.** A paste from
+   a named register swaps the unnamed register for the named one, pastes,
    and swaps back. A refused paste would leave the swap in place — and
    the register prefix pending for the next command. So `vim-paste-after`
    and `vim-paste-before` take the prefix, then ask `buffer-read-only-p`,
-   then swap. The primitive still asks: it is the one every other caller
+   then swap. In the same way `vim-change-line-range` (`S`, `cc`, `cG`)
+   puts the line into the unnamed register before it changes the line:
+   asked only by the primitive, a refused `S` left the text as it was and
+   replaced the register — the text yanked before was lost. It asks
+   first. The primitives still ask: they are the ones every other caller
    has.
 6. **The dired primitives ask like the others.** They write whichever
    buffer is current, so a caller could write any read-only buffer

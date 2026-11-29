@@ -57,6 +57,7 @@ const ROWS: Row[] = [
   { name: "dw", keys: ["d", "w"] },
   { name: "~ (toggle case)", keys: ["~"] },
   { name: "S (substitute line)", keys: ["S"] },
+  { name: "cc (change line)", keys: ["c", "c"] },
   { name: ">> (indent line)", keys: [">", ">"] },
   { name: "<< (outdent line)", keys: ["<", "<"], text: INDENTED },
   { name: "r + a character", keys: ["r", "x"] },
@@ -304,9 +305,10 @@ describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
 });
 
 describe("#341 — the state a refusal leaves behind", () => {
-  /** Mode, cursor and text of the editor, as one string. */
+  /** Mode, cursor, text, the unnamed register and register `a` of the editor, as one string. */
   const state = (ed: Editor): string =>
-    `${str(ed, "(editor-mode)")} ${str(ed, "(cursor-line)")}:${str(ed, "(cursor-column)")} ${JSON.stringify(text(ed))}`;
+    `${str(ed, "(editor-mode)")} ${str(ed, "(cursor-line)")}:${str(ed, "(cursor-column)")} ${JSON.stringify(text(ed))}`
+    + ` unnamed=${JSON.stringify(str(ed, UNNAMED_REGISTER))} a=${JSON.stringify(str(ed, '(get-register "a")'))}`;
 
   /** A row whose last keys are typed AFTER the refused operator (`typedAfter` is the number of keys the operator has). */
   type RefusedRow = Row & { typedAfter?: number };
@@ -320,6 +322,7 @@ describe("#341 — the state a refusal leaves behind", () => {
     { name: "C", keys: ["C"] },
     { name: "S", keys: ["S"] },
     { name: "s", keys: ["s"] },
+    { name: "cc", keys: ["c", "c"] },
     { name: "3D", keys: ["3", "D"] },
     { name: "2J", keys: ["2", "J"] },
     { name: "3~", keys: ["3", "~"] },
@@ -335,6 +338,9 @@ describe("#341 — the state a refusal leaves behind", () => {
       // Two editors: one gets the refused keys, the other none.
       const refused = await editorFor(row, true);
       const untouched = await editorFor(row, true);
+      // Register `a` holds something of its own: a register prefix left by the refused command
+      // would send the next `x` into it instead of the unnamed register.
+      for (const ed of [refused, untouched]) executeTlisp(ed, '(set-register "a" "named")');
       const operator = row.keys.slice(0, row.typedAfter ?? row.keys.length);
       for (const key of operator) await refused.handleKey(key);
       expect(String(refused.getState().statusMessage ?? ""), row.name).toContain("read-only");
@@ -351,13 +357,39 @@ describe("#341 — the state a refusal leaves behind", () => {
     }
   });
 
+  test("cG is refused and the unnamed register is as it was; the cursor is where the operator would have acted", { timeout: 60_000 }, async () => {
+    // `c` with a motion goes the way every operator with a motion goes: the cursor is put
+    // where the operator would act, then the operator runs. On a read-only buffer it is
+    // refused there — the same line, its first column. So cG is not in the test above
+    // (which compares the cursor too); its register is compared here.
+    const ed = await createStartedEditor(TEXT);
+    // Something else was yanked before: the second line.
+    executeTlisp(ed, "(cursor-move 1 0)");
+    for (const key of ["y", "y"]) await ed.handleKey(key);
+    const unnamed = str(ed, UNNAMED_REGISTER);
+    expect(unnamed).toBe("world\n");
+    executeTlisp(ed, "(cursor-move 0 1)");
+    executeTlisp(ed, '(set-register "a" "named")');
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    for (const key of ["c", "G"]) await ed.handleKey(key);
+    expect(text(ed)).toBe(TEXT);
+    expect(String(ed.getState().statusMessage ?? "")).toContain("read-only");
+    expect(str(ed, UNNAMED_REGISTER)).toBe(unnamed);
+    expect(str(ed, '(get-register "a")')).toBe("named");
+    expect(`${str(ed, "(cursor-line)")}:${str(ed, "(cursor-column)")}`).toBe("0:0");
+  });
+
   test("R enters replace mode on a read-only buffer and stays there: every character typed is refused, and the text and the cursor are as they were", { timeout: 60_000 }, async () => {
     // Measured. `cw`, `C`, `S` and `s` leave the editor in normal mode; `R` is the one
     // operator that enters its mode before the first character is refused.
     const ed = await createStartedEditor(TEXT);
     executeTlisp(ed, "(cursor-move 0 1)");
     executeTlisp(ed, "(buffer-set-read-only t)");
-    for (const key of ["R", "X", "Y", "Z"]) await ed.handleKey(key);
+    await ed.handleKey("R");
+    for (const key of ["X", "Y", "Z"]) {
+      await ed.handleKey(key);
+      expect(String(ed.getState().statusMessage ?? ""), `typed ${key}`).toContain("read-only");
+    }
     expect(text(ed)).toBe(TEXT);
     expect(str(ed, "(cursor-line)")).toBe("0");
     expect(str(ed, "(cursor-column)")).toBe("1");

@@ -314,19 +314,24 @@ vim-text-object-pending-p is true."
 
 (defun vim-change-line-range (count)
   "Change COUNT full lines, leaving one empty line in insert mode."
-  (let ((start (cursor-line)))
-    (let ((line-count (buffer-line-count)))
-      (let ((exclusive-end (min (+ start count) line-count)))
-        (let ((ends-before-eof (< exclusive-end line-count)))
-          (let ((end-line (if ends-before-eof exclusive-end (- line-count 1))))
-            (let ((end-column (if ends-before-eof 0 (length (buffer-line end-line)))))
-              (let ((deleted (buffer-get-range start 0 end-line end-column)))
-                (progn
-                  (set-register "\"" (if ends-before-eof deleted (concat deleted "\n")))
-                  (buffer-replace-range start 0 end-line end-column (if ends-before-eof "\n" ""))
-                  (cursor-move start 0)
-                  (editor-set-mode "insert")
-                  t)))))))))
+  (progn
+    ;; #341: asked before the register is written. The write below is refused by the
+    ;; primitive on a read-only buffer; asked only there, a refused S, cc or cG put
+    ;; the line into the unnamed register and the text yanked before was lost.
+    (if (buffer-read-only-p) (error "Buffer is read-only"))
+    (let ((start (cursor-line)))
+      (let ((line-count (buffer-line-count)))
+        (let ((exclusive-end (min (+ start count) line-count)))
+          (let ((ends-before-eof (< exclusive-end line-count)))
+            (let ((end-line (if ends-before-eof exclusive-end (- line-count 1))))
+              (let ((end-column (if ends-before-eof 0 (length (buffer-line end-line)))))
+                (let ((deleted (buffer-get-range start 0 end-line end-column)))
+                  (progn
+                    (set-register "\"" (if ends-before-eof deleted (concat deleted "\n")))
+                    (buffer-replace-range start 0 end-line end-column (if ends-before-eof "\n" ""))
+                    (cursor-move start 0)
+                    (editor-set-mode "insert")
+                    t))))))))))
 
 ;; ===========================================================================
 ;; SPEC-069 — generic operator × motion composition.

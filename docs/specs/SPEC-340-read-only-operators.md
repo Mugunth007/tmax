@@ -48,11 +48,14 @@ then act on the wrong row.
       command, so the next plain paste reads the unnamed register.
 - [ ] After a refused operator — with a count (`3D`, `2J`, `3~`, `2>>`,
       `3r x`, `2cw`, `3p`), with a register (`"a p`), or with a character
-      typed after it (`cw`, then `Z`) — text, mode and cursor are those of
-      an editor that never got the keys, and the next command gets no
-      count, no operator and no register from it. `R` enters replace mode
-      and stays there; every character typed is refused, and text and
-      cursor are as they were.
+      typed after it (`cw`, then `Z`), and `S`, `cc`, `cG` — text, mode,
+      cursor and the registers are those of an editor that never got the
+      keys, and the next command gets no count, no operator and no
+      register from it. `S`, `cc` and `cG` put the line into the unnamed
+      register before they change it; they ask before that write (found
+      in the sixth grading round: a refused `S` replaced the register).
+      `R` enters replace mode and stays there; every character typed is
+      refused and says why, and text and cursor are as they were.
 - [ ] The code that renders a generated buffer still works: it lifts the
       flag around its own write (`buffer-set-read-only nil`, write,
       `buffer-set-read-only t`), and `buffer-append-to` still writes
