@@ -283,8 +283,9 @@ describe("#382 — a scrolled row with the » marker, and in a split screen", ()
     expect(block.char).toBe("x");
     // The cursor's character is the third of the content: cell 3 (the `«` is cell 0).
     expect(block.cell).toBe(3);
-    // (The hardware cursor is placed for a single window only: in a split screen the client adds
-    // the pane's place on the screen, as before. The block is what this test can check here.)
+    // (The hardware cursor is not checked here: `getCursorScreenOffset` places it for a single
+    // window only, and the client uses it as it is in a split screen too — a limitation that
+    // existed before this change. The block is what this test can check.)
   });
 });
 
