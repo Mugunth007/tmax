@@ -272,9 +272,12 @@ describe("item G: the question and the typed yes fit on one line of 40 columns",
   });
 
   test("guard: a prompt that fits is shown from its first character", { timeout: 30_000 }, async () => {
+    // Corrected for #374: a relative path is made absolute against the
+    // directory of the buffer when the confirm opens, so `x.txt` no longer
+    // gives a prompt that fits. An absolute path is used as given.
     const ed = await createStartedEditor("");
-    executeTlisp(ed, `(delete-file "x.txt")`);
+    executeTlisp(ed, '(delete-file "/x")');
     executeTlisp(ed, '(minibuffer-set-input "yes")');
-    expect(lineAt40(ed).startsWith("Delete x.txt? Type yes to confirm: yes")).toBe(true);
+    expect(lineAt40(ed).startsWith("Delete /x? Type yes to confirm: yes")).toBe(true);
   });
 });
