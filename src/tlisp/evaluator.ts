@@ -374,6 +374,18 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
   }
 
   /**
+   * The sync form of {@link captureAtVisit}, for the places that call
+   * {@link evalInternal} directly.
+   * @param result - The result of the visit
+   * @param expr - The expression that was visited
+   * @param env - The environment it was evaluated in
+   * @returns The same result, with its snapshot when it failed
+   */
+  private captureAtSyncVisit<R>(result: Either<EvalError, R>, expr: TLispValue, env: TLispEnvironment): Either<EvalError, R> {
+    return Either.isLeft(result) ? this.captureAtExpression(result, expr, env) : result;
+  }
+
+  /**
    * Take the snapshot of a failure at the visit of an expression on the async
    * path (RFC-043, Phase 1), for the places that call
    * {@link evalInternalAsync} directly. An error that has a snapshot already
@@ -549,22 +561,16 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
    * @returns Either with error or evaluated result or tail call
    */
   /**
-   * Evaluate one expression on the sync path (RFC-043, Phase 1). This is the
-   * boundary of a visit of an expression: an error that the expression makes
-   * gets its snapshot here first, so the failure location is the expression
-   * that failed, and not a form around it. An error that has a snapshot
-   * already is left alone.
+   * Evaluate one expression on the sync path. The places that call it
+   * directly, and not through {@link eval}, take the snapshot of a failure at
+   * their own visit ({@link captureAtSyncVisit}): a wrapper around this
+   * function cost one call for each expression visited.
    * @param expr - The expression
    * @param env - The environment of the expression
    * @param inTailPosition - Whether the expression is in tail position
-   * @returns The result, with its snapshot when it failed
+   * @returns The result
    */
   private evalInternal(expr: TLispValue, env: TLispEnvironment, inTailPosition: boolean = false): Either<EvalError, EvalResult> {
-    const result = this.evalInternalBody(expr, env, inTailPosition);
-    return Either.isLeft(result) ? this.captureAtExpression(result, expr, env) : result;
-  }
-
-  private evalInternalBody(expr: TLispValue, env: TLispEnvironment, inTailPosition: boolean = false): Either<EvalError, EvalResult> {
     switch (expr.type) {
       case "nil":
       case "boolean":
@@ -1041,9 +1047,9 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     const condition = conditionResult.right;
 
     if (isTruthy(condition)) {
-      return this.evalInternal(thenExpr, env, inTailPosition);
+      return this.captureAtSyncVisit(this.evalInternal(thenExpr, env, inTailPosition), thenExpr, env);
     } else {
-      return this.evalInternal(elseExpr, env, inTailPosition);
+      return this.captureAtSyncVisit(this.evalInternal(elseExpr, env, inTailPosition), elseExpr, env);
     }
   }
 
@@ -1142,7 +1148,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       const form = bodyForms[i]!;
       const isLast = i === bodyForms.length - 1;
       lastResult = isLast
-        ? this.evalInternal(form, letEnv, inTailPosition)
+        ? this.captureAtSyncVisit(this.evalInternal(form, letEnv, inTailPosition), form, letEnv)
         : this.eval(form, letEnv);
       if (Either.isLeft(lastResult)) return lastResult;
     }
@@ -1290,7 +1296,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       }
 
       try {
-        return this.evalInternal(body, callEnv, true);
+        return this.captureAtSyncVisit(this.evalInternal(body, callEnv, true), body, callEnv);
       } catch (e) {
         if (e instanceof FunctionReturn) return Either.right(e.value);
         throw e;
@@ -1516,7 +1522,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     for (const { condition, expression } of shape.right.clauses) {
       // Special case for 't' (always true) condition - commonly used as else clause
       if (condition.type === "symbol" && condition.value === "t") {
-        return this.evalInternal(expression, env, inTailPosition);
+        return this.captureAtSyncVisit(this.evalInternal(expression, env, inTailPosition), expression, env);
       }
 
       // Evaluate condition
@@ -1527,7 +1533,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
       // If condition is truthy, evaluate and return the expression
       if (isTruthy(conditionResult.right)) {
-        return this.evalInternal(expression, env, inTailPosition);
+        return this.captureAtSyncVisit(this.evalInternal(expression, env, inTailPosition), expression, env);
       }
     }
 
@@ -1924,8 +1930,9 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       return Either.left(macroResult.error);
     }
     if (macroResult.kind === "macro") {
-      // Evaluate the expanded form.
-      return this.evalInternal(macroResult.expanded, env, inTailPosition);
+      // Evaluate the expanded form. The macro call is the location of a
+      // failure of the expansion that has none of its own.
+      return this.captureAtSyncVisit(this.evalInternal(macroResult.expanded, env, inTailPosition), funcExpr, env);
     }
 
     if (inTailPosition) {
@@ -2642,7 +2649,7 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       lastResult = this.evalInternal(expr, env, isInTailPosition);
 
       if (Either.isLeft(lastResult)) {
-        return lastResult;
+        return this.captureAtSyncVisit(lastResult, expr, env);
       }
     }
 
