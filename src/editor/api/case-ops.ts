@@ -20,6 +20,7 @@ import { runModel, readModelField, type EditorModelAccess } from "./state-contex
 import { Either } from "../../utils/task-either.ts";
 import { validateArgsCount, validateBufferExists } from "../../utils/validation.ts";
 import { createBufferError, AppError } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 import { isWordChar, findWordEnd } from "./text-utils.ts";
 import { characterUnitsOf, columnAfterChars, columnBeforeChars, unitEndOf } from "../../core/character-units.ts";
 
@@ -44,6 +45,10 @@ export function createCaseOps(
   const getCursorColumn = (): number => runModel(access, readModelField("cursorPosition")).column;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   /**
@@ -66,6 +71,8 @@ export function createCaseOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const contentResult = buffer!.getContent();
     if (Either.isLeft(contentResult)) {
@@ -165,6 +172,8 @@ export function createCaseOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(buffer);
+    if (readOnly) return Either.left(readOnly);
 
     const contentResult = buffer!.getContent();
     if (Either.isLeft(contentResult)) {

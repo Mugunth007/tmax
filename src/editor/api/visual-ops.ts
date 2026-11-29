@@ -25,6 +25,7 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 import type { EditorSession } from "../functional/domain-state.ts";
 
 /**
@@ -303,6 +304,10 @@ export function createVisualOps(
       ));
     }
 
+    // #341: a read-only buffer is not changed, whatever the selection.
+    const readOnly = readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
+    if (readOnly) return Either.left(readOnly);
+
     // Normalize selection (ensure start <= end)
     const start = visualSelection.start.line < visualSelection.end.line ||
       (visualSelection.start.line === visualSelection.end.line &&
@@ -562,6 +567,10 @@ export function createVisualOps(
       ));
     }
 
+    // #341: a read-only buffer is not changed, whatever the selection.
+    const readOnly = readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
+    if (readOnly) return Either.left(readOnly);
+
     // Normalize selection
     const start = visualSelection.start.line < visualSelection.end.line ||
       (visualSelection.start.line === visualSelection.end.line &&
@@ -627,6 +636,10 @@ export function createVisualOps(
         'visual'
       ));
     }
+
+    // #341: a read-only buffer is not changed, whatever the selection.
+    const readOnly = readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
+    if (readOnly) return Either.left(readOnly);
 
     // Normalize selection
     const start = visualSelection.start.line < visualSelection.end.line ||

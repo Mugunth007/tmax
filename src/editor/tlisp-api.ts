@@ -32,6 +32,7 @@ import { runModel, type EditorModelAccess } from "./api/state-context.ts";
 import { createValidationError, AppError } from "../error/types.ts";
 import { registerContributions, type EditorAPIContribution } from "./api/registry.ts";
 import { createBufferOps } from "./api/buffer-ops.ts";
+import { readonlyBuffers } from "./api/buffer-readonly.ts";
 import { createConfirmationOps } from "./api/confirmation-ops.ts";
 import { createCursorOps } from "./api/cursor-ops.ts";
 import { createModeOps } from "./api/mode-ops.ts";
@@ -145,6 +146,13 @@ export function createEditorAPI(ctx: EditorAPIContext): Map<string, TLispFunctio
  * inside its factory because it depends on `ctx` members; it is not shared
  * across contributions.
  */
+/** The read-only buffers of the editor of `ctx`: the generated ones that are always read-only, and every buffer `buffer-set-read-only` named. */
+function readonlyBuffersOf(ctx: EditorAPIContext): Set<string> {
+  const names = readonlyBuffers(ctx.access.getModel().session);
+  for (const name of ['*Messages*', '*daemon*', '*Shell Output*', '*Async Output*', '*Tests*']) names.add(name);
+  return names;
+}
+
 function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
   return [
     // ── tmax runtime ───────────────────────────────────────────────────
@@ -255,7 +263,8 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
           (column) => { ctx.setCursorColumn(column); },
           (path: string) => { ctx.setCurrentFilename(path); },
           (modified: boolean) => ctx.setBufferModified?.(modified),
-          new Set(['*Messages*', '*daemon*', '*Shell Output*', '*Async Output*', '*Tests*']),
+          // #341: the read-only buffers of THIS editor. Every operator factory reaches the same set (buffer-readonly.ts).
+          readonlyBuffersOf(ctx),
           ctx.killBuffer,
           ctx.renameBuffer,
           ctx.buryBuffer,

@@ -27,6 +27,7 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 import type { EditorSession } from "../functional/domain-state.ts";
 
 /**
@@ -60,6 +61,10 @@ export function createChangeOps(
   const getCursorColumn = (): number => runModel(access, readModelField("cursorPosition")).column;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   /**
@@ -83,6 +88,8 @@ export function createChangeOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     // Get count (default to 1)
     let count = 1;
@@ -169,6 +176,8 @@ export function createChangeOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     // Get count (default to 1)
     let count = 1;
@@ -250,6 +259,8 @@ export function createChangeOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     // Get buffer content
     const contentResult = currentBuffer!.getContent();

@@ -18,6 +18,7 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 
 /**
  * WeakMap for storing indent rules keyed by buffer object reference.
@@ -80,6 +81,10 @@ export function createIndentOps(
   const getCursorLine = (): number => runModel(access, readModelField("cursorPosition")).line;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   /**
@@ -301,6 +306,8 @@ export function createIndentOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const rules = indentRulesByBuffer.get(currentBuffer!);
     if (!rules) {

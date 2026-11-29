@@ -21,6 +21,7 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 
 /**
  * T-Lisp function implementation that returns Either for error handling
@@ -62,6 +63,10 @@ export function createBufferOps(
   const getCursorColumn = (): number => runModel(access, readModelField("cursorPosition")).column;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const getCurrentFilename = (): string | undefined => runModel(access, readModelField("currentFilename"));
   const getBufferModified = (): boolean => runModel(access, readModelField("bufferModified")) ?? false;
   const api = new Map<string, TLispFunctionImpl>();
@@ -840,6 +845,8 @@ export function createBufferOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const lineNumber = lineArg.value as number;
     const targetColumn = colArg.value as number;

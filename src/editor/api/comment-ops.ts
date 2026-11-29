@@ -47,6 +47,7 @@ import {
   createBufferError,
   AppError,
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 
 /**
  * Per-major-mode comment-prefix table. Keyed on the major-mode name held at
@@ -135,6 +136,10 @@ export function createCommentOps(
   const getCursorLine = (): number => runModel(access, readModelField("cursorPosition")).line;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const getMode = (): string => runModel(access, readModelField("mode"));
   // The model's session.visual is plain state ({ selection: ... }); the live
   // accessor (session.visual.get) lives on the EditorSession runtime object
@@ -165,6 +170,8 @@ export function createCommentOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const line = getCursorLine();
     const lineResult = currentBuffer!.getLine(line);
@@ -243,6 +250,8 @@ export function createCommentOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     let startLine = Math.max(0, Math.floor(startArg.value as number));
     let endLine = Math.max(0, Math.floor(endArg.value as number));
@@ -315,6 +324,8 @@ export function createCommentOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     let startLine = Math.max(0, Math.floor(startArg.value as number));
     let endLine = Math.max(0, Math.floor(endArg.value as number));

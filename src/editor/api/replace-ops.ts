@@ -40,6 +40,8 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
+
 import type { Range } from "../../core/contracts/primitives.ts";
 
 /**
@@ -103,6 +105,10 @@ export function createReplaceOps(
   const getCursorLine = (): number => runModel(access, readModelField("cursorPosition")).line;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. Asked before the text of the current buffer changes.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   /**
@@ -269,6 +275,8 @@ export function createReplaceOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const range = {
       start: {
@@ -406,6 +414,8 @@ export function createReplaceOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const match = replaceState.matches[replaceState.currentIndex]!;
 
