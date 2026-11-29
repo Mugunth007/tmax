@@ -156,15 +156,15 @@ import type { KeyMapping } from "./key-resolution.ts";
 import { indentRulesByBuffer } from "./api/indent-ops.ts";
 
 /**
- * Core editor implementation
- */
-/**
  * The owner of the commands of an editor that has no frames of clients
  * (RFC-043, Phase 1): the single-process editor, or a command that was
  * started without a scope.
  */
 const SINGLE_OWNER = "editor";
 
+/**
+ * Core editor implementation
+ */
 export class Editor {
   private model: EditorModel;
   // #201 (BUG-84): the EditorAPIContext this editor created — getEditorState

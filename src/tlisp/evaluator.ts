@@ -1434,13 +1434,6 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
   }
 
   /**
-   * Evaluate defun special form
-   * Supports both 3-arg form (name params body) and 4-arg form (name params docstring body)
-   * @param elements - List elements
-   * @param env - Environment
-   * @returns Either with error or function symbol
-   */
-  /**
    * Where a form was written, for the definition location of a function
    * (RFC-043, Phase 1).
    * @param expr - The form
@@ -1453,6 +1446,13 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     return { line: span.start.line, column: span.start.column, ...(span.source ? { source: span.source } : {}) };
   }
 
+  /**
+   * Evaluate defun special form
+   * Supports both 3-arg form (name params body) and 4-arg form (name params docstring body)
+   * @param elements - List elements
+   * @param env - Environment
+   * @returns Either with error or function symbol
+   */
   private evalDefun(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {
     // CHORE-44 Change 4 AC4.1: shared form-shape validator.
     const shape = validateDefun(elements);

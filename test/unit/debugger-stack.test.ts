@@ -348,6 +348,12 @@ describe("RFC-043 phase 1: the snapshot is taken at the first boundary", () => {
     expect(diagnostic?.message).toBe("car requires a list argument");
     const snapshot = interpreter.getDebugState().getLastSnapshot();
     expect(frameNames(snapshot)).toEqual(["a", "car"]);
+    // The diagnostic that is made for an error without one names the
+    // expression that named the builtin that failed, at its offsets in the
+    // source. The offsets are the real ones.
+    const source = "(defun a (x) (+ 0 (car x))) (a 1)";
+    expect([diagnostic?.primarySpan?.start.offset, diagnostic?.primarySpan?.end.offset])
+      .toEqual([source.indexOf("car"), source.indexOf("car") + "car".length]);
   });
 });
 

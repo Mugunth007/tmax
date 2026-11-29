@@ -322,16 +322,6 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
   };
 
   /**
-   * Call a function from a higher-order builtin (RFC-043, Phase 1). The
-   * called function gets its own frame on the stack of the current
-   * evaluation, so an error inside it shows that function. An error that the
-   * function made comes back as it is, with its snapshot: the builtin does
-   * not make a new error that keeps only the message.
-   * @param callable - The function, or the symbol or string that names it
-   * @param args - The arguments of the call
-   * @returns The value of the call, or a Left when the function failed
-   */
-  /**
    * Call a callback of a promise (RFC-043, Phase 1). The callback gets its
    * own frame on the stack of the evaluation of the context while it runs.
    * The result is what the function returned, as it is.
@@ -367,6 +357,16 @@ export function registerStdlibFunctions(interpreter: TLispInterpreter): void {
     }
   };
 
+  /**
+   * Call a function from a higher-order builtin (RFC-043, Phase 1). The
+   * called function gets its own frame on the stack of the current
+   * evaluation, so an error inside it shows that function. An error that the
+   * function made comes back as it is, with its snapshot: the builtin does
+   * not make a new error that keeps only the message.
+   * @param callable - The function, or the symbol or string that names it
+   * @param args - The arguments of the call
+   * @returns The value of the call, or a Left when the function failed
+   */
   const call = (callable: TLispValue, args: TLispValue[]): Either<EvalError, TLispValue> => {
     const resolved = resolveCallable(callable);
     if (resolved.type !== "function") {

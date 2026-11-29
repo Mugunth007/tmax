@@ -353,6 +353,11 @@ export class DebugState {
     const failureSpan = input.expr
       ? getSourceSpan(input.expr) ?? null
       : input.failureSpan ?? null;
+    // A span names its own revision. One that does not name any gets the
+    // revision of the evaluation.
+    const located = failureSpan && evaluation.source && !failureSpan.source
+      ? { ...failureSpan, source: evaluation.source }
+      : failureSpan;
     let snapshot: FailureSnapshot;
     try {
       const frames = evaluation.ring.toArray();
@@ -374,11 +379,7 @@ export class DebugState {
         {
           evaluationId: evaluation.id,
           phase: input.phase ?? evaluation.phase,
-          // A span names its own revision. One that does not name any gets the
-          // revision of the evaluation.
-          failureSpan: failureSpan && evaluation.source && !failureSpan.source
-            ? { ...failureSpan, source: evaluation.source }
-            : failureSpan,
+          failureSpan: located ?? undefined,
           omitted: evaluation.omitted,
         },
       );
@@ -390,10 +391,11 @@ export class DebugState {
     if (error.diagnostic) {
       this.lastDiagnostic = error.diagnostic;
     } else {
+      // The diagnostic names the failure location, with its offsets.
       this.lastDiagnostic = createDiagnostic({
         code: snapshot.code ?? "TL4001",
         message: error.message,
-        ...(snapshot.failure ? { primarySpan: { start: { line: snapshot.failure.line, column: snapshot.failure.column, offset: 0 }, end: { line: snapshot.failure.line, column: snapshot.failure.column, offset: 0 } } } : {}),
+        ...(located ? { primarySpan: located } : {}),
         stack: evaluation.ring.toArray().map(toStackFrame),
       });
     }
