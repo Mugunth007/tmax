@@ -1,6 +1,6 @@
 # RFC-042: Agent-aware workspaces — the herdr-style layer (pre-fikra)
 
-**Status:** Proposed 2026-11-27. §3 was DECIDED by the user the same day (the two comments on #363 of 2026-11-27). Brought up to date with main at `51be0464` on 2026-11-30, on the words of the user: "update the herdr-like rfcs and issues according to the current codebase. add a 'herdr' tag to the related issues." No code of the decided layer is on main. No design decision of this RFC was taken on 2026-11-30; the one decision of that day is on the order of the work (§9). §10 has the record.
+**Status:** Proposed 2026-11-27. §3 was DECIDED by the user the same day (the two comments on #363 of 2026-11-27). Brought up to date with main at `51be0464` on 2026-11-30, on the words of the user: "update the herdr-like rfcs and issues according to the current codebase. add a 'herdr' tag to the related issues." No code of it is on main. No design decision of this RFC was taken on 2026-11-30; the decision of that day is on the order of the work (§9). §10 has the record.
 
 Every line number is from the worktree at `51be0464`. Paths are relative to its root. A file named by its name alone was named with its folder earlier in the same row or paragraph.
 
@@ -12,7 +12,7 @@ Each document named here exists on main at `51be0464`, under the path its link g
 
 ## 1. Problem
 
-tmax can already host agent TUIs (claude, codex) in a terminal. That was verified live on 2026-08-19 (`docs/specs/BUG-84-shell-mode-unusable.md:30`, `:33`). A fact corrected on 2026-11-30: that terminal is not a window among others. It takes the whole frame, under the status line (`src/client/tui-client.ts:75-86`).
+tmax can already host agent TUIs (claude, codex) in a terminal. That was verified live on 2026-08-19 (`docs/specs/BUG-84-shell-mode-unusable.md:30-32`, `:33-34`). A fact corrected on 2026-11-30: that terminal is not a window among others. It takes the whole frame, under the status line (`src/client/tui-client.ts:75-86`).
 
 What tmax cannot do is *supervise* them. There is no herdr-style surface where tabs are agent-aware (a state among idle, working, blocked, done and unknown at a glance). There is no call of the daemon for pane control: from outside the window, text reaches a terminal and its screen is read only through `eval` and the primitives of §2. And the workspace/tab hierarchy does not yet model "one tab = one agent session". This arc builds that oversight layer.
 
@@ -26,7 +26,7 @@ It was scoped as the step **before** the full fikra package: everything here (pa
 |---|---|---|
 | The pseudo-terminal | `src/core/pty.ts:75-89`: `spawn` uses `Bun.spawn({ terminal })`; the handle has `write`, `resize`, `kill`, `onOutput`, `onExit`, `pid` (`:14-29`) | Built |
 | The terminal manager, one per editor | `src/core/terminal-manager.ts:14-21` (a terminal is an id, its PTY, its screen, its scrollback, its parser and an `alive` flag); created at `src/editor/tlisp-api.ts:2358` | Built |
-| What a user can do in a terminal | `SPC !` or `M-x shell-start` starts one (`src/tlisp/core/commands/shell.tlisp:12-20`, `:41`). Only `$SHELL` is spawned, in a folder given or that of the editor (`src/editor/api/shell-ops.ts:29-40`, `src/core/terminal-manager.ts:57-63`). Every key goes to the child as bytes (`src/editor/handlers/terminal-handler.ts:13-57`, `:86-91`); `PageUp` and `PageDown` go to the child too (`:26-27`). `C-\` returns to the normal mode (`:67-71`; `shell.tlisp:22-27`) and the process goes on running. The PTY follows the size of the editor (`src/editor/editor.ts:3771-3774`) | Built. One terminal is active at a time (`shell.tlisp:8-10`); `SPC !` again starts a new one (`shell.tlisp:16`), and nothing in `src/tlisp` sets `*active-terminal*` again to one left before |
+| What a user can do in a terminal | `SPC !` or `M-x shell-start` starts one (`src/tlisp/core/commands/shell.tlisp:12-20`, `:41`). Only `$SHELL` is spawned, in a folder given or that of the editor (`src/editor/api/shell-ops.ts:29-40`, `src/core/terminal-manager.ts:57-63`). Text and every key the handler knows go to the child as bytes (`src/editor/handlers/terminal-handler.ts:13-57`, `:86-91`); a key it does not know is dropped. `PageUp` and `PageDown` go to the child too (`:26-27`). `C-\` returns to the normal mode (`:67-71`; `shell.tlisp:22-27`) and the process goes on running. The PTY follows the size of the editor (`src/editor/editor.ts:3771-3774`) | Built. One terminal is active at a time (`shell.tlisp:8-10`); `SPC !` again starts a new one (`shell.tlisp:16`), and nothing in `src/tlisp` sets `*active-terminal*` again to one left before |
 | Where a terminal is drawn | The screen of the active terminal replaces the buffer area of the whole frame (`src/editor/editor.ts:3555-3564`; `src/client/tui-client.ts:75-86`; `src/render/capture-frame.ts:24-30`) | Built. A terminal is not a window: the fields `isTerminal` and `terminalId` of a window exist and nothing sets them (`src/core/contracts/editor.ts:162-163`) |
 | The primitives over a terminal | `shell`, `shell-send`, `shell-resize`, `shell-kill`, `shell-get-lines`, `shell-alive-p`, `shell-list` (`src/editor/api/shell-ops.ts:29-140`). `eval` reaches them (`src/server/rpc/router.ts:258`) | Built. `shell-get-lines` returns the visible rows as plain text (`src/editor/api/shell-ops.ts:106-116`); no primitive returns the scrollback |
 | The scrollback | The manager keeps a ring of 50,000 lines, fed with the raw output cut at newlines (`src/core/terminal-manager.ts:40`, `:75-82`); the screen keeps its own (`src/core/screen-buffer.ts:130`, `:214-217`). `getScrollbackLines` exists (`src/core/terminal-manager.ts:154-158`) and nothing under `src/` calls it; the screen has a method of the same name (`src/core/screen-buffer.ts:399`), which nothing calls either | Kept, never shown |
@@ -90,7 +90,7 @@ The design stands as proposed on 2026-11-27. Per terminal: (1) identify the prog
 
 **What is known today that it must respect.**
 
-- **The frames and the window policy of RFC-047 §4.9, decided by the user on 2026-11-29.** A frame belongs to its client (part 1). Typing into the window of a human needs the permission of that human (part 3). Reading the frame of another client stays allowed (part 1). The detection reads the output of a terminal, so it types into no window. The code of §4.9 is not on main: `request-frame` and `client-drop`, the two new calls it names (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:686`, `:765`), are in no file under `src/`.
+- **The frames and the window policy of RFC-047 §4.9.** RFC-047 records that the user decided the policy on 2026-11-29 (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:3`). A frame belongs to its client (part 1). Typing into the window of a human needs the permission of that human (part 3). Reading the frame of another client stays allowed (part 1). The detection reads the output of a terminal, so it types into no window. The code of §4.9 is not on main: `request-frame` and `client-drop`, the two new calls it names (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:686`, `:765`), are in no file under `src/`.
 - **The names of the states.** This section and #362 name five: idle, working, blocked, done, unknown. The text above gives a rule for four of them. When a terminal is `unknown` is not written; that rule belongs to #362. The code has another set of names for a fikra thread (§2); this RFC keeps its five and decides nothing for fikra.
 - **What the manager keeps per terminal.** The id, the PTY, the screen, the scrollback, the parser and the `alive` flag (`src/core/terminal-manager.ts:14-21`). All the output of a terminal passes through one function per terminal (`:75-82`), which is where a classifier can read it. The exit callback only sets `alive` to false (`:84-86`). The instance keeps no name of a program (`:14-21`). The pid is on the handle (`src/core/pty.ts:28`, `:92`).
 - **Whether #351 is still its prerequisite.** Yes, for `done` with its status. The manager can already tell alive from ended through `alive`; it cannot tell an exit from a signal, nor which status, and that is what #351 is for (`src/core/pty.ts:85-87`; §2). By the decision of the user on 2026-11-30, #351 goes to the burn-down as a bug before the arc (§9).
@@ -126,7 +126,7 @@ RFC-047 §4.4 names what is missing: the call `wait`, a code per kind of failure
 **The third group: the rules that bind both.**
 
 - The window policy of RFC-047 §4.9: a frame belongs to its client; typing into the window of a human needs the permission of that human; reading stays allowed (§4).
-- A pipeline run never uses the default socket. It is the standing rule of every test command (`docs/learnings.md:312`). The pipeline does not apply it in its own code today: no file under `adws/` contains `TMAX_SOCKET`, and RFC-049 §3.5 records that its test stage sets no private socket (`docs/rfcs/RFC-049-adw-mode-in-tmax.md:209`). RFC-048 takes the rule for the pipeline (`docs/rfcs/RFC-048-the-pipeline-as-a-program.md:449`).
+- A pipeline run never uses the default socket. It is the standing rule of every test command (`docs/learnings.md:312`). The pipeline does not apply it in its own code today: no file under `adws/` contains `TMAX_SOCKET`, and RFC-049 §3.5 records that its test stage sets no private socket (`docs/rfcs/RFC-049-adw-mode-in-tmax.md:209`). RFC-048 records that the wrapper of the tests refuses a private socket that names the default one, and asks the same for the pipeline (`docs/rfcs/RFC-048-the-pipeline-as-a-program.md:449`).
 
 This is what lets a lead tab drive worker tabs inside tmax — the workflow herdr hosts today.
 
@@ -137,7 +137,7 @@ RFC-014A designed a `C-\` normal mode over the scrollback of a terminal (`docs/r
 | Thing | Today |
 |---|---|
 | Scroll | **Not built.** `PageUp` and `PageDown` go to the child (`src/editor/handlers/terminal-handler.ts:26-27`). No code shows the scrollback (§2) |
-| Search (`/`, `?`, `n`, `N`) | **Not built.** The handler of the terminal mode has no key for it: it sends every key to the child or handles `C-\` (`src/editor/handlers/terminal-handler.ts:63-92`) |
+| Search (`/`, `?`, `n`, `N`) | **Not built.** The handler of the terminal mode has no key for it: it handles `C-\`, sends the keys it knows to the child, and drops a key it does not know (`src/editor/handlers/terminal-handler.ts:63-92`) |
 | Yank (`y y`) | **Not built.** Same handler; nothing copies from a terminal |
 
 `C-\` exists and does something else: it leaves the terminal mode and returns to the normal mode of the editor (`src/editor/handlers/terminal-handler.ts:67-71`; `src/tlisp/core/commands/shell.tlisp:22-27`). It does not enter a mode over the scrollback.
@@ -150,8 +150,8 @@ This is the capability to read a busy pane. #366 finishes it.
 
 **Dependencies.**
 
-- **#351**, the exit status of a child of a terminal (§4, §2). By the decision of the user on 2026-11-30 it goes to the burn-down as a bug, before this arc (§9). It is the dependency of the detection engine (§4) and of the control verbs (§6), as RFC-047 §3.4 reads this section (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:313`).
-- **The code of the window policy of RFC-047 §4.9**, for a pane call that types. The policy is decided; its code is not on main (§4).
+- **#351**, the exit status of a child of a terminal (§4, §2). By the decision of the user on 2026-11-30 it goes to the burn-down as a bug, before this arc (§9). It is a dependency of the detection engine (§4) and of the control verbs (§6); RFC-047 §3.4 reads the second so (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:313`).
+- **The code of the window policy of RFC-047 §4.9**, for a pane call that types. RFC-047 records the policy as decided (`docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:3`); its code is not on main (§4).
 
 **Users of this layer.**
 
@@ -164,7 +164,7 @@ This is the capability to read a busy pane. #366 finishes it.
 
 | Issue | Unit | State on the board on 2026-11-30 | What it waits for |
 |---|---|---|---|
-| #351 | The exit status of a child of a terminal: `onExit` gives 0 for every status | Open. `bug`, `test`, `theme:tui-client`, `herdr`. It has no `blocked` label | Its turn in the burn-down |
+| #351 | The exit status of a child of a terminal: `onExit` gives 0 for each of the four statuses tried (0, 1, 3, 7) | Open. `bug`, `test`, `theme:tui-client`, `herdr`. It has no `blocked` label | Its turn in the burn-down |
 | #362 | Agent-status detection (§4) | Open, `blocked`, `herdr` | #351, for `done` with its status; and the working tab of the arc |
 | #363 | Layout tabs (§3) | Open, `blocked`, `herdr` | The working tab of the arc. The decision is taken |
 | #364 | Status chrome (§5) | Open, `blocked`, `herdr` | #363 and #362, as its body says |
