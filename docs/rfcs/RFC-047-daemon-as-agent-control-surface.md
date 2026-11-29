@@ -1,6 +1,6 @@
 # RFC-047: The daemon as a surface for an agent to control tmax
 
-**Status:** Proposed 2026-11-29. Not approved. No implementation before the user decides. The user asked for an RFC and for a review by codex, and later for three gaps to be added to it. Nothing more.
+**Status:** Proposed 2026-11-29. Decided by the user on 2026-11-29: the window policy and its goal (§4.9), and its eight rules (Question 14 to Question 21). Not approved: §4.1 to §4.8 and Question 1 to Question 13, except Question 5, which the decision on Question 21 covers. No implementation before the user decides the rest. The user asked for an RFC and for a review by codex, and later for three gaps to be added to it.
 
 **Related:** `src/cli/launcher.ts`, `src/cli/stop-sequence.ts`, `src/server/server.ts`, `src/server/rpc/router.ts`, `src/server/sweep.ts`, `src/server/lock-file.ts`, `src/core/socket-path.ts`, `src/client/cli.ts`, `src/client/rpc-client.ts`, `src/main.ts`, `tmax-use/`, #380 (the socket file of the running editor; branch `issue-380`, not landed), #365 (control verbs), #351 (exit status of a terminal), #389 (the `*daemon*` buffer), SPEC-001, ADR-0067, SPEC-043, SPEC-047, RFC-042
 
@@ -8,11 +8,28 @@ Every line number is from this worktree, at `1c15f4d5`. The lines of the branch 
 
 ## Decisions of the user
 
-The user decided one thing: to ask for this RFC and for its review by codex. The lead's words: "create an rfc for these daemon update and run it by codex". Nothing else is decided. The design in §4 is a proposal. §6.4 lists the questions.
+First, the user decided one thing: to ask for this RFC and for its review by codex. The lead's words: "create an rfc for these daemon update and run it by codex". The design in §4 is a proposal. §6.4 lists the questions that are open; §6.4b holds the questions that are decided.
 
 On 2026-11-29 the user asked for three gaps to be added to the RFC: cancel and a time budget (§4.6), a read-only connection (§4.7), and a defined context for every call (§4.8). These are requests for the RFC. They are not decisions about the design: the questions under each stay questions. A fourth gap, an agent getting a frame of its own by default, is not in this RFC: the user has not decided it.
 
-Later on 2026-11-29 the user decided the window policy: yes. And the user gave the goal it must serve, in these words: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". The design of the window policy is §4.9. The decision covers the policy and the goal. The rules inside it that are the user's to set are questions (Question 14 to Question 21).
+Later on 2026-11-29 the user decided the window policy: yes. And the user gave the goal it must serve, in these words: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". The design of the window policy is §4.9.
+
+Also on 2026-11-29 the user answered its eight rules, Question 14 to Question 21, each through a question with options. The letter is the option the user chose:
+
+| Question | Subject | Decided | The rule |
+|---|---|---|---|
+| 14 | Undo | (a) | One history for the buffer, as today: an undo by one side undoes the last edit, whoever made it. |
+| 15 | A region being edited | (a) | One visual selection for each frame: the selection of an agent is not the selection of the human. |
+| 16 | Taking the window back | (c) | Both: a command in the window, `agent-revoke`, and any key the human presses in that window takes the permission back at once. |
+| 17 | What the human sees | (b) | The status line says that an agent is active in the buffer, and the lines of the last edit of the agent are marked for a moment. A second cursor is not decided: it stays out. |
+| 18 | How many agents in one buffer | (a) | No limit. |
+| 19 | Stopping an agent | (b) | The human takes the permission back, and can also close the connection of the agent, with a call from a window the human owns. |
+| 20 | A save by one side | (b) | The save writes the text of both sides at that moment, and every other window on the buffer is told that it was saved. |
+| 21 | The one-process mode | (a) | The window of the human becomes the local frame of step 8, so that agents can work with the human on the same buffer in that mode too. |
+
+Question 5 of §6.4 asks whether the first window of the one-process editor gets a frame marked `local`. That is the frame of Question 21. The decision on Question 21 covers Question 5. The user did not answer Question 5 on its own.
+
+What is not decided: §4.1 to §4.8, and Question 1 to Question 13 other than Question 5.
 
 ## 0. Summary
 
@@ -29,7 +46,7 @@ An agent controls tmax through a Unix socket: it starts or finds an editor, send
 | 7 | No defined context for a call | A call that names no frame acts on the window that was active (§4.8) | A context for every call; a scratch context for a headless call (§4.8) |
 | 8 | No window policy | Any client can type into any frame; a window shows an edit made elsewhere only after it types (§4.9) | A frame belongs to its client; typing into the window of a human needs the permission of that human; two frames in one buffer see each other's edits at once (§4.9) |
 
-The lead's assessment is right on the whole. It is wrong on one point: frames can be listed today, and keys can be sent to a chosen frame (§3.5). Rows 5 to 7 of the table are the three gaps the user asked to add on 2026-11-29 (§4.6 to §4.8). Row 8 is the window policy the user decided the same day (§4.9).
+The lead's assessment is right on the whole. It is wrong on one point: frames can be listed today, and keys can be sent to a chosen frame (§3.5). Rows 5 to 7 of the table are the three gaps the user asked to add on 2026-11-29 (§4.6 to §4.8). Row 8 is the window policy the user decided the same day, with its eight rules (§4.9). The other seven rows are proposals.
 
 ## 1. Who uses it, and for what
 
@@ -47,7 +64,7 @@ The evidence for the last row is the set of playbooks: 57 files under `tmax-use/
 | Verb in a playbook step | Steps | What the runner does |
 |---|---|---|
 | `eval` | 833 | `tmaxclient --eval` (`tmax-use/src/frame.ts:7-8`, `:110-115`) |
-| `key` | 184 | `tmaxclient --keys` (`frame.ts:101-106`) |
+| `key` | 184 | one JSON-RPC `keypress` call per key, with no frame (`tmax-use/src/frame.ts:101-106`; `tmax-use/src/client.ts:243-253`) |
 | `wait` | 48 | sleeps a number of milliseconds. It is not a wait for a condition (`tmax-use/test/playbook.ts:23`, `:59`) |
 | `expect` | 936 | compares the answer or the captured screen with the expectation |
 
@@ -499,8 +516,8 @@ On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-3
 **Proposed.**
 
 - The identity carries the mode (§4.2), and every answer says it in the identity line.
-- The first window of the one-process editor gets a frame of its own, marked `local`, and `frames` lists it. An agent can then send keys to the window the person looks at. Question 5 asks about this.
-- That window does not type through the socket: its frontend runs directly against the editor, and repaints when a call over the socket changes the editor (`main.ts:235-243`). So the local frame is a view that follows the editor. No key of the user is rerouted, and the frame changes nothing in the way the window works. It lets `frames`, `capture` and a `keypress` with that `frameId` name the window the person looks at.
+- The first window of the one-process editor gets a frame of its own, marked `local`, and `frames` lists it. An agent can then send keys to the window the person looks at. This is decided: Question 21 (a) of §6.4b, which covers Question 5.
+- That window does not type through the socket: its frontend runs directly against the editor, and repaints when a call over the socket changes the editor (`main.ts:235-243`). So the local frame is a view that follows the editor, and `frames`, `capture` and a `keypress` with that `frameId` can name the window the person looks at. No key of the user is rerouted. The frame changes one thing in the way the window works, and it needs it: today the key of another frame copies the view of that frame into the editor, and the window of the human, which is the editor, shows that view (`server.ts:611-652`). After step 8, when a call of another frame ends, the server puts the view of the local frame back into the editor before the window repaints. That is what keeps the buffer and the cursor of the human where the human put them (§4.9).
 - The quit signal from a headless call on a one-process editor is refused like `shutdown`, unless the call says that it means it: a parameter `force` on the call. Two paths carry the signal today: `(editor-quit)` by `eval` (`handlers/editing.ts:160-164`) and a key that quits, by `keypress` (`:267-273`). Both are guarded. A key that comes from a frame is the user in front of the window, and is not touched. This closes the gap between the ways of stopping an editor from outside.
 - The server writes its lines to the log file in the one-process mode, not to the terminal.
 
@@ -658,7 +675,7 @@ Question 13 asks which context a headless call gets by default.
 
 ### 4.9 The window policy: agents and humans in one buffer
 
-**The decision of the user.** The window policy: yes. The goal, in the words of the user: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". This part designs for that goal. The rules that are the user's to set are questions (Question 14 to Question 21).
+**The decision of the user.** The window policy: yes. The goal, in the words of the user: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". This part designs for that goal. The user decided its eight rules on 2026-11-29; each is marked below with the letter of the option (§6.4b).
 
 #### (1) The default: a client owns a frame of its own
 
@@ -674,7 +691,7 @@ Question 13 asks which context a headless call gets by default.
 |---|---|---|
 | Can two frames be on one buffer? | yes. Each frame record has its own buffer name, cursor, viewport and mode | `server.ts:656-664` |
 | Does an edit made through one frame appear at once in the other? | no, by reading the code. The edit makes a new buffer object in the editor. The other frame still holds the object it held before | the new object: `core/buffer.ts:229-257`; the frame keeps its object: `server.ts:663`, `:923-925` |
-| When does the other frame see the edit? | at its next key, when its view is copied into the editor and its buffer is looked up by name; or after any headless call, which copies the editor's state into every frame | `server.ts:611-622`, `:681-700` |
+| When does the other frame see the edit? | at its next key, when its view is copied into the editor and its buffer is looked up by name. Also when a call writes the state of the editor into every frame: a call that names no frame when no frame is attached, or one that names another workspace than the frame's. A call that names no frame while a window is attached writes into the window that was active, not into every frame | `server.ts:602-606`, `:611-622`, `:681-700`; `handlers/editing.ts:146-148`, `:174` |
 | What does a window draw? | the answer of `render-state` for its own frame, which it asks for in a poll | `handlers/frames.ts:73-91`; `client/tui-client.ts:263-265`; `server/serialize.ts:164` |
 | In the one-process mode | no. The window of the human is the editor's own state. Each key of an attached frame copies that frame's view into the editor, so the window of the human jumps to the buffer and the cursor of that frame | `server.ts:611-652`; `main.ts:235-243` |
 
@@ -686,8 +703,8 @@ So in the daemon mode two windows can be in one buffer with two cursors, but a w
 |---|---|
 | A frame holds an old buffer object | The server looks the buffer up by name in the editor each time it builds the state of a frame (`server.ts:915-935`). Then a window shows an edit made elsewhere at its next poll |
 | The poll has no event | Nothing new: the poll exists (`client/tui-client.ts:263-265`). Its interval decides how soon an edit is seen; it is measured in the step |
-| Headless calls flatten the frames | Step 12: a headless call goes to the scratch context and no longer copies its state into every frame |
-| The one-process mode has one state for all | The window of the human becomes the local frame of step 8. Until then, an agent works with the human only in the daemon mode. Question 21 |
+| A call can write its state into every frame | Step 12: a call that names no frame goes to the scratch context, so the window that was active no longer receives it by accident. A call that names another workspace than the frame's still writes into every frame of that workspace, as today |
+| The one-process mode has one state for all | Decided, Question 21 (a): the window of the human becomes the local frame of step 8. Until step 8, an agent works with the human only in the daemon mode |
 
 With these, the normal way an agent works with a human on one text is: the agent has a frame of its own on that buffer, the human keeps typing in their own window, and each sees the other's edits.
 
@@ -701,7 +718,9 @@ With these, the normal way an agent works with a human on one text is: the agent
 |---|---|
 | The human gives it | a command in that window: `agent-allow`. The status line then says that an agent may type here |
 | The agent asks | a call `request-frame` with the `frameId` of the window. The window shows a prompt in its status line: "An agent asks to type here: y/n". The key `y` in that window gives the permission; any other key refuses, and the agent's call is answered `refused` |
-| The human takes it back | at any time: a command in the window, `agent-revoke`. From then on a `keypress` of the agent on that frame is refused. Question 16 asks whether any key of the human should do the same |
+| The human takes it back | at any time, in two ways, decided as Question 16 (c): any key the human presses in that window takes the permission back at once, and the command `agent-revoke` does the same. From then on a `keypress` of the agent on that frame is refused |
+
+How the ask reaches the window and the answer reaches the agent: `request-frame` is a new call. It waits, as `confirmation/mediate` waits today: the server keeps the pending request under an id, shows the prompt in the window of that frame with the id, and the key that answers resolves that pending request (`editor/api/confirmation-service.ts:152-171`; the prompt in the window as `fikra/approvals.tlisp:470-526` shows it). The id is what ties the answer to the one call that asked.
 
 While an agent types in a window, the status line shows it: `AGENT`. The `*daemon*` buffer gets a line when the permission is given and when it is taken back, through the event log that exists (`editor/runtime/logging-runtime.ts:54-60`).
 
@@ -709,32 +728,32 @@ While an agent types in a window, the status line shows it: `AGENT`. The `*daemo
 
 | What | Today | Proposal |
 |---|---|---|
-| That an agent is active in the buffer | nothing | an indicator in the status line of every window on that buffer: "agent" |
+| That an agent is active in the buffer | nothing | an indicator in the status line of every window on that buffer: "agent". Decided, Question 17 (b) |
 | That an agent is typing in this window | nothing | `AGENT` in the status line of that window (part 3) |
-| The last edit of the agent | nothing | the lines of the last edit are marked for a moment, as the flash spans of the editor do (`server.ts:970`) |
-| The cursor of the agent | nothing. Each frame has a cursor; a window shows only its own | a second cursor in the window, drawn weaker. This is new work in the rendering. Question 17 asks how far to go |
+| The last edit of the agent | nothing | the lines of the last edit are marked for a moment, as the flash spans of the editor do (`server.ts:970`). Decided, Question 17 (b) |
+| The cursor of the agent | nothing. Each frame has a cursor; a window shows only its own | not decided: a second cursor in the window stays out (Question 17) |
 | Lines in the `*daemon*` buffer | connections and disconnections | one line for each permission given or taken back, and one for a refused `keypress` on the frame of another client |
 
 #### (5) What can go wrong when two write at once
 
-One fact first: the daemon has one thread, so a key of the human and a call of an agent never run at the same moment. They do not always wait for each other to end: a call that waits on something lets the next key or call start before it has ended (`server.ts:1157`, `:1252`). One edit is one step of the editor, so no edit is half-made when the other side reads. A command of several steps can be interleaved with the keys of the other side. What can still go wrong is below.
+One fact first: the daemon has one thread, so a key of the human and a call of an agent never run at the same moment. They do not always wait for each other to end: a call that waits on something lets the next key or call start before it has ended (`server.ts:1157`, `:1252`). An edit sent with `insert` is one synchronous evaluation of the interpreter (`handlers/editing.ts:204`), so no other request runs in the middle of it. A key is one call that can wait; what it did before it waits is done when the request of the other side starts. I did not trace every command behind a key. What can still go wrong is below.
 
 | Subject | What the code does today | What the design proposes |
 |---|---|---|
-| Undo | one history for the whole editor. An undo by one side undoes the last edit, whoever made it | the same. One buffer, one history. Question 14 |
-| The cursor of each side | each frame has its own cursor (`server.ts:656`). After a headless call every frame gets the cursor of the editor (`:681-700`). In the one-process mode the window of the human takes the cursor of the frame that typed last (`:611-652`) | step 12 ends the first; the local frame of step 8 ends the second. A cursor never moves because another side typed |
-| The mode of each frame | each frame has its own mode (`server.ts:659`), with the same two limits | the same as for the cursor |
-| A save by one side while the other types | `save-file` writes the buffer as it is at that moment: the text of both sides (`handlers/editing.ts:42-58`) | the same. A save never loses a finished edit, because no edit is half-made. Question 20 asks whether the other window should be told |
-| A region being edited by an agent | one visual selection for the whole editor (`editor/api/visual-ops.ts:101-104`). A selection of the agent is the selection of the human | one selection per frame. Question 15 |
+| Undo | one history for the whole editor (`editor/api/undo-redo-ops.ts:48-56`). An undo by one side undoes the last edit, whoever made it | the same, decided as Question 14 (a): one buffer, one history |
+| The cursor of each side | each frame has its own cursor (`server.ts:656`). A call that names another workspace than the frame's puts the cursor of the editor into every frame of that workspace (`:681-700`). In the one-process mode the window of the human takes the buffer and the cursor of the frame that typed last: the key of that frame copies its view into the editor, and the window is the editor (`:611-652`; `main.ts:235-243`) | step 12 ends the first. The local frame of step 8 ends the second, with one more rule: when a call of another frame ends, the server puts the view of the local frame back into the editor. Then the cursor of the human stays where the human put it |
+| The mode of each frame | each frame has its own mode (`server.ts:659`), with the same two limits as the cursor | the same as for the cursor |
+| A save by one side while the other types | `save-file` writes the buffer as it is at that moment: the text of both sides (`handlers/editing.ts:42-58`) | the same, decided as Question 20 (b). A save never loses a finished edit. The status line of every other window on the buffer says that the buffer was saved |
+| A region being edited by an agent | one visual selection for the whole editor (`editor/api/visual-ops.ts:101-104`). A selection of the agent is the selection of the human | one selection per frame, decided as Question 15 (a) |
 
 #### (6) Limits
 
 | Limit | Today | Proposal |
 |---|---|---|
-| How many agents may work in one buffer | no limit | no limit in the code. Each agent has a frame of its own. Question 18 |
-| Can the human stop an agent from a window | no | the human takes back the permission (`agent-revoke`). To stop the agent itself, the human closes the agent's connection: a new call `client-drop` with the id of the client, allowed only from a frame that the caller owns. Question 19 |
+| How many agents may work in one buffer | no limit | no limit, decided as Question 18 (a). Each agent has a frame of its own |
+| Can the human stop an agent from a window | no | decided as Question 19 (b): the human takes back the permission, and can also close the connection of the agent. That is a new call `client-drop` with the id of the client, allowed only from a frame that the caller owns |
 
-**For the three users.** For a user who types `tmax file`: nothing changes until an agent asks to type in the window; then one prompt appears. For a script: a `keypress` on the frame of another client is refused, where today it goes through. tmax-use sends headless keys to daemons without windows (`tmax-use/src/frame.ts:101-106`), which step 12 leaves as they are. For the tests: new tests for each rule of this part; `test/unit/server-frame-sync.test.ts` changes with step 14.
+**For the three users.** For a user who types `tmax file`: nothing changes until an agent asks to type in the window; then one prompt appears. For a script: a `keypress` on the frame of another client is refused, where today it goes through. tmax-use sends its keys as one `keypress` call per key, with no frame, to daemons that have no window (`tmax-use/src/frame.ts:101-106`; `tmax-use/src/client.ts:243-253`), which step 12 leaves as they are. For the tests: new tests for each rule of this part; `test/unit/server-frame-sync.test.ts` changes with step 14.
 
 
 ## 5. The migration, in steps that keep today's behaviour for a human
@@ -756,7 +775,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
 | 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
 | 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers when they name no frame, with one exception on purpose: the answer of `insert` gains one field, which the client prints (`client/cli.ts:465-471`). `--capture --frame ID` is a new form of the command, and its answer is that of the frame named | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
-| 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. The quit signal from a headless call, by `eval` or by `keypress`, is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window, and its keys still go directly to the editor (`main.ts:235-243`). The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first: a headless `(editor-quit)` and a headless key that quits are both refused on a one-process editor without `force`; a key from a frame still quits; the local frame shows the buffer and the cursor of the window | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` or with a key gets an error |
+| 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. The quit signal from a headless call, by `eval` or by `keypress`, is refused on a one-process editor without `force` (§4.5). Decided: Question 21 (a) | `tmax file` opens the same window, and its keys still go directly to the editor (`main.ts:235-243`). After a call of another frame, the window shows the buffer and the cursor of the human, where today it shows those of that frame. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first: a headless `(editor-quit)` and a headless key that quits are both refused on a one-process editor without `force`; a key from a frame still quits; the local frame shows the buffer and the cursor of the window; after a `keypress` of another frame, the state of the editor holds the view of the local frame | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` or with a key gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
 | 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
 | 11. The observer role | The `hello` line with a role; the server refuses, before the router and before `connect-frame`, a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused, `connect-frame` included; a connection without `hello` behaves as before | the manual: the role. No version change |
@@ -764,7 +783,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 
 | 13. The frame belongs to its client | A `keypress` on the frame of another connection is refused with `refused`, unless the human gave the permission (§4.9) | a human types in a window: a `keypress` on a frame of its own connection. Nothing changes for it. A script that typed into the window of a human gets `refused` from now on | new tests, seen to fail first: a second connection's `keypress` on the frame is refused; the owner's is not; `render-state` and `capture` on the frame of another connection still answer | the version: a call that went through is refused. The manual: the rule |
 | 14. Two frames in one buffer see each other's edits | The server looks the buffer of a frame up by name each time it builds the state of the frame (§4.9) | nothing changes for a human: the window shows the buffer it is on | new tests, seen to fail first: an edit through one frame is in the state of a second frame on the same buffer, before the second frame types. The time between an edit and its appearance in the other window is measured and recorded | the manual |
-| 15. The permission to type in a window of a human | `agent-allow` and `agent-revoke` in the window; `request-frame` for the agent; `AGENT` in the status line; the lines in the `*daemon*` buffer; `client-drop` (§4.9) | nothing changes for a human until an agent asks: then one prompt is in the status line | new tests, seen to fail first: the prompt appears in the window asked for and in no other; `y` gives the permission and a `keypress` goes through; `agent-revoke` takes it back and the next `keypress` is refused; the `*daemon*` buffer has the lines | the version (the call is new), the manual |
+| 15. The permission, and what the human sees | `agent-allow` and `agent-revoke` in the window; `request-frame` for the agent, a pending request with an id; `AGENT` in the status line; the indicator "agent" in every window on the buffer; the lines of the last edit marked; the message after a save in the other windows; one selection per frame; `client-drop`; the lines in the `*daemon*` buffer (§4.9) | nothing changes for a human until an agent asks: then one prompt is in the status line | new tests, seen to fail first: the prompt appears in the window asked for and in no other, and the answer resolves that one call; `y` gives the permission and a `keypress` goes through; any key of the human takes the permission back at once, and so does `agent-revoke`; the status line of a second window on the buffer says that an agent is active and, after a save, that the buffer was saved; a selection in one frame is not the selection of another; `client-drop` from a frame the caller owns closes the connection of the agent, and from another frame is refused; the `*daemon*` buffer has the lines | the version (the calls are new), the manual |
 
 Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added. Steps 13 to 15 come from the window policy (§4.9).
 
@@ -789,6 +808,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 8 | A script that sent headless keys to a window gets `no-frame` at step 12 | The refusal names `context: "active-window"`. The two headed steps of the playbooks are run before and after |
 | 9 | Level 2 of the budget is a change of the evaluator | The broad regression of the editor that `docs/learnings.md` asks for with every change of the evaluator |
 | 10 | An agent counts the observer role as a boundary | It is not one (§4.7). Question 12 |
+| 10c | An agent asks again and again for the window of a human, and the prompt comes back each time (§4.9) | Every ask is a line in the `*daemon*` buffer, and the prompt says who asks. A rule for the number of asks is not decided; it is not in this RFC |
 | 10b | The check of the role is put in the router only, and `connect-frame` slips past it | §4.7 puts the check where each line is handled. The test of step 11 sends `connect-frame` on an observer connection |
 | 11 | The build writes a wrong commit | `tmax --version` prints the commit; a test compares it with `git` in a source tree |
 
@@ -810,7 +830,11 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 12 | A `keypress` on the frame of another connection is refused, with a test |
 | 13 | Two frames on one buffer: an edit through one is in the state of the other before the other types, with a test |
 | 14 | The permission to type in a window of a human: given, asked, taken back, each with a test |
-| 15 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
+| 15 | Any key of the human in the window takes the permission back at once, with a test |
+| 16 | One visual selection for each frame, with a test |
+| 17 | After a save, the status line of every other window on the buffer says that the buffer was saved, with a test |
+| 18 | In the one-process mode, after a `keypress` of another frame, the window of the human shows its own buffer and cursor, with a test |
+| 19 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
 
 ### 6.3 Out of scope
 
@@ -825,6 +849,8 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - The sockets of other users and the permissions of the socket file. I did not read how the file is protected.
 
 ### 6.4 Questions for the user
+
+Question 1 to Question 13 are open, except Question 5, which the decision on Question 21 covers. Question 14 to Question 21 are decided: §6.4b.
 
 **Question 1. `tmax -e`, `--test`, `--workspaces`, `--workspace-kill` with no editor running.** (`--capture` already fails there; for it only the message changes.)
 
@@ -848,7 +874,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - (a) Both stay. `--editors` lists; `--sweep` lists and reaps, with the rules of §4.2.
 - (b) `--sweep` reaps only and prints a summary; `--editors` is the list.
 
-**Question 5. The first window of the one-process editor.**
+**Question 5. The first window of the one-process editor.** Covered by the decision on Question 21 (§6.4b): it is no longer open.
 
 - (a) It gets a frame marked `local`, and `frames` lists it.
 - (b) It stays without a frame. An agent sends keys without a `frameId` to reach it.
@@ -897,46 +923,50 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - (b) Today's rule stays: the window that was active. The scratch context is an option.
 - (c) Always the scratch context.
 
-**Question 14. Undo when two sides write in one buffer.**
+### 6.4b Decisions on Questions 14 to 21
+
+The user answered these eight questions on 2026-11-29, each through a question with options. The options are kept, so that the letter of the decision can be read. They are also in "Decisions of the user" at the top.
+
+**Question 14. Undo when two sides write in one buffer.** Decided: (a).
 
 - (a) One history for the buffer, as today: an undo by one side undoes the last edit, whoever made it.
 - (b) One history for each side: an undo by the human undoes only the edits of the human.
 - (c) One history, and the status line says whose edit was undone.
 
-**Question 15. A region being edited by an agent.**
+**Question 15. A region being edited by an agent.** Decided: (a).
 
 - (a) One visual selection for each frame: the selection of the agent is not the selection of the human.
 - (b) One selection for the editor, as today.
 
-**Question 16. How the human takes the window back.**
+**Question 16. How the human takes the window back.** Decided: (c).
 
 - (a) A command in the window, `agent-revoke`.
 - (b) Any key of the human in that window takes the permission back.
 - (c) Both.
 
-**Question 17. How the human sees the agent in the buffer.**
+**Question 17. How the human sees the agent in the buffer.** Decided: (b).
 
 - (a) The status line says that an agent is active in the buffer, and `AGENT` when it types in this window.
 - (b) As (a), and the lines of the last edit of the agent are marked for a moment.
-- (c) As (b), and a second cursor in the window, drawn weaker. This is new work in the rendering.
+- (c) As (b), and a second cursor in the window, drawn weaker. This is new work in the rendering. Not decided; it stays out.
 
-**Question 18. How many agents may work in one buffer.**
+**Question 18. How many agents may work in one buffer.** Decided: (a).
 
 - (a) No limit.
 - (b) One agent for each buffer.
 - (c) A number the human sets.
 
-**Question 19. Stopping an agent from a window.**
+**Question 19. Stopping an agent from a window.** Decided: (b).
 
 - (a) The human takes the permission back, and nothing more.
 - (b) The human can also close the connection of the agent, with a call from a frame the human owns.
 
-**Question 20. A save by one side while the other types.**
+**Question 20. A save by one side while the other types.** Decided: (b).
 
 - (a) As today: the save writes the text of both sides at that moment, and the other window is not told.
 - (b) As (a), and the status line of every other window on the buffer says that the buffer was saved.
 
-**Question 21. The one-process mode.**
+**Question 21. The one-process mode.** Decided: (a). It also covers Question 5.
 
 - (a) The window of the human becomes the local frame of step 8, so that an agent can work with the human there too.
 - (b) Agents and humans work together in the daemon mode only; in the one-process mode an agent has no frame on the buffer of the human.
@@ -948,8 +978,8 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - I did not trace where the interpreter of the editor switches `shell-command` on (§4.7).
 - I did not read the two headed steps of the playbooks (§4.8).
 - I did not open two windows on one buffer to see whether an edit made in one appears in the other (§4.9). What §4.9 says of it comes from reading the server, the buffer and the client.
-- I did not read how the terminal client draws a second cursor or a marked line (§4.9). Question 17 names the second cursor as new work.
-- §4.9, its steps 13 to 15 and Question 14 to 21 were written after the tenth and last review round. Codex did not review them.
+- I did not read how the terminal client draws a marked line (§4.9). A second cursor is not decided and stays out.
+- §4.9 and its steps had three review rounds of their own after the tenth round (§7). The decisions on Question 14 to 21 were in the text for the last two of the three.
 - I did not find which path removed the default socket on 2026-11-28. Neither did #380.
 - I did not find which case made `--sweep` list a live editor as `stale-recycled`. The code gives two ways there (§3.2).
 - I did not read the branch `issue-380` beyond its list of commits, the files it changes, SPEC-339 and the comment on the issue. I did not read its ADR.
@@ -1106,4 +1136,26 @@ Grade of round 10: 6/10.
 | 5 | Step 7 adds a field to the answer of `insert`, which the client prints. | low | Fixed: the exception is named. |
 | 6 | `connect-frame` does not get the `clientId` of the connection. | low | Fixed in §2.4. |
 
-Ten rounds were allowed. The grade did not reach 9. After round 10 the RFC received one more part, §4.9, and its steps and questions. **That part and those steps were not reviewed.**
+Ten rounds were allowed. The grade did not reach 9. After round 10 the RFC received one more part, §4.9, and its steps and questions. The user then allowed three more rounds on that part alone. They follow.
+
+### The three rounds on §4.9, steps 13 to 15 and Question 14 to 21
+
+2026-11-29
+
+Reviewed by: codex (round 11, on commit `55e18de8`)
+
+The plan was for this part alone: 43 claims, each with its file and its lines, and three open searches. It ran no test.
+
+Grade of round 11: 7/10.
+
+| # | Finding of round 11 | Severity | What changed |
+|---|---|---|---|
+| 1 | The RFC said a headless call writes its state into every frame. With a window attached, a call that names no frame writes into the window that was active. | medium | Fixed in §4.9, in three places. |
+| 2 | The local frame was described as a view that follows the editor, and relied on to keep the cursor of the human apart. A view alone cannot do that. | medium | Fixed in §4.5, §4.9 and step 8: when a call of another frame ends, the server puts the view of the local frame back into the editor. |
+| 3 | The ask of an agent (`request-frame`) had no described path from the prompt in the window to the call that asked. | medium | Fixed in §4.9 and step 15: the call waits, as `confirmation/mediate` waits, under an id that the answer resolves. |
+| 4 | The RFC said tmax-use sends its keys through `tmaxclient --keys`. It sends one `keypress` call per key. | low | Fixed in §1 and §4.9. |
+| 5 | One line citation of the plan was wrong; the RFC does not carry it. | — | Nothing to change. |
+
+The reviewer did not check the claim that one edit is one step: it did not trace every edit path. The RFC now says only what the code shows for `insert`, and says so in §6.5.
+
+After round 11, the user answered Question 14 to Question 21. The answers are in the text from the next commit on, and rounds 12 and 13 reviewed them.
