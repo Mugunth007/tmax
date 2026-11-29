@@ -348,23 +348,29 @@ describe("#376: dired — no listing can hand the guard a link followed by `..`"
 });
 
 describe("#374 on top of #376: the path typed relative to the buffer's folder (grading of #374, test gap 3)", () => {
-  test("guard: delete-directory and delete-file with `link-home/..` typed from a buffer in another folder are refused; the same with an ordinary folder asks", { timeout: 30_000 }, async () => {
-    // The path is made absolute against the directory of the buffer FIRST
-    // (joined as typed: `..` stays), then the guard sees it.
+  test("guard: delete-directory and delete-file, with `link-home/..` TYPED at the prompt from a buffer in another folder, refuse it; the same with an ordinary folder asks", { timeout: 30_000 }, async () => {
+    // What the user types is made absolute against the directory of the
+    // buffer first (joined as typed: `..` stays), then the guard sees it.
     const ed = await createStartedEditor("");
     const before = homeSnapshot();
     executeTlisp(ed, `(find-file-open "${a}one.md")`);
     expect(str(ed, "(buffer-filename)")).toBe(`${a}one.md`);
-    executeTlisp(ed, '(delete-directory "link-home/..")');
-    expect(ed.getState().mode).toBe("normal");
-    expect(status(ed)).toMatch(PROTECTED);
-    expect(status(ed)).toContain("link-home/..");
-    executeTlisp(ed, '(delete-file "link-home/..")');
-    expect(ed.getState().mode).toBe("normal");
-    expect(status(ed)).toMatch(PROTECTED);
+    for (const command of ["delete-directory", "delete-file"]) {
+      executeTlisp(ed, `(${command})`);
+      expect(ed.getState().mode, command).toBe("mx");
+      expect(ed.getState().minibufferView?.input, command).toBe(`${a}`); // the prompt starts in the folder of the buffer
+      executeTlisp(ed, '(minibuffer-set-input "link-home/..")');
+      executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
+      expect(ed.getState().mode, command).toBe("normal");
+      expect(status(ed), command).toMatch(PROTECTED);
+      expect(status(ed), command).toContain(`${a}link-home/..`);
+    }
     expect(homeSnapshot()).toBe(before);
     // the negative control: the same form, an ordinary folder — the guard does not refuse it
-    executeTlisp(ed, '(delete-directory "link-plain/..")');
+    executeTlisp(ed, '(delete-directory)');
+    expect(ed.getState().minibufferView?.input).toBe(`${a}`);
+    executeTlisp(ed, '(minibuffer-set-input "link-plain/..")');
+    executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
     expect(ed.getState().mode).toBe("mx");
     expect(prompt(ed)).toContain("Recursively delete");
     executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');

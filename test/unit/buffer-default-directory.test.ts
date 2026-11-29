@@ -5,8 +5,10 @@
  *   The Emacs rule of `default-directory`: the directory of a buffer is the
  *   folder of its file, or the daemon's working folder when the buffer has
  *   no file. File completion reads a typed relative path against that
- *   directory, the prompt shows the directory, and a relative path is made
- *   absolute against it before a buffer gets its file name.
+ *   directory, the prompt shows the directory, and a relative path that the
+ *   USER TYPES is made absolute against it before a buffer gets its file
+ *   name. A relative path passed by code counts from the working folder, as
+ *   before (the user's decision on F9, 2026-11-29).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -477,25 +479,31 @@ describe("#374, grading round 1: a buffer whose file name is a bare relative nam
   });
 });
 
-describe("#374 on the current main — grading round 1: the rule reaches the two places it did not", () => {
-  // Codex, grading on main f492239e: (1) write-file / save-file / `:w name`
-  // still saved a bare name in the working folder and gave the buffer that
-  // relative name; (2) dired listed the working folder's idea of a path that
-  // goes through a link and `..` — it folded `..` by hand, as the first
-  // version of this work did.
+describe("#374 on the current main — grading rounds 1 to 3: where a relative path is resolved", () => {
+  // THE USER'S DECISION ON F9 (2026-11-29): only what the user types is
+  // resolved against the folder of the current buffer. A relative path
+  // passed by CODE keeps counting from the working folder, as before. So
+  // the resolution sits where typed input enters: the prompts' accept
+  // functions and the command line (:e, :dired). It does not sit in
+  // find-file-open, in the file operations' workers, or in save-buffer.
+  // (Round 2 of the grading found the regression that led to the decision:
+  // markdown-daily-note created the note in the working folder and opened
+  // another path.) And dired now takes the folder from the system
+  // (file-canonical-path): it used to fold `..` by hand.
 
-  test("red first: write-file and save-file with a bare name save next to the current file; the buffer is named by the absolute path", async () => {
+  test("guard (the user's decision on F9): write-file and save-file with a relative name — passed by code — count from the working folder, as before #374", async () => {
+    // There is no prompt for a save-as name, so nothing here is typed by the
+    // user: the name is a path passed by code and keeps the old rule.
     const ed = await createStartedEditor("");
     open(ed, join(dirA, "one.md"));
     executeTlisp(ed, '(write-file "saved.md")');
-    expect(existsSync(join(dirA, "saved.md"))).toBe(true);
-    expect(existsSync(join(root, "saved.md"))).toBe(false);
-    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "saved.md"));
+    expect(existsSync(join(root, "saved.md"))).toBe(true);
+    expect(existsSync(join(dirA, "saved.md"))).toBe(false);
+    expect(str(ed, "(buffer-filename)")).toBe("saved.md");
     open(ed, join(dirA, "sibling.md"));
     executeTlisp(ed, '(save-file "saved-2.md")');
-    expect(existsSync(join(dirA, "saved-2.md"))).toBe(true);
-    expect(existsSync(join(root, "saved-2.md"))).toBe(false);
-    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "saved-2.md"));
+    expect(existsSync(join(root, "saved-2.md"))).toBe(true);
+    expect(existsSync(join(dirA, "saved-2.md"))).toBe(false);
   });
 
   test("guard: `:w` on the command line saves the buffer's own file, where it is", async () => {
@@ -510,11 +518,63 @@ describe("#374 on the current main — grading round 1: the rule reaches the two
     expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "one.md"));
   });
 
-  test("red first: a buffer without a file: write-file with a bare name saves in the working folder and the buffer is named by the absolute path", async () => {
-    const ed = await createStartedEditor("text");
-    executeTlisp(ed, '(write-file "no-file-buffer.md")');
-    expect(existsSync(join(root, "no-file-buffer.md"))).toBe(true);
-    expect(str(ed, "(buffer-filename)")).toBe(join(root, "no-file-buffer.md"));
+  test("guard (the user's decision on F9): the file operations too — a relative path passed by code counts from the working folder", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(mkdir-do "made-by-code")');
+    expect(existsSync(join(root, "made-by-code"))).toBe(true);
+    expect(existsSync(join(dirA, "made-by-code"))).toBe(false);
+    writeFileSync(join(root, "by-code.md"), "x\n");
+    executeTlisp(ed, '(delete-file "by-code.md")');
+    expect(ed.getState().minibufferView?.prompt).toBe("Delete by-code.md? Type yes to confirm: ");
+    executeTlisp(ed, '(minibuffer-set-input "yes")');
+    executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
+    expect(existsSync(join(root, "by-code.md"))).toBe(false);
+    executeTlisp(ed, '(find-file-open "two.md")'); // b/… is not the working folder: this is the folder root
+    expect(str(ed, "(buffer-current)")).toBe("two.md");
+  });
+
+  test("guard (the user's decision on F9): find-file-open and find-file with a path — passed by code — count from the working folder, as before #374", async () => {
+    writeFileSync(join(root, "code.md"), "code\n");
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(find-file-open "code.md")');
+    expect(str(ed, "(buffer-text)")).toBe("code\n");
+    expect(str(ed, "(buffer-filename)")).toBe("code.md");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(find-file "code.md")');
+    expect(str(ed, "(buffer-text)")).toBe("code\n");
+  });
+
+  test("red first: `:e name` typed on the command line, from a buffer in another folder, opens the file next to it", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(editor-dispatch-command-line "e sibling.md")');
+    expect(str(ed, "(buffer-current)")).toBe(join(dirA, "sibling.md"));
+    expect(str(ed, "(buffer-text)")).toBe("sibling\n");
+  });
+
+  test("red first: `:edit name` — the same", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(editor-dispatch-command-line "edit sibling.md")');
+    expect(str(ed, "(buffer-current)")).toBe(join(dirA, "sibling.md"));
+  });
+
+  test("red first (the regression of grading round 2): the daily note from a buffer in another folder — the file created and the buffer opened are the same", async () => {
+    // markdown-daily-note builds `daily/<date>.md` relative to the working
+    // folder, creates it there, and opens it by that relative name — a path
+    // passed by code. It must open the file it created.
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(markdown-daily-note)");
+    const date = new Date().toISOString().slice(0, 10);
+    const created = join(root, "daily", `${date}.md`);
+    expect(existsSync(created)).toBe(true);
+    expect(str(ed, "(buffer-current)")).toBe(`daily/${date}.md`);
+    expect(str(ed, "(buffer-text)")).toBe(readFileSync(created, "utf8"));
+    expect(readFileSync(created, "utf8").startsWith(`# ${date}`)).toBe(true);
+    expect(existsSync(join(dirA, "daily"))).toBe(false); // nothing was made next to the buffer's file
   });
 
   test("red first: a primitive that resolves a path WITHOUT folding `..`: file-canonical-path", async () => {
@@ -550,15 +610,33 @@ describe("#374 on the current main — grading round 1: the rule reaches the two
     expect(listing).not.toContain("one.md");
   });
 
-  test("red first: dired with a RELATIVE path, from a buffer in another folder, lists that folder's subfolder", async () => {
+  test("red first: `:dired sub` typed on the command line, from a buffer in another folder, lists that folder's subfolder", async () => {
     mkdirSync(join(dirA, "sub"));
     writeFileSync(join(dirA, "sub", "inside.md"), "inside\n");
     const ed = await createStartedEditor("");
     open(ed, join(dirA, "one.md"));
-    executeTlisp(ed, '(dired "sub")');
+    executeTlisp(ed, '(editor-dispatch-command-line "dired sub")');
     expect(str(ed, "(buffer-current)")).toBe("*Dired*");
     expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "sub"));
     expect(str(ed, "(buffer-text)")).toContain("inside.md");
+  });
+
+  test("red first: `:dired` alone lists the directory of the current buffer", async () => {
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(editor-dispatch-command-line "dired")');
+    expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA));
+    expect(str(ed, "(buffer-text)")).toContain("sibling.md");
+  });
+
+  test("guard (the user's decision on F9): (dired \"sub\") passed by code counts from the working folder", async () => {
+    mkdirSync(join(dirA, "sub"));
+    mkdirSync(join(root, "wd-sub"));
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, '(dired "wd-sub")');
+    expect(str(ed, "(buffer-filename)")).toBe(join(root, "wd-sub"));
   });
 
   test("guard: dired with an absolute path is as before", async () => {
