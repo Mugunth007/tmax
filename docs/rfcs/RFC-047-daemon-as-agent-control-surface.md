@@ -68,7 +68,7 @@ What works today, then: evaluate, type keys, read the screen of the editor's own
 |---|---|---|
 | `tmax`, `tmax file` | the file goes through the editor and a window attaches (`:386-399`) | the editor and the window run in one process (`:401-403`; `main.ts:208-228`). That process also binds the socket |
 | `tmax -e EXPR` | the expression is evaluated there | a daemon is started, and the answer comes from it: a new editor with an empty buffer (`:327-335`, `:108-131`; `server.ts:211-216`) |
-| `tmax --capture`, `--capture-html` | the frame is captured | a daemon is started (`:350-354`) |
+| `tmax --capture`, `--capture-html` | the frame is captured | an error that does not name the socket (`client/cli.ts:373-379`). Nothing is started: the two flags are diagnostic flags (`:239-242`, `:296-302`) |
 | `tmax --test` | the suite runs there | a daemon is started (`:247-249`) |
 | `tmax --workspaces`, `--workspace-kill` | the list, the removal | a daemon is started (`:338-347`) |
 | `tmax -w NAME` | a window attaches to the workspace | a daemon is started (`:367-384`) |
@@ -149,7 +149,7 @@ Four things decide whether a live editor is recognised:
 - `<uid>` is `userInfo().uid`, without `SUDO_UID` (`:452`, `:106-108`);
 - the default socket only. A private socket from `TMAX_SOCKET` is not looked at.
 
-All lock files are found by scanning the names that begin with `tmax` under `/tmp`, three folders deep (`:114-162`).
+The lock files are found under `/tmp`: in every name that begins with `tmax`, three folders deep, every file that ends in `.lock` (`:114-162`).
 
 ### 2.6 The clients
 
@@ -209,6 +209,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 | (f) Is there anything like `timeoutMs` in the router, and what is it for | There is one, on `confirmation/mediate`. It is the time a permission request waits for the answer of the user. It is not a budget for a call (`rpc/types.ts:466`; `router.ts:253`; `editor/api/confirmation-service.ts:152-171`) |
 | (g) The server relies on the same user only | The code says so (`server.ts:128-130`). It rests on the modes the system gives to the folder and the file: the code sets none (`server.ts:1092`). No call checks a right (`router.ts:66-255`) |
 | (h) What a command-line call gets today | The window that was active, when a window is attached; else the editor's own state (§4.8) |
+| `--capture` starts an editor when none answers | Wrong. `--capture` and `--capture-html` are diagnostic flags: the launcher passes them to the client and never starts an editor (`launcher.ts:239-242`, `:296-302`). Four commands start one: `-e`, `--test`, `--workspaces`, `--workspace-kill` |
 | The server removed a socket file when a ping was slow | The mechanism is in the code (`server.ts:845-856`, `:867-873`). SPEC-339, on the branch `issue-380`, says a test shows it. I found no record that it caused one of the two removals of 2026-11-28 |
 
 ### 3.1 A command reaches the wrong editor without saying so
@@ -219,7 +220,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 
 | # | The path | Lines |
 |---|---|---|
-| M1 | No editor answers: `-e`, `--capture`, `--test`, `--workspaces` and `--workspace-kill` start a daemon. The answer comes from that daemon, a new editor with an empty buffer | `launcher.ts:108-109`, `:328`, `:351`, `:248`, `:339`, `:344`; `server.ts:211-216` |
+| M1 | No editor answers: `-e`, `--test`, `--workspaces` and `--workspace-kill` start a daemon. The answer comes from that daemon, a new editor with an empty buffer | `launcher.ts:108-109`, `:328`, `:248`, `:339`, `:344`; `server.ts:210-216` |
 | M2 | "No editor answers" is a broad test: the editor is busy for more than three seconds, or it refuses the connection, and it counts as absent | `launcher.ts:70-80`; `rpc-client.ts:67-70`, `:264-273` |
 | M3 | The editor that starts next takes the socket file of the live one: a `ping` with no byte back in 500 ms makes the file "stale", and it is removed | `server.ts:845-856`, `:867-873` |
 | M4 | The one-process editor runs the same code, and says nothing when its own socket could not start | `main.ts:208`, `:221-228` |
@@ -255,7 +256,7 @@ Which case produced the line the lead saw, I did not find. The code gives three:
 
 R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue of connections is full refuses the next connection; SPEC-339 measured that on macOS at 128 waiting connections.
 
-**The fix on the kept branch.** #380, branch `issue-380`: 17 commits on `4e73b8a8`, head `db3141e0`, not landed. Five grades of 7 of 10; on 2026-11-29 the user raised the cap from five rounds to ten. §4.3 says what it changes.
+**The fix on the kept branch.** #380, branch `issue-380`: 17 commits on `4e73b8a8`, head `db3141e0`, not landed. Five grades of 7 of 10. Its comment says that the cap on its grading rounds was raised from five to ten on 2026-11-29. §4.3 says what it changes.
 
 **What an agent does today.** The same as for §3.1: a private socket, always.
 
@@ -287,8 +288,8 @@ R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue
 
 ### 3.6 Three things the lead also named
 
-- **Two modes, chosen silently.** Right. The launcher picks the one-process mode when no editor answers and the client mode when one does (`launcher.ts:386-403`). The mode is in `server-identity` only (`lifecycle.ts:28-31`). `status` does not carry it (`server.ts:783-810`).
-- **Each `tmax -e` may see its own session.** Not chased, by the lead or by me. The code has two states that an answer can come from: the editor's own state, and the state of a frame (`server.ts:592-606`, `:915-935`). A call with a `frameId` copies the frame into the editor first; a call without one does not (`editing.ts:144-148`). So an evaluation without a frame reads the editor's state, which is what the frames last sent it. That is a candidate for what the lead saw in the `*daemon*` buffer. #389 records the same observation.
+- **Two modes, chosen silently.** Right. The launcher picks the one-process mode when no editor answers and the client mode when one does (`launcher.ts:386-403`). The mode is in `server-identity` only (`lifecycle.ts:28-31`). `status` carries the mode of the editor, not the mode of the server (`server.ts:783-810`).
+- **Each `tmax -e` may see its own session.** Not chased, by the lead or by me. The code has two states that an answer can come from: the editor's own state, and the state of a frame (`server.ts:592-606`, `:915-935`). A call copies a frame into the editor first and the editor's state back into that frame after it: the frame named, or else the window that was active (`server.ts:602-606`; `editing.ts:70-79`, `:146-148`, `:174`). With no window attached there is no frame to copy, and the evaluation reads the editor's own state, which is what the frames last sent it. Which of the two a given `tmax -e` got depends on whether a window was attached at that moment. That is a candidate for what the lead saw in the `*daemon*` buffer. #389 records the same observation.
 - **`--stop` said "Daemon stopped" when it stopped nothing.** The row means that the socket file disappeared within one second (`stop-sequence.ts:127-132`). The file can disappear because something else removed it (§3.3). The sequence does not check the pid.
 
 ## 4. The design
@@ -299,9 +300,12 @@ The parts (a) to (e) are in the lead's order of value. Parts (f) to (h) are the 
 
 **The rule.** A one-shot command does not start an editor. When no editor answers, it exits with one message that names the socket it tried. Starting is a flag or a command of its own.
 
+Four one-shot commands start an editor today: `-e`, `--test`, `--workspaces` and `--workspace-kill`. The diagnostic flags, among them `--capture`, `--ping` and `--frames`, never did (`launcher.ts:236-242`, `:296-302`). The lead's list named `--capture`: it is in the second group. Its error today says only "Make sure the server is running with: tmax --daemon" and does not name the socket (`client/cli.ts:373-379`).
+
 | Command | Today, when no editor answers | Proposed |
 |---|---|---|
-| `tmax -e`, `--capture`, `--capture-html` | a daemon is started | exit 2: `tmax: no editor answers on <socket path>. Start one with 'tmax' in a terminal, or pass --start` |
+| `tmax -e` | a daemon is started | exit 2: `tmax: no editor answers on <socket path>. Start one with 'tmax' in a terminal, or pass --start` |
+| `tmax --capture`, `--capture-html` | an error that does not name the socket. Nothing is started | the message and the exit code 2 of this table. Nothing else changes |
 | `tmax --test`, `--workspaces`, `--workspace-kill` | a daemon is started | the same |
 | the same commands with `--start` | — | a daemon is started, and one line on the error output says which: `tmax: started editor pid <N> on <socket path>` |
 | `tmax`, `tmax file`, `tmax -w NAME`, `tmax -w new:NAME`, `tmax --daemon` | as §2.2 | unchanged. These are the commands that open a window or start a daemon on purpose |
@@ -311,9 +315,9 @@ The row of `--stop` is the change #380 makes on its branch: "Daemon stopped" onl
 
 A start never takes a socket from an editor that is alive. That is the server change of #380 (§4.3).
 
-**For a user who types `tmax file`.** Nothing changes (`launcher.ts:386-403`). One thing changes for a user who types `tmax -e` with no editor running: today the command starts an editor; after this part it fails and says why. `--start` gives the old behaviour. Question 1 asks the user about this.
+**For a user who types `tmax file`.** Nothing changes (`launcher.ts:386-403`). One thing changes for a user who types `tmax -e` with no editor running: today the command starts an editor; after this part it fails and says why. `--start` gives the old behaviour. Question 1 asks the user about this. `tmax -w NAME` keeps its start of today (`launcher.ts:367-368`): it opens a window, like `tmax file`.
 
-**For a script.** A script that relied on `tmax -e` starting an editor adds `--start`. Three places in the repository use the command today: the manual shows `tmax -e '(eval-init-file)'` (`docs/tmax/tmax.texinfo:1529`, `:2003`), `bin/trt` calls `tmax --test` (`bin/trt:3`), and `scripts/verify-socket-lifecycle.sh` starts its daemon on a socket of its own first (`:61-74`).
+**For a script.** A script that relied on `tmax -e` or `tmax --test` starting an editor adds `--start`. Three places in the repository use the command today: the manual shows `tmax -e '(eval-init-file)'` (`docs/tmax/tmax.texinfo:1529`, `:2003`), `bin/trt` calls `tmax --test` (`bin/trt:3`), and `scripts/verify-socket-lifecycle.sh` starts its daemon on a socket of its own first (`:61-74`).
 
 **For the tests.** The tests of the launcher pin what starts a daemon: `test/unit/cli-launcher.test.ts` and `cli-launcher-daemon-dir.test.ts`. The second drives `ensureDaemon` directly (`:49-77`) and does not change. The first is read when the step is written, and each test of it that pins the old start is changed with the step. The tests of the stop sequence, `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, change with the rows.
 
@@ -377,12 +381,12 @@ The socket path does not change. #380 makes the file safe. Its design is in SPEC
 
 | Change | Files on the branch |
 |---|---|
-| The server removes a socket file only when nothing holds it: a witness says so, `lsof` first, the pid in the lock second. A slow `ping` no longer makes a file stale | `server/server.ts`, `server/socket-holders.ts` (new) |
+| The server removes a socket file only when a witness says that nobody holds it: `lsof` first, the pid in the lock second. A slow `ping` no longer makes a file stale. One limit stays: without `lsof`, a lock that is missing or names a dead pid does not keep the file, so a daemon that lost its lock too is not seen (`socket-holders.ts` on the branch, `:17-29`) | `server/server.ts`, `server/socket-holders.ts` (new) |
 | `tmax --stop` uses the same witness, removes only the file it examined, and says "Daemon stopped" only when no daemon runs under the identified pid | `cli/stop-sequence.ts`, `cli/stop-sequence-deps.ts` |
 | The test wrapper gives its children a private socket, refuses one that names the default socket, and fails the run when the default socket file changed | `scripts/run-unit-tests.ts` |
 | `TmaxInstance` refuses the default socket unless `TMAX_SOCKET` names it. The launcher and the sweep take the path from `socket-path.ts` | `tmax-use/src/instance.ts`, `cli/launcher.ts`, `server/sweep.ts`, `core/socket-path.ts` |
 
-That closes R1, R2 and R4 of §3.3, and M3 and M5 of §3.1.
+That closes R1, R2 and R4 of §3.3, and M3 and M5 of §3.1, with the limit of the table: an editor without `lsof` and without its lock can still lose its file.
 
 **What is left to decide.** The comment on #380 names three points where the branch took the careful option:
 
@@ -581,9 +585,10 @@ The last row of the right column is the hard one. T-Lisp has no evaluation witho
 
 | Situation | What the call acts on | Where |
 |---|---|---|
-| The call names a frame | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679` |
+| The call names a frame that exists | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679` |
+| The call names a frame that does not exist | no frame. The call goes on as if none were named | `server.ts:602-606` |
 | No frame is named, and a window is attached | the active frame: the frame that was made or used last. So the call acts on that window and writes back into it | `server.ts:602-606`; `handlers/editing.ts:70-79`, `:146-148`, `:174` |
-| No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame | `server.ts:681-700`; `editing.ts:174` |
+| No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame. The same when the call names another workspace than the frame's | `server.ts:681-700`; `editing.ts:174` |
 | `keypress` without a frame | the active frame; with no window, the editor directly | `editing.ts:231`, `:258-266` |
 
 Three facts follow from the code:
@@ -628,7 +633,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 1. The identity | The record (§4.2). `server-identity` and `status` gain fields. The lock file gains `mode` and `build`. The build writes the commit | `cli-launcher.test.ts` and `server-daemon.test.ts` pass unchanged. `stop-sequence-deps.test.ts` passes: the stop sequence reads two fields and ignores the rest (`stop-sequence.ts:171-176`) | new tests, seen to fail first: the record in `server-identity`, in `status`, in the lock file; `build` is `unknown` when the commit cannot be read | the manual: the answer of `server-identity`. No version change |
 | 2. `--editors` | The list command (§4.2). Read-only | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts` pass unchanged: `--sweep` does not change in this step | new tests, seen to fail first: a second editor started by the test is listed and marked; a stand-in socket that refuses is `no answer`; nothing is removed | the manual: the command. `tmax --help`. No version change |
 | 3. The errors | The kinds on the wire, the exit codes, the identity line, the request id as a counter (§4.4). `protocolVersion` 3 | `tmax file` is untouched: the terminal client has its own exit paths | `server-rpc-router.test.ts` and the tests of the client, changed with the step; each pins a kind and a code | the version, the manual (a table of exit codes), the two READMEs of tmax-use |
-| 4. No start by accident | `-e`, `--capture`, `--capture-html`, `--test`, `--workspaces`, `--workspace-kill` do not start an editor; `--start` does (§4.1) | the tests of the launcher for `tmax`, `tmax file`, `-w` and `--daemon` pass unchanged | new tests: each command with no editor exits 2 and names the socket; with `--start` it starts one and prints the line | the manual: the commands. The message itself says what to do. No version change |
+| 4. No start by accident | `-e`, `--test`, `--workspaces`, `--workspace-kill` do not start an editor; `--start` does. The two capture flags get the message and the code (§4.1) | the tests of the launcher for `tmax`, `tmax file`, `-w` and `--daemon` pass unchanged | new tests: each command with no editor exits 2 and names the socket; with `--start` it starts one and prints the line | the manual: the commands. The message itself says what to do. No version change |
 | 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
 | 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
 | 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
@@ -664,7 +669,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 
 | # | Measure |
 |---|---|
-| 1 | No one-shot command starts an editor without `--start`. A search of `cli/launcher.ts` finds `ensureDaemon` called from the path of `--start` only |
+| 1 | No one-shot command starts an editor without `--start`. A search of `cli/launcher.ts` finds `ensureDaemon` called from two paths only: `--start`, and `-w NAME`, which keeps its start of today (§4.1) |
 | 2 | Every error of a one-shot command names the socket and the pid, or says that none answers |
 | 3 | `tmax --editors --json` lists every editor that has a lock file, with the record of §4.2 |
 | 4 | A `wait` call exists, with tests for met at once, met later, and not met |
@@ -691,7 +696,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 
 ### 6.4 Questions for the user
 
-**Question 1. `tmax -e`, `--capture`, `--test` with no editor running.**
+**Question 1. `tmax -e`, `--test`, `--workspaces`, `--workspace-kill` with no editor running.** (`--capture` already fails there; for it only the message changes.)
 
 - (a) They fail with the message of §4.1, and `--start` starts an editor.
 - (b) They keep starting an editor, and print one line that names the editor they started.
@@ -780,4 +785,20 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 
 ## 7. Review record
 
-(To be written after the review rounds.)
+2026-11-29
+
+Reviewed by: codex (`codex exec --sandbox read-only`, round 1, on commit `c1f67378`)
+
+The prompt gave a reading plan of 74 claims, each with its file and its lines. The reviewer checked 69 of them and marked 5 as not checked (C13, C14, D2, F6, and part of C11). It searched for a call or a flag the RFC missed, for a place where the design breaks the start of the editor, and for a claim about the branch of #380 that the diff contradicts. It ran no test.
+
+Grade of round 1: 6/10.
+
+| # | Finding of round 1 | Severity | What changed |
+|---|---|---|---|
+| 1 | The first measure of done would end the automatic start of `tmax -w NAME`, which §4.1 promises to keep. | high | Fixed. The measure names the two paths that may start an editor: `--start` and `-w NAME`. |
+| 2 | The RFC overstated #380: without `lsof`, a lock that is missing or names a dead pid does not keep the file. | high | Fixed in §4.3, with the limit of the branch. |
+| 3 | The RFC said `--capture` starts an editor when none answers. It is a diagnostic flag and never starts one. | medium | Fixed in §2.2, §3.1, §3.5 and §4.1. Four commands start an editor, not five. The lead's list named `--capture` too. |
+| 4 | The candidate for "each `tmax -e` sees its own session" said that a call without a `frameId` copies nothing. It copies the active frame. | medium | Fixed in §3.6. |
+| 5 | Five claims were not checked. | — | They are the first claims of the plan of round 2. |
+
+Changed in the same revision, from the reviewer's notes on claims it marked as confirmed with a qualification: `status` has the mode of the editor and not the mode of the server; a `frameId` that names no frame gives no frame; a call with a workspace override writes back to every frame; the sweep collects the files that end in `.lock`.
