@@ -20,7 +20,7 @@ An agent controls tmax through a Unix socket: it starts or finds an editor, send
 |---|---|---|---|
 | 1 | A command reaches the wrong editor without saying so | A one-shot command that nobody answers starts an editor; a start takes a socket file from an editor that answers too slowly (§3.1) | No one-shot command starts an editor. `--stop` names what it stopped (§4.1) |
 | 2 | No identity | The lock file has four fields; no answer, no list and no window shows which editor answers (§3.2) | One identity record per editor, in every answer and in one list command (§4.2) |
-| 3 | The socket is fragile | Five places in the code remove a socket file; #380 closes the two in the server and has its own review to finish (§3.3) | Land #380; build on it; two decisions stay open (§4.3) |
+| 3 | The socket is fragile | Five places in the daemon's own lifecycle remove a socket file; #380 closes the two in the server and has its own review to finish (§3.3) | Land #380; build on it; two decisions stay open (§4.3) |
 | 4 | Too few control calls, one exit code | No call waits; `--capture` ignores `--frame`; the client flattens every error to one string and exit code 1 (§3.4) | A `wait` call, a receipt, a code per kind of failure (§4.4) |
 | 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | A budget a client can count on, then a budget in the evaluator and `cancel` (§4.6) |
 | 6 | No way to watch without being able to change | No call checks a right; every connection can do everything (§4.7) | A read-only connection (§4.7) |
@@ -149,7 +149,7 @@ Four things decide whether a live editor is recognised:
 - its command line must match one regular expression (`sweep.ts:100`): a `bun` command with `src/server/server.ts`, `src/main.ts` or `bin/tmax` in it, or a path that ends in `dist/tmax`;
 - or `lsof` must name it as the holder of `/tmp/tmax-<uid>/server` (`:375-390`). Without `lsof`, the set is empty (`:383`);
 - `<uid>` is `userInfo().uid`, without `SUDO_UID` (`:452`, `:106-108`);
-- the default socket only. A private socket from `TMAX_SOCKET` is not looked at.
+- the default socket only, for the class `canonical-live` (`:106-108`, `:375-390`). The lock files of private sockets are found by the scan above. So an editor on a private socket can be listed, through its lock file, in one of the two stale classes.
 
 The lock files are found under `/tmp`: in every name that begins with `tmax`, three folders deep, every file that ends in `.lock` (`:114-162`).
 
@@ -234,7 +234,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 
 **What happens.** `tmax --sweep` has listed a live editor as `stale-recycled`. Nothing tells an agent which editor a command will reach.
 
-**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors; its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because the sweep looks at the default socket only (`:106-108`).
+**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors; its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). The sweep still finds its lock file, under the name of its socket, and lists the editor in a stale class (`:114-134`).
 
 Which case produced the line the lead saw, I did not find. The code gives three: a command line that the expression does not match (`:100`), no `lsof` on the machine (`:383`), a private socket.
 
@@ -246,7 +246,7 @@ Which case produced the line the lead saw, I did not find. The code gives three:
 
 **The cause was not found.** #380 says "Cause: Not found". SPEC-339 says that each of the 359 top-level unit test files was run alone against a stand-in and that none touched the default socket, except `server-sweep.test.ts` with a uid of its own.
 
-**What removes a socket file in the code on this branch.**
+**What removes a socket file in the code on this branch.** The table lists the places of the daemon's own lifecycle. It does not list the general file operations, which remove any file a caller names: `(file-remove …)` in T-Lisp (`editor/api/file-ops.ts:382-401`) and any shell command.
 
 | # | Where | Condition |
 |---|---|---|
@@ -319,7 +319,7 @@ A start never takes a socket from an editor that is alive. That is the server ch
 
 **For a user who types `tmax file`.** Nothing changes (`launcher.ts:386-403`). One thing changes for a user who types `tmax -e` with no editor running: today the command starts an editor; after this part it fails and says why. `--start` gives the old behaviour. Question 1 asks the user about this. `tmax -w NAME` keeps its start of today (`launcher.ts:367-368`): it opens a window, like `tmax file`.
 
-**For a script.** A script that relied on `tmax -e` or `tmax --test` starting an editor adds `--start`. Three places in the repository use the command today: the manual shows `tmax -e '(eval-init-file)'` (`docs/tmax/tmax.texinfo:1529`, `:2003`), `bin/trt` calls `tmax --test` (`bin/trt:3`), and `scripts/verify-socket-lifecycle.sh` starts its daemon on a socket of its own first (`:61-74`).
+**For a script.** A script that relied on `tmax -e` or `tmax --test` starting an editor adds `--start`. Three places in the repository use the command today: the manual shows `tmax -e '(eval-init-file)'` (`docs/tmax/tmax.texinfo:1529`, `:2003`), `bin/trt` calls `tmax --test` (`bin/trt:3`), and `scripts/verify-socket-lifecycle.sh` works on `TMAX_SOCKET` when it is set and on the default socket otherwise (`:20`), and runs `tmax --stop` (`:69`).
 
 **For the tests.** The tests of the launcher pin what starts a daemon: `test/unit/cli-launcher.test.ts` and `cli-launcher-daemon-dir.test.ts`. The second drives `ensureDaemon` directly (`:49-77`) and does not change. The first is read when the step is written, and each test of it that pins the old start is changed with the step. The tests of the stop sequence, `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, change with the rows.
 
@@ -340,7 +340,7 @@ A start never takes a socket from an editor that is alive. That is the server ch
 | `pid`, `mode` | in `server-identity` | `lifecycle.ts:28-31` |
 | `socketPath`, `startedAt` | in the lock file; `startedAt` and `socketPath` also in `status` | `server.ts:82-88`, `:793-794` |
 | `cwd` | in the lock file | `server.ts:88` |
-| `build` | nowhere. `tmax --version` prints the version of `package.json`, 0.2.0 | `main.ts:58-60` |
+| `build` | nowhere. `tmax --version` prints the version of `package.json`, 0.2.0. Question 8 asks what goes into `build` | `main.ts:58-60` |
 
 `build` is new. The build writes the commit into the binary; a binary built from a tree with changes says `dirty: true`. An editor that runs from a source tree reads the commit of that tree when it starts, and answers `"unknown"` when it cannot.
 
@@ -364,8 +364,10 @@ Question 2 asks whether the record should also be in every answer on the wire.
 |---|---|
 | an editor is known by its command line or by `lsof` on the default socket | an editor is known by its lock file, and it is `live` when its socket answers `server-identity` with the same pid and the same start time |
 | a lock file whose pid is alive and unknown is `stale-recycled` | a lock file whose pid is alive is `no answer` when nothing answers on its socket, and `stale` only when the pid is gone |
-| the uid is `userInfo().uid`; the default socket only | the uid is that of `socket-path.ts`; every socket path that has a lock file |
+| the uid is `userInfo().uid`. `canonical-live` is decided on the default socket only; the lock files of private sockets are scanned, and their editors fall in a stale class | the uid is that of `socket-path.ts`. Every socket path that has a lock file, and no stale class for an editor that answers |
 | the list and the reaping are one command | `--editors` lists. `--sweep` keeps its classes for the reaping and takes the first two rules of this table |
+
+Whether `--sweep` keeps a list of its own is Question 4.
 
 **How it meets #389.** #389 wants the `*daemon*` buffer to show the identity of its own editor, its windows, and the other editors of the machine. RFC-047 defines the record and the function that lists the editors. #389 renders both in the buffer. Neither is built. The order of the two does not matter, and the function that lists is written once.
 
@@ -395,6 +397,8 @@ That closes R1, R2 and R4 of §3.3, and M3 and M5 of §3.1, with the limit of th
 1. Without `lsof`, a socket that refuses and whose lock names a live pid is kept: a pid that another process got later cannot be told from the daemon that wrote the lock. A start and `--stop` then fail with a message that names the pid.
 2. The wrapper sets a private socket when the caller set none, instead of refusing the run.
 3. `connect()` refuses the default socket too, and `--stop` has two more rows.
+
+Question 7 asks whether #380 lands first, as its own change, or whether its open points are decided here.
 
 **What RFC-047 adds.** The lock file gains two fields (§4.2). The step of the full suite that removed the file on 2026-11-28 was not found; after #380 such a step fails the run and names its file, which is the way to find it.
 
@@ -548,7 +552,7 @@ The client says "may go on" because it cannot know: it has no answer. From level
              "data": { "kind": "timeout", "stopped": true } } }
 ```
 
-**What a budget or a cancel does not do.** It does not undo. A buffer written before the evaluation ended stays written.
+**What a budget or a cancel does not do.** It does not undo. A buffer written before the evaluation ended stays written. Question 10 asks whether that stays so.
 
 **For the three users.** For a user who types `tmax file`: level 1 changes nothing for the user; levels 2 and 3 protect the window of the user. For a script: a budget is optional, and a command without one behaves as today. For the tests: new tests for level 1. Level 2 is a change of the evaluator, and `docs/learnings.md` asks for the broad regression of the editor with every such change.
 
@@ -619,6 +623,8 @@ One more fact, for the word "session": a process has one editor and one session.
 - A **scratch context**: a frame that is no window, one for each connection that has no frame. It starts as a copy of the view of the editor: the buffer shown, the cursor, the mode. A headless call (`open` except) copies the scratch context into the editor, runs, and copies the state back into the scratch context. A change of view (the buffer, the cursor, the mode, the status line) stays there.
 - The call may name its context: `frameId` for a window, as today, or `context: "active-window"` for the window that was active, on purpose.
 - Buffers stay shared. A headless call that writes into a buffer changes that buffer for every window that shows it.
+
+Question 13 asks which context a headless call gets by default.
 
 **Why `open` is the exception.** `tmax file` with an editor running opens the file on one connection, closes it, and then attaches the window on another (`client/cli.ts:290-308`, `:314-336`). The new window is made from the state that the `open` left in the editor. If a headless `open` went to a scratch context, the new window would not show the file. So `open` keeps the context it has today.
 
@@ -862,3 +868,16 @@ Grade of round 4: 7/10.
 | 1 | The guard on `(editor-quit)` by `eval` left another way of stopping from outside: a key that quits, sent by `keypress`. | high | Fixed. The guard covers the quit signal from both headless paths (§4.5, step 8). A key from a frame is not touched. |
 | 2 | The table of contexts said `query` reads the active frame. It reads the editor's own state unless the frame is in another workspace. | medium | Fixed in §4.8, with a row for it. |
 | 3 | A count in the plan of the round was wrong. | low | Not a defect of the RFC. Recorded here. |
+
+Reviewed by: codex (round 5, on commit `9b9066f6`)
+
+The plan had 51 claims on the text that changed after round 4, on §2.4 to §3, on §4.1 to §4.3, and on §6. The reviewer confirmed 49, marked one wrong (a wording of the plan, not of the RFC) and one as not checked: it did not read the whole RFC in one pass, so it could not say that no sentence attributes a decision to the user. It ran no test.
+
+Grade of round 5: 7/10.
+
+| # | Finding of round 5 | Severity | What changed |
+|---|---|---|---|
+| 1 | The RFC said the sweep looks at the default socket only. The class `canonical-live` does; the scan of the lock files also finds the locks of private sockets. | medium | Fixed in §2.5, §3.2 and the table of `--editors`. |
+| 2 | The table of the places that remove a socket file did not say that it leaves out the general file operations. | medium | Fixed in §3.3 and in the summary: the table is about the lifecycle of the daemon. |
+| 3 | The RFC said the script of the socket lifecycle starts its daemon on a socket of its own. It uses the default socket when `TMAX_SOCKET` is not set. | low | Fixed in §4.1. |
+| 4 | Two proposals did not name their question: the list of `--sweep` and `--editors`, and `build`. | low | Fixed: both name their question. |
