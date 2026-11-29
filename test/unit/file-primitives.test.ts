@@ -261,6 +261,33 @@ describe("File Primitives", () => {
       expect(result.type).toBe("boolean");
       expect(result.value).toBe(false);
     });
+
+    test("#369: copies a folder with everything inside it", () => {
+      const srcDir = path.join(tmpDir, "copy-src-dir");
+      const destDir = path.join(tmpDir, "copy-dest-dir");
+      fs.mkdirSync(path.join(srcDir, "inner"), { recursive: true });
+      fs.writeFileSync(path.join(srcDir, "a.txt"), "a");
+      fs.writeFileSync(path.join(srcDir, "inner", "b.txt"), "b");
+
+      const result = call("file-copy", [createString(srcDir), createString(destDir)]);
+      expect(result.type).toBe("boolean");
+      expect(result.value).toBe(true);
+      expect(fs.readFileSync(path.join(destDir, "a.txt"), "utf-8")).toBe("a");
+      expect(fs.readFileSync(path.join(destDir, "inner", "b.txt"), "utf-8")).toBe("b");
+      // The original stays.
+      expect(fs.existsSync(path.join(srcDir, "a.txt"))).toBe(true);
+    });
+
+    test("#369: a destination inside the source is an error, and nothing is made there", () => {
+      const srcDir = path.join(tmpDir, "copy-src-dir-2");
+      fs.mkdirSync(path.join(srcDir, "inner"), { recursive: true });
+      fs.writeFileSync(path.join(srcDir, "inner", "c.txt"), "c");
+
+      const result = callEither("file-copy", [createString(srcDir), createString(path.join(srcDir, "inner", "copy"))]);
+      expect(Either.isLeft(result)).toBe(true);
+      if (Either.isLeft(result)) expect(String((result.left as { message?: string }).message)).toContain("inside the source");
+      expect(fs.existsSync(path.join(srcDir, "inner", "copy"))).toBe(false);
+    });
   });
 
   // --- file-mkdir ---

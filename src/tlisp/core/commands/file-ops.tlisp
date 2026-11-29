@@ -592,38 +592,44 @@ typed by the user, so it counts from the directory of the current buffer."
     (setq copy-file-pending-source nil)
     (copy-file-do source (file-ops-typed-path dest))))
 
-(defun copy-file-do (source dest &optional after)
-  "Copy SOURCE to DEST and report — unless the source is a protected
-folder: then a warning is shown and only \"yes\" carries it out
-(#387). file-copy returns an honest boolean (#361 fixed the swallowed
-sync-path failures). A relative SOURCE or DEST counts from the process
-working folder (#374: a path passed by code is not resolved against the
-buffer's directory; the prompts' accepts do that). The refusals come
-first, so a command that is refused anyway does not ask. AFTER, when
-given, is a function called once a confirmed copy has done its work;
-Answers an outcome (file-ops-outcome): asked, ran, or refused."
-  (cond
-    ((or (string= source "") (string= dest ""))
-      (file-ops-answer "file-ops-refused" "copy-file: empty path"))
-    ((not (file-exists-p source))
-      (file-ops-answer "file-ops-refused" (concat "copy-file: no such file " source)))
-    ((file-entry-id dest)
-      ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
-      ;; a dangling destination link is TAKEN, not free.
-      (file-ops-answer "file-ops-refused"
-        (concat "copy-file: destination exists — not overwriting " dest)))
-    ((file-ops-protected-name source)
-      (file-ops-ask-protected-source "copy" source dest after))
-    (t
-      (file-ops-answer "file-ops-ran" (copy-file-run source dest)))))
-
-(defun copy-file-run (source dest)
-  "Copy SOURCE to DEST, without asking (#387: the question is
-copy-file-do's). Answers what there is to say: file-copy returns an
-honest boolean (#361 fixed the swallowed sync-path failures)."
-  (if (file-copy source dest)
-    (concat "Copied " source " to " dest)
-    (concat "copy-file: failed to copy " source)))
+(defun copy-file-do (source dest)
+  "Copy SOURCE to DEST and report. file-copy returns an honest
+boolean (#361 fixed the swallowed sync-path failures). A relative SOURCE
+or DEST counts from the process working folder (#374: a path passed by
+code is not resolved against the buffer's directory; the prompts'
+accepts do that)."
+  (let ((source source)
+        (dest dest))
+    (cond
+      ((or (string= source "") (string= dest ""))
+        (message "copy-file: empty path"))
+      ((not (file-exists-p source))
+        (message (concat "copy-file: no such file " source)))
+      ((file-ops-destructive-p source)
+        ;; #369: a folder can be copied now, so the three protected trees
+        ;; (#361, #376: /, $HOME, the working folder — by what the path
+        ;; names, link and `..` included) are refused as a SOURCE, as
+        ;; delete-directory refuses them. They could not be copied before.
+        (message (concat "copy-file: failed to copy " source
+          " — a protected folder (the home folder, / or the working folder) is not copied")))
+      ((file-entry-id dest)
+        ;; Safety pass + round 14: same lstat-shaped taken-test as rename —
+        ;; a dangling destination link is TAKEN, not free.
+        (message (concat "copy-file: destination exists — not overwriting " dest)))
+      (t
+        ;; #369: file-copy refuses a destination inside the source with an
+        ;; error; the condition-case turns it, and any other failure, into a
+        ;; visible status-line message (the pattern of rename-file-do).
+        (condition-case err
+          (if (file-copy source dest)
+            (message (concat "Copied " source " to " dest))
+            (message (concat "copy-file: failed to copy " source)))
+          (error (e)
+            (message
+              (concat "copy-file: failed to copy " source
+                (if (string-contains-p "inside the source" e)
+                  (concat " — the destination is inside the source: " dest)
+                  (concat " — " e))))))))))
 
 ;; ── delete-directory (#361 tier 2, guarded) ───────────────────────────
 
