@@ -281,7 +281,7 @@ R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue
 
 **Two mechanisms behind the last row.**
 
-- The client makes one string of the code and the message and drops `data` (`rpc-client.ts:123-124`). The diagnostic of a T-Lisp error reaches an agent only through `tmaxclient --diagnostics` or `--last-error`, which ask the server again (`client/cli.ts:552-603`).
+- The client makes one string of the code and the message and drops `data` (`rpc-client.ts:123-124`). The diagnostic of a T-Lisp error reaches an agent only through `tmaxclient --diagnostics`, `--last-error` or `--backtrace`, which ask the server again (`client/cli.ts:552-603`).
 - The request id is the time in milliseconds (`rpc-client.ts:96`). Two requests in the same millisecond on one connection have the same id.
 
 **The exit status of a terminal.** #351: the helper that drives a terminal passes on whatever Bun's callback gives it (`core/pty.ts:85-86`), and that is 0 for a child that exits with 1, 3 or 7. An agent that runs a command in a terminal window cannot read its status. RFC-042 §8 names #351 a dependency of the control verbs.
