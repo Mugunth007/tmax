@@ -498,10 +498,8 @@ describe("#307 — valve r3 fixes", () => {
     e(editor, '(grep-buffer-complete 1 "no-matches" nil)');
     e(editor, "(editor/commands/grep/grep-quit)");
     // The recency-correct survivor: the most-recently-used non-grep buffer.
-    // #374: find-file names the buffer by the ABSOLUTE path (the typed
-    // relative name is made absolute against the daemon's working folder).
     const name = String(e(editor, "(buffer-name)").value);
-    expect([join(process.cwd(), "recent.txt"), "*scratch*"]).toContain(name);
+    expect(["recent.txt", "*scratch*"]).toContain(name);
     expect(name).not.toBe("*grep*");
   });
 
@@ -568,8 +566,7 @@ describe("#307 — valve r4 fixes", () => {
     // The Editor's recency survivor picks the most-recently-used
     // non-grep buffer — find-file's touch makes expected.txt the
     // most recent TOUCHED even though scratch was visited last.
-    // #374: the buffer is named by its absolute path.
-    expect(String(e(editor, "(buffer-name)").value)).toBe(join(process.cwd(), "expected.txt"));
+    expect(String(e(editor, "(buffer-name)").value)).toBe("expected.txt");
   });
 
   test("the PRODUCER drives the full lifecycle (register→append→complete→rollback)", () => {
