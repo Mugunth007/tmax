@@ -33,6 +33,7 @@ import {
   createBufferError,
   AppError,
 } from "../../error/types.ts";
+import { readOnlyRefusal } from "./buffer-readonly.ts";
 
 /**
  * Extract a value by key from a T-Lisp plist (alternating symbol/value list)
@@ -131,6 +132,11 @@ export function createDiredOps(
   const getCursorLine = (): number => runModel(access, readModelField("cursorPosition")).line;
   const getCurrentBuffer = (): TextBuffer | null =>
     runModel(access, readModelField("currentBuffer")) ?? null;
+
+  // #341: the read-only question. The dired commands lift the flag around their
+  // own writes (dired.tlisp, dired-with-writable); any other caller is refused.
+  const refuseIfReadOnly = (buffer: TextBuffer | null): AppError | null =>
+    readOnlyRefusal(access.getModel().session, access.getModel().buffers as Map<string, TextBuffer>, buffer);
   const api = new Map<string, TLispFunctionImpl>();
 
   // (dired-insert-lines LINES) — #360 phase 1: replace the current buffer's
@@ -158,6 +164,8 @@ export function createDiredOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const formatted = lines.join("\n");
     const lineCountResult = currentBuffer!.getLineCount();
@@ -228,6 +236,11 @@ export function createDiredOps(
         .filter((v) => v.type === "string")
         .map((v) => v.value as string)
     );
+    // #341: asked before anything is touched.
+    {
+      const readOnly = refuseIfReadOnly(getCurrentBuffer());
+      if (readOnly) return Either.left(readOnly);
+    }
     s.markedForDelete.clear();
     // Coach r10 finding 3: accumulate edits on a local buffer variable,
     // installing the chain once at the end. Edit failures surface as a
@@ -354,6 +367,8 @@ export function createDiredOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     // Clear buffer and insert the listing
     const contentResult = currentBuffer!.getContent();
@@ -458,6 +473,8 @@ export function createDiredOps(
     if (Either.isLeft(bufferValidation)) {
       return Either.left(bufferValidation.left);
     }
+    const readOnly = refuseIfReadOnly(currentBuffer);
+    if (readOnly) return Either.left(readOnly);
 
     const line = getCursorLine();
 
@@ -567,6 +584,11 @@ export function createDiredOps(
         s.path,
         'non-empty directory path'
       ));
+    }
+    {
+      // #341: the listing is rewritten below.
+      const readOnly = refuseIfReadOnly(getCurrentBuffer());
+      if (readOnly) return Either.left(readOnly);
     }
 
     // Re-read the directory using sync fs calls (matching file-ops.ts pattern)

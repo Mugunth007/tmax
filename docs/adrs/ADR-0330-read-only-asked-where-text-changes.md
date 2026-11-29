@@ -34,8 +34,7 @@ would have left the next primitive open in the same way.
    `buffer-append-to` keeps lifting the flag for its target (also when
    that buffer is the one shown: the log of `*Messages*` is written
    whatever buffer is displayed), and the code that renders a generated
-   buffer keeps lifting it around its own write. The dired primitives
-   are the listing's own writer and do not ask.
+   buffer keeps lifting it around its own write.
 5. **One operator asks before it touches anything else.** A paste from a
    named register swaps the unnamed register for the named one, pastes,
    and swaps back. A refused paste would leave the swap in place — and
@@ -43,6 +42,11 @@ would have left the next primitive open in the same way.
    and `vim-paste-before` take the prefix, then ask `buffer-read-only-p`,
    then swap. The primitive still asks: it is the one every other caller
    has.
+6. **The dired primitives ask like the others.** They write whichever
+   buffer is current, so a caller could write any read-only buffer
+   through them. The dired commands lift the flag around their own
+   writes (`dired-with-writable` in `dired.tlisp`); the listing stays
+   read-only between them.
 
 ## Consequences
 
@@ -50,8 +54,9 @@ would have left the next primitive open in the same way.
   defect. The table test of SPEC-340 names the keys; a new primitive
   needs a row there.
 - A primitive used on a read-only buffer by the editor's own code must
-  lift the flag first, as help, dired, grep, man, stagehand and fikra
-  already do. A renderer that relied on an unguarded primitive now gets
+  lift the flag first, as help, grep, man, stagehand and fikra already
+  did and dired does now (it wrote its read-only listing through
+  primitives that did not ask). A renderer that relied on an unguarded primitive now gets
   `Buffer is read-only`.
 - The refusal reaches the user through the path every primitive error
   takes (the status line says "Buffer is read-only").

@@ -17,6 +17,9 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 
 type Editor = Awaited<ReturnType<typeof createStartedEditor>>;
@@ -199,6 +202,63 @@ describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
     expect(text(ed)).toBe(pasted);
     expect(str(ed, UNNAMED_REGISTER)).toBe(top);
   });
+
+  test("the dired writer primitives refuse any read-only buffer, and the dired commands still mark, unmark and refresh their listing", async () => {
+    // 1. A buffer that is not a listing: nothing of dired writes it.
+    const plain = await createStartedEditor(TEXT);
+    executeTlisp(plain, "(buffer-set-read-only t)");
+    for (const form of ['(dired-insert-lines (list "changed"))', '(dired-toggle-mark "D")', '(dired-mark-rows (list "x"))', '(dired-insert-listing "/no/such/dir" (list))']) {
+      const r = plain.getInterpreter().execute(form) as { _tag: string; left?: { message?: string } };
+      expect(r._tag, form).toBe("Left");
+      expect(String(r.left?.message), form).toContain("read-only");
+      expect(text(plain), form).toBe(TEXT);
+    }
+
+    // 2. The listing: read-only, and its own commands write it.
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "tmax-341-dired-")));
+    writeFileSync(join(dir, "a.txt"), "a");
+    writeFileSync(join(dir, "b.txt"), "b");
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/dired)");
+    executeTlisp(ed, `(dired "${dir}")`);
+    expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    expect(str(ed, "(buffer-read-only-p)")).toBe("true");
+    const line = (n: number): string => str(ed, `(buffer-line ${n})`);
+    // An entry row, and one more below it.
+    const row = Number(str(ed, "(+ 0 1)"));
+    expect(line(row)).not.toMatch(/^D /);
+    expect(line(row + 1)).not.toMatch(/^D /);
+
+    executeTlisp(ed, `(cursor-move ${row} 0)`);
+    await ed.handleKey("d");
+    expect(line(row)).toMatch(/^D /);
+    expect(str(ed, "(buffer-read-only-p)")).toBe("true");
+    // `d` moves down one entry: back up before `u`.
+    await ed.handleKey("k");
+    await ed.handleKey("u");
+    expect(line(row)).not.toMatch(/^D /);
+    expect(str(ed, "(buffer-read-only-p)")).toBe("true");
+    // A mark, then the refresh (g): the listing is written again and the mark stays.
+    // (`u` moved down too: back up first.)
+    await ed.handleKey("k");
+    await ed.handleKey("d");
+    expect(line(row)).toMatch(/^D /);
+    executeTlisp(ed, `(cursor-move ${row} 0)`);
+    await ed.handleKey("g");
+    expect(line(row)).toMatch(/^D /);
+    expect(str(ed, "(buffer-read-only-p)")).toBe("true");
+
+    // 3. The dired-refresh primitive too, once a directory is set (it writes the current buffer).
+    const other = await createStartedEditor(TEXT);
+    executeTlisp(other, `(dired-insert-listing "${dir}" (list))`);
+    const listed = text(other);
+    expect(listed).not.toBe(TEXT);
+    executeTlisp(other, "(buffer-set-read-only t)");
+    const refused = other.getInterpreter().execute("(dired-refresh)") as { _tag: string; left?: { message?: string } };
+    expect(refused._tag).toBe("Left");
+    expect(String(refused.left?.message)).toContain("read-only");
+    expect(text(other)).toBe(listed);
+  }, 60_000);
 
   test("the flag is per editor and per buffer: another editor, and another buffer, stay writable", async () => {
     const a = await createStartedEditor(TEXT);

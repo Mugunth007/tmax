@@ -40,6 +40,9 @@ then act on the wrong row.
       kill ring turns.
 - [ ] The flag is per editor and per buffer (another buffer of the same
       editor and another editor stay writable).
+- [ ] The dired writer primitives refuse any read-only buffer, and the
+      dired commands still mark, unmark and refresh their listing (which
+      stays read-only).
 - [ ] A paste from a named register (`"a p`, `"a P`) is refused and leaves
       the unnamed register as it was; the prefix belongs to the refused
       command, so the next plain paste reads the unnamed register.
@@ -66,9 +69,12 @@ then act on the wrong row.
   character refused.
 - Found on the way: `Ctrl-v j d` and `Ctrl-v j c` change nothing on a
   writable buffer either.
-- Not asked, on purpose: the dired primitives (they are the listing's
-  own writer: a mark must be togglable on the read-only listing), and
-  `buffer-append-to` (it writes a buffer BY NAME and lifts the flag for
+- Asked too: the five dired writer primitives (`dired-insert-lines`,
+  `dired-insert-listing`, `dired-toggle-mark`, `dired-mark-rows`,
+  `dired-refresh`). The dired commands lift the flag around their own
+  writes (`dired-with-writable`): a mark can be set and removed on the
+  read-only listing, and a refresh keeps it.
+- Not asking, on purpose: `buffer-append-to` (it writes a buffer BY NAME and lifts the flag for
   its target, also when that buffer is the one shown: the log of
   `*Messages*` is written whatever buffer is displayed).
 - A refused operator leaves the undo bookend it opened with `undo-begin`

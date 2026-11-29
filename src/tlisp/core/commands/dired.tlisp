@@ -49,6 +49,18 @@ whose current identity no longer matches. Marks are entry identity —
 never line numbers, never display text.")
 (defvar dired-refreshing nil "Flag: dired-render is called from dired-refresh, which prunes and re-applies mark records.")
 
+(defun dired-with-writable (thunk)
+  "Call THUNK with the read-only flag of the current buffer lifted, and
+put the flag back afterwards (#341). The dired primitives ask the
+read-only question like every primitive that changes the current buffer,
+and the listing is read-only: so the dired commands lift the flag around
+their own writes, and nothing else can write a read-only buffer through them."
+  (let ((was-ro (buffer-read-only-p)))
+    (if was-ro (buffer-set-read-only nil))
+    (let ((result (funcall thunk)))
+      (if was-ro (buffer-set-read-only t))
+      result)))
+
 ;; ── helpers ───────────────────────────────────────────────────────────
 
 (defun dired-dirname (path)
@@ -182,7 +194,7 @@ they were."
             (buffer-create "*Dired*")
             (buffer-switch "*Dired*")
             (set-buffer-filename real)
-        (dired-insert-lines lines)
+        (dired-with-writable (lambda () (dired-insert-lines lines)))
         (cursor-move 0 0)
         (set-buffer-modified-p nil)
         (buffer-set-read-only t)
@@ -268,14 +280,14 @@ entry the disk has since replaced."
       (progn
         (setq dired-marks (dired-records-put dired-marks name
           (dired-entry-kind path) (file-entry-id path)))
-        (dired-toggle-mark "D")
+        (dired-with-writable (lambda () (dired-toggle-mark "D")))
         (line-next 1)))))
 
 (defun dired-unmark ()
   "Remove the deletion mark and its record, and move down (u)."
   (interactive)
   (setq dired-marks (dired-records-remove dired-marks (dired-current-name)))
-  (dired-toggle-mark " ")
+  (dired-with-writable (lambda () (dired-toggle-mark " ")))
   (line-next 1))
 
 (defun dired-records-put (records name kind id)
@@ -409,7 +421,7 @@ the plan does not show the message of an earlier command."
     (setq lines (append lines (list "")
       (list "y — confirm in the minibuffer")
       (list "q — cancel (marks are kept)")))
-    (dired-insert-lines lines))
+    (dired-with-writable (lambda () (dired-insert-lines lines))))
   (cursor-move 0 0)
   (set-buffer-modified-p nil)
   (buffer-set-read-only t)
@@ -683,7 +695,7 @@ keeps the old listing and reports (coach r7 finding 3)."
                                          (hashmap-get r "id")))
                 (setq kept (append kept (list r))))))
           (setq dired-marks kept)
-          (dired-mark-rows (dired-marked-names)))
+          (dired-with-writable (lambda () (dired-mark-rows (dired-marked-names)))))
         (let ((i 0)
               (found -1))
           (while (< i (buffer-line-count))
