@@ -1,6 +1,6 @@
 (defmodule editor/commands/debugger
   (export debugger-on-error debugger-last-error debugger-short-value
-          debugger-owner-gone debugger-owner-count
+          debugger-owner-gone debugger-owner-count debugger-user-code-p
           backtrace-next backtrace-prev backtrace-enter backtrace-toggle backtrace-quit)
 
 ;; debugger.tlisp --- RFC-043, Phase 1, items 11 and 12: the report buffer.
@@ -209,6 +209,25 @@ anonymous function is classed by the module it was written in."
 
 (defun debugger-folded-p (frame)
   (member (debugger-classify frame) (list "editor" "builtin")))
+
+(defun debugger-some-open-frame (frames)
+  "Whether a frame of FRAMES is a user frame or an unknown frame: code that
+is not the editor's own."
+  (if (null frames) nil
+    (if (debugger-folded-p (car frames)) (debugger-some-open-frame (cdr frames)) t)))
+
+(defun debugger-user-code-p (report)
+  "Whether the error of REPORT was made in code that is not the editor's
+own: a user frame or an unknown frame is on the stack, or the failure
+location is in a user root or in a string that was evaluated. The other
+errors are the editor's own: its refusals (Buffer is read-only) and the
+defects of its modules. The report buffer opens by itself for the errors
+of the user's code only. For the others the status line is the one the
+command set, and M-x debugger-last-error opens the report."
+  (let ((failure (hashmap-get report "failure")))
+    (or (and failure
+             (member (hashmap-get failure "origin") (list "user" "string")))
+        (debugger-some-open-frame (hashmap-get report "frames")))))
 
 ;; An empty list is truthy in T-Lisp: the end of a list is found with null.
 (defun debugger-take-folded (frames)
@@ -551,15 +570,22 @@ the failure location (RFC-043 section 5.8)."
   "The hook of the error report (RFC-043 section 5.8). TypeScript calls it
 with the report of an error T-Lisp did not handle, for the owner that ran the
 command. A new error opens the report buffer. The same error counts on the
-first line while the report is shown, and only sets the status line after q."
+first line while the report is shown, and only sets the status line after q.
+An error of the editor's own code opens nothing and leaves the status line
+alone."
   (let* ((owner (hashmap-get report "owner"))
          (same (equal (debugger-identity report) (debugger-get owner "identity"))))
     (setq debugger-last-owner owner)
-    (debugger-put owner "identity" (debugger-identity report))
     (cond
-      ((not same) (debugger-show owner report))
-      ((debugger-report-shown-p owner) (debugger-count-repeat owner report))
-      (t (editor-set-status (debugger-status-text report))))))
+      ;; The editor's own error. The state of the rule is not touched, so a
+      ;; report of the user's code that is shown keeps its count.
+      ((null (debugger-user-code-p report)) nil)
+      (t (progn
+           (debugger-put owner "identity" (debugger-identity report))
+           (cond
+             ((not same) (debugger-show owner report))
+             ((debugger-report-shown-p owner) (debugger-count-repeat owner report))
+             (t (editor-set-status (debugger-status-text report)))))))))
 
 (defun debugger-last-error ()
   "Open the latest error report in its backtrace buffer: the report of the

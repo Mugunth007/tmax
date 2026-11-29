@@ -683,6 +683,36 @@ describe("RFC-043 phase 1: the report buffer", () => {
     expectHookClean(ed);
   });
 
+  test("check 7, the rule for the editor's own errors: a refusal of the editor does not open the report; the buffer stays and the status line says what happened", async () => {
+    // `x` in a read-only buffer is the error "Buffer is read-only", made in
+    // the code of the editor. Before the debugger it was a status line. The
+    // report is kept for `debugger-last-error`, and it does not open.
+    const fixture = await createEditorFixture();
+    const ed = fixture.editor;
+    executeTlisp(ed, '(progn (buffer-insert "alpha") (buffer-set-read-only t "*scratch*"))');
+
+    await press(ed, "x");
+    await press(ed, "x");
+
+    expect(str(ed, "(buffer-current)")).toBe("*scratch*");
+    expect(status(ed)).toContain("read-only");
+    expect(status(ed)).not.toContain("seen");
+    expect(executeTlisp(ed, `(debugger-last-report "${OWNER}")`).type).toBe("hashmap");
+    expectHookClean(ed);
+  });
+
+  test("a failure in code that was evaluated, with only builtins on the stack, opens the report", async () => {
+    // The error is the user's: the failure location is a string that was
+    // evaluated, though no function of the user is on the stack.
+    const fixture = await createEditorFixture();
+    const ed = fixture.editor;
+
+    await run(ed, "(car 1)");
+
+    expect(str(ed, "(buffer-current)")).toBe(NAME);
+    expectHookClean(ed);
+  });
+
   test("an evaluation that TypeScript starts on its own is not a command: no report opens, and the reporting function writes nothing", async () => {
     // The highlighting of each visible line is a command that TypeScript
     // starts. When it fails, the report of an owner must not open under the
