@@ -1164,9 +1164,12 @@ File: tmax.info,  Node: Dired,  Next: Configuration,  Prev: Buffer Management,  
 ********
 
 “Dired” lists a directory in the read-only buffer ‘*Dired*’, one entry a
-line, and manages the entries with vim-motion keys.  Open it with ‘SPC p
-d’ (the project root), with the command line ‘:dired’ (with a directory
-name: that directory), or with ‘M-x dired’.
+line, and manages the entries with vim-motion keys.  Open it with ‘SPC d
+d’ or ‘M-x dired’: the folder of the current file, or the working folder
+when the buffer has no file.  With the command line ‘:dired’ DIR, or a
+folder given to ‘M-x dired’, that folder is listed; a relative name
+counts from the folder of the current file.  ‘SPC p d’ lists the root of
+the project.
 
 ‘j’
      Move down an entry.
@@ -2229,12 +2232,12 @@ Node: Search and Replace31912
 Node: Kill Ring33506
 Node: Buffer Management35277
 Node: Dired37749
-Node: Configuration40066
-Node: Plugin System47394
-Node: Frontends49594
-Node: Troubleshooting51668
-Node: Command Reference53989
-Node: Index60603
+Node: Configuration40256
+Node: Plugin System47584
+Node: Frontends49784
+Node: Troubleshooting51858
+Node: Command Reference54179
+Node: Index60793
 
 End Tag Table
 

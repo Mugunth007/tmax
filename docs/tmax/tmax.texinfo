@@ -1379,9 +1379,12 @@ distance moved.
 
 @dfn{Dired} lists a directory in the read-only buffer @code{*Dired*},
 one entry a line, and manages the entries with vim-motion keys.  Open
-it with @kbd{SPC p d} (the project root), with the command line
-@code{:dired} (with a directory name: that directory), or with
-@kbd{M-x dired}.
+it with @kbd{SPC d d} or @kbd{M-x dired}: the folder of the current
+file, or the working folder when the buffer has no file.  With the
+command line @code{:dired} @var{dir}, or a folder given to
+@kbd{M-x dired}, that folder is listed; a relative name counts from
+the folder of the current file.  @kbd{SPC p d} lists the root of the
+project.
 
 @table @kbd
 @item j
