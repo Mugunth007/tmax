@@ -311,7 +311,7 @@ Until RFC-048 lands, the mode can read the four files that exist on `main` (§2.
 
 The list, the run and the coach buffers are drawn again from the files at each refresh, as the status buffer of stagehand is (`stagehand/status.tlisp:591-618`). The output buffer is not: its text is what its `tail` process writes. The cursor stays on the row that has the same reference (a run id, a round number, a step name), as dired keeps the same entry (`dired.tlisp:668-695`). When that row is gone, or the buffer has no reference, the cursor stays where it was, on the nearest row.
 
-**What a refresh reads.** A refresh is one pass that reads what the view needs and draws the buffer again from what it read. The key `g` starts a refresh at any time. The poll of §6.3 starts one only when a watched file changed, and it reads then the same files.
+**What a refresh reads.** A refresh is one pass that reads what the view needs and draws the buffer again from what it read. The key `g` starts a refresh at any time, in every buffer but the output buffer. The poll of §6.3 starts one only when a watched file changed, and it reads then the same files.
 
 | Buffer | Reads at each refresh | By what |
 |---|---|---|
@@ -334,7 +334,7 @@ A row of the list and a row of a run carry a reference at their end, in a fixed 
 **Example of `*ADW*`** (the rows are invented; the shape is the proposal):
 
 ```
-ADW runs                                2 run, 2 wait for you, 1 done    follow: on
+ADW runs                                      2 run, 2 wait, 1 done    follow: on
 
  ● run    :w on a read-only buffer refuses and names :w!  #388    tmax   fix, round 4   6/10   2 min   @run 01KXA2QZ7T0
  ▲ wait   suite: start only when the machine is quiet   #382     tmax   waits: coach    —      9 h     @run 01KXB4M3P1W
@@ -351,7 +351,7 @@ ADW runs                                2 run, 2 wait for you, 1 done    follow:
 |---|---|---|
 | the same in every buffer | `j`, `k` | one row down or up |
 | the same in every buffer but the output buffer | `g` | read the files again |
-| one meaning, by the buffer it is in | `Enter`, `b`, `q`, `Escape` | `Enter` follows the reference of the row under the cursor, when the row has one. `b` goes back one level where there is one. `q` and `Escape` go back one level where there is one, and leave the mode in the list. The table of "How it is closed" says which |
+| one meaning, by the buffer it is in | `Enter`, `b`, `q`, `Escape` | `Enter` follows the reference of the row under the cursor, when the row has one. `b` goes back one level where there is one. `q` and `Escape` go back one level where there is one, and leave the mode where there is none: in the list, or in a run opened directly. The table of "How it is closed" says which |
 | the live output only | `o` | in a run: start the live output of the step under the cursor. In the output buffer: stop its `tail`, and keep the buffer with the text it has |
 | in some buffers only | `r`, `n`, `p`, `c`, `s`, `t` | `r` turns follow on or off in the list and in a run. `n` and `p` move between findings, in a run. `c` opens the coach document, in a run. `s` and `t` stop and resume a run (phase 3), in a run |
 
@@ -389,13 +389,17 @@ Three rules of today hold.
 
 **Where a run is.** The column that says where a run is shows the state the program computed. The mode computes none of it. Each word of the example comes from a record:
 
-| Shown as | The record that says so |
-|---|---|
-| run: fix, round N; waits: coach; done | the state of the run in the answer of `status` (RFC-048 §4.9): `coached` and `fixed` are shown as "run: fix" with the round; `graded` below the bar as "waits: coach"; `done` as "done". The round is "the number of valid verdicts of the run, plus one" (RFC-048 §4.1.1) |
-| waits: you | the stopped states in the same answer (RFC-048 §4.1.1); `status: "planned"` in the state file of a run of the pipeline of today (`dispatcher-runtime.ts:400`); a start line without an end line in the record of the door (RFC-048 §4.5.6) |
-| build | the stages that completed and the stage that failed in the state file of the pipeline of today (`dispatcher-runtime.ts:400-403`) |
+| Mark | Shown as | The record that says so |
+|---|---|---|
+| run | fix, round N | the state of the run in the answer of `status` (RFC-048 §4.9): `coached` and `fixed` are shown as "run: fix" with the round. The round is "the number of valid verdicts of the run, plus one" (RFC-048 §4.1.1) |
+| wait | waits: coach | `graded` below the bar, in the same answer: the coach step is the next, and it starts when `next` is called |
+| wait | waits: you | the stopped states in the same answer (RFC-048 §4.1.1); `status: "planned"` in the state file of a run of the pipeline of today (`dispatcher-runtime.ts:400`); a start line without an end line in the record of the door (RFC-048 §4.5.6) |
+| done | done | `done`, in the same answer; or `completed` in the state file of the pipeline of today |
+| run | build | the stages that completed and the stage that failed in the state file of the pipeline of today (`dispatcher-runtime.ts:400-403`) |
 
-**A key of the mode against a vim key.** `r`, `n`, `p`, `c`, `o`, `b`, `s` and `t` may also be bound in normal mode. Each is bound in the mode, and the first rule of the table before runs the binding of the mode first.
+A run in any other state of RFC-048 is shown by its name: `opened`, `gated`, `ready`, `final-checked`. A state the mode does not know is shown by its name too. The mode adds nothing and guesses nothing.
+
+**A key of the mode against a vim key.** Every key of the table may also be bound in normal mode (`j`, `k`, `g`, `r`, `n`, `p`, `c`, `o`, `b`, `s`, `t`, and the rest). Each is bound in the mode, and the first rule of the table before runs the binding of the mode first.
 
 **How it is opened.** `M-x adw` opens `*ADW*`. A key is a question (Q9).
 
@@ -409,7 +413,7 @@ Three rules of today hold.
 | in `*ADW-<run>*` opened from `*ADW*` | go back to `*ADW*` |
 | in `*ADW*`, or in a run opened directly | **leave the mode.** Give the identity and the cursor recorded at the open to `bury-buffer-and-switch` (`commands/buffers.tlisp:311-333`), so the buffer of before is shown where it was. Then kill every buffer of the mode. What stops with the last buffer is said below |
 
-**What stops when the last buffer closes.** The mode owns three things: its timer, its `tail` processes and its `gh` processes. When the last buffer of the mode closes, all three stop, and what they were going to deliver is dropped: no late line of output, no late title. The commands of the program (phase 3 and phase 4) are not owned by the mode. They run in tmux, outside the editor. They go on without the mode, which neither cancels them nor waits for them.
+**What stops when the last buffer closes.** The mode owns three things: its timer, its `tail` processes and its `gh` processes. When the last buffer of the mode closes, all three stop. A refresh that had begun ends without writing. What the three were going to deliver is dropped: no late line of output, no late title. The commands of the program (phase 3 and phase 4) are not owned by the mode. They run in tmux, outside the editor. They go on without the mode, which neither cancels them nor waits for them.
 
 The buffers are drawn from files, so nothing is lost when they are killed.
 
@@ -840,3 +844,5 @@ Grade of round 7: 8/10.
 | 4 | The plan said that a search prints two lines of §9; it prints three | low | an error of the plan | Nothing in the RFC |
 
 Changed in the same revision: RFC-048 ended its own review on 2026-11-29, at the cap of ten rounds, with 8/10 by its own record (its commit `8b31e65b`). RFC-049 cites it as proposed and not approved. Its states were read again: it has no state `fixing`, and the table "Where a run is" names its states as they are now.
+
+Changed after the coach, from the author's own read of §6.2, before the next review: `g` is said to act in every buffer but the output buffer (it was "at any time"); `q` and `Escape` are said to leave the mode also in a run opened directly; the table "Where a run is" has a column for the mark of the example, and says that a state the mode does not know is shown by its name; a refresh that had begun ends without writing when the last buffer closes; the header of the example counts "2 wait", since one of the two waits for a call of `next` and not for the user.
