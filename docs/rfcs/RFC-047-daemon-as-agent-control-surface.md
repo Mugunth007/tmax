@@ -662,7 +662,7 @@ Question 13 asks which context a headless call gets by default.
 
 #### (1) The default: a client owns a frame of its own
 
-**Today.** Nothing checks who a frame belongs to. `keypress` takes any `frameId` that names a frame (`handlers/editing.ts:231-233`). The server knows the owner: each frame record carries the `clientId` of the connection that made it (`server.ts:742-766`).
+**Today.** Nothing checks who a frame belongs to. `keypress` takes any `frameId` that names a frame (`handlers/editing.ts:231-233`). The server knows the owner: it keeps the id of the client with each frame, and `frames` answers it (`server.ts:742-746`).
 
 **Proposed.** A frame belongs to the connection that made it. A `keypress` that names a frame of another connection is refused with `refused`, and the answer says whose frame it is: "frame <id> belongs to another client; ask for it with `request-frame`". The call goes on only when the human allowed it (part 3). `render-state`, `capture` and `query` on the frame of another connection stay allowed: reading is not typing.
 
@@ -695,7 +695,7 @@ With these, the normal way an agent works with a human on one text is: the agent
 
 **Today.** No permission exists. Any client that names a frame can type into it.
 
-**Proposed.** An agent types into the window of a human only with a permission of that human. The permission is a field of the frame. Three ways to get it, one way to lose it:
+**Proposed.** An agent types into the window of a human only with a permission of that human. The permission is a field of the frame. Two ways to get it, one way to lose it:
 
 | Way | What happens |
 |---|---|
@@ -717,14 +717,14 @@ While an agent types in a window, the status line shows it: `AGENT`. The `*daemo
 
 #### (5) What can go wrong when two write at once
 
-One fact first: the daemon has one thread. A key of the human and a call of an agent never run at the same moment; each waits for the other to end (`server.ts:1157`, `:1252`). So no edit is half-made when the other side reads. What can still go wrong is below.
+One fact first: the daemon has one thread, so a key of the human and a call of an agent never run at the same moment. They do not always wait for each other to end: a call that waits on something lets the next key or call start before it has ended (`server.ts:1157`, `:1252`). One edit is one step of the editor, so no edit is half-made when the other side reads. A command of several steps can be interleaved with the keys of the other side. What can still go wrong is below.
 
 | Subject | What the code does today | What the design proposes |
 |---|---|---|
 | Undo | one history for the whole editor. An undo by one side undoes the last edit, whoever made it | the same. One buffer, one history. Question 14 |
 | The cursor of each side | each frame has its own cursor (`server.ts:656`). After a headless call every frame gets the cursor of the editor (`:681-700`). In the one-process mode the window of the human takes the cursor of the frame that typed last (`:611-652`) | step 12 ends the first; the local frame of step 8 ends the second. A cursor never moves because another side typed |
 | The mode of each frame | each frame has its own mode (`server.ts:659`), with the same two limits | the same as for the cursor |
-| A save by one side while the other types | `save-file` writes the buffer as it is at that moment: the text of both sides (`handlers/editing.ts:42-58`) | the same. A save never loses a keystroke, because no edit is half-made. Question 20 asks whether the other window should be told |
+| A save by one side while the other types | `save-file` writes the buffer as it is at that moment: the text of both sides (`handlers/editing.ts:42-58`) | the same. A save never loses a finished edit, because no edit is half-made. Question 20 asks whether the other window should be told |
 | A region being edited by an agent | one visual selection for the whole editor (`editor/api/visual-ops.ts:101-104`). A selection of the agent is the selection of the human | one selection per frame. Question 15 |
 
 #### (6) Limits
