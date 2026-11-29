@@ -44,6 +44,10 @@ export function checkStartedEditor(editor: Pick<Editor, "getInterpreter">): void
   const inNormal = mode._tag === "Right" && (mode.right as { type?: string; value?: unknown }).type === "boolean"
     && (mode.right as { value?: unknown }).value === true;
   if (!inNormal) throw new Error(`startup: the started editor is not in normal mode: ${JSON.stringify(mode)}`);
+  // RFC-044 §6: the error report of RFC-043 phase 1 opened nothing while the editor started.
+  const reports = interp.execute('(length (filter (lambda (name) (string-prefix-p "*Backtrace:" name)) (buffer-list)))');
+  const opened = reports._tag === "Right" ? (reports.right as { value?: unknown }).value : undefined;
+  if (opened !== 0) throw new Error(`startup: ${JSON.stringify(opened)} error report buffers are open in the started editor: ${JSON.stringify(reports).slice(0, 200)}`);
 }
 
 /**

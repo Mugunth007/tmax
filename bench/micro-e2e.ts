@@ -97,6 +97,7 @@ export async function runE2EBench(size: BenchSize): Promise<BenchResult> {
     "TmaxInstance.launch",
   );
 
+  let reportsOpened = 0;
   try {
     const client = instance.client;
     await unwrap(client.open(fixture), "client.open");
@@ -118,7 +119,11 @@ export async function runE2EBench(size: BenchSize): Promise<BenchResult> {
     if (Number(answered) !== before + typed) {
       throw new Error(`e2e: the buffer of the daemon has length ${answered}, expected ${before + typed} (the fixture and ${typed} typed characters)`);
     }
+    // RFC-044 §6: the state of the debugger. The error report of RFC-043 phase 1 (no switch) must not have opened while the keys ran.
+    reportsOpened += Number(await unwrap(client.eval("(debugger-owner-count)"), "client.eval (debugger-owner-count)"));
 
+    if (!Number.isInteger(reportsOpened)) throw new Error(`e2e: the daemon did not say how many error reports it opened (${reportsOpened})`);
+    (globalThis as { __tmaxBenchE2eReports?: number }).__tmaxBenchE2eReports = reportsOpened;
     return assertFloor({
       name: "e2e",
       size,

@@ -46,7 +46,7 @@ import { runE2EBench, N as E2E_N } from "../../bench/micro-e2e.ts";
 import { checkFrame } from "../../bench/micro-render.ts";
 import { checkStartedEditor } from "../../bench/micro-startup.ts";
 import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "../../bench/completion-helpers.ts";
-import { liveSocketFolders, requirePrivateSocket, socketProblem } from "../../bench/private-env.ts";
+import { liveSocketFolders, requirePrivateSocket, resolvedPath, socketProblem } from "../../bench/private-env.ts";
 import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
 import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, type SuiteRun } from "../../bench/suite-time.ts";
 import {
@@ -247,7 +247,7 @@ function record(
     loadAverage: [0, 0, 0],
     loadAverageAtStart: [0, 0, 0],
     loadAbove2: false,
-    debugger: "off",
+    debugger: { phase1: "editor", reportsOpened: 0 },
     warmupRuns: opts.warmups ?? DEFAULT_WARMUP_RUNS,
     measuredRuns: opts.measuredRuns ?? DEFAULT_MEASURED_RUNS,
     rows: Object.entries(medians).map(([name, value]) => ({
@@ -678,7 +678,7 @@ describe("RFC-044 §9 — a daemon needs a private socket", () => {
 
   test("the live editor folders are the protected roots", () => {
     const uid = process.getuid?.();
-    expect(liveSocketFolders()).toEqual(uid === undefined ? ["/tmp/tmax-demo"] : ["/tmp/tmax-demo", `/tmp/tmax-${uid}`]);
+    expect(liveSocketFolders()).toEqual(uid === undefined ? ["/tmp/tmax-demo-editor", "/tmp/tmax-demo"] : ["/tmp/tmax-demo-editor", "/tmp/tmax-demo", `/tmp/tmax-${uid}`]);
   });
 
   test("a socket under a protected root is refused, also through .. and through a link; another private folder is not", () => {
@@ -698,15 +698,24 @@ describe("RFC-044 §9 — a daemon needs a private socket", () => {
       expect(socketProblem(join(live, "server"), protectedRoots)).toContain(`real path ${realpathSync(live)}`);
       mkdirSync(join(live, "bench"));
       expect(socketProblem(join(live, "bench", "server"), protectedRoots)).toContain("socket folder of a live editor");
-      // Through a link that points into it, and through `..` out of a sibling.
+      // Through a link that points into it, and through `..` out of a sibling. (`join` would fold `..` on the written characters first: the paths are written out.)
       expect(socketProblem(join(link, "server"), protectedRoots)).toContain("socket folder of a live editor");
-      expect(socketProblem(join(other, "..", "live", "server"), protectedRoots)).toContain("socket folder of a live editor");
+      expect(socketProblem(`${other}/../live/server`, protectedRoots)).toContain("socket folder of a live editor");
+      // A link INTO the protected folder, followed by `..`: the kernel resolves the link first, so this is <live>/sub/../s = <live>/s.
+      const into = join(own, "into");
+      mkdirSync(join(live, "sub"));
+      symlinkSync(join(live, "sub"), into);
+      expect(socketProblem(`${into}/../server`, protectedRoots)).toContain("socket folder of a live editor");
+      // The resolved path follows the link before `..`; `resolve()`-style folding would give <own>/server instead.
+      expect(resolvedPath(`${into}/../server`)).toBe(join(realpathSync(live), "server"));
+      expect(resolvedPath(`${into}/../server`)).not.toBe(join(own, "server"));
+      expect(resolvedPath(join(link, "server"))).toBe(join(realpathSync(live), "server"));
       // A folder of our own is fine; a socket path that is already taken is not; a folder that does not exist is not (nothing is assumed about it).
       expect(socketProblem(join(own, "s"), protectedRoots)).toBeUndefined();
-      expect(socketProblem(join(other, "..", "own-somewhere", "s"), protectedRoots)).toContain("cannot be resolved");
+      expect(socketProblem(join(other, "..", "own-somewhere", "s"), protectedRoots)).toContain("does not exist");
       writeFileSync(join(own, "taken"), "");
       expect(socketProblem(join(own, "taken"), protectedRoots)).toContain("already exists");
-      expect(socketProblem(join(own, "missing", "s"), protectedRoots)).toContain("cannot be resolved");
+      expect(socketProblem(join(own, "missing", "s"), protectedRoots)).toContain("does not exist");
       expect(socketProblem("", protectedRoots)).toContain("empty");
     } finally {
       rmSync(root, { recursive: true, force: true });

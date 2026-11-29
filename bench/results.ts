@@ -13,8 +13,8 @@
  *   <benchmark>-<commit>.json            a run after a change
  *   <benchmark>-baseline-<commit>.json   the run that later runs compare to
  *
- * The debugger of RFC-043 does not exist yet, so every record says
- * `debugger: "off"`. Groups 3 and 4 of RFC-044 add the "on" state.
+ * Every record says what the debugger was while the samples ran
+ * (`debugger`: read from the editors, see `editor-harness.ts`).
  *
  * The comparison of a newest record with its baseline, under the limits of
  * §7, is in `check.ts`.
@@ -105,7 +105,20 @@ export interface BenchRecord {
   readonly loadAverageAtStart: readonly number[];
   /** True when either load average is above 2. The numbers are less trustworthy then. */
   readonly loadAbove2: boolean;
-  readonly debugger: "off";
+  /**
+   * The debugger state of RFC-044 §6, read and not assumed.
+   * - `phase1`: "editor" when the error report of RFC-043 phase 1 is in the
+   *   measured editors (it has no switch and acts on an unhandled error of a
+   *   command); "interpreter" when only interpreters ran (no report can
+   *   open); "not observed" for the suite.
+   * - `reportsOpened`: the error reports that opened while the samples ran
+   *   (null when not observed). RFC-044 groups 1 and 2 want the debugger out
+   *   of the way: a record with a report opened is refused.
+   */
+  readonly debugger: {
+    readonly phase1: "editor" | "interpreter" | "not observed";
+    readonly reportsOpened: number | null;
+  };
   readonly warmupRuns: number;
   readonly measuredRuns: number;
   readonly rows: readonly BenchRow[];
@@ -210,7 +223,10 @@ export function writeRecord(
   open: OpenRecord,
   benchmark: string,
   rows: readonly BenchRow[],
-  opts: { warmupRuns: number; measuredRuns: number; baseline: boolean; dir?: string },
+  opts: {
+    warmupRuns: number; measuredRuns: number; baseline: boolean; dir?: string;
+    debugger: BenchRecord["debugger"];
+  },
 ): { record: BenchRecord; path: string } {
   const commit = headCommit();
   if (commit === null) throw new Error("results: cannot read the commit (git rev-parse failed)");
@@ -238,7 +254,7 @@ export function writeRecord(
     loadAverage: load,
     loadAverageAtStart: open.loadAverageAtStart,
     loadAbove2: load.some((v) => v > LOAD_LIMIT) || open.loadAverageAtStart.some((v) => v > LOAD_LIMIT),
-    debugger: "off",
+    debugger: opts.debugger,
     warmupRuns: opts.warmupRuns,
     measuredRuns: opts.measuredRuns,
     rows,

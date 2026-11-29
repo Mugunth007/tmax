@@ -14,6 +14,7 @@
  */
 
 import { loadavg } from "os";
+import { debuggerObservation } from "./editor-harness.ts";
 import type { BenchResult, BenchSize } from "./output.ts";
 import { runBufferBench, N as BUFFER_N } from "./micro-buffer.ts";
 import { buildKeystrokes, runE2EBench, N as E2E_N } from "./micro-e2e.ts";
@@ -32,6 +33,7 @@ import {
   DEFAULT_WARMUP_RUNS,
   LOAD_LIMIT,
   beginRecord,
+  type BenchRecord,
   listResultFiles,
   readRecord,
   resolveRecords,
@@ -219,11 +221,14 @@ export async function measureOne(
   warmup: number,
   runs: number,
   suite: SuiteCounts = { warmup: 0, runs: 1 },
-): Promise<{ recorded: Recorded; lines: readonly string[] }> {
+): Promise<{ recorded: Recorded; debuggerState: BenchRecord["debugger"]; lines: readonly string[] }> {
   const entry = RECORDABLE.find((r) => r.name === name);
   if (!entry) throw new Error(`bench: unknown benchmark "${name}"`);
+  const reportsBefore = debuggerObservation()?.reportsOpened;
+  globalThis.__tmaxBenchE2eReports = undefined;
   const recorded = await entry.run({ warmup, runs, suite });
   if (recorded.output) process.stdout.write(recorded.output);
+  const debuggerState = debuggerStateOf(name, reportsBefore);
   const load = loadavg();
   const above2 = load.some((v) => v > LOAD_LIMIT);
   const lines = [
@@ -231,7 +236,7 @@ export async function measureOne(
       + `load ${load.map((v) => v.toFixed(2)).join(" / ")}${above2 ? ", ABOVE 2" : ""})`,
     ...recorded.rows.map((row) => rowLine(row)),
   ];
-  return { recorded, lines };
+  return { recorded, debuggerState, lines: [...lines, debuggerLine(debuggerState)] };
 }
 
 /** `bench record`: measure, then write the result file. Returns the lines to print. */
@@ -239,21 +244,58 @@ export async function recordOne(name: string, opts: RecordOptions): Promise<stri
   const warmup = opts.warmup ?? DEFAULT_WARMUP_RUNS;
   const runs = opts.runs ?? DEFAULT_MEASURED_RUNS;
   const open = beginRecord();
-  const { recorded } = await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs, warmup: opts.warmup ?? 0, runs: opts.runs ?? 1 });
+  const { recorded, debuggerState } = await measureOne(name, warmup, runs, { timeoutMs: opts.timeoutMs, warmup: opts.warmup ?? 0, runs: opts.runs ?? 1 });
   const { record, path } = writeRecord(open, name, recorded.rows, {
     warmupRuns: recorded.warmupRuns,
     measuredRuns: recorded.measuredRuns,
     baseline: opts.baseline,
     dir: opts.dir,
+    debugger: debuggerState,
   });
   const first = `\n${name} → ${path}  (load ${record.loadAverage.map((v) => v.toFixed(2)).join(" / ")}${record.loadAbove2 ? ", ABOVE 2" : ""})`;
-  return [first, ...record.rows.map(rowLine)];
+  return [first, ...record.rows.map(rowLine), debuggerLine(record.debugger)];
+}
+
+function debuggerLine(state: BenchRecord["debugger"]): string {
+  return `  debugger: ${state.phase1}, ${state.reportsOpened === null ? "reports not observed" : `${state.reportsOpened} error report(s) opened while the samples ran`}`;
 }
 
 function rowLine(row: BenchRow): string {
   return row.ran
     ? `  ${row.name.padEnd(20)} ${row.metrics.map(fmt).join(" | ")}`
     : `  ${row.name.padEnd(20)} NOT RUN: ${row.error}`;
+}
+
+/** The last number of error reports the `e2e` benchmark read from its daemon (one benchmark at a time). */
+declare global {
+  // eslint-disable-next-line no-var
+  var __tmaxBenchE2eReports: number | undefined;
+}
+
+/**
+ * The debugger state of RFC-044 §6 for one record, read after the benchmark
+ * ran. The editor benchmarks are observed through the harness (the reports
+ * that opened while they ran), `e2e` through its daemon, the suite is not
+ * observed. A record in which a report opened is refused: its numbers are
+ * those of a path with the error report in the way.
+ */
+export function debuggerStateOf(name: string, reportsBefore: number | undefined): BenchRecord["debugger"] {
+  if (name === "suite-time") return { phase1: "not observed", reportsOpened: null };
+  if (name === "e2e") {
+    const opened = globalThis.__tmaxBenchE2eReports;
+    if (opened === undefined || !Number.isInteger(opened)) {
+      throw new Error("e2e: the number of error reports the daemon opened was not read");
+    }
+    if (opened > 0) throw new Error(`e2e: ${opened} error report(s) opened in the daemon while the keys ran; the row does not measure a path with the debugger out of the way`);
+    return { phase1: "editor", reportsOpened: opened };
+  }
+  const observation = debuggerObservation();
+  if (!observation) return { phase1: "interpreter", reportsOpened: null };
+  const opened = observation.reportsOpened - (reportsBefore ?? observation.reportsOpened);
+  if (opened > 0) {
+    throw new Error(`${name}: ${opened} error report(s) opened while the samples ran; the benchmark does not measure a path with the debugger out of the way`);
+  }
+  return { phase1: observation.phase1, reportsOpened: opened };
 }
 
 export interface CheckOutcome {

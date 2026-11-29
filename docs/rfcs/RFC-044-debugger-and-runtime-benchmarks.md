@@ -1,6 +1,11 @@
 # RFC-044: Benchmarks for the debugger and for the interpreter change under it
 
-**Status:** Proposed 2026-11-27. The limits in §7 are proposals and wait for the user's approval. No benchmark in this RFC is built.
+**Status:** Accepted 2026-11-29, by the decisions of the user below. The benchmarks of groups 1 and 2 and M6 are built in `bench/` (`bench record`, `bench check`), and their baseline is under `bench/results/`. Groups 3 and 4 and B8 are built with the debugger phases that add their features.
+
+**Decisions of the user, 2026-11-29:**
+
+1. The limits of §7 are approved as proposed.
+2. The base of the debugger is design A of RFC-043: the async evaluator. The benchmarks of this RFC are its before-numbers.
 
 **Related:** [RFC-043](RFC-043-tlisp-debugger.md) (the T-Lisp debugger; section 12 compares the designs A and C1), `bench/` (the existing suite: `bench.ts` and seven microbenchmarks), `docs/learnings.md` (the per-key latency history)
 
@@ -105,12 +110,14 @@ Each one runs with phase 2, and checks requirement R9 of RFC-043.
 - **Two commits, one machine.** Every comparison is between the commit before a change and the commit after it, on the same machine.
 - **Warm-up, then samples.** At least three warm-up runs, then at least five measured runs. Report the median and the 95th percentile, and keep the raw samples.
 - **Nothing else running.** Record the load average with each result. This machine often carries a load of 5 or more from other tabs, and a result taken under that load is marked as such.
-- **Record the environment.** Machine, Bun version, commit, and whether the debugger is on or off.
+- **Record the environment.** Machine, Bun version, commit, and whether the debugger is on or off. The state is read, not assumed: every result file says whether the error report of RFC-043 phase 1 was in the measured editors and how many reports opened while the samples ran.
 - **Keep the results in the repository.** One file per benchmark under `bench/results/`, so a later run can be compared with an earlier one.
 - **Set the limits first.** The limits in §7 are fixed before the change is built.
-- **The debugger is off** for groups 1 and 2.
+- **The debugger is off** for groups 1 and 2. Phase 1 of RFC-043 is the error report, and it has no switch: it acts when a command fails with an error T-Lisp did not handle. A benchmark in which a report opened did not measure a path with the debugger out of the way, and its record is refused.
 
-## 7. Proposed limits
+## 7. Limits
+
+Approved as proposed by the user on 2026-11-29. A limit is fixed before the change is built; `bench check` judges a record against its baseline under these limits and says why it does not judge when the evidence cannot carry a verdict.
 
 | Measurement | Limit |
 |---|---|

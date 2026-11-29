@@ -78,14 +78,16 @@ TMAX_SOCKET=$(mktemp -d)/s TMPDIR=$(mktemp -d) HOME=$(mktemp -d) bun run bench
 folder for its socket under the temp folder and removes it afterwards. It never
 uses `/tmp/tmax-<uid>/`, the socket folder of the live editor.
 
-A `TMAX_SOCKET` is accepted only when it is private by its real path
-(`bench/private-env.ts`): the folder of the socket must exist and, in its real
-form (`realpathSync`), must not be `/tmp/tmax-<uid>/`, `/tmp/tmax-demo/` or
-anything under them, however the path is spelled (`/private/tmp/...`, a link,
-`..`). And nothing may exist at the socket path: a daemon launcher cleans a
-socket path up when a launch fails, so a path that is already taken could
-belong to another process. The same rule applies to the socket `suite-time`
-hands to the suite.
+A `TMAX_SOCKET` is accepted only when it is private (`bench/private-env.ts`),
+judged on the path as the kernel resolves it, one component at a time (a link
+is resolved before a later `..`, as in `src/core/socket-path.ts`): the folder
+of the socket must exist and must not be `/tmp/tmax-<uid>/`,
+`/tmp/tmax-demo/`, `/tmp/tmax-demo-editor/` or anything under them, however
+the path is spelled (`/private/tmp/...`, a link, a link followed by `..`).
+And nothing may exist at the socket path: a daemon launcher cleans a socket
+path up when a launch fails, so a path that is already taken could belong to
+another process. The same rule applies to the socket `suite-time` hands to
+the suite.
 
 ## Output format
 
@@ -229,8 +231,16 @@ baseline: it is not a comparison.
   model, CPU count, memory), Bun version, and the load average at the start and
   at the end. When either load average is above 2, the file says
   `loadAbove2: true`: the machine was busy and the numbers are less exact.
-- **The debugger is off.** It does not exist yet (RFC-043); every file says
-  `debugger: "off"`.
+- **The debugger state is read, not assumed.** RFC-043 phase 1 is the error
+  report: when a command fails with an error T-Lisp did not handle, the hook
+  `debugger-on-error` opens a buffer named `*Backtrace:<owner>*`. It has no
+  switch. RFC-044 groups 1 and 2 want the debugger out of the way, so every
+  file says what was the case (`debugger`): `phase1` is `editor` when that
+  report is in the measured editors, `interpreter` when only interpreters
+  ran, `not observed` for the suite; `reportsOpened` is the number of reports
+  that opened while the samples ran. A benchmark in which a report opened
+  fails and writes no file: its numbers would be those of a path with the
+  report in the way.
 - **One file per benchmark and commit**: `<benchmark>-<commit>.json`, and
   `<benchmark>-baseline-<commit>.json` for a baseline. `record` refuses to
   write when `src/`, `bench/`, `scripts/`, `tmax-use/` or `package.json` have
@@ -263,6 +273,18 @@ average), `keynorm` 300 keys.
 
 After the timed part, each one checks untimed that the work was done, and a
 failed check is an error of the benchmark, not a slow sample:
+
+| Benchmark | Check after the timed part |
+|---|---|
+| `buffer`, `tlisp` | every operation answers without an error (in the benchmark since they were written) |
+| `e2e` | the buffer of the daemon is longer than the file by exactly the typed characters, and the daemon opened no error report |
+| `keynorm` | the cursor is where it was: j k l h cancel out |
+| `render` | the frame is a screen of lines and shows the first line of the buffer |
+| `startup` | the started editor lists the core command `find-file`, is in normal mode, and has no error report open |
+
+Every benchmark that runs an editor is also asked at the end whether an
+error report (`*Backtrace:` buffer) opened while it ran (see the debugger
+state above).
 
 `minibuffer` runs its cached refresh on the editor's own command path
 (`executeCommandAsync`, the async evaluator), as M-x does, and reads the
