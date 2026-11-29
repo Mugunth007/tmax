@@ -845,32 +845,40 @@ The tracker names design points to settle first. Three are designed here: the pa
 
 No pause. The control flow of the evaluator does not change. The request handling of the daemon changes: the scheduler and the cooperative wait of section 5.6 come in this phase. The single-process editor uses the same scheduler with its local owner.
 
-**What is built (2026-11-29).** This was checked against the code of the branch `rfc043-phase1`, item by item, and not against the titles of the commits.
+**What is built (2026-11-29).** This was checked against the code that lands with this document, item by item, and not against the titles of the commits. Items 1 and 3 to 12 are built. Item 2 is not built: by decision of the user its design is written and reviewed first, and the user reads it. The third part of the audit (the native calls that block) is written with that design.
 
 | Item | State | Where |
 |---|---|---|
 | 1. A stack for each evaluation | built | `EvaluationRecord` and `beginEvaluation` (`src/tlisp/debug-state.ts`); `evaluationOf` (`src/tlisp/evaluator.ts`) |
-| 2. The scheduler and the cooperative wait | not built | By decision of the user (2026-11-29) its design is written and reviewed first, and the user reads it. The third part of the audit (the native calls that block) is written with that design |
-| 3. The failure snapshot | built, with one limit | `captureFailure` (`debug-state.ts`), `captureFailureSnapshot` (`src/tlisp/debug-snapshot.ts`), `captureAtExpression` and `captureAtCall` (`evaluator.ts`). The limit is below (e) |
+| 2. The scheduler and the cooperative wait | not built | The design is `docs/specs/SPEC-DBG-SCHEDULER-DESIGN.md`, for the user to read. The audit of the native calls that block is its first part |
+| 3. The failure snapshot | built | `captureFailure` (`debug-state.ts`), `captureFailureSnapshot` (`src/tlisp/debug-snapshot.ts`). The snapshot is taken at the visit of the expression that fails: `evalInternal` on the sync path, and `captureAtVisit` at the five places that call `evalInternalAsync` directly (`evaluator.ts`) |
 | 4. The arguments and the active environment of a frame | built | `args`, `env` and `activeEnv` on `DebugFrameRecord`, `setTopFrameEnv` and `setCallerActiveEnv` (`debug-state.ts`) |
-| 5. The newest frames are kept | built | `FrameRing` and `omitted` (`debug-state.ts`) |
-| 6. Three locations, each with its source identity | built | `SourceIdentity` and `SourceRevision` (`src/tlisp/source-identity.ts`); `definitionLocation` on a function (`src/tlisp/types.ts`); the revision of a module (`ModuleRecord.revision`, `src/tlisp/module-registry.ts`) |
+| 5. The newest frames are kept | built | `FrameRing` (`debug-state.ts`). The count of the frames left out is the number of the live calls below the retained ones |
+| 6. Three locations, each with its source identity | built | `SourceIdentity` and `SourceRevision` (`src/tlisp/source-identity.ts`); `definitionLocation` on a function (`src/tlisp/types.ts`); the revision of a module (`ModuleRecord.revision`, `src/tlisp/module-registry.ts`). A revision is released when no report names it (`recordOwnerReport`, `forgetOwner`) |
 | 7. Two facts for the classification of a frame | built | `native` and `definition` on a frame (`debug-state.ts`) |
 | 8. The phase of an error | built | `DebugPhase` and `withPhase` (`debug-state.ts`); `readError` (`src/tlisp/interpreter.ts`); the positions of a failure of the reader (`src/tlisp/parser.ts`, `src/tlisp/tokenizer.ts`) |
-| 9. The reporting function | built | `ErrorReporter` (`src/editor/error-report.ts`); `EvaluationScope` (`src/tlisp/evaluation-scope.ts`); `reportError` (`src/editor/editor.ts`); the handler of `eval` and the handler of a key press (`src/server/rpc/handlers/editing.ts`) |
+| 9. The reporting function | built | `ErrorReporter` (`src/editor/error-report.ts`); `EvaluationScope` (`src/tlisp/evaluation-scope.ts`); `reportError` and `handleKey` (`src/editor/editor.ts`); the handler of `eval` and the handler of a key press (`src/server/rpc/handlers/editing.ts`). Every callback that starts T-Lisp on its own reports through one door, `reportCallbackResult`: a process filter, a sentinel, the filter and the completions of an HTTP request, a confirmation handler, the tick of the transient timer (`src/editor/tlisp-api.ts`, `src/editor/api/confirmation-ops.ts`) |
 | 10. `--backtrace` | built | `tlisp-backtrace` (`interpreter.ts`) reads the snapshot of the latest error |
 | 11. The report buffer | built, with the limits (a) to (c) below | `src/tlisp/core/commands/debugger.tlisp` |
 | 12. When the buffer opens | built | the same module |
+
+Two rules of section 5.3 and 5.7 hold in the code:
+
+- A key press is a command of an owner. The daemon gives it the scope of its frame. A key that reaches the editor with no scope (the single-process editor, a key press without a frame) gets the single owner `editor`.
+- An evaluation that TypeScript starts on its own has no owner: the highlighting of a line, a command of the startup, a hook that a mode runs outside a command. It is not taken for a command. The hook `debugger-on-error` is not called for it, and no report opens.
 
 The limits of what is built:
 
 - (a) The report opens in the window that is current when the error is reported. Windows belong to the workspace today (5.12), so that is not always a window of the frame that ran the command. A window of each frame waits for item 2.
 - (b) `q` puts back the buffer and the point of that window, and not a layout.
 - (c) TypeScript looks the hook `debugger-on-error` up in the global environment. The module binds it there with a string that it evaluates at its end.
-- (d) The unit tests cover the reporting function at the command boundary. The places that call it in the daemon (the handler of `eval`, the handler of a key press) and the two callback sites (a process filter and a sentinel, `src/editor/tlisp-api.ts`) have no test of their own.
-- (e) The snapshot of an error that an expression makes is taken at the entry of an `eval` or an `evalAsync` call, and not at every visit of an expression. Measured: an atom that fails inside the chosen branch of an `if`, inside a clause of a `cond` or inside the body of a `progn` gets the failure location of the enclosing form. That is so on the sync path and on the async path. Check 33 asks for the expression that failed.
+- (d) Checks that are not built, beyond those of item 2:
+  - 22 and 40, an error in a hook makes a report. A hook runs in the middle of a command or of a request, and the report must be written in a slice of its owner (item 2). Today the failure of a hook is written with `console.error` only (`src/editor/api/hook-ops.ts`).
+  - 39, quit as a typed control outcome (5.11). Today the command boundary knows quit by its message.
+  - 27 to 29, a scheduled entry for each callback.
+- (e) A rule that is not in this document, and that the user has not decided: the same message of a callback in a row is written to `*Messages*` once (`ErrorReporter.report`). A filter runs for each piece of output and a timer for each tick. Without the rule, one failing callback fills `*Messages*`.
 
-The tests are `test/unit/debugger-*.test.ts` and `test/unit/debug-snapshot.test.ts`. A test that stands for one of the checks below names that check. This list does not say that a check is passed: the checks that need the scheduler (12, 13, 24, 25, 38, 42 and 51 to 54) have no test until item 2 is built.
+The tests are `test/unit/debugger-*.test.ts` and `test/unit/debug-snapshot.test.ts`. A test that stands for one of the checks below names that check. `test/unit/debugger-sites.test.ts` runs the reporting function at the places that call it: a daemon in-process on a private socket (the handler of `eval`, the handler of a key press, a frame that goes away), a process filter, a sentinel, an HTTP request, a confirmation handler. This list does not say that a check is passed: each check has its own test or has none.
 
 Built, in TypeScript:
 1. **A stack for each evaluation.** This comes first. Each top-level evaluation gets its own stack and an ID.
@@ -2201,6 +2209,7 @@ What was done on 2026-11-29, documents only:
 ### 2026-11-29: the truth in the RFC, and the last two grading rounds
 
 The cap of ten rounds left two. The order was to correct what the RFC says about the decisions of the user, to say item by item what of phase 1 is built, and then to grade. The record of the rounds is added below as they end.
+
 **Round 9.** The grade was 7/10. It found four defects. All four were right, and all four are fixed:
 
 - [medium] Section 8, question 6, "The cost": it said that the change of the runtime ends on its own, before any pause is built. When the change lands is open. Corrected there, and in the row "6.3, and 6.5 step 1" of the table of conflicts: that the change lands on its own is the recommendation of 7.8.
@@ -2213,3 +2222,5 @@ One statement of section 6.4 was measured again and corrected in the same pass: 
 **Round 10, the last.** The grade was 8/10. One defect, which was right: section 8, question 3, said "So R4 holds on both paths". That claims the whole requirement, and the reading of R4 with the limits of section 4.1.1 is open. The sentence now says that the part of R4 that is about a tail call holds on both paths. That correction was made after the last round and was not graded.
 
 **The RFC stops at 8/10.** The cap of ten rounds is reached. Rounds 9 and 10 went from 7 to 8. What they graded is the correction of what the document says about the decisions of the user, and the list of what is built in section 6.4. The rest of the document was not read again in these two rounds.
+
+**After the last round.** The review of the code of phase 1 changed the code, and the list of what is built in section 6.4 was written again for the code that lands. Those changes are graded with the code, and not as part of this document.
