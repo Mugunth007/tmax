@@ -30,7 +30,7 @@ then act on the wrong row.
       `*Help*` and `*Dired*`, those found by the same measurement on a
       plain buffer, and `diw`), the keys pressed in a read-only buffer
       change no text and the status says "read-only"; the same keys
-      pressed in a writable buffer change the text (37 rows, 74 tests).
+      pressed in a writable buffer change the text (38 rows, 76 tests).
 - [ ] The primitives T-Lisp calls answer `Buffer is read-only` and change
       nothing: `delete-to-line-end`, `delete-word`, `change-word`,
       `change-to-line-end`, `buffer-replace-range`, `indent-apply-line`,
@@ -47,13 +47,15 @@ then act on the wrong row.
       the unnamed register as it was; the prefix belongs to the refused
       command, so the next plain paste reads the unnamed register.
 - [ ] After a refused operator — with a count (`3D`, `2J`, `3~`, `2>>`,
-      `3r x`, `2cw`, `3p`), with a register (`"a p`), or with a character
-      typed after it (`cw`, then `Z`), and `S`, `cc`, `cG` — text, mode,
+      `3r x`, `2cw`, `3p`), with a register (`"a p`), with a character
+      typed after it (`cw`, then `Z`), and `S` and `cc` — text, mode,
       cursor and the registers are those of an editor that never got the
       keys, and the next command gets no count, no operator and no
-      register from it. `S`, `cc` and `cG` put the line into the unnamed
-      register before they change it; they ask before that write (found
-      in the sixth grading round: a refused `S` replaced the register).
+      register from it. `cG` is refused and leaves the registers as they
+      were (its cursor goes where the operator would have acted).
+      `S`, `cc` and `cG` put the line into the unnamed register before
+      they change it; they ask before that write (found in the sixth
+      grading round: a refused `S` replaced the register).
       `R` enters replace mode and stays there; every character typed is
       refused and says why, and text and cursor are as they were.
 - [ ] The code that renders a generated buffer still works: it lifts the
