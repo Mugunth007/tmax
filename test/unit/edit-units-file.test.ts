@@ -26,6 +26,12 @@
  * 3 pass: the round-trip (the commands were whole already; it stays as the
  * guard of rule 3), text without a surrogate, and the T-Lisp door — where
  * the runtime's encoder already wrote U+FFFD, by accident.
+ *
+ * THE FIRST GRADING ROUND found a hole in rule 1: an insert AT A COLUMN
+ * INSIDE a character was taken ((buffer-insert-at-position 0 2 "x") on a😀b
+ * gave a, the high half, x, the low half, b). The four tests after the
+ * creation tests refuse it (the first failed before the fix; the three
+ * others are its guards).
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -80,6 +86,59 @@ describe("#381 — a buffer never holds half a character", () => {
     expect(expectRight(second.getContent())).toBe(`${REPLACEMENT}${REPLACEMENT}`);
   });
 
+  test("an insert at a column INSIDE a character is refused, and the buffer is unchanged", () => {
+    // Found by the first grading round: (buffer-insert-at-position 0 2 "x") on a😀b
+    // made a + the high half + x + the low half + b — two broken characters.
+    // A column inside a character is nobody's: the text goes before it or
+    // after it, never into it.
+    // Before the fix this test failed at its first column (😀 at column 2
+    // was taken) and the three guards after it passed.
+    for (const unit of ["😀", "👍", "👨\u200d👩\u200d👧", "🇯🇵", "👍🏽", "1️⃣", `e${cp(0x301)}`, `a${cp(0x200d)}`]) {
+      const buffer = TextBufferImpl.create(`a${unit}b`);
+      for (let column = 2; column < 1 + unit.length; column++) {
+        const result = buffer.insert({ line: 0, column }, "x");
+        expect(Either.isLeft(result), `${JSON.stringify(unit)} at column ${column}`).toBe(true);
+        expect(String((result as { left: string }).left)).toMatch(/inside a character/);
+        // nothing moved: the same content, the same line, in the buffer asked and in the one handed back
+        expect(expectRight(buffer.getContent())).toBe(`a${unit}b`);
+        expect(expectRight(buffer.getLine(0))).toBe(`a${unit}b`);
+        // an empty text at that column is refused the same way
+        expect(Either.isLeft(buffer.insert({ line: 0, column }, "")), `${JSON.stringify(unit)} at column ${column}, empty`).toBe(true);
+      }
+    }
+  });
+
+  test("before and after a character, at the end of a line, with a text of several lines: the insert goes through", () => {
+    for (const unit of ["😀", "👨\u200d👩\u200d👧", `e${cp(0x301)}`]) {
+      const buffer = TextBufferImpl.create(`a${unit}b`);
+      expect(expectRight(expectRight(buffer.insert({ line: 0, column: 1 }, "x")).getContent())).toBe(`ax${unit}b`);
+      expect(expectRight(expectRight(buffer.insert({ line: 0, column: 1 + unit.length }, "x")).getContent())).toBe(`a${unit}xb`);
+      expect(expectRight(expectRight(buffer.insert({ line: 0, column: 99 }, "x")).getContent())).toBe(`a${unit}bx`);
+      expect(expectRight(expectRight(buffer.insert({ line: 0, column: 1 }, "x\ny")).getContent())).toBe(`ax\ny${unit}b`);
+      // an empty text at a boundary is a no-op
+      expect(expectRight(expectRight(buffer.insert({ line: 0, column: 1 }, "")).getContent())).toBe(`a${unit}b`);
+    }
+  });
+
+  test("a typed mark, a joiner or a modifier goes in at the boundary and joins its neighbour there", () => {
+    // The cursor never stands inside a unit; these are inserted AT a boundary
+    // and join the character before or after it by the runtime's rule.
+    const typed = TextBufferImpl.create("ab");
+    const mark = expectRight(typed.insert({ line: 0, column: 1 }, cp(0x301)));
+    expect(expectRight(mark.getContent())).toBe(`a${cp(0x301)}b`);
+    const joined = expectRight(TextBufferImpl.create("ab").insert({ line: 0, column: 1 }, cp(0x200d)));
+    expect(expectRight(joined.getContent())).toBe(`a${cp(0x200d)}b`);
+    const toned = expectRight(TextBufferImpl.create("👍x").insert({ line: 0, column: 2 }, cp(0x1f3fd)));
+    expect(expectRight(toned.getContent())).toBe(`👍${cp(0x1f3fd)}x`);
+  });
+
+  test("a replace over a range that lies inside a character takes the character whole", () => {
+    // A range never cuts a character: [2, 2) inside a😀b is the emoji.
+    const buffer = TextBufferImpl.create("a😀b");
+    expect(expectRight(expectRight(buffer.replace({ start: { line: 0, column: 2 }, end: { line: 0, column: 2 } }, "z")).getContent())).toBe("azb");
+    expect(expectRight(expectRight(buffer.replace({ start: { line: 0, column: 2 }, end: { line: 0, column: 3 } }, "z")).getContent())).toBe("azb");
+  });
+
   test("text without a surrogate is not touched", () => {
     const text = `${"a".repeat(1000)}é中《${"b".repeat(1000)}`;
     expect(expectRight(TextBufferImpl.create(text).getContent())).toBe(text);
@@ -106,6 +165,26 @@ describe("#381 — through the editor, from T-Lisp", () => {
     if (result.right === undefined) throw new Error(`T-Lisp failed: ${source} → ${JSON.stringify(result.left)}`);
     return String(result.right.value);
   };
+
+  test("text cannot go into a character: an insert at a column inside one is refused, and the buffer is unchanged", () => {
+    // The first grading round: (buffer-insert-at-position 0 2 "x") on a😀b
+    // made two broken characters. Before the fix this test failed at its
+    // first line (the insert was taken).
+    for (const unit of ["😀", "👨\u200d👩\u200d👧", `e${cp(0x301)}`, "1️⃣"]) {
+      editor.createBuffer("into", `a${unit}b`);
+      for (let column = 2; column < 1 + unit.length; column++) {
+        const result = editor.getInterpreter().execute(`(buffer-insert-at-position 0 ${column} "x")`) as { right?: unknown; left?: { message?: string } };
+        expect(result.right, `${JSON.stringify(unit)} at column ${column}`).toBeUndefined();
+        expect(String(result.left?.message)).toMatch(/inside a character: it starts at column 1/);
+        expect(tl("(buffer-text)")).toBe(`a${unit}b`);
+      }
+      // before it and after it
+      tl(`(buffer-insert-at-position 0 1 "x")`);
+      expect(tl("(buffer-text)")).toBe(`ax${unit}b`);
+      tl(`(buffer-insert-at-position 0 ${2 + unit.length} "y")`);
+      expect(tl("(buffer-text)")).toBe(`ax${unit}yb`);
+    }
+  });
 
   test("a substring that cuts an emoji cannot put the half in a buffer — by any primitive", async () => {
     editor.createBuffer("halves", "");
@@ -161,10 +240,12 @@ describe("#381 — a file never receives half a character", () => {
     rmSync(path, { force: true });
   });
 
-  test("write-file-content, the T-Lisp door", async () => {
+  test("write-file-content and append-file, the two T-Lisp doors", async () => {
     const path = join(FOLDER, "write-door.txt");
     await editor.executeCommandAsync(`(write-file-content "${path}" (concat "x" (substring "😀" 0 1) "y"))`);
     expect(readFileSync(path, "utf8")).toBe(`x${REPLACEMENT}y`);
+    await editor.executeCommandAsync(`(append-file "${path}" (concat "z" (substring "😀" 1 2)))`);
+    expect(readFileSync(path, "utf8")).toBe(`x${REPLACEMENT}yz${REPLACEMENT}`);
     rmSync(path, { force: true });
   });
 });

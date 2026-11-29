@@ -138,7 +138,8 @@ export function createFileOps(
     }
 
     const path = expandHomePath(pathArg.value as string);
-    const content = contentArg.value as string;
+    // #381: a file never receives half a character (as write-file-content).
+    const content = withoutLoneHalves(contentArg.value as string);
 
     if (isAsyncMode(context)) {
       return Either.right(createPromise(fs.promises.appendFile(path, content, "utf-8").then(() => createNil()).catch((error) => {

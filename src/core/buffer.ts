@@ -10,7 +10,7 @@
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
 import type { TextBuffer } from "./contracts/buffer.ts";
 import { Either } from "../utils/task-either.ts";
-import { unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
+import { unitEndAfter, unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
 
 /**
  * Re-export so existing `import { BufferError } from "./buffer.ts"` callers
@@ -230,6 +230,25 @@ export class TextBufferImpl implements TextBuffer {
     const offsetResult = this.positionToOffset(position);
     if (Either.isLeft(offsetResult)) {
       return offsetResult;
+    }
+
+    // #381: text never goes INTO a character. A column inside a unit —
+    // between the two halves of a surrogate pair, between a base and its
+    // mark, inside an emoji sequence — is nobody's: inserting there would
+    // cut the character in two (the first grading round made two lone
+    // halves of 😀 with an x at column 2 of a😀b). It is refused, and the
+    // error says where the character starts and where it ends. The cursor
+    // never stands there (cursorOnCharacterBoundary) and "after this
+    // character" is computed where the unit ends (column-after-chars), so
+    // no editing command asks for it. The text itself may still join its
+    // neighbours (a mark typed after its base): that is the runtime's rule.
+    const lineText = this.lines[position.line] ?? "";
+    const askedColumn = Math.min(position.column, lineText.length);
+    const unitStart = unitStartOf(lineText, askedColumn);
+    if (unitStart !== askedColumn) {
+      return Either.left(
+        `Insert position ${position.line}:${position.column} is inside a character: it starts at column ${unitStart} and ends at column ${unitEndAfter(lineText, unitStart)}`
+      );
     }
 
     // #381: half a character never enters the buffer — the gap buffer and
@@ -470,9 +489,11 @@ export class TextBufferImpl implements TextBuffer {
    * A column at 0, at or past the end of its line, is a boundary: the end
    * of a line is the newline, which is no unit's inside.
    *
-   * An INSERT POSITION is not rounded: "before" and "after" a character are
-   * two different places, and only the caller knows which is meant. The
-   * cursor never stands inside a unit (`update.ts`, SetCursorPosition).
+   * An INSERT POSITION is not rounded either — "before" and "after" a
+   * character are two different places, and only the caller knows which is
+   * meant — but one INSIDE a character is refused (see `insert`): it would
+   * cut the character in two. The cursor never stands inside a unit
+   * (`cursorOnCharacterBoundary`, src/editor/functional/model.ts).
    */
   private wholeUnits(range: Range): BufferResult<Range> {
     // The same bounds the offsets below demand, asked first: an error is
