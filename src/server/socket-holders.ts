@@ -12,7 +12,9 @@
  *   1. `lsof`: does any process have the socket open? (A listener, also one
  *      whose queue is full; not the processes connected to it.) Only one
  *      answer means "nobody": exit 1 and not a word on either stream. A pid
- *      in the output is a holder, whatever the exit status says.
+ *      in the output is a holder, whatever the exit status says. lsof reads
+ *      at most 103 bytes of a socket's name: for a socket whose path has
+ *      104 bytes or more it is not asked, and the lock answers.
  *   2. When lsof cannot answer, the lock a tmax daemon writes beside its
  *      socket before it listens. Is the pid in that lock alive? A live pid
  *      is a reason to KEEP the file: nothing can then tell the daemon that
@@ -62,15 +64,35 @@ const FIVE_SECONDS_MS = 5000;
 export type CommandRun = SpawnSyncReturns<string>;
 
 /**
+ * From this many bytes on, lsof cannot say who holds a socket. It looks for
+ * the socket by its name and reads at most 103 bytes of that name. A socket
+ * whose path has 104 bytes or more listens and takes connections as any
+ * other, and `lsof -t -a -U <path>` exits with 1 and prints nothing — the
+ * answer that means "nobody" (measured on macOS, lsof 4.91: 103 bytes are
+ * seen, 104 are not). Linux keeps 108 bytes in a socket name; the smaller
+ * number is taken, and the answer is then the lock's (see `socketInUse`).
+ */
+export const LSOF_NAME_LIMIT_BYTES = 104;
+
+/** Can lsof read the whole name of a socket at `path`? */
+export function lsofReadsName(path: string): boolean {
+  return Buffer.byteLength(path) < LSOF_NAME_LIMIT_BYTES;
+}
+
+/**
  * The witness, built on a way to run a command. A test gives its own.
  *
  * What lsof printed is evidence even when it failed: a lsof that was killed
  * (after its five seconds) may have printed the pids already, and a pid in
  * the output says that the socket is held. Only a run with nothing in the
  * output counts as "did not answer".
+ *
+ * lsof is not asked about a socket whose name it cannot read: it would
+ * answer "nobody" for a listener that is alive.
  */
 export const witnessDepsOf = (run: (file: string, args: string[]) => CommandRun): WitnessDeps => ({
   lsof: (path) => {
+    if (!lsofReadsName(path)) return null;
     const res = run('lsof', ['-t', '-a', '-U', path]);
     // A command that did not run has no output at all (`null` at run time).
     const stdout = res.stdout ?? '';
@@ -103,7 +125,8 @@ export function socketHolders(path: string, deps: WitnessDeps = realWitnessDeps)
   if (res === null || res.status === null) return { kind: 'unknown' };
   // lsof looked and found nobody: it exits with 1 and says nothing on
   // either stream (measured on macOS, lsof 4.91). Anything else it says,
-  // and any other status, is not a "nobody".
+  // and any other status, is not a "nobody". (That lsof can say nothing
+  // because it cannot read the socket's name is the adapter's to know.)
   return res.status === 1 && res.stdout.trim() === '' && res.stderr.trim() === '' ? { kind: 'free' } : { kind: 'unknown' };
 }
 

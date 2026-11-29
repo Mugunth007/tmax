@@ -15,12 +15,14 @@
 
 import { afterAll, describe, test, expect } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import Net from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { lockPathFor } from "../../src/server/lock-file.ts";
 import {
   lockPid,
+  lsofReadsName,
   realWitnessDeps,
   socketHolders,
   socketInUse,
@@ -156,7 +158,11 @@ describe("socket-holders — socketInUse: the two witnesses in order", () => {
 });
 
 describe("socket-holders — the real lsof, once", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tmax-380-real-"));
+  // lsof reads at most 103 bytes of a socket's name (the block after this
+  // one), and the temp folder of a run is longer than that leaves room for
+  // (82 bytes under the unit wrapper). So this socket lies in a short
+  // private folder of the test's own.
+  const dir = mkdtempSync("/tmp/tmax-380-real-");
   const socketPath = join(dir, "s");
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const hasLsof = !spawnSync("lsof", ["-v"]).error;
@@ -185,6 +191,8 @@ describe("socket-holders — the real lsof, once", () => {
       server.listen(socketPath, () => resolve());
     });
     try {
+      // What this test asks lsof about must be a name lsof can read.
+      expect(Buffer.byteLength(socketPath)).toBeLessThan(104);
       const holders = socketHolders(socketPath);
       if (!hasLsof) {
         expect(holders).toEqual({ kind: "unknown" });
@@ -194,6 +202,7 @@ describe("socket-holders — the real lsof, once", () => {
       // What a crashed daemon leaves behind: a socket file with no listener.
       const stale = join(dir, "stale.sock");
       writeFileSync(stale, "stale");
+      expect(Buffer.byteLength(stale)).toBeLessThan(104);
       expect(socketHolders(stale)).toEqual({ kind: "free" });
       // The tool this module uses is the real one.
       expect(realWitnessDeps.lsof(stale)).toEqual(NOBODY);
@@ -201,6 +210,113 @@ describe("socket-holders — the real lsof, once", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+});
+
+describe("socket-holders — a socket whose path has 104 bytes or more: lsof is not asked, the lock answers", () => {
+  // Measured on macOS (2026-11-29, lsof 4.91): a socket whose path has 104
+  // bytes or more listens and takes connections, and `lsof -t -a -U <path>`
+  // exits with 1 and prints nothing — the answer the code reads as "nobody".
+  // lsof reads at most 103 bytes of a socket's name. The full unit suite
+  // found it: its temp folder is long, and this file's real-lsof test got
+  // "free" for a listener of its own.
+  /** A path of exactly `bytes` bytes. */
+  const pathOfBytes = (bytes: number): string => "/" + "x".repeat(bytes - 1);
+  /** The real adapter around a lsof that answers `result`, whatever it is asked. */
+  const lsofSaying = (result: Partial<CommandRun>) => witnessDepsOf(() => result as CommandRun);
+  const NOBODY_RUN: Partial<CommandRun> = { status: 1, stdout: "", stderr: "" };
+  const dir = mkdtempSync(join(tmpdir(), "tmax-380-long-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const hasLsof = !spawnSync("lsof", ["-v"]).error;
+  /** A socket path of 104 bytes or more in a folder the test made: a nested folder of `d`s makes up the length. */
+  const longSocketPath = (): string => {
+    const base = join(dir, "long");
+    const room = 104 - join(base, "s").length;
+    return room > 0 ? join(base, "d".repeat(room - 1), "s") : join(base, "s");
+  };
+
+  test("the limit in bytes: a name of 103 bytes is read by lsof, one of 104 bytes or more is not", () => {
+    expect(lsofReadsName(pathOfBytes(103))).toBe(true);
+    expect(lsofReadsName(pathOfBytes(104))).toBe(false);
+    expect(lsofReadsName(pathOfBytes(165))).toBe(false);
+  });
+
+  test("bytes, not characters: 51 two-byte characters after the slash are 103 bytes and are read; 52 are 104 bytes and are not", () => {
+    expect(lsofReadsName("/" + "é".repeat(51))).toBe(true);
+    expect(lsofReadsName("/" + "é".repeat(52))).toBe(false);
+  });
+
+  test("lsof is not asked about such a socket: the answer is not known, also when lsof would have said nobody", () => {
+    let asked = 0;
+    const deps = witnessDepsOf(() => {
+      asked += 1;
+      return NOBODY_RUN as CommandRun;
+    });
+    expect(deps.lsof(pathOfBytes(103))).toEqual(NOBODY);
+    expect(asked).toBe(1);
+    for (const path of [pathOfBytes(104), pathOfBytes(165), "/" + "é".repeat(52)]) {
+      expect(deps.lsof(path)).toBeNull();
+      expect(socketHolders(path, deps)).toEqual({ kind: "unknown" });
+    }
+    expect(asked).toBe(1);
+  });
+
+  test("so a refused socket with such a path is decided by the lock: taken without a live pid in it, kept with one", () => {
+    const socketPath = longSocketPath();
+    expect(lsofReadsName(socketPath)).toBe(false);
+    const lockPath = lockPathFor(socketPath);
+    mkdirSync(dirname(lockPath), { recursive: true });
+    try {
+      // No lock at all.
+      expect(socketInUse(socketPath, lsofSaying(NOBODY_RUN)).inUse).toBe(false);
+      // A lock that names this socket and a live pid: kept, and the line names the pid.
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, socketPath }));
+      const kept = socketInUse(socketPath, lsofSaying(NOBODY_RUN));
+      expect(kept.inUse).toBe(true);
+      expect(kept.detail).toContain(String(process.pid));
+      // A lock whose pid is dead.
+      const dead = spawnSync(process.execPath, ["-e", ""], { stdio: "ignore" }).pid!;
+      writeFileSync(lockPath, JSON.stringify({ pid: dead, socketPath }));
+      expect(socketInUse(socketPath, lsofSaying(NOBODY_RUN)).inUse).toBe(false);
+    } finally {
+      rmSync(dirname(lockPath), { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasLsof)("measured: a listener on such a path takes a connection; the real lsof prints nothing for it; the witness says not known, never nobody", async () => {
+    const socketPath = longSocketPath();
+    expect(lsofReadsName(socketPath)).toBe(false);
+    mkdirSync(dirname(socketPath), { recursive: true });
+    const server = Net.createServer((socket) => socket.end());
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => resolve());
+    });
+    try {
+      // The listener is alive: it takes a connection.
+      const connected = await new Promise<boolean>((resolve) => {
+        const client = Net.connect(socketPath);
+        client.once("connect", () => {
+          client.destroy();
+          resolve(true);
+        });
+        client.once("error", () => resolve(false));
+      });
+      expect(connected).toBe(true);
+      const raw = spawnSync("lsof", ["-t", "-a", "-U", socketPath], { encoding: "utf8" });
+      if (raw.status === 1 && raw.stdout.trim() === "" && raw.stderr.trim() === "") {
+        // lsof is blind here (macOS): read straight, its answer is "nobody"
+        // for a listener that is alive — what the code did before the rule.
+        const straight = { lsof: () => ({ status: raw.status!, stdout: raw.stdout, stderr: raw.stderr }) };
+        expect(socketHolders(socketPath, straight)).toEqual({ kind: "free" });
+      }
+      // (On a system with longer socket names lsof names the pid here.)
+      expect(realWitnessDeps.lsof(socketPath)).toBeNull();
+      expect(socketHolders(socketPath)).toEqual({ kind: "unknown" });
+      expect(existsSync(socketPath)).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 30_000);
 });
 
 describe("socket-holders — the real adapter, on runs the test gives", () => {

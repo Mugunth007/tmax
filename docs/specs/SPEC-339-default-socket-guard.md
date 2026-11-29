@@ -62,6 +62,16 @@ under Completion criteria):
   running. It does not depend on `TMAX_SOCKET`, `TMPDIR` or `HOME`. The full
   unit suite of #382 (main's code, private variables set) removed it within
   ten seconds of its start while a watcher looked at that one path.
+- **lsof is blind to a socket whose path has 104 bytes or more** (found by
+  the final full unit suite, 2026-11-29). lsof looks for a socket by its
+  name and reads at most 103 bytes of that name. Such a socket listens and
+  takes connections as any other, and `lsof -t -a -U <path>` exits with 1
+  and prints nothing — the answer the first witness read as "nobody".
+  Measured on macOS: 103 bytes are seen, 104 are not. So a daemon with a
+  long socket path and a full accept queue could lose its file to the next
+  tmax or to `tmax --stop`. lsof is no longer asked about such a socket:
+  the answer is "not known", and the lock beside the socket decides, as
+  where lsof is not installed.
 - **The end-to-end sweep wrote into the default folder**
   (`/tmp/tmax-<uid>/tmax-use-<id>/`) whatever `TMAX_SOCKET` said. The
   issue saw the folder change at 14:28 and 17:48 while it ran.
@@ -101,6 +111,11 @@ file. From now on a run that has such a step fails and names the file.
       number later from the daemon that wrote the lock); a lock that is
       missing, unreadable, written for another socket or without a live
       pid gives no reason to keep it. "Not known" keeps the file.
+- [ ] A socket whose path has 104 bytes or more: lsof is not asked
+      (`witnessDepsOf` answers "not known" for it), so its silence is never
+      read as "nobody"; the lock decides. Measured with a real listener on
+      a 104-byte path, and with given answers for 103, 104 and 165 bytes
+      and for two-byte characters (`test/unit/socket-holders.test.ts`).
 - [ ] `tmax --stop` leaves a socket in place (the "unresponsive" row, exit
       1) when a witness says a process still holds it after two refused
       connections.

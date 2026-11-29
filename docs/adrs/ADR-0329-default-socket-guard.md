@@ -42,7 +42,11 @@ Four guards, each checked by a test that fails without it:
    accepted connection as a live server, whatever the speed of its
    answer. After a refused connection two witnesses are asked, in order.
    First `lsof`: a pid in its output is a holder, whatever the exit
-   status; only "exit 1 and not a word on either stream" means nobody.
+   status; only "exit 1 and not a word on either stream" means nobody —
+   and only for a socket whose path has fewer than 104 bytes: lsof reads
+   at most 103 bytes of a socket's name and answers "nobody" for a live
+   listener behind a longer one (measured on macOS), so it is not asked
+   about such a socket (`LSOF_NAME_LIMIT_BYTES`).
    Then, when lsof cannot answer, the lock a daemon writes beside its
    socket: a live pid in it keeps the file — nothing can tell a process
    that got the number later from the daemon that wrote the lock (no
@@ -99,6 +103,10 @@ tmax folder survive.
   that names the pid, until that process ends or the stale lock is
   removed (`tmax --sweep --apply`, or by hand). A daemon that lost its
   lock as well can still have its refused socket file removed there.
+- A socket whose path has 104 bytes or more gets no answer from lsof
+  (`TMAX_SOCKET` in a deep folder, a long temp folder). For such a socket
+  the rule is the one for a machine without lsof: a live pid in the lock
+  keeps the file, a missing or dead lock does not.
 - `tmax --stop` no longer removes a socket that a witness says is still
   held, even after two refused connections.
 - When `--stop` cannot read the command line of the daemon's pid, it says
