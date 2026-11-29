@@ -601,6 +601,32 @@ describe("#301 the real TUI client across a socket outage", () => {
     expect(exitStatus()).toBe(0);
   }, 60_000);
 
+  test("guard: a key typed while a re-attach is IN FLIGHT is swallowed — the socket is open, the client is not listening — and reaches the daemon once it is again", async () => {
+    // The window the ladder exists to keep covered: the re-attach has connected and waits for
+    // its state. Keys are passenger input for exactly as long as the banner is up.
+    const standIn = await startStandIn();
+    launch();
+    await waitForFrame(() => true, "the first frame", 20_000);
+    standIn.cut();
+    const reattachInFlight = standIn.holdNext("render-state");
+    await reattachInFlight;
+    expect(standIn.openConnections()).toBe(1);
+    expect(currentFrame().text).toContain(BANNER);
+    const before = standIn.requests.length;
+    const atKey = raw.length;
+    tui!.write("x");
+    await waitFor(() => raw.length > atKey, "the passenger key's redraw", 5_000);
+    await sleep(400);
+    expect(standIn.requests.slice(before)).toEqual([]); // nothing was sent — not on the open socket either
+
+    standIn.release();
+    await waitForFrame((f) => !f.text.includes(BANNER), "the banner to clear", 20_000);
+    const listening = standIn.requests.length;
+    tui!.write("x");
+    await waitFor(() => standIn.requests.slice(listening).includes("keypress"), "a key to reach the daemon again", 10_000);
+    expect(ended).toBe(false);
+  }, 60_000);
+
   test("a daemon that accepts the connection and never answers: the banner is up before the first attempt, no single attempt eats the ladder's budget — retries continue, the client is not given up, and it recovers when the daemon answers again", async () => {
     const standIn = await startStandIn();
     launch();
