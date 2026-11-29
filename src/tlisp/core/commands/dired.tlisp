@@ -4,7 +4,7 @@
           dired-copy-entry dired-create-directory dired-next-entry dired-prev-entry
           dired-render dired-format-entry dired-execute-accept
           dired-mkdir-accept dired-rename-accept dired-copy-accept
-          dired-execute-ask dired-plan-cancel)
+          dired-execute-ask dired-plan-cancel dired-destructive-p)
 
 ;; dired.tlisp — directory editor, RFC-041 #360 PHASE 1 (minimum usable
 ;; dired). Vim-motion keymap (user-fixed): j/k entry motion, l descend/open,
