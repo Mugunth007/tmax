@@ -105,7 +105,7 @@ Four worktrees, twenty shell scripts at 18:05 (§3.2). They differ in names, arg
 | What | Where | What it does | Gap |
 |---|---|---|---|
 | Stages | `adws/README.md:24-30`; `adw-plan.ts`, `adw-spec-review.ts`, `adw-build.ts`, `adw-test.ts`, `adw-patch-review.ts` | plan → review → build → test → patch-review; each stage is a dispatcher that starts an LLM command | the loop of grading and coaching does not exist as a stage |
-| Stdout contract | `README.md:95-103`; checked in `adws/adw-plan-review-build-patch.ts:680`, `:690`, `:708`, `:722`, `:736`, `:749` | `<id> <verdict> <spec-path>`; a short or unexpected line is an error (`:724`, `:738`, `:751`: "unexpected verdict") | the verdict of a stage is two words; it has no grade, no findings, no hash |
+| Stdout contract | `README.md:95-103`; checked in `adws/adw-plan-review-build-patch.ts:680`, `:690`, `:708`, `:722`, `:736`, `:749` | `<id> <verdict?> <spec-path>`: plan and build print no verdict (`README.md:97`, `:99`); review, test and patch-review print one (`:98`, `:100`, `:101`). A short line is an error (`:680` to `:749`: "unparseable stdout"); a verdict that is not one of the two words is an error (`:724`, `:738`, `:751`: "unexpected verdict") | the verdict of a stage is one word (`pass`, `gaps`); it has no grade, no findings, no hash |
 | Retry loop | `adw-plan-review-build-patch.ts:1380` (default 3), `:1405` (`while (patchIterations < maxRetries)`), `:1526` (`loop-retry` event) | on gaps, build → test → patch-review again, at most three times | at the bound the run is released as finished |
 | Exit code | `adw-plan-review-build-patch.ts:33`, `:1654-1656`, `:1658` | "0 = full pipeline success (pass, or gaps after max-retries)"; the last message says "releasing with patch_review_verdict=gaps" | a run that ends with gaps exits 0: a caller that reads the exit code reads success |
 | Verdict of the review | `adws/adws-modules/reviewer.ts:191-194` | the verdict of the spec review is parsed; a missing or invalid verdict field throws | good: a malformed verdict is an error |
@@ -205,8 +205,7 @@ The engine holds the state of a run. It changes the state on a command or on a r
 | State | Meaning |
 |---|---|
 | `opened` | the run exists; nothing was done |
-| `gated` | the machine rules were read for this run, and a private environment was made and accepted |
-| `fixing` | the program waits for the coder to leave a commit |
+| `gated` | the machine rules were read for this run, a private environment was made and accepted, and the program waits for the coder to leave a commit |
 | `fixed` | a commit exists that can be graded |
 | `graded` | the verdict of this round is valid |
 | `coached` | a coach document exists for every finding of the verdict |
@@ -214,30 +213,35 @@ The engine holds the state of a run. It changes the state on a command or on a r
 | `final-checked` | the full suite and the sweep ran once, under the lock |
 | `done` | the run is finished well; landing is allowed |
 | `stopped-no-verdict` | a step ended without a valid result. The record names the step |
-| `stopped-by-rule` | a limit of the program stopped the run: the ten rounds, a class not closed, a busy machine |
+| `stopped-by-rule` | a limit of the program stopped the run: the ten rounds, a class not closed, a busy machine, a suite that ran in the middle |
 | `stopped-by-lead` | the lead stopped the run |
+
+The round is the number of valid verdicts of the run, plus one.
 
 #### 4.1.2 The transitions
 
 | From | Step | What runs | Result the step must leave | What the engine checks before it allows the transition | To |
 |---|---|---|---|---|---|
 | `opened` | gate | the launcher makes the private environment of the run (§4.5.4) | `gate.json` | three absolute paths (socket, temp folder, home); the socket does not name the default socket; the socket path is under 100 bytes | `gated`, or `stopped-by-rule` when the environment cannot be made or is refused |
-| `gated`, `coached` | fix | mode B: nothing, the tab commits. Mode A: the coder subprocess | the commit | the head of the worktree is a commit that git knows; after the first round it is not the head of the last verdict, and its tree differs from the tree of that head; it changes nothing under `adws/` unless the run grades `adws/` itself. The engine asks git itself; it reads no file about the commit. Without such a commit the step stays in `fixing`, and `next` says so | `fixing` → `fixed` |
+| `gated` | fix | mode B: nothing, the tab commits. Mode A: the coder subprocess | the commit | the head of the worktree is a commit that git knows; after the first round it is not the head of the last verdict, and its tree differs from the tree of that head; it changes nothing under `adws/` unless the run grades `adws/` itself. The engine asks git itself; it reads no file about the commit. Without such a commit the run stays in `gated`, and `next` says so | `fixed` |
 | `fixed` | grade | the launcher makes a scratch worktree from the head that `fixed` recorded (a second checkout of that commit in a private folder); `codex exec` runs there, with `workspace-write`, with the grade prompt | `grade-<r>.raw.md`, then `grade-<r>.verdict.json` written by the engine | §4.3.2 | `graded` |
 | `graded`, round not at the bar | coach | `codex exec`, read-only, in the same scratch worktree, with the coach prompt. Then the launcher removes the scratch worktree | `COACH-<r>.md` | §4.3.2 | `coached` |
 | `graded`, round at the bar | — | the launcher removes the scratch worktree | — | grade 9 or more, and every finding left is `minor` | `ready` |
-| `coached` | class check | the engine compares the classes of this round with those before | an event | the class rule (§4.4) | `fixing` (next round), or `stopped-by-rule` |
-| `ready` | final checks | the engine reads the record of the door (§4.5.6). Then the full suite and the sweep, once each, through the door (§4.5.2): it takes the lock and waits for the load | `final.json` | both ran once; the counts parse; the comparison with the known failures | `final-checked`; or `stopped-by-rule` when the record shows an earlier suite or sweep on this worktree during the run, or when the door answers busy or load |
-| `final-checked` | — | nothing | — | the comparison says nothing new fails | `done` |
-| any | — | a step ended | — | the result is missing or malformed | `stopped-no-verdict`, with the step named |
+| `coached` | class check | the engine compares the classes of this round with those of the rounds before | an event | the class rule (§4.4) | `gated` (the next round), or `stopped-by-rule` |
+| `ready` | final checks | the door is taken once, for both runs (§4.5.6). The full suite runs once, the sweep runs once. While the door is still held, the engine reads the record of the door | `final.json` | §4.5.6: its own two heavy runs, each ended; no other suite or sweep on the worktree since the run started; the counts parse; the comparison with the known failures | `final-checked`, or `stopped-by-rule` with the answer of the door (busy, load, no record, record error) or with the line of a foreign run |
+| `final-checked` | — | nothing | — | `final.json` says that nothing new fails | `done`. Else `stopped-by-lead`, with `final.json` for the lead to read |
+| any state that is not stopped and not `done` | — | the lead stops the run | an event | — | `stopped-by-lead` |
+| the state a step starts from | — | a step ended | — | the result is missing or malformed | `stopped-no-verdict`, with the step named |
+
+Each step starts from one state. A grade starts only from `fixed`. A coach starts only from `graded`. A class check starts only from `coached`. A fix starts only from `gated`. A final check starts only from `ready`. So a round below the bar has one way to the next grade, and it is coach, class check, fix, grade. A command that would jump is refused, and the refusal is an event.
 
 Five rules hold on the whole table.
 
-1. **A step starts only from its state.** A grade starts only from `fixed`. A coach starts only from `graded`. A final check starts only from `ready`. A command that would jump is refused, and the refusal is an event.
+1. **A step starts only from its state.** The paragraph before the rules says which.
 2. **A transition needs the result of the step before it.** Not the word of a tab, not a line in a chat. The file, with its shape checked and its hash written in the record.
 3. **No verdict is never a pass.** It stops the run.
 4. **Only what is committed is graded.** The grader and the coach read a scratch worktree of the commit, never the worktree of the tab (§4.3.1). So the tab can go on working while a step runs, and a grader that writes changes nothing the tab owns.
-5. **The suite and the sweep run once in a run, at its end.** Only the final-checks step starts them. Every heavy run passes the door, and the door writes its record before the run starts (§4.5.6). The final-checks step reads that record first, and a run that had a suite or a sweep in the middle cannot end as `done`. A failed final check does not loop: the run goes to `stopped-by-lead`, with `final.json` for the lead to read.
+5. **The suite and the sweep run once in a run, at its end.** The loop has no other step and no command that starts them (§4.9). Every heavy run that passes the door has a start line and an end line in the record of the door (§4.5.6). The final-checks step reads that record while it still holds the door, and a run that had another suite or sweep on its worktree since it started cannot end as `done`. A failed final check does not loop: the run goes to `stopped-by-lead`, with `final.json` for the lead to read.
 
 #### 4.1.3 The shapes
 
@@ -247,7 +251,7 @@ Five rules hold on the whole table.
 | the commit of the fix | a sha of 40 hex letters that git knows; not the head of the last verdict; a tree that differs from it; no file under `adws/` changed, unless the run grades `adws/` | the sha is unknown to git; it is the head of the last verdict; the tree is the same; a file under `adws/` changed |
 | `grade-<r>.verdict.json` | `round`, `grade` (a whole number 0 to 10), `findings` (a list; each has a number, a severity, a place), `not_checked` (a list), `head`, `prompt_sha256`, `raw_sha256`, `cause: null` | §4.3.2 |
 | `COACH-<r>.md` | for every finding of the verdict: a heading that names the finding, a `Class:` line with an id, a `Smallest change:` line; a table when the class rule asks for one | §4.3.2 |
-| `final.json` | `suite`: exit code, passed, failed, the names of the failing tests; `sweep`: the same; `runs: 1` each; `door`: the line of the record of the door for each run | a run is missing; the counts do not parse; a line of the record is missing for a run |
+| `final.json` | `suite`: exit code, passed, failed, the names of the failing tests; `sweep`: the same; `runs: 1` each; `door`: the id of each of the two heavy runs of the door's record; `new_failures`: the names that are not in the known failures (Q11) | a run is missing; the counts do not parse; an id is missing, or its start line has no end line; `new_failures` is missing |
 
 #### 4.1.4 Resume
 
@@ -255,16 +259,16 @@ The state is not stored. It is computed from the record of the run (§4.6): the 
 
 So "resume is always correct" (the sentence of `adws/README.md:180`) becomes a property one can test: delete a verdict file, resume, and the run asks for the grade again.
 
-One record is not voided: the record of the door (§4.5.6). It is the door's own file, not a result of a step. A suite that ran, ran, whatever became of the files that mention it.
+One record is not voided: the record of the door (§4.5.6). It is the door's own file, not a result of a step. A suite that ran, ran, whatever became of the files that mention it. A run that is resumed after a stop goes through the final-checks step again, and that step reads the record again: its own earlier suite and sweep are then lines of the record since the start of the run, so the run stops by rule. The lead starts a new run.
 
 #### 4.1.5 An example of what a tab sees
 
 ```
 $ bun adws/loop.ts next 01KX…
-state: coached (round 3 of at most 10)
-grade: 6/10   findings: 4   classes: loader-shape (rounds 2, 3), erased-on-save (rounds 3)
+state: gated (round 4 of at most 10; round 3 was graded 6/10)
+grade: 6/10   findings: 4   classes: loader-shape (rounds 2, 3), erased-on-save (round 3)
 coach: agents/01KX…/loop/COACH-3.md
-class rule: loader-shape is in two rounds. The table of the coach is in COACH-3.md, §2.
+class check: passed. loader-shape is in two rounds. The table of the coach is in COACH-3.md, §2.
             The grade prompt of round 4 carries it.
 next: fix, commit, then call next again.
 ```
@@ -286,7 +290,7 @@ nothing was graded. Nothing passed. To repeat round 5: bun adws/loop.ts resume 0
 | Command | `bun adws/loop.ts run <spec>` | `bun adws/loop.ts start`, then `bun adws/loop.ts next <run>` after every fix |
 | Who is the coder | a subprocess the program starts (today's build stage does this: `adws/adw-build.ts`, `README.md:28`) | the tab |
 | The fix step | the program starts the coder with the coach document as input, then checks the commit | the program starts nothing; when the tab calls `next`, it checks the commit |
-| How long one command runs | the whole run; it goes through the launcher in tmux (`adws/adw-launch.ts:57-59`, `README.md:52`) | `next` starts every step that needs no coder, one after the other, detached, and returns at once: grade, coach, class check, until the run is in `fixing`, `done` or `stopped-*`. It returns at once because a tool call of an agent has a ceiling of about ten minutes (`CLAUDE.md:303`: "so they survive agent tool-call timeouts (~10 min ceiling)") |
+| How long one command runs | the whole run; it goes through the launcher in tmux (`adws/adw-launch.ts:57-59`, `README.md:52`) | `next` starts every step that needs no coder, one after the other, detached, and returns at once: grade, coach, class check, until the run is in `gated`, `done` or `stopped-*`. It returns at once because a tool call of an agent has a ceiling of about ten minutes (`CLAUDE.md:303`: "so they survive agent tool-call timeouts (~10 min ceiling)") |
 | What it needs | a task file, a worktree, a coder command | a task file, a worktree, a tab that commits |
 | Rounds without the user | all | all |
 
@@ -366,7 +370,7 @@ A prompt that reads like an attack is refused (§3.3). The rule is written in th
 
 Why a third round and not a second: after two rounds the fix has one round to close the class, with a table in hand. That is what "after two rounds of the same class the fix must close the class" means here.
 
-**The limit of ids.** The rule sees what the coach names. A coach that gives a new id to an old class hides it. The coach prompt lists the ids of the run and says: use an old id for an old class. The lead can join two ids with one command (`class join <run> <old> <new>`), from any state that is not `done` and not stopped. The join is an event, and the class check runs at once on the whole record: a joined class that three rounds have stops the run, as if the third round had just been coached. The grader is not asked for ids: two judges naming classes would give two vocabularies.
+**The limit of ids.** The rule sees what the coach names. A coach that gives a new id to an old class hides it. The coach prompt lists the ids of the run and says: use an old id for an old class. The lead can join two ids with one command (`class join <run> <old> <new>`), while the run is in `gated` or is stopped by rule. The join is an event. If the run is in `gated`, the class check runs at once on the whole record: a joined class that three rounds have stops the run, as if the third round had just been coached. The grader is not asked for ids: two judges naming classes would give two vocabularies.
 
 **The two matrices of today are the model** (§2.3). A table with counted cells, measured before the fix and compared after. For #298 the coach wrote that table after six rounds (`COACH-r6.md`, §2 "Field and shape table": one row per field, the shapes it may have, every reader and what it assumes, the cells where the reader assumes more than the validator checks). The rule makes the table come at round two.
 
@@ -380,31 +384,46 @@ A full unit suite, the sweep (`bin/tmax-use test`), the benchmarks (`package.jso
 
 #### 4.5.2 One heavy run at a time: the door
 
-The door is one TypeScript module, `scripts/heavy-lock.ts`. The wrapper, `scripts/run-unit-tests.ts`, calls it for a full suite. The sweep and the benchmarks do not go through the wrapper, so the launcher, or a tab, calls it as a command for them (`bun scripts/heavy-lock.ts --kind sweep -- <command>`). The door does three things, in this order: it takes the lock, it waits for the load, it writes its record (§4.5.6). Then the heavy run starts, and the door stays until the run ends.
+The door is one TypeScript module, `scripts/heavy-lock.ts`. The wrapper, `scripts/run-unit-tests.ts`, calls it for a full suite. The sweep and the benchmarks do not go through the wrapper, so the launcher, or a tab, calls it as a command (`bun scripts/heavy-lock.ts --kind sweep -- <command>`). A door that is started for several runs holds the lock for all of them, and a wrapper that a door started does not take the door again: the door names its session in the environment of what it starts.
 
-**The lock is held by the operating system, not by a file.** The door listens on one fixed port of the loopback address (`127.0.0.1`), which only this machine can reach, and it listens without port sharing. The operating system lets one listener have a port. It takes the port back when that listener ends, however it ended. So there is no lock file, no pid to check, no stale lock to remove, and nothing for a waiter to move.
+**Two things hold the rule, and each covers what the other cannot.**
 
-| Point | Rule |
-|---|---|
-| Take | try to listen on the port. It works: the door holds the lock until its run has ended |
-| Held | the port is taken. The door asks the holder for its line (who, the kind, the worktree, the time). A holder that answers is alive: wait 5 seconds and ask again, for at most 45 minutes. Then stop with "busy" and the holder's line. The heavy run does not start |
-| A holder that does not answer | the port is taken and nothing answers within 5 seconds. It is another program, or a child that outlived its door. Stop at once with "busy, holder unknown" and the command that shows who has the port (`lsof -nP -iTCP:<port>`). The program kills nothing |
-| End | the door stops listening on every exit path, as the wrapper removes its folders on every exit path (`scripts/run-unit-tests.ts:65-68`) |
-| A child that outlives the door | proposed: the door gives a copy of its listener to every process it starts, so the lock lives as long as the door or one of its children. Step 1 (§5) shows whether Bun can do this. If it cannot, a child that outlives its door runs without the lock, and the RFC records that limit |
+1. **The port.** The door listens on one fixed port of the loopback address (`127.0.0.1`), which only this machine can reach, and it listens without port sharing. The operating system lets one listener have a port, and it takes the port back when the listener ends. The port says who holds the lock now.
+2. **The record.** The door appends a line to its record before it starts a heavy run and a line after the run ends (§4.5.6). A start line without an end line means that a door died at its post. The port alone cannot tell that a child of that door runs still. The record says what started and did not end.
 
-Five sequences, and what the table does with each:
+The door does these things in this order:
 
-| Sequence | What happens | Two heavy runs at once? | Is the lock of a live run removed? |
-|---|---|---|---|
-| two waiters, and the holder died | the operating system freed the port with the holder; the listen of one waiter works, the other waits | no | there is nothing to remove |
-| a crash between the take and the start of the run | the port is freed with the door; no run was started | no | no |
-| a dead holder whose pid was given to a new process | the lock has no pid | no | no |
-| a lock on storage that another host shares | the lock has no file; each machine has its own port | no, on one machine. The rule is for one machine | no |
-| a holder that is alive and stuck | its port stays taken; the waiters wait, then stop with "busy" and its line | no | no. The program kills nothing it did not start |
+| Step | What the door does | When it cannot |
+|---|---|---|
+| 1 | reads the record: every start line has an end line | one has none. Stop with "busy", the id of that heavy run and the command of recovery (§4.5.6). Nothing starts |
+| 2 | tries to listen on the port | the port is taken. The door asks the holder for its line. A holder that answers is alive: wait 5 seconds and ask again, for at most 45 minutes; then stop with "busy" and the holder's line. Nothing answers within 5 seconds, or the answer does not begin with the word of the door: another program has the port. Stop at once with "busy, holder unknown" and the command that shows who has the port (`lsof -nP -iTCP:<port>`) |
+| 3 | reads the record again: a start line may have been written between steps 1 and 2 | as in step 1. The door stops listening and stops |
+| 4 | waits until the 1-minute load is under 6 (§4.5.3) | after 45 minutes: stop with "load" and the last value |
+| 5 | appends its start line | stop with "no record" and the error. Nothing starts |
+| 6 | starts the heavy run and waits for it | — |
+| 7 | appends its end line, then stops listening | the end line cannot be written: stop with "record error". The start line stays without an end, so every later door stops at step 1 |
 
-Why not a lock file. The planning lock is a file with a pid, and it calls the lock stale when the file is ten minutes old (`adws/adws-modules/worktree.ts:526`, `:619`). One suite of 2026-11-29 ran 10 minutes 15 seconds (`tmax.wt-rundown/GRADE/341/final-runs.log:1`, `:1572`). That rule would take the lock from a suite that is still running. A file whose rule is "the pid is dead" is not safe either: a waiter that judged an old file stale can act on a new file at the same path, and two runs overlap. The first review of this RFC found that hole (§7, round 1). A file cannot be moved "only if it is still the file I read" on this toolchain. So the design uses the lock of the operating system and has no file.
+The door kills nothing, not even what it started. A time limit is the caller's: the wrapper stops its own child when the child is silent for two minutes (`.github/workflows/ci.yml:59` says so of the wrapper), and the launcher may stop a process it started (§4.7.1).
 
-What it costs. One port of the machine is reserved for this. If another program has it, every door stops with "busy, holder unknown" until the number is changed; the number is one constant (Q13). Which number is free on this machine was not checked (§6.5). A lock held by a port is a question for the user (Q18).
+Seven sequences, and what the table does with each:
+
+| Sequence | What happens | Two heavy runs at once? |
+|---|---|---|
+| two waiters, and the holder ended its run | the record is clean. The listen of one waiter works; the other waits (step 2) | no |
+| two waiters, and the holder died before its end line | the port is free, and the record has a start without an end. Both stop with "busy" (steps 1 and 3). A person recovers (§4.5.6) | no |
+| a crash of the door between its port and its start line (steps 2 to 5) | the port is freed with the door, and no line was written. The next door takes the port | no |
+| a door that is killed while its heavy run goes on | the port is freed, and the start line has no end. Every later door stops (step 1), whatever became of the child | no |
+| a dead holder whose pid was given to a new process | the lock has no pid | no |
+| storage that another host shares | there is no lock file: each machine has its own port and its own record | no, on one machine. The rule is for one machine |
+| a holder that is alive and stuck, or another program on the port | the port stays taken. The waiters wait, then stop with "busy" and the line of the holder, or at once with "busy, holder unknown" | no |
+
+In no sequence does the program remove the lock of a live run: there is no file to remove, and the program never decides that a run is over. It kills nothing it did not start.
+
+Why not a lock file. The planning lock is a file with a pid, and it calls the lock stale when the file is ten minutes old (`adws/adws-modules/worktree.ts:526`, `:619`). One suite of 2026-11-29 ran 10 minutes 15 seconds (`tmax.wt-rundown/GRADE/341/final-runs.log:1`, `:1572`). That rule would take the lock from a suite that is still running. A file whose rule is "the pid is dead" is not safe either: a waiter that judged an old file stale can act on a new file at the same path, and two runs overlap. The first review of this RFC found that hole (§7, round 1). A file cannot be moved "only if it is still the file I read" on this toolchain. So the design has no lock file.
+
+Why the port is not enough. A door that is killed frees its port at once. Its child may run on. The port would then let a second heavy run start while the first runs still. The second review found that (§7, round 2). The record closes it: the start line of the killed door has no end, and no later door starts until a person has recovered.
+
+What it costs. One port of the machine is reserved for this. If another program has it, every door stops with "busy, holder unknown" until the number is changed; the number is one constant (Q13). Which number is free on this machine was not checked (§6.5). And after a door dies at its post, or after a restart of the machine, no heavy run starts until a person recovers (§4.5.6). That is the price of never running two: the rule fails closed. A false "busy" is allowed. The mechanism is a question for the user (Q18).
 
 The wrapper is tmax's tooling. It imports nothing from `adws/`. The engine takes no lock: it reads what the door answered (§4.7.1).
 
@@ -433,11 +452,32 @@ A full `bun test` typed by hand, a sweep typed by hand (`bin/tmax-use test`) and
 
 #### 4.5.6 The record of the door
 
-Every heavy run that passes the door is one line in the record of the door, and the line is written before the run starts: the time, the kind, the real path of the worktree, the run (`adw:<run-id>`, or `no run`), and the outcome when the run ends. The record is one file, appended to and never rewritten. Where it lives is a question (Q5).
+The record is one file. Lines are appended to it and never rewritten. Where it lives is a question (Q5).
 
-The final-checks step reads the record before it starts anything. A line that names a suite or a sweep on the worktree of the run, with a time after the start of the run, stops the run by rule. It makes no difference who started it (a tab, a person, an earlier final check) and whether it named the run.
+A heavy run has two lines, joined by an id that the door makes (its time and its pid):
 
-So the rule of the owner is made by the program: a run that had a suite or a sweep in the middle cannot end as `done`. What the lead does then: read the line, and start a new run on the worktree. A run stopped by this rule is not resumed. The new run has its own final checks, once, at its end.
+| Line | What it holds | When it is written |
+|---|---|---|
+| `start` | the id; the time; the kind; the real path of the worktree; the run (`adw:<run-id>`, or `no run`); the pid of the door and the pid of the process it starts | before the heavy run starts (§4.5.2, step 5) |
+| `end` | the id; the time; the exit code, or `recovered` | after the run ended (step 7), or by a person (below) |
+
+**A start without an end is a lock that is held.** A door reads the record before it takes the port and again after it (steps 1 and 3). An id that has a start and no end stops every door: "busy", with the id and what its start line says. The program never decides that such a run is over, because a door that was killed may have left a child that runs still.
+
+**Recovery belongs to a person.** The command `bun scripts/heavy-lock.ts recover <id>` shows what the start line names (the two pids, and whether each is alive) and asks for a text: who checked, and how. With the text it appends an `end` line marked `recovered`, with that text. Without the text it appends nothing. After a restart of the machine every open id is recovered this way, one by one. The person may then stop a process that runs still, as the standing rule allows: by its pid, after checking what it is. The program does not.
+
+**The final-checks step** uses the record in this order:
+
+1. It takes the door once, for both runs, and names the run.
+2. The full suite runs once, and the sweep runs once. Each has its start line and its end line.
+3. While the door is still held, the engine reads the record once. The port keeps every other door from starting a run while the record is read.
+4. It accepts exactly two start lines of a suite or a sweep on the worktree of the run, with a time after the start of the run: its own. Any other such line stops the run by rule, whoever started it, and whether it named the run or not. Its own two lines must each have an end line.
+5. It writes `final.json`: the ids of the two heavy runs, the counts, and the comparison with the known failures (Q11) as the list `new_failures`. It does so while it still holds the door. Then the door is released. The step from `final-checked` reads only `final.json`: `done` when the list is empty, `stopped-by-lead` otherwise.
+
+If the record cannot be read, or `final.json` cannot be written, the run does not reach `done`. It stops by rule and names the error, and the door is released.
+
+What is left open: a command that passes no door is not in the record (§4.5.5). A heavy run that starts after `done` is after the run.
+
+What the lead does when the step stops a run for a line of another run: read the line, and start a new run on the worktree. A run stopped by that rule is not resumed; the new run has its own final checks, once, at its end. For the other stops of the door (busy, load, no record, record error) the lead removes the cause and resumes with `resume --accept` (§4.9).
 
 ### 4.6 The record
 
@@ -457,7 +497,7 @@ One event log per run: `agents/<run-id>/loop/events.jsonl`. One line per event, 
 | `cause` | the cause, for a no-verdict |
 | `pid`, `exit` | the process the launcher started, and how it ended |
 | `env` | the three private paths, for a test run |
-| `door` | the line of the record of the door, for a heavy run |
+| `door` | the id of the heavy run in the record of the door, for a heavy run |
 
 Everything in the table comes from what the launcher saw. Nothing is typed by an agent.
 
@@ -483,7 +523,7 @@ There is one exception, and it is not under `adws/`: the door of a heavy run (§
 |---|---|---|---|
 | The engine | PureScript | `adws/engine/src/` | the state machine (§4.1); the validation of every result (§4.1.3); the reading of a verdict and of a coach document (§4.3.2); the class and matrix checks (§4.4); the rule of the door's answer and of its record (go on, or stop by rule with the reason: busy, load, a suite that ran in the middle); the record (the shape of a line, the chain, the fold on resume); the rule of the private environment (accept or refuse); the assembly of a prompt from its three parts (§4.3.3) |
 | Compiled engine | JavaScript, committed | `adws/engine/dist/`, one file | what Bun runs. A plain checkout needs no PureScript toolchain |
-| The launcher | TypeScript | `adws/loop.ts`, `adws-modules/loop-*.ts` | starts codex, claude, bun, tmux; kills a process tree at a time limit (as the test stage does today: `adws/README.md:203`, ADR-0104); writes the raw files; computes a hash; calls git; calls the door for a heavy run; makes the private folders; makes the scratch worktree of a grade and removes it. After every result it gives the bytes to the engine and does what the engine says |
+| The launcher | TypeScript | `adws/loop.ts`, `adws-modules/loop-*.ts` | starts codex, claude, bun, tmux; may stop a process that it started, at a time limit (as the test stage does today: `adws/README.md:203`, ADR-0104), and nothing else; writes the raw files; computes a hash; calls git; calls the door for a heavy run; makes the private folders; makes the scratch worktree of a grade and removes it. After every result it gives the bytes to the engine and does what the engine says |
 | The door of a heavy run | TypeScript | `scripts/heavy-lock.ts` (new), called by `scripts/run-unit-tests.ts` and, as a command, by the launcher or a tab | the lock (a port), the load gate and the record of heavy runs, with their numbers (§4.5). It is tmax's test tooling. It stays TypeScript because tmax stays without PureScript, and it imports nothing from `adws/` |
 | tmax | TypeScript and T-Lisp | `src/`, `bin/tmax`, `bin/tmaxclient`, `bin/tlisp`, `dist/`, `tmax-use/` | **not touched.** No dependency on PureScript, no import from `adws/` |
 | The tests of the editor, the benchmarks | TypeScript, T-Lisp | `test/`, `bench/` | **not rewritten** |
@@ -501,7 +541,7 @@ What the launcher may branch on: the answer of the engine, and an exit code. It 
 | `src/` → `adws/` | nothing imports it | nothing imports it | the boundary test |
 | the compiled engine → `src/` | — | impossible | the bundle imports only its own modules; the boundary test reads it like any other file |
 
-**The boundary test** is one test file, `test/unit/judge-boundary.test.ts` (new). Its name does not start with `adw-`, so the wrapper runs it (`scripts/run-unit-tests.ts:215`) and CI runs it with `bun run test:unit` (`.github/workflows/ci.yml:70`). It reads every `.ts` file under `adws/` and under `src/`. In each, it finds every import of any form (`import`, `export … from`, `require`, `import(…)`); a re-export is an import in the text of the file. It resolves a relative path against the folder of the file. It fails when a file of one side imports a file of the other. The project has no import alias: no `tsconfig*.json` of this worktree has a `paths` entry. If one is added, the test must learn it, and the test says so in a comment.
+**The boundary test** is one test file, `test/unit/judge-boundary.test.ts` (new). Its name does not start with `adw-`, so the wrapper runs it (`scripts/run-unit-tests.ts:215`) and CI runs it with `bun run test:unit` (`.github/workflows/ci.yml:70`). It reads every `.ts` file and every `.js` file under `adws/` (the committed bundle, `adws/engine/dist/index.js`, is one of them), and every `.ts` file under `src/`. In each, it finds every import of any form (`import`, `export … from`, `require`, `import(…)`); a re-export is an import in the text of the file. It resolves a relative path against the folder of the file. It fails when a file of one side imports a file of the other. The project has no import alias: no `tsconfig*.json` of this worktree has a `paths` entry. If one is added, the test must learn it, and the test says so in a comment.
 
 A test, not a setting of the compiler. A type-check project with a root folder can refuse a file outside it, and an exclude line keeps a folder out of a project; but the exclude line forbids nothing that imports the folder, and I have not run the root-folder rule on this toolchain. The test is what the first review of this RFC asked for: one check, both directions, that fails the project when the line is crossed (§7, round 1).
 
@@ -549,9 +589,9 @@ An order no longer describes the loop. It names the run.
 | `next <run>` | runs every step that needs no coder, one after the other, detached; returns at once | any |
 | `status <run>` | prints the state, one line per step, and whether a step is running | any |
 | `resume <run>` | repeats the step that ended without a verdict | `stopped-no-verdict` |
-| `resume <run> --accept "<reason>"` | after a stop by rule: records the decision of the lead and goes on. Not after a stop for a suite or a sweep that ran in the middle (§4.5.6) | `stopped-by-rule` |
-| `stop <run> --reason "<text>"` | stops the run | any state that is not stopped or `done` |
-| `class join <run> <old> <new>` | joins two class ids; an event; the class check runs at once (§4.4) | any state that is not `done` and not stopped |
+| `resume <run> --accept "<reason>"` | after a stop by rule: records the decision of the lead and goes on. Not after a stop for a line of another suite or sweep in the record (§4.5.6) | `stopped-by-rule` |
+| `stop <run> --reason "<text>"` | stops the run | any state that is not stopped and not `done` |
+| `class join <run> <old> <new>` | joins two class ids; an event; the class check runs at once (§4.4) | `gated` or `stopped-by-rule` |
 | `run <spec>` | mode A: the whole loop, with the coder subprocess (§4.2) | a new run |
 
 `status` prints one line per step: the step, the time, the result file, its hash, the verdict. The lead reads steps, not grades (§1.3).
@@ -571,9 +611,9 @@ The order's suggested order was: the lock and the private environment; the grade
 | Step | What is built | Who uses it first | How it is shown that nothing broke |
 |---|---|---|---|
 | 0. The toolchain and the boundary | the engine folder, `spago.yaml`, one module with one function, the committed bundle, the boundary test (`test/unit/judge-boundary.test.ts`) | nobody | the bundle runs under Bun from a plain checkout (a copy of the checkout without the toolchain on its path); `bun run typecheck` passes; the boundary test passes on the tree and fails on a scratch file of each side that imports the other; `test:adw` passes |
-| 1. The door and the private environment | `scripts/heavy-lock.ts`: the lock on a port, the load gate, the record; the wrapper calls it; a private `HOME` in the wrapper; the rule of the door's answer and of its record in the engine; the rule of the environment in the engine | the rundown tab, for its next full suite | two wrappers started together: one runs, one waits and names the holder; a door killed while its run lives: the port stays taken as long as the child lives, or the limit of §4.5.2 is written down; the record has one line per run, written before the run; the suite's event shows three private paths; the default socket file is the same before and after; the suite gives the same counts as the last run of main |
+| 1. The door and the private environment | `scripts/heavy-lock.ts`: the lock on a port, the load gate, the record and `recover`; the wrapper calls it; a private `HOME` in the wrapper; the rule of the environment in the engine | the rundown tab, for its next full suite | two wrappers started together: one runs, one waits and names the holder; a door killed while its run lives: every later door stops with "busy" until `recover` is run; a crash of the door between its port and its start line: the next door runs; the record has a start line and an end line per heavy run; the suite's event shows three private paths; the default socket file is the same before and after; the suite gives the same counts as the last run of main |
 | 2. The grade and coach stages as commands | the task head and its check; the two prompts built by the program; the verdict reader; the coach reader; the causes; the scratch worktree of a grade; `start`, `next`, `status` | the next issue a tab grades (one tab, one issue) | a run on a document: a verdict without `GRADE:` stops the run and names the step; a coach document without one finding stops the run; `git status` of the tab's worktree is the same before and after a grade; no scratch worktree is left; ten rounds on one issue give the same grades as the scripts of today on the same prompts |
-| 3. The state machine and the record | the states and transitions of §4.1; the event log and its chain; resume by the fold; the class rule | the same tab | a removed verdict file makes resume ask for the grade again; a changed result is refused; a class in a third round stops the run; a suite recorded during a run stops the final checks |
+| 3. The state machine and the record | the states and transitions of §4.1; the event log and its chain; resume by the fold; the class rule; the rule of the door's answer and of its record | the same tab | a removed verdict file makes resume ask for the grade again; a changed result is refused; a class in a third round stops the run; the final checks hold the door through both runs and read the record once; a line of another suite or sweep since the start of the run stops the final checks |
 | 4. The port of the older stages | plan, review, build, test and patch-review write into the one log and ask the engine before each transition; the test stage goes through the wrapper and the door; a gaps release is not exit 0 | the launcher (`adw-launch.ts`) | the pipeline tests of today (`test/unit/adw-pipeline.test.ts`, `adw-pipeline-loop.test.ts`, `adw-test.test.ts`, `adw-watchdog.test.ts`; `README.md:188-191`) pass on the ported stages; one run on a small spec gives the same artifacts |
 | 5. The per-tab scripts are retired | nothing new. The scripts of §3.2 stay in their folders as records and are not used | every tab | no `GRADE` folder of a new run holds a script that starts codex |
 
@@ -590,9 +630,10 @@ Each step is an issue of its own and lands when it is graded (the standing rule)
 | Risk | What it would cost | Answer in the design |
 |---|---|---|
 | a coach gives a new id to an old class | the class rule does not fire; the loop of #298 again, slower | the coach prompt lists the ids; `class join`, followed by the class check; the table is asked at two rounds, before the third |
-| another program has the port of the door | every heavy run stops with "busy, holder unknown" | the stop names the command that shows who has the port; the number is one constant. Never a kill |
-| a child outlives its door | with a copy of the listener: later runs stop and the holder is found with `lsof`. Without one: that child runs without a lock | step 1 shows which case holds; a holder that does not answer stops the waiter at once |
-| a tab runs the suite in the middle of a run | the final checks stop the run by rule | the record of the door is written before the run; the lead starts a new run (§4.5.6) |
+| another program has the port of the door | every heavy run stops with "busy, holder unknown" | the stop names the command that shows who has the port; the number is one constant. The program kills nothing it did not start |
+| a door dies at its post, or the machine restarts | no heavy run starts until a person runs `recover` | the start line without an end stops every door (§4.5.2, step 1). The rule fails closed: never two runs; a false "busy" is the price |
+| a person recovers an id while its child runs still | two heavy runs | `recover` shows whether the two pids are alive and asks who checked; the standing rule lets a person stop a process by its pid after checking what it is |
+| a tab runs the suite in the middle of a run | the final checks stop the run by rule | the start line is in the record before the run; the final checks read the record while they hold the door; the lead starts a new run (§4.5.6) |
 | a scratch worktree is left behind | disk, and one more line in `git worktree list` | the removal is an event; the next `status` names a scratch worktree that was not removed |
 | what is committed is not what the tab tested | a verdict about a commit that differs from the working tree | the verdict names the commit; the tab is told that only what is committed is graded |
 | the committed bundle differs from the source | the program that runs is not the program in the repository | Q2 |
@@ -605,12 +646,12 @@ Each step is an issue of its own and lands when it is graded (the standing rule)
 
 | Measure | Done when |
 |---|---|
-| no step without a result | for every transition of §4.1.2 there is a test in which the result is missing and one in which it is malformed, and each stops the run and names the step |
+| no step without a result | for every transition of §4.1.2 there is a test in which the result is missing and one in which it is malformed, and each stops the run and names the step. For every step of the door that can fail (§4.5.2) there is a test of its named answer |
 | no pass without a verdict | a raw output with no `GRADE:` line, with two, or with a grade outside 0 to 10 never produces `ready` |
-| the coach runs in every round that is not at the bar | there is no transition from `graded` to `fixing` that does not pass through `coached` and the class check |
+| the coach runs in every round that is not at the bar | there is no way from `graded` to the next grade that does not pass through `coached` and the class check |
 | resume is correct | the test of §4.1.4 |
-| one heavy run | two wrappers started together: one runs, one waits and names the holder; no file holds the lock; a door that died frees its port at once |
-| the suite and the sweep once | a suite recorded on the worktree during a run: the final checks stop the run by rule, and the run cannot end as `done` |
+| one heavy run | two wrappers started together: one runs, one waits and names the holder; no file holds the lock; a door killed during its run stops every later door until a person recovers |
+| the suite and the sweep once | a suite recorded on the worktree during a run: the final checks stop the run by rule, and the run cannot end as `done`; the final checks hold the door until `final.json` is written |
 | a private environment | the record of every test run shows the three paths; the default socket file is unchanged after a hundred runs |
 | the grader changes nothing of the tab | `git status` of the tab's worktree is the same before and after a grade, and no scratch worktree is left |
 | the line of PureScript | the boundary test passes on the tree and fails on a file of each side that imports the other; the engine builds from a plain checkout |
@@ -689,7 +730,7 @@ None is answered. The letter marked "proposed" is the one the text above assumes
 - (b) the door is a PureScript module, and the wrapper imports its committed JavaScript. Then the test runner of tmax depends on a build of the pipeline.
 - (c) the door lives in the pipeline only; the wrapper has none.
 
-**Q13. Are the numbers of the door constants?** (§4.5.2, §4.5.3: the load under 6, a read every 20 seconds, at most 45 minutes, a wait of 5 seconds between two asks, and the port.)
+**Q13. Are the numbers of the door constants?** (§4.5.2, §4.5.3: the load under 6, a read every 20 seconds, at most 45 minutes, a wait of 5 seconds between two asks, 5 seconds for an answer, and the port.)
 - (a) (proposed) constants, in one module.
 - (b) a small file the user edits.
 - (c) arguments of the command.
@@ -715,7 +756,7 @@ None is answered. The letter marked "proposed" is the one the text above assumes
 - (c) the sweep yes, the benchmarks no.
 
 **Q18. Which lock holds one heavy run at a time?** (§4.5.2)
-- (a) (proposed) a port of the loopback address, held by the operating system. No file, nothing stale, nothing to remove.
+- (a) (proposed) a port of the loopback address, held by the operating system, and the record of the door for a door that dies at its post. No lock file, nothing judged by age, nothing removed by a waiter, nothing killed by the program.
 - (b) a lock file with the pid of the holder; a stale file is removed by the lead by hand, never by a waiter.
 - (c) a lock file with a stale rule made by a waiter.
 
@@ -726,7 +767,8 @@ None is answered. The letter marked "proposed" is the one the text above assumes
 - The text codex prints when it refuses a prompt, and whether the usage-limit text is always the same: no log of a refusal exists in the four folders; the row of §4.3.2 is a proposal.
 - That the installed spago builds a bundle from `spago.yaml` and `spago.lock` as §4.7.3 says: no PureScript file was compiled for this RFC (the order allows no implementation).
 - Which port is free on this machine for the door (§4.5.2). No number is proposed.
-- That Bun can give a copy of a listener to a child process (§4.5.2), and that two listeners cannot share a port under Bun: not run.
+- That two listeners cannot share a port under Bun, and that a listener ends with its process under Bun: not run.
+- How often a door dies at its post on this machine, and so how many recoveries a week would cost (§4.5.6): not measured.
 - That every test file runs in a scratch worktree without the built files (§4.3.1). One test file names `dist/tmax`, as text only (`test/unit/server-sweep.test.ts:54`); the others were not read for this.
 - Whether a test of the editor needs a file of the real home folder: the suite was not run with a private `HOME` by me.
 - The suite and the sweep: not run (the order allows no test run).
@@ -743,5 +785,7 @@ Codex reviews this document against the code, with a reading plan it can finish.
 | Round | Grade | Coach document | Findings | The classes fixed after the round |
 |---|---|---|---|---|
 | 1 | 4/10 | `COACH-1.md` | 6; the grader checked 29 of the 52 claims of the plan (22 confirmed, 7 marked wrong) and did not check 23 | a decision about a lock applied to another file than the one read: the lock is now held by the operating system (§4.5.2). A second way to start the suite: the loop has no command for it, and the door keeps a record that the final checks read (§4.5.6). A round at the bar that skips the class check: a round has a class only through its coach (§4.4). A boundary without a check: the boundary test, both directions (§4.7.2). Two small errors of wording and of form (§1.4, Q14, Q15) |
+
+| 2 | 5/10 | `COACH-2.md` | 7; the grader checked 29 of the 41 claims of the plan and did not check 12 | an edge that lets a step start from the wrong state: each step has one state it starts from (§4.1.2). A read made before all the events can be recorded: the final checks hold the door through both runs and read the record once (§4.5.6). A guarantee that depends on a lifetime that can end early: a start line without an end line is a lock that is held, and only a person recovers (§4.5.2, §4.5.6). A check that leaves out what it claims to cover: the boundary test reads the bundle too (§4.7.2). An operation whose failure has no result: every step of the door names its answer (§4.5.2). One line that must hold a fact from before and one from after: two lines per heavy run. A contract with an optional part: `<id> <verdict?> <spec-path>` (§2.1) |
 
 The record gets one row per round. The full answers are in `CODEX/ANSWERS.md` of the worktree where the RFC was written; that folder is not committed.
