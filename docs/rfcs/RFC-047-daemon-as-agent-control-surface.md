@@ -97,6 +97,8 @@ The sequence does not read the result of the `shutdown` call (`stop-sequence-dep
 
 **What it accepts.** 25 calls go through the router (`server/rpc/router.ts:335-341`). One more is handled before the router: `connect-frame` (`server.ts:1187-1239`). §2.8 has the table.
 
+**In which order.** The request lines of one chunk of data are handled one after the other. A line that arrives in a later chunk is handled while an earlier line still waits: each chunk starts the handler of the connection again (`server.ts:1157`, `:1252`).
+
 **How a client becomes a frame.** Every connection is a client, of type `cli` until it says otherwise (`server.ts:1141-1149`). A client that sends `connect-frame` gets a frame: the server records its type and name, its working folder, and its workspace, makes a frame, and answers `{clientId, frameId, protocolVersion}` (`:1187-1235`). The terminal client does this when it starts (`editor/remote-editor.ts:53-59`). From then on the server adds the frame's id to the `keypress`, `render-state` and `client-event` calls of that connection (`server.ts:1245-1250`). The first window of the one-process mode never connects, so it has no frame.
 
 **When a client goes away.** The connection closes: its frame is deleted, the next most recent frame becomes the active one, and the client is forgotten (`server.ts:1284-1292`, `:817-833`). An error on the connection does the same (`:1294-1301`). The buffers stay in the editor.
@@ -289,7 +291,7 @@ R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue
 ### 3.6 Three things the lead also named
 
 - **Two modes, chosen silently.** Right. The launcher picks the one-process mode when no editor answers and the client mode when one does (`launcher.ts:386-403`). The mode is in `server-identity` only (`lifecycle.ts:28-31`). `status` carries the mode of the editor, not the mode of the server (`server.ts:783-810`).
-- **Each `tmax -e` may see its own session.** Not chased, by the lead or by me. The code has two states that an answer can come from: the editor's own state, and the state of a frame (`server.ts:592-606`, `:915-935`). A call copies a frame into the editor first and the editor's state back into that frame after it: the frame named, or else the window that was active (`server.ts:602-606`; `editing.ts:70-79`, `:146-148`, `:174`). With no window attached there is no frame to copy, and the evaluation reads the editor's own state, which is what the frames last sent it. Which of the two a given `tmax -e` got depends on whether a window was attached at that moment. That is a candidate for what the lead saw in the `*daemon*` buffer. #389 records the same observation.
+- **Each `tmax -e` may see its own session.** Not chased, by the lead or by me. The code has two states that an answer can come from: the editor's own state, and the state of a frame (`server.ts:592-606`, `:915-935`). A call copies a frame into the editor first and the editor's state back into that frame after it: the frame named, or else the window that was active (`server.ts:602-606`; `editing.ts:70-79`, `:146-148`, `:174`). A call that names another workspace than the frame's copies nothing in and writes back to every frame. With no window attached there is no frame to copy, and the evaluation reads the editor's own state, which is what the frames last sent it. Which of the two a given `tmax -e` got depends on whether a window was attached at that moment. That is a candidate for what the lead saw in the `*daemon*` buffer. #389 records the same observation.
 - **`--stop` said "Daemon stopped" when it stopped nothing.** The row means that the socket file disappeared within one second (`stop-sequence.ts:127-132`). The file can disappear because something else removed it (§3.3). The sequence does not check the pid.
 
 ## 4. The design
@@ -440,7 +442,9 @@ The answer when the time passes:
 | `textContains` | a text that the buffer must hold |
 | `timeoutMs` | 2,000 by default; 30,000 at most |
 
-The server checks the condition when the state of the frame changes, not in a loop. The frame's state changes when a client sends a key, an event or a render, and when a call changes the editor.
+The server checks the condition when the state of the frame changes, not in a loop.
+
+**A limit of the answer.** The daemon gives the second answer when its thread is free. While an evaluation blocks the thread (§4.6), the time can pass and the answer comes later. The budget a client can count on is its own, `--budget`. The frame's state changes when a client sends a key, an event or a render, and when a call changes the editor.
 
 **The errors.** A kind for every failure an agent can act on:
 
@@ -498,7 +502,7 @@ On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-3
 | `eval` waits for the evaluation. The answer is written when it ends | `handlers/editing.ts:152-154`, `:174-177`; `server.ts:1252-1256` |
 | The evaluator has no interrupt, no budget and no point at which it hands the thread back. A search of `interpreter.ts`, `evaluator.ts` and the five files of `evaluator/` for these words found nothing | `interpreter.ts:236-260` |
 | `shell-command` waits for the command with `execSync` | `sys-ops.ts:76-89` |
-| The requests of one connection are handled one after the other | `server.ts:1157-1252` |
+| The request lines of one chunk of data are handled one after the other. A line that arrives in a later chunk is handled while an earlier line still waits: each chunk starts the handler again | `server.ts:1157`, `:1252` |
 
 So, by reading: an evaluation that computes, or that waits in `shell-command`, holds the only thread of the process. Until it ends no key from any window is handled and nothing is rendered. The typing of the user waits. An evaluation that waits for a process started with `make-process` does not hold the thread. I measured neither case.
 
@@ -517,7 +521,7 @@ Nothing cancels a call. When the client closes its connection, the request runs 
 
 So the lead's question has one answer: there is one `timeoutMs` in the router, and it is not a budget for a call.
 
-**One fact that shapes the design.** While the thread is blocked, the daemon can do nothing: no timer fires and no message is read. A budget or a cancel that needs the daemon to act during a blocking evaluation cannot work. And the requests of one connection are handled one after the other (`server.ts:1157-1252`), so a cancel sent on the connection that waits for the evaluation is read only after it.
+**One fact that shapes the design.** While the thread is blocked, the daemon can do nothing: no timer fires and no connection is read, not even the one that waits for the evaluation. A budget or a cancel that needs the daemon to act during a blocking evaluation cannot work. While an evaluation waits on something, the thread is free and a later chunk on any connection is handled (`server.ts:1157`, `:1252`). The proposal puts a cancel on a connection of its own, because a client that waits for one answer does not send a second line.
 
 **Proposed**, in three levels. Each level is work of its own.
 
@@ -580,7 +584,7 @@ The last row of the right column is the hard one. T-Lisp has no evaluation witho
 | A list of functions that are allowed, by name | a list to keep. A function calls functions, so one wrong entry is a way out |
 | The evaluation runs on a copy of the state, and the copy is thrown away | the copy needs an interpreter whose shell, file and process primitives are off. That is new work in the primitives |
 
-**How the daemon tells the kinds apart.** The role is declared when the connection attaches, and the server keeps it on the record of the client (`server.ts:1141-1149`): the first line of the connection is `{"method":"hello","params":{"role":"observer"}}`. A connection that sends no `hello` is a full client, as today. The router asks the role before it dispatches: a call that is not on the list of the role gets the error kind `refused` (§4.4). An observer connection does not get a frame.
+**How the daemon tells the kinds apart.** The role is declared when the connection attaches, and the server keeps it on the record of the client (`server.ts:1141-1149`): the first line of the connection is `{"method":"hello","params":{"role":"observer"}}`. A connection that sends no `hello` is a full client, as today. The check cannot live in the router alone: `connect-frame` does not go through the router (`server.ts:1187-1190`), and it makes a frame (`:1226`). So the server makes the check where it handles each line, before the router and before `connect-frame`. A call that is not on the list of the role gets the error kind `refused` (§4.4), and an observer connection that sends `connect-frame` gets the same error: it never gets a frame.
 
 **A limit that the design must say.** The role is declared by the client. An agent that wants to change something simply does not declare it. So the declared role is a fence against accidents: a script that watches cannot damage by mistake. It is not a boundary against an agent that means to.
 
@@ -592,10 +596,12 @@ The last row of the right column is the hard one. T-Lisp has no evaluation witho
 
 | Situation | What the call acts on | Where |
 |---|---|---|
-| The call names a frame that exists | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679` |
+| The call names a frame that exists, and no other workspace | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679`; `handlers/editing.ts:146-148`, `:174` |
+| The call names another workspace than the frame's | nothing is copied in; after the call the state of the editor goes to every frame of that workspace, and the workspace that was active is restored | `editing.ts:71-79`, `:174`; `server.ts:567-572` |
 | The call names a frame that does not exist | no frame. The call goes on as if none were named | `server.ts:602-606` |
 | No frame is named, and a window is attached | the active frame: the frame that was made or used last. So the call acts on that window and writes back into it | `server.ts:602-606`; `handlers/editing.ts:70-79`, `:146-148`, `:174` |
-| No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame. The same when the call names another workspace than the frame's | `server.ts:681-700`; `editing.ts:174` |
+| No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame of the active workspace, and the minibuffer a frame has open is kept | `server.ts:681-700`; `editing.ts:174` |
+| `render-state` with no frame named | the editor's own state. This call does not fall back to the active frame | `handlers/frames.ts:73-91` |
 | `keypress` without a frame | the active frame; with no window, the editor directly | `editing.ts:231`, `:258-266` |
 
 Three facts follow from the code:
@@ -608,14 +614,18 @@ One more fact, for the word "session": a process has one editor and one session.
 
 **Proposed.** Every call states its context, and a headless call gets a context that is no window.
 
-- A **scratch context**: a frame that is no window, one for each connection that has no frame. It starts as a copy of the view of the editor: the buffer shown, the cursor, the mode. A headless call copies the scratch context into the editor, runs, and copies the state back into the scratch context. A change of view (the buffer, the cursor, the mode, the status line) stays there.
+- A **scratch context**: a frame that is no window, one for each connection that has no frame. It starts as a copy of the view of the editor: the buffer shown, the cursor, the mode. A headless call (`open` except) copies the scratch context into the editor, runs, and copies the state back into the scratch context. A change of view (the buffer, the cursor, the mode, the status line) stays there.
 - The call may name its context: `frameId` for a window, as today, or `context: "active-window"` for the window that was active, on purpose.
 - Buffers stay shared. A headless call that writes into a buffer changes that buffer for every window that shows it.
 
+**Why `open` is the exception.** `tmax file` with an editor running opens the file on one connection, closes it, and then attaches the window on another (`client/cli.ts:290-308`, `:314-336`). The new window is made from the state that the `open` left in the editor. If a headless `open` went to a scratch context, the new window would not show the file. So `open` keeps the context it has today.
+
 | Call | Today, with no frame named | Proposed, with no frame named |
 |---|---|---|
-| `open`, `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
-| `query`, `render-state`, `capture` | the active frame, or the editor | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
+| `open` | the active frame, or the editor | unchanged, on purpose (see below) |
+| `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
+| `query`, `capture` | the active frame, or the editor | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
+| `render-state` | the editor | the scratch context, so that it agrees with `capture` |
 | `keypress` | the active frame, or the editor | refused with `no-frame` when a window is attached, unless the call names a frame or `context: "active-window"`. The editor directly when no window is attached, as today |
 | `wait` | — | the frame named, else the rule of `query` |
 | `status`, `clients`, `frames`, `ping`, `server-identity` | the server | unchanged |
@@ -647,8 +657,8 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. `(editor-quit)` by `eval` is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
 | 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
-| 11. The observer role | The `hello` line with a role; the router refuses a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused; a connection without `hello` behaves as before | the manual: the role. No version change |
-| 12. The scratch context | A headless call gets the scratch context. `context: "active-window"` names the window on purpose. A headless `keypress` is refused when a window is attached (§4.8) | the typing of the user is a `keypress` with a frame, and does not change | `server-frame-sync.test.ts` changes with the step. New tests: a headless evaluation that switches the buffer leaves the buffer of the window; a call with `context: "active-window"` reaches the window; with no window attached, a headless key goes to the editor as before | the manual: the table of §4.8. The version: the refusal of the headless `keypress` |
+| 11. The observer role | The `hello` line with a role; the server refuses, before the router and before `connect-frame`, a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused, `connect-frame` included; a connection without `hello` behaves as before | the manual: the role. No version change |
+| 12. The scratch context | A headless call gets the scratch context, except `open`. `context: "active-window"` names the window on purpose. A headless `keypress` is refused when a window is attached (§4.8) | the typing of the user is a `keypress` with a frame, and does not change. `tmax file` with an editor running still opens the file in the new window | `server-frame-sync.test.ts` changes with the step. New tests, seen to fail first: `tmax file` with an editor running opens the file in the new window; a headless evaluation that switches the buffer leaves the buffer of the window; a call with `context: "active-window"` reaches the window; with no window attached, a headless key goes to the editor as before | the manual: the table of §4.8. The version: the refusal of the headless `keypress` |
 
 Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added.
 
@@ -664,12 +674,14 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 2 | A script that reads the error output as its output gets the line of the identity in it | The line is on the error output only. The tests of each command check the standard output alone |
 | 3 | `protocolVersion` 3 refuses an old client | The check is off today (`rpc/types.ts:57`) and stays off until the old clients are gone. A test with a client of version 2 and an editor of version 3 |
 | 4 | `wait` holds a connection of the server | One timer per `wait`, removed when the connection closes (`server.ts:1284-1292`). A test that closes a connection during a `wait` |
+| 4b | The answer of a `wait` that ran out of time comes late, because the thread was blocked | Said in §4.4. The client's `--budget` is the limit an agent can count on |
 | 5 | The sweep keeps a socket file that is stale | The classes of #380. A test with a lock file whose pid is gone |
 | 6 | The local frame breaks the first window of the one-process mode | The tests of the embedded editor (`tmax-use/src/embedded-instance.ts`) and the tests of `main.ts` |
 | 7 | A test run touches the default socket again | The guards of #380 |
 | 8 | A script that sent headless keys to a window gets `no-frame` at step 12 | The refusal names `context: "active-window"`. The two headed steps of the playbooks are run before and after |
 | 9 | Level 2 of the budget is a change of the evaluator | The broad regression of the editor that `docs/learnings.md` asks for with every change of the evaluator |
 | 10 | An agent counts the observer role as a boundary | It is not one (§4.7). Question 12 |
+| 10b | The check of the role is put in the router only, and `connect-frame` slips past it | §4.7 puts the check where each line is handled. The test of step 11 sends `connect-frame` on an observer connection |
 | 11 | The build writes a wrong commit | `tmax --version` prints the commit; a test compares it with `git` in a source tree |
 
 ### 6.2 Measures of done
@@ -822,3 +834,17 @@ Grade of round 2: 7/10.
 | 2 | The record above counted the claims of round 1 wrong. | low | Fixed: 62 claims, 57 fully checked. |
 
 Also changed: the list of the ways an agent reads a diagnostic names `--backtrace`.
+
+Reviewed by: codex (round 3, on commit `90fb7b7a`)
+
+The plan had 35 claims on §4.6, §4.8, the text that changed after round 2, the claims rounds 1 and 2 marked wrong or confirmed with a qualification, and the counts of the RFC. The reviewer checked all of them. It reread in separate commands one combined output that was truncated. It ran no test.
+
+Grade of round 3: 6/10.
+
+| # | Finding of round 3 | Severity | What changed |
+|---|---|---|---|
+| 1 | The scratch context would break `tmax file` with an editor running: the file is opened on one connection and the window attaches on another. | high | Fixed. `open` is the exception and keeps its context of today, with the reason (§4.8). Step 12 has a test for `tmax file`. |
+| 2 | A check of the role in the router alone would miss `connect-frame`, which does not go through the router and makes a frame. | high | Fixed. The check is made where each line is handled (§4.7). Step 11 tests `connect-frame`. |
+| 3 | The RFC said the requests of one connection always run one after the other. A later chunk is handled while an earlier line waits. | medium | Fixed in §2.3, §4.6 and the levels of the budget. |
+| 4 | §4.8 said too much: `render-state` with no frame reads the editor and does not fall back to the active frame; a workspace override changes what is copied. | medium | Fixed in §3.6 and §4.8, with two more rows. |
+| 5 | The answer of a `wait` that ran out of time can come late when the thread is blocked, and §4.4 did not say so. | medium | Fixed in §4.4 and in the risks. |
