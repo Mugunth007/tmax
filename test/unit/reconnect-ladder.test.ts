@@ -25,188 +25,160 @@ describe("#301 ladder scheduling (injected timers)", () => {
     expect(reconnectDelayMs(4)).toBe(2000);
     expect(reconnectDelayMs(50)).toBe(2000);
   });
-
-  test("ECONNREFUSED-class failures take the NEXT step — never immediate permanent", async () => {
-    const fired: string[] = [];
-    let clock = 0;
-    const timers: Array<{ fn: () => void; at: number }> = [];
-    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
-    const drain = async () => {
-      for (;;) {
-        timers.sort((a, b) => a.at - b.at);
-        const due = timers.splice(0, timers.findIndex((t) => t.at > clock) === -1 ? timers.length : timers.findIndex((t) => t.at > clock));
-        if (!due.length) break;
-        for (const t of due) t.fn();
-        await Promise.resolve(); await Promise.resolve(); // let .then handlers schedule the next step
-      }
-    };
-    let calls = 0;
-    const h = runReconnectLadder({
-      onTick: (e) => fired.push(`tick${e}`),
-      attempt: () => { calls++; return calls < 3 ? Promise.reject(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })) : Promise.resolve(); },
-      onSuccess: () => fired.push("success"),
-      onExhausted: () => fired.push("exhausted"),
-    }, { setTimeoutFn: setT, now: () => clock });
-    clock = 250; await drain(); // attempt 1: refused
-    clock = 750; await drain(); // attempt 2: refused
-    clock = 1750; await drain(); // attempt 3: SUCCESS
-    expect(calls).toBe(3);
-    expect(fired).toContain("success");
-    expect(fired).not.toContain("exhausted");
-    expect(h.running).toBe(false);
-  });
-
-  test("30s elapsed → onExhausted; per-second ticks fire along the way", async () => {
-    const fired: string[] = [];
-    let clock = 0;
-    const timers: Array<{ fn: () => void; at: number }> = [];
-    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
-    const drain = async () => {
-      for (;;) {
-        timers.sort((a, b) => a.at - b.at);
-        const idx = timers.findIndex((t) => t.at > clock);
-        const due = timers.splice(0, idx === -1 ? timers.length : idx);
-        if (!due.length) break;
-        for (const t of due) t.fn();
-        await Promise.resolve(); await Promise.resolve();
-      }
-    };
-    runReconnectLadder({
-      onTick: (e) => fired.push(`tick${e}`),
-      attempt: () => Promise.reject(new Error("connect ECONNREFUSED")),
-      onSuccess: () => fired.push("success"),
-      onExhausted: () => fired.push("exhausted"),
-    }, { setTimeoutFn: setT, now: () => clock });
-    // Stepped clock (1s at a time): every elapsed second ticks before the
-    // exhaustion check lands (verify-gate r2 — zero-tick coverage gap).
-    for (let t = 1000; t <= RECONNECT_TOTAL_MS; t += 1000) {
-      clock = t; await drain();
-    }
-    // Past the deadline by more than one full 2s backoff so the pending
-    // attempt's next schedule() pass actually runs the exhaustion check.
-    clock = RECONNECT_TOTAL_MS + 2500; await drain();
-    expect(fired).toContain("exhausted");
-    expect(fired).not.toContain("success");
-    for (const t of ["tick1", "tick2", "tick15", "tick16", "tick28", "tick29"]) {
-      expect(fired).toContain(t);
-    }
-  });
-
-  test("q/Esc cancel: no further attempts, no terminal events", async () => {
-    let calls = 0;
-    const fired: string[] = [];
-    let clock = 0;
-    const timers: Array<{ fn: () => void; at: number }> = [];
-    const setT = (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); };
-    const drain = async () => {
-      for (;;) {
-        timers.sort((a, b) => a.at - b.at);
-        const idx = timers.findIndex((t) => t.at > clock);
-        const due = timers.splice(0, idx === -1 ? timers.length : idx);
-        if (!due.length) break;
-        for (const t of due) t.fn();
-        await Promise.resolve(); await Promise.resolve();
-      }
-    };
-    const h = runReconnectLadder({
-      onTick: () => {},
-      attempt: () => { calls++; return Promise.reject(new Error("refused")); },
-      onSuccess: () => fired.push("success"),
-      onExhausted: () => fired.push("exhausted"),
-    }, { setTimeoutFn: setT, now: () => clock });
-    clock = 250; await drain();
-    h.cancel(); // the user pressed q
-    clock = 60_000; await drain();
-    expect(calls).toBe(1); // no further attempts after cancel
-    expect(fired).toEqual([]); // cancelled ≠ exhausted
-    expect(h.running).toBe(false);
-  });
 });
 
 describe("#301 the schedule the ladder actually uses (injected timers)", () => {
-  /** A ladder whose every attempt fails the moment it starts. Returns what it scheduled. */
-  function failingLadder(): { clock: () => number; setClock: (ms: number) => void; timers: { fn: () => void; at: number }[]; delays: number[]; fired: string[]; failPending: () => void } {
-    let clock = 0;
-    const timers: { fn: () => void; at: number }[] = [];
-    const delays: number[] = [];
-    const fired: string[] = [];
-    let rejectAttempt: ((error: Error) => void) | undefined;
-    runReconnectLadder({
-      onTick: () => {},
-      // Pending until the test rejects it, so the test chooses WHEN each failure lands.
-      attempt: () => new Promise<void>((_, reject) => { rejectAttempt = reject; }),
-      onSuccess: () => fired.push("success"),
-      onExhausted: () => fired.push(`exhausted@${clock}`),
-    }, { setTimeoutFn: (fn, ms) => { delays.push(ms); timers.push({ fn, at: clock + ms }); }, now: () => clock });
+  const settle = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
+
+  /** A deterministic clock. Timers are recorded and never run by themselves; `advance` fires
+   *  every timer due before the target time, earliest first, and lets the promise handlers run
+   *  between two timers — as the event loop would. */
+  class FakeClock {
+    now = 0;
+    cleared: number[] = [];
+    private seq = 0;
+    private timers: { id: number; fn: () => void; at: number }[] = [];
+    setTimeoutFn = (fn: () => void, ms: number): unknown => {
+      const id = ++this.seq;
+      this.timers.push({ id, fn, at: this.now + ms });
+      return id;
+    };
+    clearTimeoutFn = (handle: unknown): void => { this.cleared.push(handle as number); };
+    opts = () => ({ setTimeoutFn: this.setTimeoutFn, clearTimeoutFn: this.clearTimeoutFn, now: () => this.now });
+    /** Timers still armed (not fired, not cleared). */
+    get live(): number { return this.timers.filter((t) => !this.cleared.includes(t.id)).length; }
+    async advance(ms: number): Promise<void> {
+      const target = this.now + ms;
+      for (;;) {
+        this.timers = this.timers.filter((t) => !this.cleared.includes(t.id));
+        this.timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        const next = this.timers[0];
+        if (!next || next.at > target) break;
+        this.timers.shift();
+        this.now = next.at;
+        next.fn();
+        await settle();
+      }
+      this.now = target;
+    }
+  }
+
+  type Attempt = "refused" | "hang" | { refuseTimes: number; succeedAt: number };
+
+  /** A ladder on CLOCK whose attempts behave as ATTEMPT says. Records what happened, with the time. */
+  function ladderOn(clock: FakeClock, attempt: Attempt) {
+    const events: string[] = [];
+    const attempts: number[] = [];
+    let settleHang: ((v: void) => void) | undefined;
+    let failHang: ((e: Error) => void) | undefined;
+    const run = (): ReturnType<typeof runReconnectLadder> => runReconnectLadder({
+      onTick: (elapsed) => events.push(`tick ${elapsed} @${clock.now}`),
+      attempt: () => {
+        attempts.push(clock.now);
+        const refused = (): Promise<void> => Promise.reject(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
+        if (attempt === "refused") return refused();
+        if (attempt === "hang") return new Promise<void>((resolve, reject) => { settleHang = resolve; failHang = reject; });
+        return attempts.length <= attempt.refuseTimes ? refused() : Promise.resolve();
+      },
+      onSuccess: () => events.push(`success @${clock.now}`),
+      onExhausted: () => events.push(`exhausted @${clock.now}`),
+    }, clock.opts());
+    const handle = run();
     return {
-      clock: () => clock,
-      setClock: (ms) => { clock = ms; },
-      timers,
-      delays,
-      fired,
-      failPending: () => { rejectAttempt!(new Error("refused")); },
+      events, attempts, handle,
+      settleHang: () => settleHang?.(),
+      failHang: () => failHang?.(new Error("late failure")),
     };
   }
 
-  const settle = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve(); };
+  /** `tick N @N000` for N = 1 … 29: every elapsed second, ticked once, at that second. */
+  const everySecond = (): string[] => Array.from({ length: 29 }, (_, i) => `tick ${i + 1} @${(i + 1) * 1000}`);
 
-  test("the backoff the ladder schedules: 250ms, 500ms, 1s, then 2s flat — every failure advances it", async () => {
-    const ladder = failingLadder();
-    for (let attempt = 1; attempt <= 8; attempt++) {
-      ladder.timers.sort((a, b) => a.at - b.at);
-      const next = ladder.timers.shift()!;
-      ladder.setClock(next.at); // the attempt starts when its timer is due…
-      next.fn();
-      await settle();
-      ladder.failPending();     // …and fails at that same instant
-      await settle();
-    }
-    expect(ladder.delays.slice(0, 7)).toEqual([250, 500, 1000, 2000, 2000, 2000, 2000]);
-    // So the eighth attempt starts at 0.25 + 0.5 + 1 + 2 + 2 + 2 + 2 seconds.
-    expect(ladder.clock()).toBe(11_750);
-    expect(ladder.fired).toEqual([]);
+  test("the backoff the ladder schedules: attempts begin at 0.25 s, 0.75 s, 1.75 s, then every 2 s", async () => {
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "refused");
+    await clock.advance(6000);
+    expect(ladder.attempts).toEqual([250, 750, 1750, 3750, 5750]);
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/exhausted|success/));
   });
 
-  test("the ladder gives up AT 30 seconds, not after them", async () => {
-    const ladder = failingLadder();
-    for (;;) {
-      ladder.timers.sort((a, b) => a.at - b.at);
-      const next = ladder.timers.shift()!;
-      ladder.setClock(next.at);
-      next.fn();
-      await settle();
-      if (ladder.clock() >= 29_750) break; // the attempt that starts at 29.75 s is in flight
-      ladder.failPending();
-      await settle();
-    }
-    expect(ladder.fired).toEqual([]); // 29.75 s in: still trying
-    // That attempt fails with the clock exactly at the limit.
-    ladder.setClock(RECONNECT_TOTAL_MS);
-    ladder.failPending();
+  test("red first (grading round 1): the banner is ticked once per elapsed second, AT that second — whatever the attempts do", async () => {
+    // Every connect is refused the moment it begins. The attempts' own rhythm (every 2 s)
+    // must not shape the banner: its clock is its own.
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "refused");
+    await clock.advance(30_000);
+    expect(ladder.events.filter((e) => e.startsWith("tick"))).toEqual(everySecond());
+  });
+
+  test("red first (grading round 1): a refused connect gives up AT 30 seconds — not one backoff later", async () => {
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "refused");
+    await clock.advance(29_999);
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/exhausted|success/));
+    await clock.advance(1);
+    expect(ladder.events).toContain("exhausted @30000");
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/success/));
+    // The last attempt began at 29.75 s: seventeen in all, none after the limit.
+    expect(ladder.attempts).toHaveLength(17);
+    expect(ladder.attempts.at(-1)).toBe(29_750);
+    expect(ladder.handle.running).toBe(false);
+  });
+
+  test("red first (grading round 1): a hanging attempt delays neither the banner nor the limit, and its late success is nothing", async () => {
+    // A daemon that accepts the connection and never answers: the first attempt hangs
+    // (the TUI gives an attempt 2 s; the ladder itself does not know that).
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "hang");
+    await clock.advance(30_000);
+    expect(ladder.events.filter((e) => e.startsWith("tick"))).toEqual(everySecond());
+    expect(ladder.events).toContain("exhausted @30000");
+    expect(ladder.attempts).toEqual([250]);
+    ladder.settleHang(); // the daemon answers after the client has given up
     await settle();
-    expect(ladder.fired).toEqual([`exhausted@${RECONNECT_TOTAL_MS}`]);
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/success/));
+    expect(ladder.handle.running).toBe(false);
   });
 
-  test("a backoff that carries the ladder past the limit buys no further attempt: none begins after 30 seconds", async () => {
-    const ladder = failingLadder();
-    let started = 0;
-    for (;;) {
-      ladder.timers.sort((a, b) => a.at - b.at);
-      const next = ladder.timers.shift();
-      if (!next) break;
-      ladder.setClock(next.at); // an attempt's due time: one begins here, or the ladder ends here
-      next.fn();
-      await settle();
-      if (ladder.fired.length) break;
-      started++;
-      ladder.failPending(); // every attempt is refused the moment it begins
-      await settle();
-    }
-    // Attempts begin at 0.25s, 0.75s, 1.75s and then every 2s — the last at 29.75s. Its
-    // backoff falls due at 31.75s, past the limit: the ladder ends there instead of beginning
-    // an attempt that could then have held its whole 2s deadline on top (measured: 33.75s).
-    expect(started).toBe(17);
-    expect(ladder.fired).toEqual(["exhausted@31750"]);
+  test("red first (grading round 1): an attempt that begins before the limit and succeeds after it is NOT a success", async () => {
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "hang");
+    await clock.advance(29_900);
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/exhausted/));
+    await clock.advance(100);
+    expect(ladder.events).toContain("exhausted @30000");
+    ladder.settleHang();
+    await settle();
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/success/));
+  });
+
+  test("ECONNREFUSED-class failures take the NEXT step — never immediate permanent; then a success ends the ladder and leaves no timer behind", async () => {
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, { refuseTimes: 2, succeedAt: 1750 });
+    await clock.advance(1750);
+    expect(ladder.attempts).toEqual([250, 750, 1750]);
+    expect(ladder.events).toContain("success @1750");
+    expect(ladder.events).not.toContainEqual(expect.stringMatching(/exhausted/));
+    expect(ladder.handle.running).toBe(false);
+    // Nothing ticks afterwards, the limit never fires, and no timer stays armed.
+    const before = ladder.events.length;
+    await clock.advance(120_000);
+    expect(ladder.events.slice(before)).toEqual([]);
+    expect(clock.live).toBe(0);
+  });
+
+  test("q/Esc cancel: no further attempts, no ticks, no terminal events, no timer left behind", async () => {
+    const clock = new FakeClock();
+    const ladder = ladderOn(clock, "refused");
+    await clock.advance(250); // the first attempt began and was refused
+    expect(ladder.attempts).toEqual([250]);
+    ladder.handle.cancel(); // the user pressed q
+    const before = ladder.events.length;
+    await clock.advance(60_000);
+    expect(ladder.attempts).toEqual([250]); // no further attempts after cancel
+    expect(ladder.events.slice(before)).toEqual([]); // cancelled ≠ exhausted; no ticks either
+    expect(ladder.handle.running).toBe(false);
+    expect(clock.live).toBe(0);
   });
 });
 
