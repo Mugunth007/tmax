@@ -32,6 +32,11 @@ export function isolateHome(): string {
 /** Every editor this harness made, also after its server stopped: their buffers stay readable, so a report that opened during a sample is seen at the end. */
 const editors: Editor[] = [];
 
+/** How many editors the harness has made so far. A benchmark notes it before it runs and asks for the observation of the editors made after that. */
+export function editorCount(): number {
+  return editors.length;
+}
+
 /** A freshly-started editor (core bindings loaded) + its owning server. */
 export async function makeStartedEditor(): Promise<{ editor: Editor; server: TmaxServer }> {
   isolateHome();
@@ -67,12 +72,14 @@ function reportBufferPrefix(editor: Editor): string {
   return value && value.type === "string" && typeof value.value === "string" ? value.value : "*Backtrace:";
 }
 
-export function debuggerObservation(): DebuggerObservation | undefined {
-  if (editors.length === 0) return undefined;
-  const first = editors[0]!;
+export function debuggerObservation(since: number = 0): DebuggerObservation | undefined {
+  // Only the editors made from `since` on: those of one benchmark.
+  const made = editors.slice(since);
+  if (made.length === 0) return undefined;
+  const first = made[0]!;
   const hook = first.getInterpreter().globalEnv.lookup("debugger-on-error");
   let reportsOpened = 0;
-  for (const editor of editors) {
+  for (const editor of made) {
     const prefix = reportBufferPrefix(editor);
     const r = editor.getInterpreter().execute(
       `(length (filter (lambda (name) (string-prefix-p "${prefix}" name)) (buffer-list)))`,

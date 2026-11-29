@@ -25,7 +25,7 @@ import { join } from "path";
 import type { Editor } from "../../src/editor/editor.ts";
 import { Either } from "../../src/utils/task-either.ts";
 import { createString } from "../../src/tlisp/values.ts";
-import { makeStartedEditor, isolateHome } from "../../bench/editor-harness.ts";
+import { debuggerObservation, editorCount, makeStartedEditor, isolateHome } from "../../bench/editor-harness.ts";
 import {
   candidateNames,
   enterHook,
@@ -34,7 +34,19 @@ import {
   tabSnippetRow,
 } from "../../bench/micro-heavy.ts";
 import { pressKeys, runKeymodesBench, type ModeCase } from "../../bench/micro-keymodes.ts";
-import { CONTROL_SPREAD_LIMIT_BYTES, DEEP_METRICS, TAIL_METRICS, readings, runDeepRecursionBench, runTailLoopBench, spread, sumTo } from "../../bench/micro-memory.ts";
+import {
+  CONTROL_SPREAD_LIMIT_BYTES,
+  DEEP_METRICS,
+  TAIL_METRICS,
+  deepObservations,
+  liveReadings,
+  observationStep,
+  observedDepths,
+  runDeepRecursionBench,
+  runTailLoopBench,
+  spread,
+  sumTo,
+} from "../../bench/micro-memory.ts";
 import {
   expectedResult,
   numbersEqual,
@@ -47,7 +59,7 @@ import { checkFrame } from "../../bench/micro-render.ts";
 import { checkStartedEditor } from "../../bench/micro-startup.ts";
 import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "../../bench/completion-helpers.ts";
 import { liveSocketFolders, requirePrivateSocket, resolvedPath, socketProblem } from "../../bench/private-env.ts";
-import { checkAll, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
+import { checkAll, debuggerStateOf, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
 import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
@@ -1117,45 +1129,103 @@ describe("RFC-044 B3 — the same program on both evaluators", () => {
 // ── B6 and B7 — memory ────────────────────────────────────────────────────
 
 describe("RFC-044 B6 and B7 — memory", () => {
-  test("the readings: the deepest point is one observation, the high-water is the largest of all, including a larger reading on the unwind", () => {
-    const marks = [100, 500, 900, 1300, 1100, 700];
-    // Deepest point is observation 3 (1300); the heap when the program returned (1500) is larger than every observation.
-    const r = readings(100, marks, 3, 1600);
-    expect(r.deepest).toBe(1200);
-    expect(r.highWater).toBe(1500);
-    // A reading on the unwind above the deepest point is seen.
-    const unwind = readings(100, [100, 900, 1300, 1250, 1400], 2, 1000);
-    expect(unwind.deepest).toBe(1200);
-    expect(unwind.highWater).toBe(1300);
+  test("a reading is the live heap at an observation point (a collection, then the reading), minus the heap before", () => {
+    expect(liveReadings(100, [100, 500, 1300, 1500])).toEqual([0, 400, 1200, 1400]);
+    expect(liveReadings(10, [])).toEqual([]);
+    expect(spread([3, 9, 5])).toBe(6);
+    expect(spread([])).toBe(0);
   });
 
+  test("the deep recursion observes at about five depths on the way down, and always at the last frame", () => {
+    expect(deepObservations(5000)).toEqual({ entries: 6, step: 1000 });
+    expect(observedDepths(5000, 1000)).toEqual([5000, 4000, 3000, 2000, 1000, 0]);
+    // A depth that the step does not divide: the last frame (0) is still observed.
+    expect(observedDepths(11, observationStep(11))).toEqual([10, 8, 6, 4, 2, 0]);
+    expect(observedDepths(3, observationStep(3))).toEqual([3, 2, 1, 0]);
+    expect(deepObservations(100)).toEqual({ entries: 6, step: 20 });
+    expect(sumTo(5000)).toBe(12_502_500);
+  });
+
+  // Every observation collects a heap that the editors of the earlier tests of this file made large (about 20 MB per started editor on this code), so the readings of a small run move by up to 1 MB for reasons that are not the program. The sizes here are the smallest whose reading stands out of that: the assertions are those the benchmark makes, at its own tolerance.
+
   test("the tail loop gives one row per evaluator and size, each sample paired with a zero-step control", async () => {
-    const rows = await runTailLoopBench({ steps: [100, 200], warmup: 1, runs: 2 });
-    expect(rows.map((r) => r.name)).toEqual(["sync-100", "sync-200", "async-100", "async-200"]);
-    expectSamples(rows, TAIL_METRICS, 2);
+    const rows = await runTailLoopBench({ steps: [1000], warmup: 1, runs: 1 });
+    expect(rows.map((r) => r.name)).toEqual(["sync-1000", "async-1000"]);
+    expectSamples(rows, TAIL_METRICS, 1);
     for (const r of rows) {
-      expect(r.ops).toBe(Number(r.name.split("-")[1]));
-      expect(r.workload).toMatch(/^tail-loop:v1:[0-9a-f]{12}$/);
-      const run = metricOf(r, "retained_bytes")!.samples;
-      const control = metricOf(r, "control_retained_bytes")!.samples;
-      const adjusted = metricOf(r, "retained_adjusted_bytes")!.samples;
+      expect(r.ops).toBe(1000);
+      expect(r.workload).toMatch(/^tail-loop:v2:[0-9a-f]{12}$/);
+      const m = (metric: string) => metricOf(r, metric)!.samples[0]!;
       // The adjusted value of a sample is its run minus its control.
-      expect(adjusted).toEqual(run.map((v, i) => v - control[i]!));
-      expect(r.notes?.controlSpreadBytes).toBe(Math.max(...control) - Math.min(...control));
+      expect(m("retained_adjusted_bytes")).toBe(m("retained_bytes") - m("control_retained_bytes"));
+      expect(m("live_at_last_step_adjusted_bytes")).toBe(m("live_at_last_step_bytes") - m("control_live_at_last_step_bytes"));
+      expect(r.notes?.controlSpreadBytes).toBe(0);
+      // The program's time is the whole run without the collections of the observations.
+      expect(m("program_ms")).toBeLessThanOrEqual(m("wall_ms"));
     }
-    // The identities differ between evaluators and sizes: they are not the same work.
-    expect(new Set(rows.map((r) => r.workload)).size).toBe(4);
+    // The sync loop keeps within a few KiB of nothing at its last step. The async loop does not: its live heap at the last step grows with the steps.
+    expect(Math.abs(metricOf(rows[0]!, "live_at_last_step_adjusted_bytes")!.median)).toBeLessThan(CONTROL_SPREAD_LIMIT_BYTES);
+    expect(metricOf(rows[1]!, "live_at_last_step_adjusted_bytes")!.median).toBeGreaterThan(CONTROL_SPREAD_LIMIT_BYTES);
+    expect(new Set(rows.map((r) => r.workload)).size).toBe(2);
+  }, 240_000);
+
+  test("deep recursion gives one row per evaluator; the frames hold live memory at the deepest point, more on the async evaluator", async () => {
+    const rows = await runDeepRecursionBench({ depth: 5000, warmup: 1, runs: 1 });
+    expect(rows.map((r) => r.name)).toEqual(["sync", "async"]);
+    expectSamples(rows, DEEP_METRICS, 1);
+    for (const r of rows) {
+      expect(r.notes?.depthReached).toBe(5000);
+      expect(r.workload).toMatch(/^deep-recursion:v2:[0-9a-f]{12}$/);
+      expect(r.notes?.observations).toBe(7);
+      const m = (metric: string) => metricOf(r, metric)!.samples[0]!;
+      expect(m("live_at_deepest_adjusted_bytes")).toBe(m("live_at_deepest_bytes") - m("control_live_at_top_bytes"));
+      // The live heap at the deepest point, with the drift of the reading taken off: megabytes, not noise.
+      expect(m("live_at_deepest_adjusted_bytes")).toBeGreaterThan(1_000_000);
+      expect(String(r.notes?.liveByDepth).split("; ")).toHaveLength(6);
+      expect(r.notes?.liveByDepth).toMatch(/^5000 frames: -?\d+ bytes \(p95 -?\d+\)/);
+    }
+    // The async evaluator holds much more per frame than the sync one.
+    expect(metricOf(rows[1]!, "live_at_deepest_adjusted_bytes")!.median).toBeGreaterThan(3 * metricOf(rows[0]!, "live_at_deepest_adjusted_bytes")!.median);
+    expect(new Set(rows.map((r) => r.workload)).size).toBe(2);
+  }, 240_000);
+});
+
+// ── section 6: the debugger state of a record ─────────────────────────────
+
+describe("RFC-044 §6 — the debugger state is read from the benchmark's own editors", () => {
+  test("no editor made: interpreter. Editors made: editor, with the reports of that benchmark only. A report: refused.", async () => {
+    const since = editorCount();
+    expect(debuggerObservation(since)).toBeUndefined();
+    expect(debuggerStateOf("sync-vs-async", since)).toEqual({ phase1: "interpreter", reportsOpened: null });
+    const { editor, server } = await makeStartedEditor();
+    try {
+      expect(debuggerObservation(since)).toEqual({ phase1: "editor", reportsOpened: 0 });
+      expect(debuggerStateOf("keys-modes", since)).toEqual({ phase1: "editor", reportsOpened: 0 });
+      // A window that stops before this editor saw nothing of it.
+      expect(debuggerObservation(since + 1)).toBeUndefined();
+      // An error report buffer in an editor of the window: the benchmark did not measure a path with the debugger out of the way.
+      editor.createBuffer("*Backtrace:7*", "a report");
+      expect(debuggerObservation(since)).toEqual({ phase1: "editor", reportsOpened: 1 });
+      expect(() => debuggerStateOf("keys-modes", since)).toThrow("1 error report(s) opened");
+      editor.killBuffer("*Backtrace:7*");
+      expect(debuggerObservation(since)).toEqual({ phase1: "editor", reportsOpened: 0 });
+    } finally {
+      try { await server.shutdown(); } catch { /* best-effort */ }
+    }
   }, 60_000);
 
-  test("deep recursion gives one row per evaluator and reports the depth reached", async () => {
-    const rows = await runDeepRecursionBench({ depth: 100, warmup: 1, runs: 2 });
-    expect(rows.map((r) => r.name)).toEqual(["sync", "async"]);
-    expectSamples(rows, DEEP_METRICS, 2);
-    for (const r of rows) {
-      expect(r.notes?.depthReached).toBe(100);
-      expect(r.workload).toMatch(/^deep-recursion:v1:[0-9a-f]{12}$/);
+  test("e2e is asked through the number its daemon reported; the suite is not observed", () => {
+    const saved = globalThis.__tmaxBenchE2eReports;
+    try {
+      globalThis.__tmaxBenchE2eReports = 0;
+      expect(debuggerStateOf("e2e", 0)).toEqual({ phase1: "editor", reportsOpened: 0 });
+      globalThis.__tmaxBenchE2eReports = 2;
+      expect(() => debuggerStateOf("e2e", 0)).toThrow("2 error report(s) opened in the daemon");
+      globalThis.__tmaxBenchE2eReports = undefined;
+      expect(() => debuggerStateOf("e2e", 0)).toThrow("was not read");
+    } finally {
+      globalThis.__tmaxBenchE2eReports = saved;
     }
-    expect(new Set(rows.map((r) => r.workload)).size).toBe(2);
-    expect(sumTo(100)).toBe(5050);
-  }, 60_000);
+    expect(debuggerStateOf("suite-time", 0)).toEqual({ phase1: "not observed", reportsOpened: null });
+  });
 });

@@ -14,7 +14,7 @@
  */
 
 import { loadavg } from "os";
-import { debuggerObservation } from "./editor-harness.ts";
+import { debuggerObservation, editorCount } from "./editor-harness.ts";
 import type { BenchResult, BenchSize } from "./output.ts";
 import { runBufferBench, N as BUFFER_N } from "./micro-buffer.ts";
 import { buildKeystrokes, runE2EBench, N as E2E_N } from "./micro-e2e.ts";
@@ -224,11 +224,11 @@ export async function measureOne(
 ): Promise<{ recorded: Recorded; debuggerState: BenchRecord["debugger"]; lines: readonly string[] }> {
   const entry = RECORDABLE.find((r) => r.name === name);
   if (!entry) throw new Error(`bench: unknown benchmark "${name}"`);
-  const reportsBefore = debuggerObservation()?.reportsOpened;
+  const editorsBefore = editorCount();
   globalThis.__tmaxBenchE2eReports = undefined;
   const recorded = await entry.run({ warmup, runs, suite });
   if (recorded.output) process.stdout.write(recorded.output);
-  const debuggerState = debuggerStateOf(name, reportsBefore);
+  const debuggerState = debuggerStateOf(name, editorsBefore);
   const load = loadavg();
   const above2 = load.some((v) => v > LOAD_LIMIT);
   const lines = [
@@ -279,7 +279,7 @@ declare global {
  * observed. A record in which a report opened is refused: its numbers are
  * those of a path with the error report in the way.
  */
-export function debuggerStateOf(name: string, reportsBefore: number | undefined): BenchRecord["debugger"] {
+export function debuggerStateOf(name: string, editorsBefore: number | undefined): BenchRecord["debugger"] {
   if (name === "suite-time") return { phase1: "not observed", reportsOpened: null };
   if (name === "e2e") {
     const opened = globalThis.__tmaxBenchE2eReports;
@@ -289,9 +289,10 @@ export function debuggerStateOf(name: string, reportsBefore: number | undefined)
     if (opened > 0) throw new Error(`e2e: ${opened} error report(s) opened in the daemon while the keys ran; the row does not measure a path with the debugger out of the way`);
     return { phase1: "editor", reportsOpened: opened };
   }
-  const observation = debuggerObservation();
+  // Only the editors this benchmark made (a record runs all benchmarks in one process).
+  const observation = debuggerObservation(editorsBefore);
   if (!observation) return { phase1: "interpreter", reportsOpened: null };
-  const opened = observation.reportsOpened - (reportsBefore ?? observation.reportsOpened);
+  const opened = observation.reportsOpened;
   if (opened > 0) {
     throw new Error(`${name}: ${opened} error report(s) opened while the samples ran; the benchmark does not measure a path with the debugger out of the way`);
   }

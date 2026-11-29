@@ -23,8 +23,8 @@ and the subsequent Tier 1b/2/3 CHOREs.
 | `keys-modes` | `editor.handleKey` for 1,000 keys in-process in normal, insert, replace, visual and command-line mode (RFC-044 B1) | Key latency in any mode, before and after an interpreter change |
 | `heavy-commands` | Enter with its hook, Tab with a snippet, the command completion build, `find-file-open` (RFC-044 B2) | The commands that run many T-Lisp forms |
 | `sync-vs-async` | The same programs on the sync evaluator (`execute`) and on the async evaluator (`executeAsync`) (RFC-044 B3) | The cost of the promise-returning path against the recursive path |
-| `tail-loop` | Memory kept at the end of a tail-recursive loop at 1,000 to 1,000,000 steps, on both evaluators (RFC-044 B6) | Do tail calls still run in constant space? |
-| `deep-recursion` | Memory at the deepest point and the observed high-water of a non-tail recursion to a fixed depth, on both evaluators (RFC-044 B7) | Does deep recursion keep its frames? |
+| `tail-loop` | Memory kept at the end of a tail-recursive loop at 1,000 to 1,000,000 steps, and the live heap at its last step, on both evaluators (RFC-044 B6) | Do tail calls still run in constant space? |
+| `deep-recursion` | Live memory at the deepest point of a non-tail recursion to a fixed depth, on both evaluators (RFC-044 B7) | Does deep recursion keep its frames? |
 | `suite-time` | Wall time of one full run of `scripts/run-unit-tests.ts` (RFC-044 M6) | Does a change make the suite slow enough to hit its timeouts? |
 
 The `e2e` microbenchmark is the most RFC-019-sensitive: it exercises the entire
@@ -354,42 +354,70 @@ cache afterwards: it must be at the registry's generation and list
   `async_over_sync`, the ratio of each sample pair.
 - **`tail-loop`** (B6). `(bench-tail n 0)` at 1,000, 10,000, 100,000 and
   1,000,000 steps, on each evaluator, each sample on a fresh interpreter. It
-  must return `n`. Every sample is a pair: the run, and a control — the same
-  evaluator, a fresh interpreter, the same reading, a zero-step call
-  (`bench-tail 0 0`). The two take turns going first. The readings:
+  must return `n`. The readings:
   - `retained_bytes`: the heap kept at the end of the run. `heapUsed` after
-    the run and a full garbage collection, minus `heapUsed` before.
-  - `control_retained_bytes`: the same reading for the paired control. It
-    shows how much the heap moved for reasons other than the loop (the setup
-    of a fresh interpreter, the reading itself).
-  - `retained_adjusted_bytes`: the run's `retained_bytes` minus its control's.
-    The growth limit is judged on this. The adjustment does not isolate
-    everything that moves a heap: when the control readings of a row spread
-    as much as the limit (1 MiB), `bench check` reports NOT COMPARABLE with
-    the spread instead of a verdict.
-  - `heap_after_bytes` (minus `heap_before_bytes`) is the garbage the loop
-    left on the heap when it ended.
+    the run and a collection, minus `heapUsed` before. The limit of §7 is
+    about this number.
+  - `live_at_last_step_bytes`: the live heap when the loop is at its last
+    step. On the sync evaluator it is within a few KiB of nothing at every
+    size. On the async evaluator it is not: about 2.5 KB per step stay live
+    until the loop unwinds (about 2.4 GB at a million steps), although the
+    stack does not grow. The limit of §7 ("does not grow") speaks of the
+    memory kept at the end, which passes; this column is in the record
+    because it is a cost of the async evaluator that no limit of §7 names.
+  - `heap_after_bytes` (minus `heap_before_bytes`): the raw reading when the
+    run has returned, before the final collection. It says what the last
+    collection accounted, no more: the order of magnitude of the garbage
+    the loop produced.
 - **`deep-recursion`** (B7). `(bench-deep 5000)`, a non-tail recursion to the
-  fixed depth 5,000, on each evaluator. It must return 5,000 × 5,001 / 2. Two
-  readings stand for the peak, and neither is an exact continuous peak:
-  - `deepest_point_bytes`: the heap when the recursion has entered its last
-    frame, minus the heap before.
-  - `high_water_bytes`: the largest heap seen at any observation point and
-    when the program had returned, minus the heap before. It is a lower bound
-    of the true peak: what is allocated between two observation points is
-    seen at the next one.
+  fixed depth 5,000, on each evaluator. It must return 5,000 × 5,001 / 2.
+  The reading that matters is `live_at_deepest_bytes`: the live heap when
+  the recursion has entered its last frame. That is what 5,000 frames keep.
+  `live_after_return_bytes` is the same reading after the top call returned,
+  and `notes.liveByDepth` gives the medians at about five depths on the way
+  down (1,000 to 5,000 frames on the stack).
 
-  How the heap is observed: the benchmark defines one builtin,
-  `bench-heap-mark`, that records `process.memoryUsage().heapUsed` and does
-  nothing else. The T-Lisp program calls it at every frame entry and after
-  every frame return (10,001 observations for depth 5,000). Nothing can be
-  sampled from outside while the program runs: both evaluators hold the only
-  thread. `process.resourceUsage().maxRSS` is the peak of the whole process
-  since it started, so it cannot be attributed to one sample and is not used.
-  The depth is fixed at 5,000 with a margin: in the probe before the baseline,
-  both evaluators threw a `RangeError` (a stack overflow, not an `Either`) at
-  depth 10,000 and ran at 9,000. The depth of the overflow depends on the free
-  JS stack, so it is an observation, not a limit.
+How the heap is read: `process.memoryUsage().heapUsed` is not a live
+number. It changes when the collector accounts the heap, so after a large
+run it can stay the same through many megabytes of new objects (measured:
+10,001 readings in one recursion, all equal to the reading before it, while
+the recursion held 3 MB). So every observation is made by one builtin the
+benchmark defines, in two steps: one synchronous collection of the whole
+heap (`Bun.gc(true)`), then the reading. It says the LIVE heap at that
+point, with the garbage gone; the garbage itself is not read.
+`bench-heap-mark` is called by the T-Lisp program where it wants an
+observation; `bench-heap-frame` is told the depth of each frame and observes
+at every `step`-th frame and at the last one. Nothing can be sampled from
+outside while the program runs: both evaluators hold the only thread.
+`process.resourceUsage().maxRSS` is the peak of the whole process since it
+started, so it cannot be attributed to one sample.
+
+Every sample of both benchmarks is a pair: the run, and a control (the same
+evaluator, a fresh interpreter, the same reading, and no work: a zero-step
+call, a recursion of depth 0), taking turns going first. A reading minus the
+reading before the run still moves with what the JIT built and threw away
+and with what an earlier sample left (measured: up to 1 MB, in both
+directions, on a heap of 100 MB), and the control shows that drift. The
+`*_adjusted_bytes` columns are the run's reading minus its control's:
+
+| Column | The run's reading | Minus the control's |
+|---|---|---|
+| `retained_adjusted_bytes` | `retained_bytes` | `control_retained_bytes` |
+| `live_at_last_step_adjusted_bytes` | `live_at_last_step_bytes` | `control_live_at_last_step_bytes` |
+| `live_at_deepest_adjusted_bytes` | `live_at_deepest_bytes` | `control_live_at_top_bytes` |
+
+The growth limit of §7 is judged on `retained_adjusted_bytes`. The
+adjustment does not isolate everything that moves a heap: when the control
+readings of a tail-loop row spread as much as the limit (1 MiB), `bench
+check` reports NOT COMPARABLE with the spread instead of a verdict.
+
+`wall_ms` is the whole run, the collections included; `program_ms` is the
+run without the time the observations spent collecting.
+
+The depth is fixed at 5,000 with a margin: in the probe before the first
+baseline, both evaluators threw a `RangeError` (a stack overflow, not an
+`Either`) at depth 10,000 and ran at 9,000. The depth of the overflow
+depends on the free JS stack, so it is an observation, not a limit.
 
 ## Determinism
 
