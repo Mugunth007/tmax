@@ -45,7 +45,8 @@ moved past the marker. The marker itself is never coloured.
 - [ ] A highlight that lies before the cut, or ends exactly at it,
       leaves no colour in the row; one that starts at the cut colours the
       shown characters from the first; in a row with a wide character
-      before the cut the colour sits on its own characters.
+      before the cut the colour sits on its own characters; one that goes
+      on past the right edge colours the shown characters and not the `»`.
 - [ ] The hardware cursor (`getCursorScreenOffset`) is on the same cell
       as the block.
 - [ ] An unscrolled row is as before (no marker, the block on the
@@ -65,7 +66,7 @@ moved past the marker. The marker itself is never coloured.
 
 ## Tests
 
-`test/unit/scrolled-row-block-cursor.test.ts` (22 tests).
+`test/unit/scrolled-row-block-cursor.test.ts` (23 tests).
 
 This is a plain bug fix inside the rule of ADR-0323 (the painted block
 cursor and the hardware cursor walk visual widths): no new ADR.

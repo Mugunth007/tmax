@@ -144,7 +144,9 @@ describe("#382 — the same with a highlight", () => {
       const row = renderBufferLines(state, 20, 3, [[{ start: 0, end, style: CYAN }]])[0]!;
       expect(stripAnsi(row).startsWith("«efgh")).toBe(true);
       expect(cyanRuns(row), `span [0, ${end})`).toEqual([]);
-      expect(blockCell(row)).toEqual({ cell: 6, char: "j" });
+      const block = blockCell(row);
+      expect(block).toEqual({ cell: 6, char: "j" });
+      expect(getCursorScreenOffset(state, 3, 20).col).toBe(block.cell);
     }
   });
 
@@ -154,6 +156,21 @@ describe("#382 — the same with a highlight", () => {
     const row = renderBufferLines(state, 20, 3, [[{ start: 4, end: 8, style: CYAN }]])[0]!;
     expect(stripAnsi(row).startsWith("«efgh")).toBe(true);
     expect(cyanRuns(row)).toEqual(["efgh"]);
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(blockCell(row).cell);
+  });
+
+  test("a highlight that goes on past the right edge of the row colours the shown characters, not the » marker", () => {
+    const line = "abcdefghijklmnopqrstuvwxyz";
+    const state = makeState(line, { line: 0, column: 7 }, 4, false); // the cursor is on `h`
+    const row = renderBufferLines(state, 10, 3, [[{ start: 0, end: 20, style: CYAN }]])[0]!;
+    const stripped = stripAnsi(row);
+    // 10 cells: the marker, 8 characters, then ».
+    expect(stripped).toBe("«efghijkl»");
+    // The coloured text stops before the marker: the characters left of the block and those right of it, up to `l`.
+    expect(cyanRuns(row)).toEqual(["efg", "ijkl"]);
+    const block = blockCell(row);
+    expect(block).toEqual({ cell: 4, char: "h" });
+    expect(getCursorScreenOffset(state, 3, 10).col).toBe(block.cell);
   });
 
   test("a highlight in a row that holds a wide character before the cut sits on its own characters", () => {

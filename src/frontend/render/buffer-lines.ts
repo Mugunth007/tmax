@@ -733,10 +733,13 @@ function renderSingleWindow(
         // were moved by the scroll in CELLS, so with a wide character before
         // the cut the colour sat one character left of its text.)
         const keptFrom = rawLine.length - sliced.length;
+        // How much of the slice the row shows: up to the `»` when the line
+        // goes on, else the whole slice. A span never reaches the marker.
+        const shownLength = continuesRight ? truncated.length - 1 : sliced.length;
         const shifted = clamped
           .map(s => ({ ...s, start: s.start - keptFrom, end: s.end - keptFrom }))
-          .filter(s => s.end > 0 && s.start < sliced.length)
-          .map(s => ({ ...s, start: 1 + Math.max(0, s.start), end: 1 + Math.min(s.end, sliced.length) }));
+          .filter(s => s.end > 0 && s.start < shownLength)
+          .map(s => ({ ...s, start: 1 + Math.max(0, s.start), end: 1 + Math.min(s.end, shownLength) }));
         const highlighted = applyHighlights(display, shifted);
         const padded = padAnsiToWidth(highlighted, cw);
         const rendered = isCurrentLine ? renderWithBlockCursorAnsi(padded, effectiveCursorCol + 1) : padded;
