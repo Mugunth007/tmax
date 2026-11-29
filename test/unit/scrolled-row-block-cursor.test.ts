@@ -115,11 +115,12 @@ describe("#382 — the same with a highlight", () => {
     const stripped = stripAnsi(row);
     expect(stripped.startsWith("«")).toBe(true);
     expect(stripped.includes("»")).toBe(false);
-    // The highlight is really there: a colour code opens the run of the retained highlighted characters —
-    // the marker and columns 4 to 11 — and that run ends right where the block cursor is painted.
-    const run = /\x1b\[(3[0-9;]*)m([^\x1b]+)\x1b\[0m/.exec(row);
+    // The highlight is really there: a colour code opens the run of the retained highlighted characters
+    // (columns 4 to 11), the marker is not in it, and the run ends right where the block cursor is painted.
+    expect(stripAnsi(row.slice(0, row.indexOf("\x1b[38;5;51m")))).toBe("«");
+    const run = /\x1b\[38;5;51m([^\x1b]+)\x1b\[0m/.exec(row);
     expect(run, "a coloured run").not.toBeNull();
-    expect(run![2]).toBe("«" + line.slice(4, 12));
+    expect(run![1]).toBe(line.slice(4, 12));
     // The block is on the cursor's character: column 12 is the 9th cell of the content (the `«` is cell 0).
     const block = blockCell(row);
     expect(block).toEqual({ cell: 9, char: " " });
@@ -132,13 +133,39 @@ describe("#382 — the same with a highlight", () => {
     expect(blockCell(plain)).toEqual(block);
   });
 
-  test("a highlight that lies wholly before the cut leaves no colour code in the scrolled row", () => {
-    const line = "ab word word word word";
-    const state = makeState(line, { line: 0, column: 12 }, 4, false);
-    const row = renderBufferLines(state, 80, 5, [[{ start: 0, end: 3, style: CYAN }]])[0]!;
-    const rowWithoutTheCursor = row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m[^\x1b]*\x1b\[0m/, "");
-    expect(/\x1b\[3[0-9;]*m/.test(rowWithoutTheCursor)).toBe(false);
-    expect(blockCell(row)).toEqual({ cell: 9, char: " " });
+  /** The coloured text of a rendered row: the runs the cyan code opens, in order. */
+  const cyanRuns = (row: string): string[] =>
+    [...row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m[^\x1b]*\x1b\[0m/, "").matchAll(/\x1b\[38;5;51m([^\x1b]*)/g)].map((m) => m[1]!);
+
+  test("a highlight that lies wholly before the cut, or ends exactly at it, leaves no colour in the scrolled row", () => {
+    const line = "abcdefghijklmno";
+    for (const end of [3, 4]) {
+      const state = makeState(line, { line: 0, column: 9 }, 4, false);
+      const row = renderBufferLines(state, 20, 3, [[{ start: 0, end, style: CYAN }]])[0]!;
+      expect(stripAnsi(row).startsWith("«efgh")).toBe(true);
+      expect(cyanRuns(row), `span [0, ${end})`).toEqual([]);
+      expect(blockCell(row)).toEqual({ cell: 6, char: "j" });
+    }
+  });
+
+  test("a highlight that starts exactly at the cut colours the shown characters from the first one, not the marker", () => {
+    const line = "abcdefghijklmno";
+    const state = makeState(line, { line: 0, column: 9 }, 4, false);
+    const row = renderBufferLines(state, 20, 3, [[{ start: 4, end: 8, style: CYAN }]])[0]!;
+    expect(stripAnsi(row).startsWith("«efgh")).toBe(true);
+    expect(cyanRuns(row)).toEqual(["efgh"]);
+  });
+
+  test("a highlight in a row that holds a wide character before the cut sits on its own characters", () => {
+    // Indexes: a 0, b 1, 界 2, c 3, d 4, e 5, f 6, g 7, h 8. Cells: a 0, b 1, 界 2-3, c 4, d 5, e 6, f 7, g 8.
+    const line = "ab界cdefghijkl";
+    const state = makeState(line, { line: 0, column: 7 }, 4, false);
+    const row = renderBufferLines(state, 20, 3, [[{ start: 3, end: 7, style: CYAN }]])[0]!;
+    expect(stripAnsi(row).startsWith("«cdefg")).toBe(true);
+    expect(cyanRuns(row)).toEqual(["cdef"]);
+    // The cursor (column 8, `g`) is right after the highlight: cell 5 (the marker is cell 0).
+    expect(blockCell(row)).toEqual({ cell: 5, char: "g" });
+    expect(getCursorScreenOffset(state, 3, 20).col).toBe(5);
   });
 });
 

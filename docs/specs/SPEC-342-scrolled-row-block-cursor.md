@@ -25,9 +25,12 @@ sat one character right of the cursor's (`retainedScroll` counts from
 where the row really starts).
 
 A third, in the branch with a highlight: the highlight spans of a
-scrolled row were shifted by the scroll only, not by the `«` the row
-starts with — the marker wore the colour of the first shown character,
-and the last shown character lost its own. They are shifted by one more.
+scrolled row were moved by the scroll in CELLS, while a span is given in
+string indexes — and the `«` the row starts with was not counted. With a
+wide character before the cut the colour sat one character left of its
+text. A span is now cut to the text the row shows (in string indexes,
+taken from the slice itself), dropped when it is not shown at all, and
+moved past the marker. The marker itself is never coloured.
 
 ## Completion criteria
 
@@ -37,8 +40,12 @@ and the last shown character lost its own. They are shifted by one more.
       marker.
 - [ ] The same with a highlight that crosses the cut, given as an
       explicit span: the block is on the cursor's character, the colour
-      covers the marker and the shown highlighted characters, and no
+      covers the shown highlighted characters and not the marker, and no
       colour code is printed as text.
+- [ ] A highlight that lies before the cut, or ends exactly at it,
+      leaves no colour in the row; one that starts at the cut colours the
+      shown characters from the first; in a row with a wide character
+      before the cut the colour sits on its own characters.
 - [ ] The hardware cursor (`getCursorScreenOffset`) is on the same cell
       as the block.
 - [ ] An unscrolled row is as before (no marker, the block on the
@@ -58,7 +65,7 @@ and the last shown character lost its own. They are shifted by one more.
 
 ## Tests
 
-`test/unit/scrolled-row-block-cursor.test.ts` (20 tests).
+`test/unit/scrolled-row-block-cursor.test.ts` (22 tests).
 
 This is a plain bug fix inside the rule of ADR-0323 (the painted block
 cursor and the hardware cursor walk visual widths): no new ADR.

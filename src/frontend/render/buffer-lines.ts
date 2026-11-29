@@ -724,15 +724,19 @@ function renderSingleWindow(
           : (sw <= cw - 1 ? sliced + " ".repeat(cw - 1 - sw) : sliceToVisualWidth(sliced, cw - 1));
         const display = "\u00AB" + truncated;
         const clamped = clampSpans(displaySpans, rawLine.length);
-        // The spans are shifted by the scroll, and by one more for the `«`
-        // the row starts with: without it the marker wore the colour of the
-        // first shown character and the last shown character lost its own
-        // (#382: the marker's cell was not counted here either).
-        const offset = viewportLeft - 1;
+        // A span is given in string indexes of the whole line; the row shows
+        // the line from the first character the slice kept, behind the `«`
+        // (one character). So: cut the span to the shown text (in indexes —
+        // the scroll is in cells, and the two differ when the line holds a
+        // wide character), drop what is not shown, then move it past the
+        // marker. The marker itself is never inside a span. (#382: the spans
+        // were moved by the scroll in CELLS, so with a wide character before
+        // the cut the colour sat one character left of its text.)
+        const keptFrom = rawLine.length - sliced.length;
         const shifted = clamped
-          .map(s => ({ ...s, start: s.start - offset, end: s.end - offset }))
-          .filter(s => s.end > 0 && s.start < display.length)
-          .map(s => ({ ...s, start: Math.max(0, s.start), end: Math.min(s.end, display.length) }));
+          .map(s => ({ ...s, start: s.start - keptFrom, end: s.end - keptFrom }))
+          .filter(s => s.end > 0 && s.start < sliced.length)
+          .map(s => ({ ...s, start: 1 + Math.max(0, s.start), end: 1 + Math.min(s.end, sliced.length) }));
         const highlighted = applyHighlights(display, shifted);
         const padded = padAnsiToWidth(highlighted, cw);
         const rendered = isCurrentLine ? renderWithBlockCursorAnsi(padded, effectiveCursorCol + 1) : padded;
