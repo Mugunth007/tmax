@@ -288,17 +288,42 @@ describe("#376: rename-file and copy-file — a destination or a source through 
   }
 });
 
-describe("#376: dired — the rule cannot be reached through a link and `..`, and it is protected all the same", () => {
-  test("guard: a listing opened at a link and `..`, with every entry deleted, leaves the home folder as it was", { timeout: 30_000 }, async () => {
-    // A dired entry is always `<listed folder>/<one name>`: a name has no
-    // slash and no `..`, and the entry `..` is refused before the guard.
-    // The listed folder is fixed by dired itself (it canonicalizes what it
-    // is given), so no entry path can be built as a link followed by `..`.
-    // This is the whole flow through the keys, on the path of the issue.
+describe("#376: dired — no listing can hand the guard a link followed by `..`", () => {
+  // A dired entry is always `<listed folder>/<one name>`: a name has no
+  // slash and no `..`. The entry `..` is the only one that could be a tree,
+  // and d cannot mark it. So the path of the issue cannot be an entry —
+  // whichever folder the listing came from. Since #374 dired resolves the
+  // folder it is given by the system: a listing opened at a link and `..`
+  // lists the folder that path NAMES (before, `..` was folded by hand and
+  // another folder was listed).
+
+  test("guard: a listing opened at a link and `..` lists the folder the path names; `..` cannot be marked; the folder itself is not an entry", { timeout: 30_000 }, async () => {
     const ed = await createStartedEditor("");
     const before = homeSnapshot();
-    executeTlisp(ed, `(dired "${vault}/d/link-home/..")`); // canonicalized to vault/d
+    executeTlisp(ed, `(dired "${vault}/d/link-home/..")`); // names the home folder
     expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    const rows = Number(str(ed, "(buffer-line-count)"));
+    const names: string[] = [];
+    for (let i = 0; i < rows; i++) names.push(str(ed, `(buffer-line ${i})`).slice(2).trim());
+    expect(names[0]).toBe("..");
+    expect(names).toContain("marker.txt"); // the home folder is what is listed
+    expect(names).not.toContain("."); // … and the folder itself is not an entry
+    const parent = names.indexOf("..");
+    executeTlisp(ed, `(cursor-move ${parent} 0)`);
+    await ed.handleKey("d"); // through the key handler
+    expect(str(ed, `(buffer-line ${parent})`)).toBe("  .."); // no mark
+    expect(str(ed, "(buffer-text)")).not.toMatch(/^D /m);
+    await ed.handleKey("q");
+    expect(homeSnapshot()).toBe(before);
+  });
+
+  test("guard: an ORDINARY folder through a link and `..`: listed as the folder it is, and its entries are deleted as in any listing", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    symlinkSync(`${vault}/plain/sub`, `${vault}/d/link-plain`);
+    executeTlisp(ed, `(dired "${vault}/d/link-plain/..")`); // names vault/plain
+    expect(str(ed, "(buffer-current)")).toBe("*Dired*");
+    expect(existsSync(`${vault}/plain/f.txt`)).toBe(true);
     const rows = Number(str(ed, "(buffer-line-count)"));
     const names: string[] = [];
     for (let i = 0; i < rows; i++) {
@@ -309,15 +334,42 @@ describe("#376: dired — the rule cannot be reached through a link and `..`, an
       executeTlisp(ed, `(cursor-move ${i} 0)`);
       await ed.handleKey("d"); // mark, through the key handler
     }
-    expect(names.sort()).toEqual(["file.txt", "link-home/"]); // a link to a folder is listed with its slash
+    expect(names.sort()).toEqual(["f.txt", "sub/"]);
     await ed.handleKey("x");
     expect(str(ed, "(buffer-current)")).toBe("*Dired-Delete-Plan*");
     await ed.handleKey("y");
     yes(ed);
-    expect(existsSync(`${vault}/d/file.txt`)).toBe(false); // the ordinary file is gone
-    expect(existsSync(`${vault}/d/link-home`)).toBe(false); // the LINK is gone, not what it points to
-    expect(homeSnapshot()).toBe(before); // the home folder is as it was
+    expect(existsSync(`${vault}/plain/f.txt`)).toBe(false); // the entries are gone
+    expect(existsSync(`${vault}/plain/sub/p.txt`)).toBe(false);
+    expect(existsSync(`${vault}/plain`)).toBe(true); // the folder itself stays: it is not an entry
+    expect(homeSnapshot()).toBe(before); // and the home folder is as it was
     await ed.handleKey("q");
+  });
+});
+
+describe("#374 on top of #376: the path typed relative to the buffer's folder (grading of #374, test gap 3)", () => {
+  test("guard: delete-directory and delete-file with `link-home/..` typed from a buffer in another folder are refused; the same with an ordinary folder asks", { timeout: 30_000 }, async () => {
+    // The path is made absolute against the directory of the buffer FIRST
+    // (joined as typed: `..` stays), then the guard sees it.
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    executeTlisp(ed, `(find-file-open "${a}one.md")`);
+    expect(str(ed, "(buffer-filename)")).toBe(`${a}one.md`);
+    executeTlisp(ed, '(delete-directory "link-home/..")');
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(status(ed)).toContain("link-home/..");
+    executeTlisp(ed, '(delete-file "link-home/..")');
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(homeSnapshot()).toBe(before);
+    // the negative control: the same form, an ordinary folder — the guard does not refuse it
+    executeTlisp(ed, '(delete-directory "link-plain/..")');
+    expect(ed.getState().mode).toBe("mx");
+    expect(prompt(ed)).toContain("Recursively delete");
+    executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
+    executeTlisp(ed, '(editor-set-mode "normal")');
+    expect(homeSnapshot()).toBe(before);
   });
 });
 

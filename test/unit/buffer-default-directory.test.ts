@@ -519,7 +519,7 @@ describe("#374 on the current main — grading round 1: the rule reaches the two
 
   test("red first: a primitive that resolves a path WITHOUT folding `..`: file-canonical-path", async () => {
     mkdirSync(join(dirB, "nested"));
-    writeFileSync(join(dirB, "nested", "file.md"), "file\n");
+    writeFileSync(join(dirB, "file.md"), "file\n"); // what a/link/../file.md names: b/file.md
     symlinkSync(join(dirB, "nested"), join(dirA, "link"));
     const throughLink = dirA + "/link/../file.md"; // names b/file.md — joined as a string: path.join would fold it
     const ed = await createStartedEditor("");
@@ -527,21 +527,26 @@ describe("#374 on the current main — grading round 1: the rule reaches the two
     expect(str(ed, `(file-canonical-path "${dirA}/link")`)).toBe(join(dirB, "nested"));
     expect(str(ed, `(file-canonical-path "${dirA}/one.md")`)).toBe(join(dirA, "one.md"));
     expect(str(ed, `(file-canonical-path "${dirA}/no-such")`)).toBe(""); // nothing there: empty, as file-realpath
-    expect(str(ed, `(file-realpath "${throughLink}")`)).toBe(join(dirA, "file.md")); // what the old primitive does (the reason for the new one)
+    // What the old primitive does — the reason for the new one: it folds `..`
+    // by hand and answers ANOTHER file of the same name.
+    writeFileSync(join(dirA, "file.md"), "another file\n");
+    expect(str(ed, `(file-realpath "${throughLink}")`)).toBe(join(dirA, "file.md"));
+    expect(readFileSync(join(dirB, "file.md"), "utf8")).toBe("file\n");
   });
 
   test("red first: dired with no path, from a buffer whose file name goes through a link and `..`, lists the folder the name denotes", async () => {
     mkdirSync(join(dirB, "nested"));
-    writeFileSync(join(dirB, "nested", "file.md"), "file\n");
+    writeFileSync(join(dirB, "file.md"), "file\n");
     symlinkSync(join(dirB, "nested"), join(dirA, "link"));
     const ed = await createStartedEditor("");
-    open(ed, dirA + "/link/../file.md"); // the buffer's file is b/nested/file.md
+    open(ed, dirA + "/link/../file.md"); // the buffer's file is b/file.md
     expect(str(ed, "(buffer-text)")).toBe("file\n");
     executeTlisp(ed, "(dired)");
     expect(str(ed, "(buffer-current)")).toBe("*Dired*");
-    expect(str(ed, "(buffer-filename)")).toBe(join(dirB, "nested"));
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirB)); // the folder the name denotes, not a
     const listing = str(ed, "(buffer-text)");
     expect(listing).toContain("file.md");
+    expect(listing).toContain("nested/");
     expect(listing).not.toContain("one.md");
   });
 

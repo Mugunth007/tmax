@@ -133,33 +133,27 @@ rows (coach r7 finding 1). nil when DIR cannot be read."
 
 (defun dired (&optional path)
   "Open a directory listing (RFC-041 #360 phase 1).
-With PATH, list it; with a file visited, list the file's directory;
-otherwise list the process working directory. The target is
-CANONICALIZED (file-realpath): relative names resolve against the
-process cwd, trailing slashes and . / .. normalize, and / stays /
-(coach r7 finding 4 — a relative visited file used to derive \"/\").
+With PATH, list it — a relative PATH counts from the directory of the
+current buffer (#374). Without one, list the directory of the current
+buffer: the folder of its file (a bare file name lives in the process
+cwd), or the process working directory when the buffer has no file.
+The target is made canonical by the SYSTEM (file-canonical-path): a
+link is followed before `..` is taken, so a path that goes through a
+link and `..` lists the folder it names (file-realpath folds `..` by
+hand and listed another folder — #374). / stays /.
 The listing buffer is read-only with dired-mode active; q returns to
 the previous buffer."
   (interactive)
-  (let ((raw (or path (dired-initial-dir))))
-    (let ((dir (file-realpath raw)))
+  (let ((raw (if path
+               (funcall "file-expand-path" path (funcall "buffer-default-directory"))
+               (funcall "buffer-default-directory"))))
+    (let ((dir (file-canonical-path raw)))
       (if (or (string= dir "") (not (dired-real-directory-p dir)))
         (message (concat "dired: cannot read " raw))
         (progn
           (unless (string= (buffer-current) "*Dired*")
             (setq dired-return-buffer (buffer-current)))
           (dired-render dir))))))
-
-(defun dired-initial-dir ()
-  "The directory to list when no PATH was given: the visited file's
-directory — the process cwd when the filename has no slash (a bare
-name lives in the cwd; dired-dirname would say \"/\") — or the cwd."
-  (let ((fn (buffer-filename)))
-    (if fn
-      (if (string-contains-p "/" fn)
-        (dired-dirname fn)
-        (process-cwd))
-      (process-cwd))))
 
 (defun dired-real-directory-p (path)
   "t when PATH resolves and is a directory (following stat)."
@@ -171,12 +165,13 @@ name lives in the cwd; dired-dirname would say \"/\") — or the cwd."
 (defun dired-render (dir)
   "Build and install the listing for DIR in the *Dired* buffer.
 Returns t on success; on an unreadable directory the old listing is
-left intact and the failure is messaged (coach r7 finding 3). Marks do
+left intact and the failure is messaged (coach r7 finding 3). DIR is
+made canonical by file-canonical-path (#374: the system resolves it). Marks do
 not cross directories — but they are cleared only AFTER a different
 directory's listing installs (round 12 fix 2): a FAILED navigation
 keeps the listing, the D indicators, and the mark records exactly as
 they were."
-  (let ((real (file-realpath dir)))
+  (let ((real (file-canonical-path dir)))
     (if (or (string= real "") (not (dired-real-directory-p real)))
       (progn
         (message (concat "dired: cannot read " dir))
