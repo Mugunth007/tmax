@@ -326,7 +326,7 @@ describe("#369 — what the copy leaves behind", () => {
     expect(readdirSync(join(place, "the-copy")).sort()).toEqual(["abs-link.txt", "inner", "kept.txt", "link.txt", "note.txt"]);
   });
 
-  test("a copy that fails half-way leaves nothing: not its staging folder, not the parent folders it made", async () => {
+  test("a copy that fails half-way leaves nothing: neither what it made nor the parent folders it made", async () => {
     const root = tree();
     const src = join(root, "src");
     // A file the copy cannot read.
@@ -385,7 +385,7 @@ describe("#369 — after the last grade: a file in the way of a dot-dot, and a r
     expect(existsSync(join(root, "copy"))).toBe(false);
   });
 
-  test("a read-only source folder: the copy succeeds, and a refused copy leaves no staging folder behind", async () => {
+  test("a read-only source folder: the copy succeeds, and a refused copy leaves nothing behind", async () => {
     const root = tree();
     const src = join(root, "src");
     chmodSync(src, 0o555);
@@ -407,7 +407,7 @@ describe("#369 — after the last grade: a file in the way of a dot-dot, and a r
   });
 });
 
-describe("#369 — the last copy is published without a window, and keeps the source's mode", () => {
+describe("#369 — the copy keeps the source's mode, and a destination is judged by where it leads", () => {
   test("a destination that only LOOKS inside the source on paper is not refused: `src/link/../copy` is another folder", async () => {
     const root = tree();
     mkdirSync(join(root, "else", "deep"), { recursive: true });
@@ -438,7 +438,7 @@ describe("#369 — the last copy is published without a window, and keeps the so
     expect(existsSync(join(root, "newfolder", "note.txt"))).toBe(true);
   });
 
-  test("a plain file is published in one step: its copy is the file itself, with its mode", async () => {
+  test("a plain file is copied as a file of its own, with the source's mode", async () => {
     const root = tree();
     chmodSync(join(root, "outside.txt"), 0o640);
     const dest = join(root, "copy-of-outside.txt");

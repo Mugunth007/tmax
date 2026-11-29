@@ -11,45 +11,36 @@ it.
 
 | The issue asks | The rule |
 |---|---|
-| A recursive folder copy: the folder and everything inside arrives | `file-copy` copies a folder as a tree (`fs.cpSync`, recursive). |
+| A recursive folder copy: the folder and everything inside arrives | `file-copy` copies a folder as a tree, entry by entry. |
 | The destination rules stay: refuse a destination entry of that name, link or not; refuse a source changed after the prompt opened | Unchanged (`copy-file-do` and `dired-copy-accept`). |
-| Say what happens with a link inside the folder, and test it | A link INSIDE the folder is copied as a link and is not followed: no loop, and nothing outside the folder is pulled in. Its target text is copied as it is (as `cp -R` does). A link written with a relative target to something inside the folder leads to the COPY; a link written with an absolute target keeps naming the file it named (the original). |
+| Say what happens with a link inside the folder, and test it | A link INSIDE the folder is copied as a link and is not followed: no loop, and nothing outside the folder is pulled in. Its target text is copied as it is (as `cp -R` does). A link written with a relative target that stays inside the folder leads to the COPY; one written with an absolute target keeps naming the file it named (the original). |
 | Say what happens with a folder inside its own destination, and refuse it | A destination that is the source or inside it is refused: "the destination is inside the source". It is judged on the real paths, so a link on the way is seen. |
-| Tests for each case | `test/unit/copy-file-folder.test.ts`, and two primitive tests in `test/unit/file-primitives.test.ts`. |
+| Tests for each case | `test/unit/copy-file-folder.test.ts`, the tables of `test/unit/copy-file-classes.test.ts`, and two primitive tests in `test/unit/file-primitives.test.ts`. |
 
 More rules of the copy, taken because the issue left them open:
 
 - A source that is a link to a folder is copied as the folder it leads to
   (dired already says "copying follows the link").
-- A copy that fails half-way removes what it made, and only that (a link
-  of the user's that leads nowhere is not removed). The missing parent
-  folders of a FOLDER destination are made (a plain file still needs its
-  folder). The destination is written where its path really leads, read
-  component by component as the kernel reads it (a link is read before a
-  later `..`; its own last name is kept as written). A `..` after a
-  missing component or a link that leads nowhere is a path the kernel
-  answers with ENOENT: the copy fails and nothing is made.
-- The copy is made under a name of its own next to the destination and
-  published under the destination's name at the end, in a step that
-  fails when the name is taken (a file with `link`; a folder by claiming
-  the name with `mkdir`, then moving the copy over that claim). So a
-  failed copy removes only what it made, the primitive writes over no
-  existing destination — a plain file neither — and there is no moment
-  between a look and a move. The asynchronous path does the same.
+- The destination is read as the kernel reads it (ADR-0331, rule 5):
+  every component in order, a link followed before what comes after it,
+  `.` and `..` needing a folder, a missing, dead or unreadable component
+  told apart, and the last name not followed.
+- No entry is written over: every entry of the copy is made by a call
+  that refuses a taken name (ADR-0331, rule 6). A copy that fails removes
+  what it made and only that; what stays is named in an error.
 - The copy has the mode of its source (the root folder of a copied tree
   too). A destination written with a trailing slash asks for a folder: a
-  plain file is not copied there.
+  plain file is not copied there. The missing parent folders of a
+  folder destination are made; a plain file still needs its folder.
 - The inside-test is made on where the two paths really lead, never on
   the written characters (`src/link/../copy` is another folder when the
   link leads out of the source).
 - What a path NAMES follows the kernel, the rule of #376: a link is read
   before a later `..`, so `a/link/..` is the parent of the folder the
-  link leads to. The source is read that way; the destination is written
-  as it was given.
+  link leads to.
 - The three protected folders (`/`, `$HOME`, the working folder — by
   what the path names, as `delete-directory` judges it) are refused as a
-  SOURCE: "a protected folder is not copied". They could not be copied
-  before (a folder could not be copied at all); they still cannot.
+  SOURCE: "a protected folder is not copied".
 
 ## Completion criteria
 
@@ -82,10 +73,8 @@ More rules of the copy, taken because the issue left them open:
 - [ ] A destination whose path goes up through a missing or a dead
       component (`missing/../copy`, `dangling/../copy`) fails and makes
       nothing.
-- [ ] No staging name is left next to the destination; a copy that fails
-      half-way removes the parent folders it made; the primitive writes
-      over no existing destination (a file, a link to a folder); the
-      asynchronous path copies a folder and refuses a taken destination.
+- [ ] The asynchronous path copies a folder and refuses a taken
+      destination.
 - [ ] A destination that looks inside the source on paper only
       (`src/link/../copy`, the link leading out of the source) is copied.
 - [ ] A copied folder keeps the mode of its root; a copied file its mode.
@@ -95,6 +84,38 @@ More rules of the copy, taken because the issue left them open:
       says "inside the source") and still answers a plain `false` for a
       missing source.
 - [ ] In dired, `C` on a folder copies it and the listing shows the copy.
+- [ ] **The classes, each as one table** (`test/unit/copy-file-classes.test.ts`,
+      every row through the synchronous and the asynchronous way):
+  - [ ] *The path*: a folder, a link to a folder, a plain file, a link to
+        a plain file, a component that is not there, a link that leads
+        nowhere, a link loop and a folder that cannot be read, each with
+        the spellings that can follow it (`name`, `./name`, `../name`,
+        `.`, `..`); two slashes in a row; a trailing slash for a folder
+        and for a plain file; a name ending in a backslash; the root; the
+        source itself through `.`, and its parent through `..`. Nothing
+        that was there changes, and nothing is made when the copy is
+        refused.
+  - [ ] *Ownership*: a taken destination of each kind is refused by the
+        call that would make the copy, and so is one put there between
+        the look and the make; a file put at the name of a file of the
+        copy stays; a file put into a folder of the copy stays with its
+        folder; a parent folder replaced before the undo looks at it is
+        not removed; a final mode is not put on a replacement; the copy
+        makes only the calls that cannot write over a name.
+  - [ ] *Failure and modes*: root modes 0755, 0750, 0555 with 0755 and
+        0555 inside; file modes with the umask taking nothing; a folder
+        and a file the copy cannot read; a failure while a file is
+        written; a failure after a folder got its final read-only mode
+        and while the last one gets it; an identity that cannot be read
+        in the undo; a removal that fails; a file the copy could not
+        identify — each leaves nothing, or names what stayed.
+  - [ ] *Links*: a relative link to a file of the source from its root
+        and from a folder inside; an absolute link; a relative link to a
+        file outside; a link that leaves the source and comes back by its
+        name — the text is kept, and where it leads from the copy is as
+        ADR-0331 says.
+  - [ ] *The two instants* Bun gives no call for are pinned by name
+        (ADR-0331).
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).
