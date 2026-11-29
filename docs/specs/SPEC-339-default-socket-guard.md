@@ -152,6 +152,8 @@ file. From now on a run that has such a step fails and names the file.
 Done on 2026-11-29, on `3f636147` (rebased on main `541a5c11`): the full
 unit suite gave 6011 pass, 16 fail, 6028 tests across 377 files — the
 known set of #345 and nothing else. `tmax-use` gave 60 passed, 2 failed
-(#343, #344). The two runs of the suite before, on the code of round 7
-and once on this head, each had load failures besides the known set
-(a hook that timed out); every one of them passes alone.
+(#343, #344). Two earlier runs, on the code of round 7, had one failure more
+than the known set: the real-`lsof` test, which was right (the finding
+above about a long socket path). One run on this head, under a load of
+72, had three more: hooks of `server-observability.test.ts` that timed
+out; that file passes alone.
