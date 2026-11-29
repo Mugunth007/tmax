@@ -40,11 +40,30 @@ export function characterUnitsOf(text: string): string[] {
  *  always one class short; this lists what does not. Checked against the
  *  runtime's own segmenter by a random test in render-width-answers.)
  *  A buffer line never holds a line feed — lines are split at newlines. */
-function standsAlone(code: number): boolean {
+export function standsAlone(code: number): boolean {
   return (code < 0x300 && code !== 0x0a && code !== 0x0d)
     || (code >= 0x4e00 && code <= 0x9fff)
     || (code >= 0xac00 && code <= 0xd7a3)
     || (code >= 0xff01 && code <= 0xff60);
+}
+
+/**
+ * A code point of TEXT that MAY join a neighbour into one character — the
+ * complement of `standsAlone`, written as one regular expression so that a
+ * whole buffer can be asked in one pass (the word scans of the editing
+ * layer build their view of a text only when this finds something). CR, LF
+ * and every surrogate are in it: the first two join each other, a surrogate
+ * pair is never one code unit. `character-units.test.ts` holds the two to
+ * the same set, code point by code point.
+ */
+const MAY_JOIN = /[^\x00-\u02ff\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff60]|\r|\n/;
+
+/** Does TEXT hold a code point outside the list of those that never join?
+ *  When it does not, every code point of TEXT is one character and nothing
+ *  needs the segmenter. The question is conservative: Greek, Cyrillic, the
+ *  CJK punctuation (《 is U+300A) are not in the list and answer "yes". */
+export function hasJoiningCodePoint(text: string): boolean {
+  return MAY_JOIN.test(text);
 }
 
 /** The code point that ends at OFFSET in TEXT (its last code unit is at OFFSET - 1). */

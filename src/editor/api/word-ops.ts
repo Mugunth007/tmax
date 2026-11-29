@@ -43,7 +43,7 @@ import {
  * @returns true if character is alphanumeric or underscore
  */
 import { isWordChar, isWhitespace } from "./text-utils.ts";
-import { characterUnitsOf } from "../../core/character-units.ts";
+import { characterUnitsOf, hasJoiningCodePoint } from "../../core/character-units.ts";
 
 // #381: the scanners below read one UTF-16 code unit at a time. A character
 // can be several — a keycap (1 + its selector + its cap), a letter with a
@@ -55,33 +55,65 @@ import { characterUnitsOf } from "../../core/character-units.ts";
 // code unit is one character) is scanned as it is.
 type Scan = (text: string, line: number, column: number) => { line: number; column: number };
 
-/** Is TEXT plain ASCII — one code unit is one character? */
-const isPlain = (text: string): boolean => !/[^\x00-\x7f]/.test(text);
+interface LineView {
+  readonly view: string;
+  // The column where each character of the line starts; the last entry is the line's end.
+  readonly starts: number[];
+}
 
-function scanByCharacters(text: string, line: number, column: number, scan: Scan): { line: number; column: number } {
-  if (isPlain(text)) return scan(text, line, column);
-  const lines = text.split("\n");
-  const view: string[] = [];
-  // starts[n][k]: the column where character k of line n starts; its last entry is the line's end.
-  const starts: number[][] = [];
-  for (const lineText of lines) {
-    if (isPlain(lineText)) {
-      view.push(lineText);
-      starts.push(Array.from({ length: lineText.length + 1 }, (_, index) => index));
-      continue;
-    }
+/**
+ * The view of a line, by its text: every character one of its class (a
+ * letter for a word character, a blank for a blank, a dot for the rest).
+ * A line is segmented once and remembered — the scans are asked for the
+ * whole text on every w b e, and a buffer of a thousand lines must not be
+ * segmented again for each of them. Pure in the line's text, so one table
+ * serves every editor.
+ */
+const LINE_VIEWS = new Map<string, LineView>();
+const LINE_VIEWS_MAX = 20000;
+
+function viewOfLine(line: string): LineView {
+  const cached = LINE_VIEWS.get(line);
+  if (cached) return cached;
+  let made: LineView;
+  if (!hasJoiningCodePoint(line)) {
+    // One code point is one character here: the columns are the indexes.
+    const columns = new Array<number>(line.length + 1);
+    for (let index = 0; index <= line.length; index++) columns[index] = index;
+    made = { view: line, starts: columns };
+  } else {
     let seen = "";
     const columns: number[] = [];
     let at = 0;
-    for (const unit of characterUnitsOf(lineText)) {
+    for (const unit of characterUnitsOf(line)) {
       columns.push(at);
       const first = String.fromCodePoint(unit.codePointAt(0)!);
       seen += isWordChar(first) ? "a" : isWhitespace(first) ? " " : ".";
       at += unit.length;
     }
     columns.push(at);
-    view.push(seen);
-    starts.push(columns);
+    made = { view: seen, starts: columns };
+  }
+  if (LINE_VIEWS.size >= LINE_VIEWS_MAX) LINE_VIEWS.clear();
+  LINE_VIEWS.set(line, made);
+  return made;
+}
+
+function scanByCharacters(text: string, line: number, column: number, scan: Scan): { line: number; column: number } {
+  // Most texts need no view at all: one code point is one character when
+  // nothing in the text can join — plain ASCII, Latin under U+0300 (the
+  // precomposed accents), the CJK ideographs, the Hangul syllables and the
+  // fullwidth forms. Asked in one pass, before a line is split. Anything
+  // else takes the view below, line by line, each line once.
+  if (!hasJoiningCodePoint(text)) return scan(text, line, column);
+  const lines = text.split("\n");
+  const view: string[] = [];
+  // starts[n][k]: the column where character k of line n starts; its last entry is the line's end.
+  const starts: number[][] = [];
+  for (const lineText of lines) {
+    const lineView = viewOfLine(lineText);
+    view.push(lineView.view);
+    starts.push(lineView.starts);
   }
   const asked = Math.max(0, Math.min(column, lines[Math.max(0, line)]?.length ?? 0));
   // The character at the column asked for: a column inside a character is that character.

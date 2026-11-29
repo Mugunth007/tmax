@@ -13,6 +13,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   characterUnitsOf,
+  hasJoiningCodePoint,
+  standsAlone,
   columnAfterChars,
   columnBeforeChars,
   firstUnitOf,
@@ -114,6 +116,39 @@ describe("character units — the units of the order are one character each", ()
       }
       expect(unitStartOf(line, 1), name).toBe(1);
       expect(unitStartOf(line, 1 + unit.length), name).toBe(1 + unit.length);
+    }
+  });
+});
+
+describe("character units — the one-pass question and the walk agree on what may join", () => {
+  test("every code point of the basic plane: may join exactly when it does not stand alone", () => {
+    // hasJoiningCodePoint is one regular expression over a whole buffer; the
+    // unit walk asks standsAlone code point by code point. The two sets are
+    // held equal here so that the fast question can never say "nothing joins"
+    // where the walk would find a unit.
+    for (let code = 0; code <= 0xffff; code++) {
+      const text = String.fromCharCode(code);
+      expect(hasJoiningCodePoint(`a${text}a`), `U+${code.toString(16)}`).toBe(!standsAlone(code) || code === 0x0a || code === 0x0d);
+    }
+  });
+
+  test("a text where nothing joins: one code point is one character, and the runtime agrees", () => {
+    // Latin under U+0300 (é precomposed), the CJK ideographs, the Hangul syllables, the fullwidth forms.
+    const text = `abc 019 _~! caf${cp(0xe9)} \u00fc\u00f1 \u02a0\u02ff \u4e2d\ud55c\uae00 \uff01\uff5a\uff60`;
+    expect(hasJoiningCodePoint(text)).toBe(false);
+    expect(characterUnitsOf(text).every((unit) => unit.length === 1)).toBe(true);
+    expect(hasJoiningCodePoint("")).toBe(false);
+    // The question is CONSERVATIVE: a character that stands alone in the
+    // runtime but is not in the list (《 is U+300A) is asked for, and
+    // answered by the walk.
+    expect(hasJoiningCodePoint("\u300a")).toBe(true);
+    expect(characterUnitsOf("\u300a")).toEqual(["\u300a"]);
+    for (const joining of [`\u{1f600}`, `e${cp(0x301)}`, `a${cp(0x200d)}b`, "\u1100", "\u0915\u094d", "\r", "\n", `1${cp(0xfe0f)}${cp(0x20e3)}`]) {
+      expect(hasJoiningCodePoint(joining), JSON.stringify(joining)).toBe(true);
+      // CR alone, LF alone and a jamo alone are one code point AND one unit; they are in the
+      // list because they join a NEIGHBOUR (CR LF, jamo + jamo).
+      const joinsNeighbour = joining === "\r" || joining === "\n" || joining === "\u1100";
+      expect(characterUnitsOf(joining).some((unit) => unit.length !== 1) || joinsNeighbour, JSON.stringify(joining)).toBe(true);
     }
   });
 });
