@@ -302,3 +302,69 @@ describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
     expect(ro).toEqual({ type: "boolean", value: false });
   });
 });
+
+describe("#341 — the state a refusal leaves behind", () => {
+  /** Mode, cursor and text of the editor, as one string. */
+  const state = (ed: Editor): string =>
+    `${str(ed, "(editor-mode)")} ${str(ed, "(cursor-line)")}:${str(ed, "(cursor-column)")} ${JSON.stringify(text(ed))}`;
+
+  /** A row whose last keys are typed AFTER the refused operator (`typedAfter` is the number of keys the operator has). */
+  type RefusedRow = Row & { typedAfter?: number };
+
+  /** Keys that are refused on a read-only buffer: with a count, with a register, with a character typed after them. */
+  const REFUSED: RefusedRow[] = [
+    { name: "dd", keys: ["d", "d"] },
+    { name: "x", keys: ["x"] },
+    { name: "cw", keys: ["c", "w"] },
+    { name: "cw then a typed character", keys: ["c", "w", "Z"], typedAfter: 2 },
+    { name: "C", keys: ["C"] },
+    { name: "S", keys: ["S"] },
+    { name: "s", keys: ["s"] },
+    { name: "3D", keys: ["3", "D"] },
+    { name: "2J", keys: ["2", "J"] },
+    { name: "3~", keys: ["3", "~"] },
+    { name: "2>>", keys: ["2", ">", ">"] },
+    { name: "3r x", keys: ["3", "r", "x"] },
+    { name: "2cw", keys: ["2", "c", "w"] },
+    { name: "3p", keys: ["3", "p"], yankFirst: true },
+    { name: 'the register "a", then p', keys: ['"', "a", "p"], yankFirst: true },
+  ];
+
+  test("after a refused operator the editor is as one that never got the keys: text, mode and cursor; and the next command gets no count, no operator and no register from it", { timeout: 240_000 }, async () => {
+    for (const row of REFUSED) {
+      // Two editors: one gets the refused keys, the other none.
+      const refused = await editorFor(row, true);
+      const untouched = await editorFor(row, true);
+      const operator = row.keys.slice(0, row.typedAfter ?? row.keys.length);
+      for (const key of operator) await refused.handleKey(key);
+      expect(String(refused.getState().statusMessage ?? ""), row.name).toContain("read-only");
+      // A character typed after the operator is refused too (its own message may replace the first).
+      for (const key of row.keys.slice(operator.length)) await refused.handleKey(key);
+      expect(state(refused), `${row.name}: after the refused keys`).toBe(state(untouched));
+      // The count, the operator or the register belonged to the refused command: with the flag
+      // lifted, the next key (`x`) does what it does on the untouched editor.
+      executeTlisp(refused, "(buffer-set-read-only nil)");
+      executeTlisp(untouched, "(buffer-set-read-only nil)");
+      await refused.handleKey("x");
+      await untouched.handleKey("x");
+      expect(state(refused), `${row.name}: after x`).toBe(state(untouched));
+    }
+  });
+
+  test("R enters replace mode on a read-only buffer and stays there: every character typed is refused, and the text and the cursor are as they were", { timeout: 60_000 }, async () => {
+    // Measured. `cw`, `C`, `S` and `s` leave the editor in normal mode; `R` is the one
+    // operator that enters its mode before the first character is refused.
+    const ed = await createStartedEditor(TEXT);
+    executeTlisp(ed, "(cursor-move 0 1)");
+    executeTlisp(ed, "(buffer-set-read-only t)");
+    for (const key of ["R", "X", "Y", "Z"]) await ed.handleKey(key);
+    expect(text(ed)).toBe(TEXT);
+    expect(str(ed, "(cursor-line)")).toBe("0");
+    expect(str(ed, "(cursor-column)")).toBe("1");
+    expect(str(ed, "(editor-mode)")).toBe("replace");
+    // Nothing of the refused characters waits: with the flag lifted the next one replaces its own character only.
+    executeTlisp(ed, "(buffer-set-read-only nil)");
+    await ed.handleKey("Q");
+    expect(text(ed)).toBe("hQllo\nworld\nthird line here\n");
+  });
+});

@@ -46,6 +46,13 @@ then act on the wrong row.
 - [ ] A paste from a named register (`"a p`, `"a P`) is refused and leaves
       the unnamed register as it was; the prefix belongs to the refused
       command, so the next plain paste reads the unnamed register.
+- [ ] After a refused operator — with a count (`3D`, `2J`, `3~`, `2>>`,
+      `3r x`, `2cw`, `3p`), with a register (`"a p`), or with a character
+      typed after it (`cw`, then `Z`) — text, mode and cursor are those of
+      an editor that never got the keys, and the next command gets no
+      count, no operator and no register from it. `R` enters replace mode
+      and stays there; every character typed is refused, and text and
+      cursor are as they were.
 - [ ] The code that renders a generated buffer still works: it lifts the
       flag around its own write (`buffer-set-read-only nil`, write,
       `buffer-set-read-only t`), and `buffer-append-to` still writes
@@ -61,12 +68,14 @@ then act on the wrong row.
 
 - `:w` on a read-only buffer writes the file (measured: the file on disk
   was replaced by the buffer's text, and the status said "Saved"). The
-  issue scopes the fix to the operators. Whether `:w` should refuse is a
-  rule for the user: Emacs lets a read-only buffer be saved, Vim refuses
-  it without `!`.
+  issue scopes the fix to the operators. The user decided on 2026-11-29
+  (#388): `:w` refuses and `:w!` writes. That is #388's change, not this
+  one.
 - `R` enters replace mode, and every typed character is then refused —
   the same as `i`, which enters insert mode and has every typed
-  character refused.
+  character refused. `cw`, `C`, `S` and `s` leave the editor in normal
+  mode. Whether `R` should refuse and stay in normal mode too is a
+  question for the user, not decided here.
 - Found on the way: `Ctrl-v j d` and `Ctrl-v j c` change nothing on a
   writable buffer either.
 - Asked too: the five dired writer primitives (`dired-insert-lines`,
