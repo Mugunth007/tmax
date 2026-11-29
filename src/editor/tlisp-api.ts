@@ -83,6 +83,7 @@ import { createShellOps } from "./api/shell-ops.ts";
 import { TerminalManager } from "../core/terminal-manager.ts";
 import { createComintOps, ComintManager } from "./api/comint-ops.ts";
 import { createSnippetOps, SnippetManager } from "./api/snippet-ops.ts";
+import { reportCallbackResult } from "./error-report.ts";
 
 /** #308 (valve r2): signal name → the PLATFORM's number (macOS
  *  SIGUSR1 is 30, Linux 10 — a hardcoded table lied per-platform)
@@ -180,7 +181,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
           // the start bumping the revision once).
           ctx.evalTlisp?.("(condition-case nil (require-module fikra/transient) (error () nil))");
           if (transientTimer) return Either.right(createNil()); // already running
-          transientTimer = setInterval(() => { ctx.evalTlisp?.(tickExpr); }, 200);
+          transientTimer = setInterval(() => { reportCallbackResult(ctx.reportCallbackError, ctx.evalTlisp?.(tickExpr)); }, 200);
           return Either.right(createNil());
         });
         ops.set("editor-time-now", (): Either<AppError, TLispValue> =>
@@ -1819,12 +1820,17 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
                 const expr = `(${name} ${pid} (hex-decode "${hex}"))`;
                 filterChain = filterChain
                   .then(() => ctx.evalTlisp!(expr))
-                  // RFC-043, Phase 1: an error of the filter that T-Lisp did
-                  // not handle is a callback error. It goes to `*Messages*`.
-                  .then((filterResult) => {
-                    if (Either.isLeft(filterResult)) ctx.reportCallbackError?.(filterResult.left);
-                  })
+                  // RFC-043, Phase 1, item 9: an error of the filter that T-Lisp
+                  // did not handle goes to `*Messages*`, through the one door of
+                  // the callbacks.
+                  .then((filterResult) => reportCallbackResult(ctx.reportCallbackError, filterResult))
                   .catch((e: unknown) => {
+                    // A filter that rejects is a callback error too.
+                    reportCallbackResult(ctx.reportCallbackError, Either.left({
+                      type: "EvalError",
+                      variant: "RuntimeError",
+                      message: e instanceof Error ? e.message : String(e),
+                    }));
                     ctx.logProgram?.('process', {
                       level: 'error',
                       text: `filter eval failed: ${e instanceof Error ? e.message : String(e)}`,
@@ -1907,7 +1913,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
               });
               if (sentinelName && ctx.evalTlisp) {
                 const sentinelResult = ctx.evalTlisp(`(${sentinelName} ${pid} ${exitCode})`);
-                if (Either.isLeft(sentinelResult)) ctx.reportCallbackError?.(sentinelResult.left);
+                reportCallbackResult(ctx.reportCallbackError, sentinelResult);
               }
               processTable.delete(pid);
               await drainPromise;
@@ -2064,7 +2070,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
                     // their escaped quotes to the T-Lisp reader (the #224
                     // process-output class; hex chars are reader-safe).
                     const hex = Buffer.from(chunk, 'utf8').toString('hex');
-                    ctx.evalTlisp(`(${filterFn} ${requestId} "${hex}")`);
+                    reportCallbackResult(ctx.reportCallbackError, ctx.evalTlisp(`(${filterFn} ${requestId} "${hex}")`));
                   }
                 }
               }
@@ -2072,7 +2078,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
               if (ctx.evalTlisp) {
                 const headersStr = JSON.stringify(responseHeaders);
                 const hexH = Buffer.from(headersStr, 'utf8').toString('hex');
-                ctx.evalTlisp(`(fikra-http-complete ${requestId} ${status} "${hexH}")`);
+                reportCallbackResult(ctx.reportCallbackError, ctx.evalTlisp(`(fikra-http-complete ${requestId} ${status} "${hexH}")`));
               }
             } catch (e) {
               if (ctx.evalTlisp) {
@@ -2081,7 +2087,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
                 // ECONNREFUSED: …" (the bare message told nothing about a
                 // whole class of failures).
                 const hexE = Buffer.from(e instanceof Error ? `${e.name}: ${e.message}` : String(e), 'utf8').toString('hex');
-                ctx.evalTlisp(`(fikra-http-complete ${requestId} 0 "${hexE}")`);
+                reportCallbackResult(ctx.reportCallbackError, ctx.evalTlisp(`(fikra-http-complete ${requestId} 0 "${hexE}")`));
               }
             } finally {
               inFlight.delete(requestId);
@@ -2117,6 +2123,7 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
       factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> => {
         return createConfirmationOps({
           evalTlisp: (code: string) => ctx.evalTlisp!(code),
+          reportCallbackError: (error) => ctx.reportCallbackError?.(error),
         });
       },
     },

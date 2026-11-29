@@ -10,6 +10,19 @@ import type { DebugState } from "../tlisp/debug-state.ts";
 import type { EvaluationScope } from "../tlisp/evaluation-scope.ts";
 import type { TLispValue } from "../tlisp/types.ts";
 
+/**
+ * Report the result of T-Lisp that a callback ran, when T-Lisp did not
+ * handle its error (RFC-043, Phase 1, item 9). This is the one door for the
+ * callbacks that start on their own: a process filter, a sentinel, the
+ * callbacks of an HTTP request, a confirmation handler and a timer tick.
+ * @param report - `reportCallbackError` of the editor context, when there is one
+ * @param result - What the evaluation of the callback returned
+ */
+export const reportCallbackResult = (report: ((error: EvalError) => void) | undefined, result: unknown): void => {
+  const outcome = result as { _tag?: string; left?: EvalError } | null | undefined;
+  if (outcome && outcome._tag === "Left" && outcome.left) report?.(outcome.left);
+};
+
 /** What the reporting function needs from the editor. */
 export interface ErrorReportDeps {
   /** The debug state: it keeps the latest report of each owner and its count. */
@@ -31,6 +44,8 @@ export interface ErrorReportDeps {
  */
 export class ErrorReporter {
   private readonly deps: ErrorReportDeps;
+  /** The message of the latest error of a callback. The same message in a row is written once. */
+  private lastCallbackMessage: string | null = null;
 
   constructor(deps: ErrorReportDeps) {
     this.deps = deps;
@@ -50,6 +65,11 @@ export class ErrorReporter {
   report(error: EvalError, scope: EvaluationScope): void {
     if (scope.origin === "eval") return;
     if (scope.origin === "callback") {
+      // A filter runs for each piece of output and a timer for each tick. One
+      // failing callback would fill `*Messages*`, so the same message in a
+      // row is written once.
+      if (error.message === this.lastCallbackMessage) return;
+      this.lastCallbackMessage = error.message;
       this.deps.logMessage(error.message);
       return;
     }

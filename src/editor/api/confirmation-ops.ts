@@ -5,6 +5,8 @@
  */
 
 import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
+import type { EvalError } from "../../error/types.ts";
+import { reportCallbackResult } from "../error-report.ts";
 import { createString, createNumber, createList, createNil, createBoolean } from "../../tlisp/values.ts";
 import { Either } from "../../utils/task-either.ts";
 import { validateArgsCount, validateArgType } from "../../utils/validation.ts";
@@ -14,6 +16,8 @@ import { confirmationService, type ConfirmationDecision } from "./confirmation-s
 export interface ConfirmationOpsDeps {
   /** Runs a T-Lisp expression string (e.g. `(handler-fn id "detail")`). */
   evalTlisp: (code: string) => unknown;
+  /** Reports an error of a handler that T-Lisp did not handle (RFC-043, Phase 1, item 9). */
+  reportCallbackError?: (error: EvalError) => void;
 }
 
 const DECISIONS: ConfirmationDecision[] = ["allow", "reject", "always"];
@@ -36,7 +40,7 @@ export function createConfirmationOps(deps: ConfirmationOpsDeps): Map<string, TL
     if (Either.isLeft(fnE)) return Either.left(fnE.left);
     const fnName = fnE.right;
     confirmationService.registerHandler(sourceE.right, (id, detail, kind, scope) => {
-      deps.evalTlisp(`(${fnName} ${id} ${JSON.stringify(detail)} ${JSON.stringify(kind)} ${JSON.stringify(scope)})`);
+      reportCallbackResult(deps.reportCallbackError, deps.evalTlisp(`(${fnName} ${id} ${JSON.stringify(detail)} ${JSON.stringify(kind)} ${JSON.stringify(scope)})`));
     });
     return Either.right(createNil());
   });
