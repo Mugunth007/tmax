@@ -34,35 +34,41 @@ moved past the marker. The marker itself is never coloured.
 
 ## Completion criteria
 
-- [ ] The block sits on the cursor's character in a scrolled row: for a
+- [x] The block sits on the cursor's character in a scrolled row: for a
       cursor at the first scrolled column, in the middle, and on the last
       character; with and without a gutter; with and without the `»`
       marker.
-- [ ] The same with a highlight that crosses the cut, given as an
+- [x] The same with a highlight that crosses the cut, given as an
       explicit span: the block is on the cursor's character, the colour
       covers the shown highlighted characters and not the marker, and no
       colour code is printed as text.
-- [ ] A highlight that lies before the cut, or ends exactly at it,
+- [x] A highlight that lies before the cut, or ends exactly at it,
       leaves no colour in the row; one that starts at the cut colours the
       shown characters from the first; in a row with a wide character
       before the cut the colour sits on its own characters; one that goes
       on past the right edge colours the shown characters and not the `»`.
-- [ ] The hardware cursor (`getCursorScreenOffset`) is on the same cell
+- [x] The hardware cursor (`getCursorScreenOffset`) is on the same cell
       as the block.
-- [ ] An unscrolled row is as before (no marker, the block on the
+- [x] An unscrolled row is as before (no marker, the block on the
       cursor's cell).
-- [ ] A cut inside a wide character: the row starts after it, and the
+- [x] A cut inside a wide character: the row starts after it, and the
       block is on the cursor's character (the cursor after the wide
       character; on it; the cut at its first cell). A cut at a combining
       mark drops the base with it.
-- [ ] A narrow screen, where the scrolled row ends with `»`: the block is
+- [x] A narrow screen, where the scrolled row ends with `»`: the block is
       on the cursor's character while it is shown, and on the `»` when
       the cursor lies past the right edge.
-- [ ] In a split screen the focused pane is scrolled like a single window:
+- [x] In a split screen the focused pane is scrolled like a single window:
       its block is on the cursor's character.
-- [ ] Typecheck passes for the four projects.
-- [ ] Full unit suite: the failures are exactly the known set of #345
+- [x] Typecheck passes for the four projects.
+- [x] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).
+
+Done on 2026-11-29: the full unit suite on `413ae270` gave 5922 pass,
+16 fail, the known set of #345 and nothing else. `tmax-use` gave 57
+passed, 5 failed: the two known ones (#343, #344); `vim-parity-motions`
+and `which-key`, which pass alone (load); and `embedded-save`, which
+fails on main too (before this change).
 
 ## Tests
 
