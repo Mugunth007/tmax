@@ -46,12 +46,6 @@ function blockCell(row: string): { cell: number; char: string } {
   return { cell: cells(stripAnsi(row.slice(0, m.index))), char: m[1]! };
 }
 
-/** Does the row carry a highlight (a colour code that is not the cursor's)? */
-function hasHighlight(row: string): boolean {
-  const others = row.replace(/\x1b\[[0-9;]*48;5;231[0-9;]*m/g, "").match(/\x1b\[3[0-9;]*m/g);
-  return others !== null && others.length > 0;
-}
-
 describe("#382 — the block cursor in a row the editor has scrolled", () => {
   // The case of the issue: a line of 40 x, the cursor at column 25, the row scrolled by 10.
   const LINE = "x".repeat(40);
@@ -88,6 +82,7 @@ describe("#382 — the block cursor in a row the editor has scrolled", () => {
     expect(stripped.startsWith("«")).toBe(true);
     expect(stripped.includes("»")).toBe(false);
     expect(blockCell(row)).toEqual({ cell: 1, char: "x" });
+    expect(getCursorScreenOffset(state, 5, 80).col).toBe(1);
   });
 
   test("the cursor at the very first scrolled column: the block is on the first character after «", () => {
@@ -108,24 +103,42 @@ describe("#382 — the block cursor in a row the editor has scrolled", () => {
 });
 
 describe("#382 — the same with a highlight", () => {
-  test("a highlighted markdown row, scrolled: the block is on the cursor's character and no colour code is printed as text", () => {
-    // A list marker is highlighted in markdown; the cursor is on a character of the text after it.
-    const line = "- " + "word ".repeat(9).trimEnd();
+  const CYAN = { fg: "cyan" } as const;
+
+  test("a highlighted row, scrolled, with the highlight crossing the cut: the block is on the cursor's character and no colour code is printed as text", () => {
+    // Columns 0-11 are highlighted ("ab word word"); the cut is at column 4; the cursor is on
+    // column 12, the blank right after the highlight (cells of the row: `«` 0, then column 4 at 1).
+    const line = "ab word word word word";
     const state = makeState(line, { line: 0, column: 12 }, 4, false);
-    state.currentFilename = "note.md";
-    const rows = renderBufferLines(state, 80, 5);
+    const rows = renderBufferLines(state, 80, 5, [[{ start: 0, end: 12, style: CYAN }]]);
     const row = rows[0]!;
     const stripped = stripAnsi(row);
     expect(stripped.startsWith("«")).toBe(true);
-    expect(hasHighlight(row)).toBe(true);
-    // Column 12 of the line is its 13th character: in the scrolled row it is at 1 + (12 - 4).
+    expect(stripped.includes("»")).toBe(false);
+    // The highlight is really there: a colour code opens the run of the retained highlighted characters —
+    // the marker and columns 4 to 11 — and that run ends right where the block cursor is painted.
+    const run = /\x1b\[(3[0-9;]*)m([^\x1b]+)\x1b\[0m/.exec(row);
+    expect(run, "a coloured run").not.toBeNull();
+    expect(run![2]).toBe("«" + line.slice(4, 12));
+    // The block is on the cursor's character: column 12 is the 9th cell of the content (the `«` is cell 0).
     const block = blockCell(row);
-    expect(block.cell).toBe(1 + (12 - 4));
+    expect(block).toEqual({ cell: 9, char: " " });
     expect(block.char).toBe(line[12]!);
-    expect(stripped.slice(1, block.cell)).toBe(line.slice(4, 12));
     // No escape sequence was printed as text.
     expect(stripped.includes("[3") || stripped.includes("[4")).toBe(false);
     expect(getCursorScreenOffset(state, 5, 80).col).toBe(block.cell);
+    // Without the highlight the same row puts the block on the same cell: the highlight changes nothing for the cursor.
+    const plain = renderBufferLines(state, 80, 5)[0]!;
+    expect(blockCell(plain)).toEqual(block);
+  });
+
+  test("a highlight that lies wholly before the cut leaves no colour code in the scrolled row", () => {
+    const line = "ab word word word word";
+    const state = makeState(line, { line: 0, column: 12 }, 4, false);
+    const row = renderBufferLines(state, 80, 5, [[{ start: 0, end: 3, style: CYAN }]])[0]!;
+    const rowWithoutTheCursor = row.replace(/\x1b\[38;5;16m\x1b\[48;5;231m[^\x1b]*\x1b\[0m/, "");
+    expect(/\x1b\[3[0-9;]*m/.test(rowWithoutTheCursor)).toBe(false);
+    expect(blockCell(row)).toEqual({ cell: 9, char: " " });
   });
 });
 
@@ -226,6 +239,8 @@ describe("#382 — a scrolled row with the » marker, and in a split screen", ()
     expect(block.char).toBe("x");
     // The cursor's character is the third of the content: cell 3 (the `«` is cell 0).
     expect(block.cell).toBe(3);
+    // (The hardware cursor is placed for a single window only: in a split screen the client adds
+    // the pane's place on the screen, as before. The block is what this test can check here.)
   });
 });
 

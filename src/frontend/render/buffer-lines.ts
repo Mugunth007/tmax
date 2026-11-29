@@ -724,7 +724,11 @@ function renderSingleWindow(
           : (sw <= cw - 1 ? sliced + " ".repeat(cw - 1 - sw) : sliceToVisualWidth(sliced, cw - 1));
         const display = "\u00AB" + truncated;
         const clamped = clampSpans(displaySpans, rawLine.length);
-        const offset = viewportLeft;
+        // The spans are shifted by the scroll, and by one more for the `«`
+        // the row starts with: without it the marker wore the colour of the
+        // first shown character and the last shown character lost its own
+        // (#382: the marker's cell was not counted here either).
+        const offset = viewportLeft - 1;
         const shifted = clamped
           .map(s => ({ ...s, start: s.start - offset, end: s.end - offset }))
           .filter(s => s.end > 0 && s.start < display.length)

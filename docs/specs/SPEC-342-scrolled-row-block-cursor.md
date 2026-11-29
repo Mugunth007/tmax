@@ -24,14 +24,21 @@ asked for. The cursor's cell was counted from the asked cut, and the block
 sat one character right of the cursor's (`retainedScroll` counts from
 where the row really starts).
 
+A third, in the branch with a highlight: the highlight spans of a
+scrolled row were shifted by the scroll only, not by the `«` the row
+starts with — the marker wore the colour of the first shown character,
+and the last shown character lost its own. They are shifted by one more.
+
 ## Completion criteria
 
 - [ ] The block sits on the cursor's character in a scrolled row: for a
       cursor at the first scrolled column, in the middle, and on the last
       character; with and without a gutter; with and without the `»`
       marker.
-- [ ] The same with a highlight: the block is on the cursor's character,
-      and no colour code is printed as text.
+- [ ] The same with a highlight that crosses the cut, given as an
+      explicit span: the block is on the cursor's character, the colour
+      covers the marker and the shown highlighted characters, and no
+      colour code is printed as text.
 - [ ] The hardware cursor (`getCursorScreenOffset`) is on the same cell
       as the block.
 - [ ] An unscrolled row is as before (no marker, the block on the
@@ -51,8 +58,7 @@ where the row really starts).
 
 ## Tests
 
-`test/unit/scrolled-row-block-cursor.test.ts` (18 tests). On main 17 fail,
-each by one cell or one character.
+`test/unit/scrolled-row-block-cursor.test.ts` (20 tests).
 
 This is a plain bug fix inside the rule of ADR-0323 (the painted block
 cursor and the hardware cursor walk visual widths): no new ADR.
