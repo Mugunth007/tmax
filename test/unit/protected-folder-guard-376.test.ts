@@ -91,6 +91,8 @@ function homeSnapshot(): string {
   return walk(home, 1).join("\n");
 }
 const HOME_BEFORE = "keep/\n  deep.txt d\nmarker.txt m\nsub/\n  inner.txt i";
+/** What the private HOME holds before every test. */
+const HOME_FILES: readonly (readonly [string, string])[] = [["marker.txt", "m\n"], ["sub/inner.txt", "i\n"], ["keep/deep.txt", "d\n"]];
 
 beforeAll(() => {
   root = mkdtempSync(`${tmpdir()}/tmax-guard-376-`);
@@ -101,7 +103,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   rmSync(home, { recursive: true, force: true });
-  for (const [name, content] of [["marker.txt", "m\n"], ["sub/inner.txt", "i\n"], ["keep/deep.txt", "d\n"]]) {
+  for (const [name, content] of HOME_FILES) {
     mkdirSync(`${home}/${name}`.slice(0, `${home}/${name}`.lastIndexOf("/")), { recursive: true });
     writeFileSync(`${home}/${name}`, content);
   }
