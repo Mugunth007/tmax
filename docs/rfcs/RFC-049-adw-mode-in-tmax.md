@@ -706,3 +706,17 @@ Grade of round 1: 7/10.
 | 1 | §6.3 said the poll runs while a buffer of the mode is shown; §6.4 stopped the timer when `q` kills the last buffer. A buffer left open and hidden kept its timer | medium | a rule of life and death stated stronger than the mechanism holds | One rule in every place: the timer runs while follow is on and a buffer of the mode is open. It stops when follow is turned off and when `q` kills the last buffer. A buffer left open another way keeps its timer, and §6.3 says so in a paragraph of its own. Changed: §0, §5.1 (L3), §5.2 (D1), the diagram of §6.1, §6.2 (how the mode is closed, and what leaving does not cover), §6.3, §6.4 (L3 and the idle cost), M6, Question 4, the check of phase 2. The idle cost no longer says that the code unloads |
 | 2 | §2.2 gave `10/10` for `round-1.grade` of the folder `341`; its first line says `7/10` | low | a number given to the wrong item | Each file has its own grade in that row. A second member, found by the coach: the header of the example of §6.2 counted three runs and four done above five rows that show two and one. The header now counts the rows |
 | 3 | §6.3 offered the way D, by which the program can start an editor or write into the window that was active | low | an alternative that can harm the editor, offered without its condition | D is refused until RFC-047 §4.1 and §4.8 exist, and the two are named. Other members of the class, found by the coach: C is usable only after the two defects of #329 are fixed (§6.3 and Question 4); Question 5 (b) keeps the four rules of §6.5; Question 6 (b) and (c) and phase 5 need the window policy of RFC-047 first; Question 11 (c) loads the T-Lisp of a project only with the consent of the user; Question 10 (b) says why its reader is fragile |
+
+Reviewed by: codex (round 2, on commit `73497728`)
+
+The plan of this round was smaller: 20 claims, each with line ranges, and the rule to read no whole file. It had 10 claims on the text that changed after round 1 (C1 to C10), 8 on the code (T1 to T8 of round 1: the special buffers and the fikra chat) and 2 on the files outside this worktree (I1, I2). The reviewer used 36,074 tokens. It confirmed 17 claims. It marked 3 wrong (C7, C8, C9): each was an error of the wording of the plan, not of the RFC. The plan said "the last sentence" where the RFC has one more sentence (C7, C9), and "names" where the option refers to a section that names the thing (C8). It did not check T1 (the ranges of the plan stopped before the end of the keymap) and T5 (an output was truncated). It ran no test.
+
+Grade of round 2: 9/10.
+
+| # | Finding of round 2 | Severity | What changed |
+|---|---|---|---|
+| 1 | The plan called a sentence the last of §6.3; one more follows | low | Nothing in the RFC. The finding is on the plan |
+| 2 | The plan said Question 4 (b) names the two defects; the option refers to them and §6.3 names them | low | Nothing in the RFC. The finding is on the plan |
+| 3 | The plan said §6.4 ends with the idle cost; one sentence on the client follows | low | Nothing in the RFC. The finding is on the plan |
+
+**What this grade covers.** Round 2 checked one third of the claims on the code. The claims on the timer, the files, the server, the terminal client, the major modes and the pipeline (T9 to T26 of round 1) and three on the files outside this worktree (I3 to I5) were not checked by anyone at this point. So rounds 3 and 4 were run on purpose, to check them. The grade of the last round stands with the record of what each round checked.
