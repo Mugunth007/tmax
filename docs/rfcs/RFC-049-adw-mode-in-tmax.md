@@ -678,7 +678,7 @@ Each question gives its options. The recommendation is marked "proposed". None i
 - The questions the user asked on 2026-11-29 are the words of the order (§2.1). No file shows them.
 - I did not measure that the client renders at each poll (§3.2). It comes from four lines of code and one comment in a test.
 - I did not list every folder of `tmax.wt-rundown/GRADE`. Of the three folders of §2.2 I listed the verdict files and the coach files, and I read the lines that start with `GRADE:`. I read no verdict and no coach document.
-- I did not read the branch `issue-329`. What §3.2 says of it is the comment on the issue and the output of `git branch -a --contains`.
+- I did not read the branch `issue-329`. What §3.2 says of it is the comment on the issue and the output of `git branch -a --contains`. The reviewer could not reach GitHub in its sandbox, so nobody but the author read the state and the comment of #329 and the title of #388.
 - I did not read `fikra/thread.tlisp`, `fikra/approvals.tlisp` and `fikra/checkpoint.tlisp` beyond the lines cited.
 - I did not read how the client draws several windows. §3.4 describes the rows the client writes and the split primitives.
 - I did not check that `buffer-append-to` and the other primitives that write into a buffer that is not the current one work from a callback in a daemon with a window attached. Risk 3 and its test are the first work of phase 1.
@@ -733,3 +733,14 @@ Grade of round 3: 8/10.
 |---|---|---|---|---|
 | 1 | §6.4 asked for a test that counts the timers of the editor after `q`: zero. The timer of fikra can run on its own, so that count is not the mode's to make | medium | a check that counts more than its subject, or that names no place where it is observed | Every check and measure says what it counts and where: the timer of the mode, watched at its starts and stops (the row L3 of §6.4, M3, M6, phase 2). The idle cost says "of the mode". Other members, found by the coach: the bytes of a refresh (the row L2, M4), the reads of a tick (M7), and M11, which now speaks of the rows of the mode and of a refresh that had begun |
 | 2 | §3.2 said a changed buffer is on screen "at most 200 ms later". The poll waits for the answer of the daemon, and does not ask while the client reconnects | low | a time stated as a bound where one step has no fixed time | The 200 ms is a rate of polling, not a bound (§3.2, §6.4). M9 is a target, measured with the client connected and a daemon that answers at once, and it counts the whole time. Other members, found by the coach: the check of phase 2 and risk 11 |
+
+Reviewed by: codex (round 4, on commit `7221a854`)
+
+The plan had 16 claims: two on the text that changed after round 3 and on the record (C12, C13), the three that round 3 left unchecked (T1, T9, T16), eight on the code (T19 to T26 of round 1: the buffers, the terminal, the layout, the pipeline, fikra, seven searches, #329, the folders of the project) and three on the files outside this worktree (I3 to I5). The reviewer used 50,549 tokens. It confirmed 13. It checked one in part (T22: the ranges of the plan did not show the arguments that the test stage hands to `bun`). It could not check two, because GitHub was not reachable from its sandbox: the state and the comment of #329 (T25), and the title of #388 (I3). The author had read both with `gh` on 2026-11-29, before the first review; that is the author's reading, not the reviewer's. It ran no test.
+
+Grade of round 4: 10/10. No finding.
+
+| What round 4 left | Where it goes |
+|---|---|
+| the arguments of `bun` in the test stage (one line of T22) | the plan of round 5 |
+| #329 and #388, which the reviewer cannot reach | named in §8.5. The author's reading stands alone |
