@@ -91,6 +91,57 @@ describe("RFC-043 phase 1: an owner that goes away", () => {
   });
 });
 
+describe("RFC-043 phase 1: a revision is kept as long as a report refers to it", () => {
+  /** The handle of the failure location of the latest report of an owner. */
+  const failureHandle = (editor: Editor, owner: string): string =>
+    text(map(map(executeTlisp(editor, `(debugger-last-report "${owner}")`)).get("failure")).get("revision"));
+
+  /** Run source that fails, for an owner. The source is a revision of its own. */
+  const run = (editor: Editor, owner: string, source: string): Promise<void> =>
+    runInScope({ origin: "command", owner }, () => editor.executeCommandAsync(source)).catch(() => undefined) as Promise<void>;
+
+  test("the revision of a report that another report replaced is released", async () => {
+    // Item 6: "That text is kept as long as a function, a diagnostic or a report refers to the revision."
+    const editor = await createStartedEditor();
+    const first = "(defun fails-a (x) (car x)) (fails-a 1)";
+    const second = "(defun fails-b (x) (cdr x)) (fails-b 1)";
+    await run(editor, "frame-1", first);
+    const handleOfFirst = failureHandle(editor, "frame-1");
+    expect(executeTlisp(editor, `(debugger-revision-text "${handleOfFirst}")`).value).toBe(first);
+
+    await run(editor, "frame-1", second);
+    const handleOfSecond = failureHandle(editor, "frame-1");
+    expect(handleOfSecond).not.toBe(handleOfFirst);
+    expect(executeTlisp(editor, `(debugger-revision-text "${handleOfSecond}")`).value).toBe(second);
+    expect(executeTlisp(editor, `(debugger-revision-text "${handleOfFirst}")`).type).toBe("nil");
+  });
+
+  test("the same error keeps its revision: a report that counts does not release it", async () => {
+    const editor = await createStartedEditor();
+    const source = "(defun fails-c (x) (car x)) (fails-c 1)";
+    await run(editor, "frame-1", source);
+    const handle = failureHandle(editor, "frame-1");
+    await run(editor, "frame-1", source);
+    expect(failureHandle(editor, "frame-1")).toBe(handle);
+    expect(executeTlisp(editor, `(debugger-revision-text "${handle}")`).value).toBe(source);
+  });
+
+  test("a revision that the report of another owner still names is kept", async () => {
+    const editor = await createStartedEditor();
+    const source = "(defun fails-d (x) (car x)) (fails-d 1)";
+    await run(editor, "frame-1", source);
+    await run(editor, "frame-2", source);
+    const handle = failureHandle(editor, "frame-1");
+    expect(failureHandle(editor, "frame-2")).toBe(handle);
+
+    editor.getInterpreter().getDebugState().forgetOwner("frame-1");
+    expect(executeTlisp(editor, `(debugger-revision-text "${handle}")`).value).toBe(source);
+
+    editor.getInterpreter().getDebugState().forgetOwner("frame-2");
+    expect(executeTlisp(editor, `(debugger-revision-text "${handle}")`).type).toBe("nil");
+  });
+});
+
 describe("RFC-043 phase 1: the frame that runs a command", () => {
   test("debugger-frame-id is the frame of the scope inside a command, and nil outside any scope", async () => {
     // M-x debugger-last-error uses it to open the report of its own frame.

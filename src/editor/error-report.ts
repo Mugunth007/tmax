@@ -7,6 +7,7 @@
 import type { EvalError } from "../error/types.ts";
 import { reportToTlisp, reportIdentity } from "../tlisp/debug-report.ts";
 import type { DebugState } from "../tlisp/debug-state.ts";
+import type { SourceRevision } from "../tlisp/source-identity.ts";
 import type { EvaluationScope } from "../tlisp/evaluation-scope.ts";
 import type { TLispValue } from "../tlisp/types.ts";
 
@@ -80,7 +81,14 @@ export class ErrorReporter {
     const identity = reportIdentity(snapshot);
     // The same error in a row counts up. Another error starts a new report.
     const count = debugState.countOfOwnerReport(scope.owner, identity) + 1;
-    debugState.recordOwnerReport(scope.owner, identity, reportToTlisp(snapshot, scope.owner, count, (revision) => debugState.handleOfRevision(revision)));
+    // Every revision the report names is retained, and only those: a handle is
+    // taken for a revision when the report names it.
+    const named: SourceRevision[] = [];
+    const handleOf = (revision: SourceRevision): string => {
+      if (!named.includes(revision)) named.push(revision);
+      return debugState.handleOfRevision(revision);
+    };
+    debugState.recordOwnerReport(scope.owner, identity, reportToTlisp(snapshot, scope.owner, count, handleOf), named);
     this.deps.callDebuggerHook(debugState.getLastOwnerReport(scope.owner) as TLispValue);
   }
 }

@@ -1,5 +1,6 @@
 (defmodule editor/commands/debugger
   (export debugger-on-error debugger-last-error debugger-short-value
+          debugger-owner-gone debugger-owner-count
           backtrace-next backtrace-prev backtrace-enter backtrace-toggle backtrace-quit)
 
 ;; debugger.tlisp --- RFC-043, Phase 1, items 11 and 12: the report buffer.
@@ -100,6 +101,25 @@ any window that shows it."
                    (debugger-report-shown-p owner))))
     (when index
       (debugger-goto-window index))))
+
+(defun debugger-owners-without (owner kept keys)
+  "KEPT with each key of KEYS, except OWNER. The keys are read from the
+debugger-owners of before, so the result is a new hashmap."
+  (if (null keys) kept
+    (debugger-owners-without owner
+      (if (string= (car keys) owner) kept
+        (hashmap-set kept (car keys) (hashmap-get debugger-owners (car keys))))
+      (cdr keys))))
+
+(defun debugger-owner-gone (owner)
+  "The frame of OWNER went away. TypeScript forgot its report and closed its
+buffer; this drops what the module kept for it."
+  (setq debugger-owners
+    (debugger-owners-without owner (hashmap) (hashmap-keys debugger-owners))))
+
+(defun debugger-owner-count ()
+  "How many owners have a report. For the tests of what goes away with a frame."
+  (length (hashmap-keys debugger-owners)))
 
 ;; ── the short form of a value (R1) ───────────────────────────────────
 

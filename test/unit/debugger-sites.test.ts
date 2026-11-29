@@ -141,20 +141,29 @@ describe("RFC-043 phase 1: the reporting function at the places of the daemon", 
 
   });
 
-  test("check 23: when the frame of a client goes away, its report and its buffer go with it, and another frame keeps its own", async () => {
-    const other = fixture.server.createFrame("dbg-sites-other");
-    await rpc(fixture.socketPath, "keypress", { key: "Z", frameId });
+  test("check 23: when the frame of a client goes away, its report, its buffer and its state go with it, and another frame keeps its own", async () => {
+    // The hook of the module, not the recording one: the module keeps a state
+    // for each owner, and that state must go too.
+    executeTlisp(fixture.editor, '(defun debugger-on-error (report) (editor/commands/debugger/debugger-on-error report))');
     executeTlisp(fixture.editor, '(defun dbg-site-fail-x () (cdr 1))');
     executeTlisp(fixture.editor, '(key-bind "X" "(dbg-site-fail-x)" "normal")');
-    await rpc(fixture.socketPath, "keypress", { key: "X", frameId: other });
+    const other = fixture.server.createFrame("dbg-sites-other");
+    const value = async (code: string): Promise<string> => JSON.stringify((await requestEval(fixture.socketPath, code)).value);
 
-    expect(JSON.stringify((await requestEval(fixture.socketPath, `(debugger-last-report "${other}")`)).value)).toContain("dbg-site-fail-x");
+    await rpc(fixture.socketPath, "keypress", { key: "Z", frameId });
+    await rpc(fixture.socketPath, "keypress", { key: "X", frameId: other });
+    expect(await value(`(member "*Backtrace:${frameId}*" (buffer-list))`)).toContain("Backtrace");
+    expect(await value(`(debugger-last-report "${other}")`)).toContain("dbg-site-fail-x");
+    expect(await value("(editor/commands/debugger/debugger-owner-count)")).toBe("2");
 
     (fixture.server as unknown as { deleteFrame: (id: string) => void }).deleteFrame(frameId);
-    expect(JSON.stringify((await requestEval(fixture.socketPath, `(debugger-last-report "${frameId}")`)).value)).toBe("null");
-    expect(String((await requestEval(fixture.socketPath, `(member "*Backtrace:${frameId}*" (buffer-list))`)).value)).not.toContain("Backtrace");
+
+    expect(await value(`(debugger-last-report "${frameId}")`)).toBe("null");
+    expect(await value(`(member "*Backtrace:${frameId}*" (buffer-list))`)).toBe("null");
+    expect(await value("(editor/commands/debugger/debugger-owner-count)")).toBe("1");
     // The other frame is not changed.
-    expect(JSON.stringify((await requestEval(fixture.socketPath, `(debugger-last-report "${other}")`)).value)).toContain("dbg-site-fail-x");
+    expect(await value(`(debugger-last-report "${other}")`)).toContain("dbg-site-fail-x");
+    expect(await value(`(member "*Backtrace:${other}*" (buffer-list))`)).toContain("Backtrace");
   });
 });
 

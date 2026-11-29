@@ -186,6 +186,7 @@ const toLocation = (span: SourceSpan | undefined): SnapshotLocation | null =>
 
 export class DebugState {
   private evaluationSequence = 0;
+  private revisionSequence = 0;
   private defaultEvaluation: EvaluationRecord = makeEvaluation(0, null);
   /** The evaluation that synchronous evaluator code runs in now. */
   private currentEvaluation: EvaluationRecord = this.defaultEvaluation;
@@ -193,11 +194,13 @@ export class DebugState {
   private traceHistory: TraceEntry[] = [];
   private lastDiagnostic: TLispDiagnostic | null = null;
   private lastSnapshot: FailureSnapshot | null = null;
-  /** The latest report of each owner, with the identity of its error and its count. */
-  private readonly ownerReports = new Map<string, { identity: string; count: number; report: TLispValue }>();
+  /** The latest report of each owner, with the identity of its error, its count and the revisions it names. */
+  private readonly ownerReports = new Map<string, { identity: string; count: number; report: TLispValue; revisions: readonly SourceRevision[] }>();
   /** The handle of each revision that a report refers to, and the revision of each handle. */
   private readonly revisionHandles = new Map<SourceRevision, string>();
   private readonly revisions = new Map<string, SourceRevision>();
+  /** How many reports name each revision. A revision with none is released. */
+  private readonly revisionReferences = new Map<SourceRevision, number>();
 
   /**
    * Start a new evaluation with its own stack.
@@ -400,17 +403,44 @@ export class DebugState {
   /**
    * The handle of a retained revision (RFC-043, Phase 1, item 11): T-Lisp
    * uses it to open the text that was loaded. The same revision always has
-   * the same handle.
+   * the same handle. A revision is retained from its first handle until no
+   * report names it any more ({@link recordOwnerReport}, {@link forgetOwner}).
    * @param revision - The revision
    * @returns The handle
    */
   handleOfRevision(revision: SourceRevision): string {
     const known = this.revisionHandles.get(revision);
     if (known) return known;
-    const handle = `r${this.revisionHandles.size + 1}`;
+    // The number of a handle is not used again after its revision was released.
+    const handle = `r${++this.revisionSequence}`;
     this.revisionHandles.set(revision, handle);
     this.revisions.set(handle, revision);
     return handle;
+  }
+
+  /**
+   * Count one more report that names a revision.
+   * @param revision - The revision
+   */
+  private retainRevision(revision: SourceRevision): void {
+    this.revisionReferences.set(revision, (this.revisionReferences.get(revision) ?? 0) + 1);
+  }
+
+  /**
+   * Count one report less that names a revision. The revision is released
+   * when no report names it: its text is not kept any more.
+   * @param revision - The revision
+   */
+  private releaseRevision(revision: SourceRevision): void {
+    const left = (this.revisionReferences.get(revision) ?? 0) - 1;
+    if (left > 0) {
+      this.revisionReferences.set(revision, left);
+      return;
+    }
+    this.revisionReferences.delete(revision);
+    const handle = this.revisionHandles.get(revision);
+    if (handle) this.revisions.delete(handle);
+    this.revisionHandles.delete(revision);
   }
 
   /**
@@ -424,10 +454,14 @@ export class DebugState {
 
   /**
    * Forget the report of an owner. It is called when the frame of the owner
-   * goes away, with its report and its buffer.
+   * goes away, with its report and its buffer. The revisions that only that
+   * report named are released.
    * @param owner - The ID of the frame
    */
   forgetOwner(owner: string): void {
+    const report = this.ownerReports.get(owner);
+    if (!report) return;
+    for (const revision of report.revisions) this.releaseRevision(revision);
     this.ownerReports.delete(owner);
   }
 
@@ -448,9 +482,17 @@ export class DebugState {
    * @param owner - The ID of the frame
    * @param identity - The identity of the error
    * @param report - The report as T-Lisp data
+   * @param revisions - The revisions that the report names. A revision that the report before named, and this one does not, is released.
    */
-  recordOwnerReport(owner: string, identity: string, report: TLispValue): void {
-    this.ownerReports.set(owner, { identity, count: this.countOfOwnerReport(owner, identity) + 1, report });
+  recordOwnerReport(owner: string, identity: string, report: TLispValue, revisions: readonly SourceRevision[]): void {
+    const before = this.ownerReports.get(owner);
+    for (const revision of revisions) this.retainRevision(revision);
+    if (before) {
+      for (const revision of before.revisions) {
+        if (!revisions.includes(revision)) this.releaseRevision(revision);
+      }
+    }
+    this.ownerReports.set(owner, { identity, count: this.countOfOwnerReport(owner, identity) + 1, report, revisions });
   }
 
   /**
@@ -556,5 +598,8 @@ export class DebugState {
     this.lastDiagnostic = null;
     this.lastSnapshot = null;
     this.ownerReports.clear();
+    this.revisionHandles.clear();
+    this.revisions.clear();
+    this.revisionReferences.clear();
   }
 }
