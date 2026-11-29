@@ -62,7 +62,7 @@ const TS_COMMAND_NAMES: ReadonlySet<string> = new Set([
   "yank-pop",
 ]);
 import { renderDiagnostic } from "../tlisp/diagnostic-renderer.ts";
-import { currentScope, type EvaluationScope } from "../tlisp/evaluation-scope.ts";
+import { currentScope, runInScope, type EvaluationScope } from "../tlisp/evaluation-scope.ts";
 import { ErrorReporter } from "./error-report.ts";
 import type { EvalError } from "../error/types.ts";
 import type { TLispDiagnostic } from "../tlisp/diagnostics.ts";
@@ -2583,16 +2583,30 @@ export class Editor {
     }
     // RFC-043, Phase 1: each place reports an uncaught error once, after its
     // own handling. For a command with an owner this calls `debugger-on-error`.
-    this.reportError(err);
+    // An evaluation that TypeScript started on its own has no owner: its
+    // error is the status line and `*Messages*` above, as they were.
+    if (this.commandScope().origin === "command") this.reportError(err);
   }
 
   /**
    * The scope a command runs in (RFC-043, Phase 1, item 9): the scope of the
-   * key press that runs it, or the single owner of the editor when the
-   * command was started without one.
+   * code that runs now. An evaluation that starts outside every scope was
+   * started by TypeScript on its own (the highlighting of a line, a mode
+   * hook, a command of the startup): it has no owner, and its errors are
+   * reported as those of a callback.
    * @returns The scope
    */
   private commandScope(): EvaluationScope {
+    return currentScope() ?? { origin: "callback" };
+  }
+
+  /**
+   * The scope of a key press that reached the editor with no scope
+   * (RFC-043, Phase 1): the single owner of the editor. The daemon gives
+   * each key press the scope of its frame before this.
+   * @returns The scope
+   */
+  private keyScope(): EvaluationScope {
     return currentScope() ?? { origin: "command", owner: SINGLE_OWNER };
   }
 
@@ -2694,6 +2708,13 @@ export class Editor {
    * @param key - Key pressed
    */
   async handleKey(key: string): Promise<void> {
+    // RFC-043, Phase 1: a key press is a command of an owner. In the daemon
+    // the handler of the key press gives it the scope of its frame. A key
+    // that reaches this method with no scope (the single-process editor, a
+    // key press without a frame) gets the scope of the single owner here.
+    // An evaluation that TypeScript starts on its own does not pass here, so
+    // it is not taken for a command.
+    if (!currentScope()) return runInScope(this.keyScope(), () => this.handleKey(key));
     const keyLog = log.module('editor').fn('handleKey');
 
     // Log key press in DEBUG mode (can be very verbose)

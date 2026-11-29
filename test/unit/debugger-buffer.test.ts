@@ -674,11 +674,46 @@ describe("RFC-043 phase 1: the report buffer", () => {
     const fixture = await createEditorFixture();
     const ed = fixture.editor;
 
-    // No scope: the command runs for the single owner of the editor.
-    await ed.executeCommandAsync("(car 1)").catch(() => undefined);
+    // A key that reaches the editor with no scope of a frame: it runs for
+    // the single owner of the editor.
+    bindFailingKey(ed, "(car 1)");
+    await ed.handleKey("M-d").catch(() => undefined);
 
     expect(str(ed, "(buffer-current)")).toBe("*Backtrace:editor*");
     expectHookClean(ed);
+  });
+
+  test("an evaluation that TypeScript starts on its own is not a command: no report opens, and the reporting function writes nothing", async () => {
+    // The highlighting of each visible line is a command that TypeScript
+    // starts. When it fails, the report of an owner must not open under the
+    // user: before, the hook ran once for each line of the window.
+    const fixture = await createEditorFixture();
+    const ed = fixture.editor;
+    executeTlisp(ed, "(defun syntax-highlight-line (i) (car 1))");
+    executeTlisp(ed, '(buffer-switch "*scratch*")');
+    let hookCalls = 0;
+    const hook = ed.getInterpreter().globalEnv.lookup("debugger-on-error");
+    ed.getInterpreter().globalEnv.define("debugger-on-error", {
+      ...hook!,
+      value: () => {
+        hookCalls += 1;
+        return { _tag: "Right", right: { type: "nil" } };
+      },
+    } as TLispValue);
+
+    const messages = (): number =>
+      ed.getMessageLog().getEntries().filter((entry) => String(entry.text ?? "").includes("car requires a list argument")).length;
+
+    // The command boundary writes the error of each failing command, as it
+    // did before the debugger. The reporting function must add no line.
+    ed.recomputeHighlights();
+    const afterOne = messages();
+    ed.recomputeHighlights();
+
+    expect(hookCalls).toBe(0);
+    expect(str(ed, "(buffer-current)")).toBe("*scratch*");
+    expect(afterOne).toBeGreaterThan(0);
+    expect(messages()).toBe(afterOne * 2);
   });
 });
 
