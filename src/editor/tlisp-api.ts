@@ -2381,13 +2381,16 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
             ctx.evalTlisp?.(`(buffer-create "${name}")`);
           },
           (name: string, text: string) => {
-            // appendToBuffer: switch to buffer, insert text, switch back
-            const currentBuf = (() => {
-              const r = ctx.evalTlisp?.("(buffer-name)");
-              return r && (r as any)._tag === "Right" ? (r as any).right.value as string : "*scratch*";
-            })();
+            // appendToBuffer: switch to the buffer, append the text at its
+            // end, switch back. `buffer-append` adds to the current buffer.
+            // (The form used `goto-char` and `buffer-end`, which do not exist:
+            // every line of output failed, and nothing showed it.)
             const escaped = text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-            ctx.evalTlisp?.(`(let ((cb (buffer-name))) (buffer-switch "${name}") (goto-char (buffer-end)) (buffer-insert "${escaped}") (if (not (string= cb "${name}")) (buffer-switch cb)))`);
+            // RFC-043, Phase 1, item 9: the output of a process is a callback.
+            // An error T-Lisp did not handle goes through the one door.
+            reportCallbackResult(ctx.reportCallbackError, ctx.evalTlisp?.(
+              `(let ((cb (buffer-name))) (buffer-switch "${name}") (buffer-append "${escaped}") (if (not (string= cb "${name}")) (buffer-switch cb)))`,
+            ));
           },
           () => {
             // Get current buffer name via T-Lisp (the interpreter knows)

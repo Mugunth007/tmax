@@ -216,6 +216,55 @@ describe("RFC-043 phase 1: the reporting function at the callback sites", () => 
     }
   });
 
+  const COMINT = "*sh*";
+  // The output of a comint command is a callback that starts T-Lisp for each
+  // line: it appends the line to the buffer of the command. Every stream and
+  // the last line without a newline go through the same append.
+  const comint = (editor: Editor, script: string): void => {
+    // Two arguments: the buffer of the command is named after it (`*sh*`).
+    executeTlisp(editor, `(comint-run "sh" (list "-c" ${JSON.stringify(script)}))`);
+  };
+  const comintText = (editor: Editor): string => String(executeTlisp(editor, `(progn (buffer-switch "${COMINT}") (buffer-text))`).value);
+  const readOnly = (editor: Editor, on: boolean): void => {
+    executeTlisp(editor, `(buffer-set-read-only ${on ? "t" : "nil"} "${COMINT}")`);
+  };
+
+  test("check 21: the output of a comint command is appended, and no error is reported", async () => {
+    comint(editor, "echo out-line; echo err-line 1>&2; printf tail");
+    await until(() => comintText(editor).includes("tail"));
+    expect(comintText(editor)).toContain("out-line");
+    expect(comintText(editor)).toContain("err-line");
+    expect(messagesWith(editor, "read-only")).toHaveLength(0);
+    expect(String(executeTlisp(editor, "(length dbg-site-reports)").value)).toBe("0");
+  });
+
+  for (const [stream, script] of [
+    ["stdout", "echo a; echo b"],
+    ["stderr", "echo a 1>&2; echo b 1>&2"],
+    ["the last line without a newline", "printf tail"],
+  ] as const) {
+    test(`check 21: an append of ${stream} that fails is reported once, to *Messages*, and opens no report`, async () => {
+      comint(editor, script);
+      readOnly(editor, true);
+      await until(() => messagesWith(editor, "Buffer is read-only").length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(messagesWith(editor, "Buffer is read-only")).toHaveLength(1);
+      expect(String(executeTlisp(editor, "(length dbg-site-reports)").value)).toBe("0");
+    });
+  }
+
+  test("check 21: output that is appended after a failed append is not reported", async () => {
+    comint(editor, "echo first; sleep 0.4; echo second");
+    readOnly(editor, true);
+    await until(() => messagesWith(editor, "Buffer is read-only").length > 0);
+    readOnly(editor, false);
+    await until(() => comintText(editor).includes("second"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The first line could not be appended; the second was, and it made no report.
+    expect(comintText(editor)).not.toContain("first");
+    expect(messagesWith(editor, "Buffer is read-only")).toHaveLength(1);
+  });
+
   test("check 21: a confirmation handler that fails is reported once, to *Messages*", async () => {
     confirmationService.reset();
     executeTlisp(editor, '(confirmation-handler-register "dbg-sites" "dbg-site-no-such-handler")');
