@@ -195,7 +195,7 @@ The lock files are found under `/tmp`: in every name that begins with `tmax`, th
 | `confirmation/mediate` | a permission request; it waits for the answer | a caller with the token of a live turn | `-32602` without its four fields; a dead scope is answered `reject` (`fikra/approvals.tlisp:474-480`) |
 | `connect-frame` | makes the connection a frame (`server.ts:1187-1239`) | any | `-32600` on a protocol version that differs (`:1188-1196`) |
 
-A call that stops an editor from outside has one guard: `shutdown` refuses the one-process editor. An evaluation of `(editor-quit)` has no such guard: it stops any editor (`handlers/editing.ts:160-164`; `server.ts:1436-1438`).
+A call that stops an editor from outside has one guard: `shutdown` refuses the one-process editor. An evaluation of `(editor-quit)` has no such guard: it stops any editor (`handlers/editing.ts:160-164`; `server.ts:1436-1438`). Nor has a key that quits, sent by `keypress` (`handlers/editing.ts:267-273`).
 
 ## 3. The incidents
 
@@ -276,7 +276,7 @@ R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue
 | Read the screen of a chosen frame | `capture` takes a `frameId`; the client does not pass it | `frames.ts:118`; `client/cli.ts:606` |
 | Wait for a state or for text | nothing in the daemon. tmax-use polls every 100 ms | `tmax-use/src/frame.ts:184-205` |
 | Wait for the output of a command in a terminal window | nothing | #365 |
-| Stop an editor | `--stop` stops a daemon and refuses the one-process editor; `(editor-quit)` by `eval` stops both | `lifecycle.ts:38-40`; `editing.ts:160-164` |
+| Stop an editor | `--stop` stops a daemon and refuses the one-process editor; `(editor-quit)` by `eval` stops both, and so does a key that quits | `lifecycle.ts:38-40`; `editing.ts:160-164`, `:267-273` |
 | Tell one failure from another | one string and exit 1 | `rpc-client.ts:123-124`, `:228-235` |
 
 **Two mechanisms behind the last row.**
@@ -480,6 +480,7 @@ On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-3
 | `shutdown` | `{ok: true}` | `{ok: false, reason: "embedded"}` (`lifecycle.ts:38-40`) |
 | `tmax --stop` | stops it | refuses (`stop-sequence.ts:121-124`) |
 | `(editor-quit)` by `eval` | stops it | stops it too (`editing.ts:160-164`) |
+| a key that quits, by `keypress` | stops it | stops it too (`editing.ts:267-273`) |
 | What the server prints | its own output | the terminal of the window (`server.ts:1109`, `:1258`, `:1296`, `:1705`) |
 
 **Whether the difference should matter.** It should matter for one thing only: whether the agent may stop the editor. A one-process editor has a person in front of it. Today the difference also matters for addressing the first window, and the guard on `shutdown` does not hold against `(editor-quit)`.
@@ -488,7 +489,7 @@ On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-3
 
 - The identity carries the mode (§4.2), and every answer says it in the identity line.
 - The first window of the one-process editor gets a frame of its own, marked `local`, and `frames` lists it. An agent can then send keys to the window the person looks at. Question 5 asks about this.
-- `(editor-quit)` by `eval` on a one-process editor is refused like `shutdown`, unless the call says that it means it: a parameter `force` on the call. This closes the gap between the two ways of stopping.
+- The quit signal from a headless call on a one-process editor is refused like `shutdown`, unless the call says that it means it: a parameter `force` on the call. Two paths carry the signal today: `(editor-quit)` by `eval` (`handlers/editing.ts:160-164`) and a key that quits, by `keypress` (`:267-273`). Both are guarded. A key that comes from a frame is the user in front of the window, and is not touched. This closes the gap between the ways of stopping an editor from outside.
 - The server writes its lines to the log file in the one-process mode, not to the terminal.
 
 **For the three users.** For a user who types `tmax file`: the window gets a frame id, which changes nothing on the screen. For a script: `frames` has one more row in the one-process mode. For the tests: the tests that count frames change for that mode.
@@ -602,6 +603,7 @@ The last row of the right column is the hard one. T-Lisp has no evaluation witho
 | No frame is named, and a window is attached | the active frame: the frame that was made or used last. So the call acts on that window and writes back into it | `server.ts:602-606`; `handlers/editing.ts:70-79`, `:146-148`, `:174` |
 | No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame of the active workspace, and the minibuffer a frame has open is kept | `server.ts:681-700`; `editing.ts:174` |
 | `render-state` with no frame named | the editor's own state. This call does not fall back to the active frame | `handlers/frames.ts:73-91` |
+| `query` with the active frame | the editor's own state: `query` reads the state of a frame only when that frame is in another workspace than the active one | `handlers/editing.ts:365-372` |
 | `keypress` without a frame | the active frame; with no window, the editor directly | `editing.ts:231`, `:258-266` |
 
 Three facts follow from the code:
@@ -624,7 +626,7 @@ One more fact, for the word "session": a process has one editor and one session.
 |---|---|---|
 | `open` | the active frame, or the editor | unchanged, on purpose (see below) |
 | `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
-| `query`, `capture` | the active frame, or the editor | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
+| `query`, `capture` | the active frame, or the editor, for `capture`. `query` names a frame but reads the editor's own state, unless the frame is in another workspace | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
 | `render-state` | the editor | the scratch context, so that it agrees with `capture` |
 | `keypress` | the active frame, or the editor | refused with `no-frame` when a window is attached, unless the call names a frame or `context: "active-window"`. The editor directly when no window is attached, as today |
 | `wait` | — | the frame named, else the rule of `query` |
@@ -654,7 +656,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
 | 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
 | 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
-| 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. `(editor-quit)` by `eval` is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` gets an error |
+| 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. The quit signal from a headless call, by `eval` or by `keypress`, is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window. The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first: a headless `(editor-quit)` and a headless key that quits are both refused on a one-process editor without `force`; a key from a frame still quits | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` or with a key gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
 | 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
 | 11. The observer role | The `hello` line with a role; the server refuses, before the router and before `connect-frame`, a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused, `connect-frame` included; a connection without `hello` behaves as before | the manual: the role. No version change |
@@ -848,3 +850,15 @@ Grade of round 3: 6/10.
 | 3 | The RFC said the requests of one connection always run one after the other. A later chunk is handled while an earlier line waits. | medium | Fixed in §2.3, §4.6 and the levels of the budget. |
 | 4 | §4.8 said too much: `render-state` with no frame reads the editor and does not fall back to the active frame; a workspace override changes what is copied. | medium | Fixed in §3.6 and §4.8, with two more rows. |
 | 5 | The answer of a `wait` that ran out of time can come late when the thread is blocked, and §4.4 did not say so. | medium | Fixed in §4.4 and in the risks. |
+
+Reviewed by: codex (round 4, on commit `546f906f`)
+
+The plan had 23 claims on the code and on the text that changed after round 3. The reviewer confirmed 22. The one it marked wrong was a count in the plan itself: the plan said 12 rows of risks, and the RFC has 13, which the RFC never states. The reviewer did not read three ranges of the RFC in full in this round (lines 118 to 290, 326 to 402, and 704 to 720). It ran no test.
+
+Grade of round 4: 7/10.
+
+| # | Finding of round 4 | Severity | What changed |
+|---|---|---|---|
+| 1 | The guard on `(editor-quit)` by `eval` left another way of stopping from outside: a key that quits, sent by `keypress`. | high | Fixed. The guard covers the quit signal from both headless paths (§4.5, step 8). A key from a frame is not touched. |
+| 2 | The table of contexts said `query` reads the active frame. It reads the editor's own state unless the frame is in another workspace. | medium | Fixed in §4.8, with a row for it. |
+| 3 | A count in the plan of the round was wrong. | low | Not a defect of the RFC. Recorded here. |
