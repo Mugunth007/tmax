@@ -20,6 +20,9 @@
 # #381: 450 -> 453 — column-after-chars / column-before-chars / char-joins-before (the
 # character scans of the editing layer: where a character ends, for the motions,
 # the counts and the replace mode — one character is what the terminal draws as one).
+# #374: 453 -> 454 — file-canonical-path (the path the SYSTEM says a path names: a link is
+# followed before `..` is taken; fs.realpathSync behind file-realpath folds `..` by hand. For
+# the folder dired lists.)
 add-hook
 append-file
 aref
@@ -202,6 +205,7 @@ editor-transient-timer-start
 editor-transient-timer-stop
 enable-local-variables-p
 exec-lookup
+file-canonical-path
 file-copy
 file-entry-id
 file-exists-p
