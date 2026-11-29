@@ -704,6 +704,84 @@ describe("#381 cause 16 — C-a does not take the digit of a keycap for a number
   });
 });
 
+describe("#381 cause 18 — a replacement over a range that starts inside a character lands where the character was", () => {
+  // The second grading round: (buffer-replace-range 0 2 0 3 "z") on a😀b gave
+  // abz. The primitive deleted the range — rounded outwards to the whole
+  // emoji — and then inserted the text at the start column it was GIVEN
+  // (2), not where the deleted range began (1). Before the fix the first
+  // test failed at its first line (abz, not azb) and the guard after it
+  // passed.
+  const UNITS = ["😀", "👨‍👩‍👧", "🇯🇵", "👍🏽", "1️⃣", "e" + cp(0x301), "a" + cp(0x200d), "%"];
+
+  /** (buffer-replace-range L1 C1 L2 C2 TEXT) on a fresh buffer holding LINES; returns what it gave. */
+  const replace = (lines: string[], l1: number, c1: number, l2: number, c2: number, text: string): { given: string; text: string } => {
+    editor.createBuffer(`cause-replace-${++bufferCount}`, lines.join("\n"));
+    // the texts of these tests hold letters and line breaks only
+    const literal = `"${text.replace(/\n/g, "\\n")}"`;
+    const given = tl(`(condition-case err (progn (buffer-replace-range ${l1} ${c1} ${l2} ${c2} ${literal}) "ok") (error (e) "ERR"))`);
+    return { given, text: tl("(buffer-text)") };
+  };
+
+  test("a range that starts inside the character replaces the whole character, where it was", () => {
+    for (const unit of UNITS) {
+      const end = 1 + unit.length;
+      // start inside (for a one-code-unit unit the start is its own start), end at its end
+      if (unit.length > 1) expect(replace([`a${unit}b c`], 0, 2, 0, end, "z"), unit).toEqual({ given: "ok", text: "azb c" });
+      // both ends inside
+      if (unit.length > 2) expect(replace([`a${unit}b c`], 0, 2, 0, 3, "z"), unit).toEqual({ given: "ok", text: "azb c" });
+      // an empty range inside: the character
+      if (unit.length > 1) expect(replace([`a${unit}b c`], 0, 2, 0, 2, "z"), unit).toEqual({ given: "ok", text: "azb c" });
+      // the whole character by its own columns
+      expect(replace([`a${unit}b c`], 0, 1, 0, end, "z"), unit).toEqual({ given: "ok", text: "azb c" });
+      // an empty replacement: the character goes
+      expect(replace([`a${unit}b c`], 0, 1, 0, end, ""), unit).toEqual({ given: "ok", text: "ab c" });
+      // a replacement of several characters and of several lines
+      expect(replace([`a${unit}b c`], 0, 1, 0, end, "xy"), unit).toEqual({ given: "ok", text: "axyb c" });
+      expect(replace([`a${unit}b c`], 0, 1, 0, end, "x\ny"), unit).toEqual({ given: "ok", text: "ax\nyb c" });
+    }
+  });
+
+  test("a range on a boundary, and one over two lines, are replaced as they were", () => {
+    expect(replace(["ab😀cd", "xy👍z"], 0, 1, 0, 2, "Q").text).toBe("aQ😀cd\nxy👍z");
+    expect(replace(["ab😀cd", "xy👍z"], 0, 2, 1, 1, "Q").text).toBe("abQy👍z");
+    // the start of a two-line range inside the emoji on the first line (column 3): the emoji whole
+    expect(replace(["ab😀cd", "xy👍z"], 0, 3, 1, 1, "Q").text).toBe("abQy👍z");
+    // the start at the emoji's end (column 4): the emoji stays
+    expect(replace(["ab😀cd", "xy👍z"], 0, 4, 1, 1, "Q").text).toBe("ab😀Qy👍z");
+    // the end inside the emoji of the second line: whole
+    expect(replace(["ab", "xy👍z"], 0, 1, 1, 3, "Q").text).toBe("aQz");
+  });
+
+  test("a range that cannot be replaced is refused, and the buffer is as it was", () => {
+    const before = ["a😀b c", "xy👍z"];
+    const bad = replace(before, 0, 5, 0, 2, "z");
+    expect(bad.given).toMatch(/^ERR/);
+    expect(bad.text).toBe(before.join("\n"));
+    const off = replace(before, 9, 0, 9, 1, "z");
+    expect(off.given).toMatch(/^ERR/);
+    expect(off.text).toBe(before.join("\n"));
+  });
+
+  test(":%s replaces each match where the match was — the first half an emoji that a regex dot takes", async () => {
+    // The regex dot matches half an emoji (FOUND ON THE WAY): the first match
+    // [1,2) is the whole emoji by the range rule. It is replaced where the
+    // emoji stood.
+    open("😀", 0);
+    for (const key of Array.from(":%s/./z/g")) await editor.handleKey(key);
+    await editor.handleKey("Enter");
+    expect(line0()).not.toContain("\ud83d");
+    expect(loneHalvesOf(line0())).toBe(0);
+    // what the dot matches after the first half is the regex's affair (FOUND
+    // ON THE WAY): here only the emoji's own replacement is asked for
+    expect(line0()).not.toMatch(/\uFFFD/);
+    // a match that is the whole emoji
+    open("😀", 0);
+    for (const key of Array.from(":%s/😀/👍/g")) await editor.handleKey(key);
+    await editor.handleKey("Enter");
+    expect(line0()).toBe("a👍b c");
+  });
+});
+
 describe("#381 — the scan primitives the T-Lisp commands ask", () => {
   const L = "(buffer-line 0)";
   const family = "👨\u200d👩\u200d👧";

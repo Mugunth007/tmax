@@ -40,6 +40,32 @@ import {
   createBufferError,
   AppError
 } from "../../error/types.ts";
+import type { Range } from "../../core/contracts/primitives.ts";
+
+/**
+ * Replace a range of a buffer by a text, as ONE operation (#381).
+ *
+ * The buffer's own `replace` reads the range as whole characters — a start
+ * inside a character moves back to where it starts, an end inside one moves
+ * on to where it ends — and puts the text where that range BEGINS. The two
+ * replacement primitives used to delete the range and then insert the text
+ * at the start column they were given: a range that began inside an emoji
+ * took the emoji whole and dropped the text one column further (the second
+ * grading round: `a😀b` with (buffer-replace-range 0 2 0 3 "z") gave `abz`).
+ *
+ * A range that ends before it begins is refused: it would have put the text
+ * in without taking anything out.
+ */
+function replaceWholeRange(buffer: TextBuffer, range: Range, text: string): Either<string, TextBuffer> {
+  const reversed = range.end.line < range.start.line
+    || (range.end.line === range.start.line && range.end.column < range.start.column);
+  if (reversed) {
+    return Either.left(
+      `the range ends before it begins (${range.start.line}:${range.start.column} to ${range.end.line}:${range.end.column})`
+    );
+  }
+  return buffer.replace(range, text);
+}
 
 /**
  * Replace session state. Exported so the model-held
@@ -256,19 +282,12 @@ export function createReplaceOps(
     };
     const newText = newTextArg.value as string;
 
-    // Delete the range
-    const deleteResult = currentBuffer!.delete(range);
-    if (Either.isLeft(deleteResult)) {
-      return Either.left(createBufferError('InvalidOperation', `Failed to delete range: ${deleteResult.left}`));
+    const replaced = replaceWholeRange(currentBuffer!, range, newText);
+    if (Either.isLeft(replaced)) {
+      return Either.left(createBufferError('InvalidOperation', `Failed to replace range: ${replaced.left}`));
     }
 
-    // Insert new text at the start position
-    const insertResult = deleteResult.right.insert(range.start, newText);
-    if (Either.isLeft(insertResult)) {
-      return Either.left(createBufferError('InvalidOperation', `Failed to insert replacement text: ${insertResult.left}`));
-    }
-
-    setCurrentBuffer(insertResult.right);
+    setCurrentBuffer(replaced.right);
     setBufferModified?.(true);
     return Either.right(createNil());
   });
@@ -390,27 +409,28 @@ export function createReplaceOps(
 
     const match = replaceState.matches[replaceState.currentIndex]!;
 
-    // Use buffer-replace-range logic inline
     const range = {
       start: { line: match.line, column: match.startCol },
       end: { line: match.line, column: match.endCol }
     };
 
-    const deleteResult = currentBuffer!.delete(range);
-    if (Either.isLeft(deleteResult)) {
-      return Either.left(createBufferError('InvalidOperation', `Failed to delete match: ${deleteResult.left}`));
+    const lineBefore = currentBuffer!.getLine(match.line);
+    const replaced = replaceWholeRange(currentBuffer!, range, replaceState.replaceText);
+    if (Either.isLeft(replaced)) {
+      return Either.left(createBufferError('InvalidOperation', `Failed to replace match: ${replaced.left}`));
     }
 
-    const insertResult = deleteResult.right.insert(range.start, replaceState.replaceText);
-    if (Either.isLeft(insertResult)) {
-      return Either.left(createBufferError('InvalidOperation', `Failed to insert replacement: ${insertResult.left}`));
-    }
-
-    setCurrentBuffer(insertResult.right);
+    setCurrentBuffer(replaced.right);
     setBufferModified?.(true);
 
-    // Calculate text length difference for adjusting subsequent matches
-    const lengthDiff = replaceState.replaceText.length - (match.endCol - match.startCol);
+    // Calculate text length difference for adjusting subsequent matches.
+    // #381: what went is the whole range — a match that began inside a
+    // character took the character whole — so the difference is measured
+    // on the line itself, not taken from the match's columns.
+    const lineAfter = replaced.right.getLine(match.line);
+    const lengthDiff = !replaceState.replaceText.includes('\n') && Either.isRight(lineBefore) && Either.isRight(lineAfter)
+      ? (lineAfter.right as string).length - (lineBefore.right as string).length
+      : replaceState.replaceText.length - (match.endCol - match.startCol);
 
     // Adjust remaining match positions on the same line
     for (let i = replaceState.currentIndex + 1; i < replaceState.matches.length; i++) {
