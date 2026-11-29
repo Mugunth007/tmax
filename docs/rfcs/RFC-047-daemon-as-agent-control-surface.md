@@ -12,9 +12,11 @@ The user decided one thing: to ask for this RFC and for its review by codex. The
 
 On 2026-11-29 the user asked for three gaps to be added to the RFC: cancel and a time budget (§4.6), a read-only connection (§4.7), and a defined context for every call (§4.8). These are requests for the RFC. They are not decisions about the design: the questions under each stay questions. A fourth gap, an agent getting a frame of its own by default, is not in this RFC: the user has not decided it.
 
+Later on 2026-11-29 the user decided the window policy: yes. And the user gave the goal it must serve, in these words: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". The design of the window policy is §4.9. The decision covers the policy and the goal. The rules inside it that are the user's to set are questions (Question 14 to Question 21).
+
 ## 0. Summary
 
-An agent controls tmax through a Unix socket: it starts or finds an editor, sends calls, reads the answers. Seven things make that unreliable today. The first four are the lead's; the last three are the gaps the user asked to add.
+An agent controls tmax through a Unix socket: it starts or finds an editor, sends calls, reads the answers. Eight things make that unreliable today. The first four are the lead's; the next three are the gaps the user asked to add; the last one follows from the goal the user set: agents and humans working in one buffer at the same time.
 
 | # | The problem | The mechanism, in one line | The design, in one line |
 |---|---|---|---|
@@ -25,8 +27,9 @@ An agent controls tmax through a Unix socket: it starts or finds an editor, send
 | 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | A budget a client can count on, then a budget in the evaluator and `cancel` (§4.6) |
 | 6 | No way to watch without being able to change | No call checks a right; every connection can do everything (§4.7) | A read-only connection (§4.7) |
 | 7 | No defined context for a call | A call that names no frame acts on the window that was active (§4.8) | A context for every call; a scratch context for a headless call (§4.8) |
+| 8 | No window policy | Any client can type into any frame; a window shows an edit made elsewhere only after it types (§4.9) | A frame belongs to its client; typing into the window of a human needs the permission of that human; two frames in one buffer see each other's edits at once (§4.9) |
 
-The lead's assessment is right on the whole. It is wrong on one point: frames can be listed today, and keys can be sent to a chosen frame (§3.5). Rows 5 to 7 of the table are the three gaps the user asked to add on 2026-11-29 (§4.6 to §4.8).
+The lead's assessment is right on the whole. It is wrong on one point: frames can be listed today, and keys can be sent to a chosen frame (§3.5). Rows 5 to 7 of the table are the three gaps the user asked to add on 2026-11-29 (§4.6 to §4.8). Row 8 is the window policy the user decided the same day (§4.9).
 
 ## 1. Who uses it, and for what
 
@@ -119,7 +122,7 @@ The first row is the one that takes a socket from an editor that is alive. The s
 ### 2.4 The router
 
 - Each call has a guard on its parameters (`router.ts:120-255`, the table at `:256-282`). The guards check types: that `code` is a string, that `frameId` is a string, and so on.
-- No call checks who calls. The server adds the `clientId` of the connection to every request (`server.ts:1241-1243`) and records it with errors (`router.ts:519-527`). One call needs a secret in its parameters: `confirmation/mediate` takes a `source` and a `token` (`router.ts:247-254`).
+- No call checks who calls. The server adds the `clientId` of the connection to every request after `connect-frame` (`server.ts:1235-1243`) and records it with errors (`router.ts:519-527`). One call needs a secret in its parameters: `confirmation/mediate` takes a `source` and a `token` (`router.ts:247-254`).
 - A protocol version is declared by the client and checked by the server: 2 today, and a missing version is tolerated (`rpc/types.ts:49`, `:57`; `router.ts:400-413`).
 
 The codes on the wire:
@@ -300,7 +303,7 @@ All but R5 can hit a live editor: R3 does when a live editor falls in a stale cl
 
 ## 4. The design
 
-The parts (a) to (e) are in the lead's order of value. Parts (f) to (h) are the three gaps the user added. The code does not change the order: an identity is worth little while a start can take the socket, and nothing can be told apart while a command starts an editor by accident.
+The parts (a) to (e) are in the lead's order of value. Parts (f) to (h) are the three gaps the user added. Part (i) is the window policy, which the user decided. The code does not change the order: an identity is worth little while a start can take the socket, and nothing can be told apart while a command starts an editor by accident.
 
 ### 4.1 No editor is started by accident
 
@@ -444,7 +447,7 @@ The answer when the time passes:
 
 | Parameter | Meaning |
 |---|---|
-| `frameId` | the frame. Without it, the context of a headless call of §4.8: the scratch context when a window is attached, the editor's own state when none is |
+| `frameId` | the frame. Without it, the context of a headless call of §4.8: the scratch context when a window is attached, the editor's own state when none is. So a headless `capture` after a headless `eval` shows the result of that call |
 | `after` | a revision: the condition must hold in a state newer than this one |
 | `mode`, `buffer` | the mode, the current buffer |
 | `textContains` | a text that the buffer must hold |
@@ -468,7 +471,7 @@ The server checks the condition when the state of the frame changes, not in a lo
 | `invalid-params` | a parameter has the wrong type, or the request is not a JSON-RPC 2.0 request | 7 |
 | `unresponsive` | the editor accepted the connection and did not answer | 8 |
 
-On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The router makes three other answers itself: `-32602` for a wrong parameter, with `{field, expected}` and no kind (`router.ts:95-99`, `:479-483`); `-32600` for a protocol version that differs, with the kind `protocol_mismatch` already in its `data` (`:373-392`); and `-32600` for a line that is not a JSON-RPC 2.0 request, with no `data` (`:460-462`). The client reads the kind from `data` when there is one, and else from the code: `invalid-params` from `-32602` and from a `-32600` without `data`. It keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
+On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The router makes three other answers itself: `-32602` for a wrong parameter, with `{field, expected}` and no kind (`router.ts:95-99`, `:479-483`); `-32600` for a protocol version that differs, with the kind `protocol_mismatch` already in its `data` (`:373-392`); and `-32600` for a line that is not a JSON-RPC 2.0 request, with no `data` (`:460-462`). The client reads the kind from `data` when there is one, and else from the code: `invalid-params` from `-32602` and from a `-32600` without `data`. The router writes its kind as `protocol_mismatch`, with an underscore (`router.ts:385`); the client names it `protocol-mismatch`, as in the table. It keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
 
 `tmax --test` keeps its three codes, 0, 1 and 2 (`launcher.ts:52`). The request id becomes a counter (`rpc-client.ts:96`). Question 3 asks about the exit codes and Question 6 about the version of the wire.
 
@@ -610,7 +613,7 @@ Question 12 asks whether the role should be declared by the client or granted by
 |---|---|---|
 | The call names a frame that exists, and no other workspace | that frame. Before the call the buffer, the cursor, the mode and the minibuffer of the frame are copied into the editor; after the call the state of the editor is copied back into the frame | `server.ts:602-603`, `:611-652`, `:654-679`; `handlers/editing.ts:146-148`, `:174` |
 | The call names another workspace than the frame's | nothing is copied in; after the call the state of the editor goes to every frame of that workspace, and the workspace that was active is restored | `editing.ts:71-79`, `:174`; `server.ts:567-572` |
-| The call names a frame that does not exist | no frame. The call goes on as if none were named | `server.ts:602-606` |
+| The call names a frame that does not exist | `render-state` and `keypress` answer the error "Frame not found". The other calls get no frame from the optional lookup, which is not the active frame: they act on the editor, and `capture` reads the editor | `handlers/frames.ts:74-75`; `handlers/editing.ts:233`, `:70`; `server.ts:602-606`; `frames.ts:131-133` |
 | No frame is named, and a window is attached | the active frame: the frame that was made or used last. So the call acts on that window and writes back into it | `server.ts:602-606`; `handlers/editing.ts:70-79`, `:146-148`, `:174` |
 | No frame is named, and no window is attached | the editor's own state. After the call that state is copied into every frame of the active workspace, and the minibuffer a frame has open is kept | `server.ts:681-700`; `editing.ts:174` |
 | `render-state` with no frame named | the editor's own state. This call does not fall back to the active frame | `handlers/frames.ts:73-91` |
@@ -631,7 +634,7 @@ One more fact, for the word "session": a process has one editor and one session.
 - The call may name its context: `frameId` for a window, as today, or `context: "active-window"` for the window that was active, on purpose.
 - Buffers stay shared. A headless call that writes into a buffer changes that buffer for every window that shows it.
 
-A `frameId` that names no frame is refused with `no-frame` (§4.4) from step 3 on. Today the call goes on as if none were named.
+A `frameId` that names no frame is refused with `no-frame` (§4.4) from step 3 on, for every call. Today two calls answer an error and the others act on the editor (first table).
 
 Question 13 asks which context a headless call gets by default.
 
@@ -639,18 +642,100 @@ Question 13 asks which context a headless call gets by default.
 
 | Call | Today, with no frame named | Proposed, with no frame named |
 |---|---|---|
+| every call in this column | | the scratch context when a window is attached. When no window is attached, the editor's own state, as today |
 | `open` | the active frame, or the editor | unchanged, on purpose (see below) |
-| `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
-| `query`, `capture` | the active frame, or the editor, for `capture`. `query` names a frame but reads the editor's own state, unless the frame is in another workspace | the scratch context when a window is attached, the editor's own state when none is. A headless `capture` after a headless `eval` shows the result of that call |
-| `render-state` | the editor | the scratch context when a window is attached, so that it agrees with `capture` |
+| `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context, or the editor when no window is attached |
+| `query`, `capture` | the active frame, or the editor, for `capture`. `query` names a frame but reads the editor's own state, unless the frame is in another workspace | the scratch context, or the editor when no window is attached. A headless `capture` after a headless `eval` shows the result of that call |
+| `render-state` | the editor | the scratch context, or the editor when no window is attached: the same context as `capture` |
 | `keypress` | the active frame, or the editor | refused with `no-frame` when a window is attached, unless the call names a frame or `context: "active-window"`. The editor directly when no window is attached, as today |
-| `wait` | — | the frame named, else the rule of `query` and `capture` |
+| `wait` | — | the frame named, else the context of `query` and `capture` |
 | `status`, `clients`, `frames`, `ping`, `server-identity` | the server | unchanged |
 | `client-event` | the frame of the connection | unchanged |
 | `workspace-list`, `-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` | the active workspace, or the one named | unchanged |
 | `confirmation/mediate`, `connect-frame` | the call's own fields | unchanged |
 
 **For the three users.** For a user who types `tmax file`: with an editor answering, the typing of the user is a `keypress` with a frame. In the one-process mode the window runs directly against the editor, and there is no frame (`main.ts:235-243`). Neither changes before this step. What changes is that a script's `tmax -e` no longer changes the buffer, the cursor or the mode of the window of the user. For a script: a script that sent headless keys to a window has to name the frame from now on. For tmax-use: a run without a window is unchanged, because there is no window to protect. A headed step attaches a terminal and then sends headless keys (`tmax-use/test/headed.ts:129`, `:225`); the two headed steps of the playbooks are read when the step is written. For the tests: `test/unit/server-frame-sync.test.ts` pins which calls copy what (`router.ts:12-14`). It changes with this step.
+
+### 4.9 The window policy: agents and humans in one buffer
+
+**The decision of the user.** The window policy: yes. The goal, in the words of the user: "the goal is that agent(s) and human(s) can work simultaneously in the same buffer together". This part designs for that goal. The rules that are the user's to set are questions (Question 14 to Question 21).
+
+#### (1) The default: a client owns a frame of its own
+
+**Today.** Nothing checks who a frame belongs to. `keypress` takes any `frameId` that names a frame (`handlers/editing.ts:231-233`). The server knows the owner: each frame record carries the `clientId` of the connection that made it (`server.ts:742-766`).
+
+**Proposed.** A frame belongs to the connection that made it. A `keypress` that names a frame of another connection is refused with `refused`, and the answer says whose frame it is: "frame <id> belongs to another client; ask for it with `request-frame`". The call goes on only when the human allowed it (part 3). `render-state`, `capture` and `query` on the frame of another connection stay allowed: reading is not typing.
+
+#### (2) Sharing a buffer is the goal
+
+**Can two frames show one buffer today, each with its own cursor?** Partly.
+
+| Question | Today | Where |
+|---|---|---|
+| Can two frames be on one buffer? | yes. Each frame record has its own buffer name, cursor, viewport and mode | `server.ts:656-664` |
+| Does an edit made through one frame appear at once in the other? | no, by reading the code. The edit makes a new buffer object in the editor. The other frame still holds the object it held before | the new object: `core/buffer.ts:229-257`; the frame keeps its object: `server.ts:663`, `:923-925` |
+| When does the other frame see the edit? | at its next key, when its view is copied into the editor and its buffer is looked up by name; or after any headless call, which copies the editor's state into every frame | `server.ts:611-622`, `:681-700` |
+| What does a window draw? | the answer of `render-state` for its own frame, which it asks for in a poll | `handlers/frames.ts:73-91`; `client/tui-client.ts:263-265`; `server/serialize.ts:164` |
+| In the one-process mode | no. The window of the human is the editor's own state. Each key of an attached frame copies that frame's view into the editor, so the window of the human jumps to the buffer and the cursor of that frame | `server.ts:611-652`; `main.ts:235-243` |
+
+So in the daemon mode two windows can be in one buffer with two cursors, but a window shows the other's edit only after it typed. I read this in the code. I did not open two windows to see it.
+
+**What is missing, and the proposal.**
+
+| Missing | Proposal |
+|---|---|
+| A frame holds an old buffer object | The server looks the buffer up by name in the editor each time it builds the state of a frame (`server.ts:915-935`). Then a window shows an edit made elsewhere at its next poll |
+| The poll has no event | Nothing new: the poll exists (`client/tui-client.ts:263-265`). Its interval decides how soon an edit is seen; it is measured in the step |
+| Headless calls flatten the frames | Step 12: a headless call goes to the scratch context and no longer copies its state into every frame |
+| The one-process mode has one state for all | The window of the human becomes the local frame of step 8. Until then, an agent works with the human only in the daemon mode. Question 21 |
+
+With these, the normal way an agent works with a human on one text is: the agent has a frame of its own on that buffer, the human keeps typing in their own window, and each sees the other's edits.
+
+#### (3) Driving the window of the human
+
+**Today.** No permission exists. Any client that names a frame can type into it.
+
+**Proposed.** An agent types into the window of a human only with a permission of that human. The permission is a field of the frame. Three ways to get it, one way to lose it:
+
+| Way | What happens |
+|---|---|
+| The human gives it | a command in that window: `agent-allow`. The status line then says that an agent may type here |
+| The agent asks | a call `request-frame` with the `frameId` of the window. The window shows a prompt in its status line: "An agent asks to type here: y/n". The key `y` in that window gives the permission; any other key refuses, and the agent's call is answered `refused` |
+| The human takes it back | at any time: a command in the window, `agent-revoke`. From then on a `keypress` of the agent on that frame is refused. Question 16 asks whether any key of the human should do the same |
+
+While an agent types in a window, the status line shows it: `AGENT`. The `*daemon*` buffer gets a line when the permission is given and when it is taken back, through the event log that exists (`editor/runtime/logging-runtime.ts:54-60`).
+
+#### (4) What the human sees
+
+| What | Today | Proposal |
+|---|---|---|
+| That an agent is active in the buffer | nothing | an indicator in the status line of every window on that buffer: "agent" |
+| That an agent is typing in this window | nothing | `AGENT` in the status line of that window (part 3) |
+| The last edit of the agent | nothing | the lines of the last edit are marked for a moment, as the flash spans of the editor do (`server.ts:970`) |
+| The cursor of the agent | nothing. Each frame has a cursor; a window shows only its own | a second cursor in the window, drawn weaker. This is new work in the rendering. Question 17 asks how far to go |
+| Lines in the `*daemon*` buffer | connections and disconnections | one line for each permission given or taken back, and one for a refused `keypress` on the frame of another client |
+
+#### (5) What can go wrong when two write at once
+
+One fact first: the daemon has one thread. A key of the human and a call of an agent never run at the same moment; each waits for the other to end (`server.ts:1157`, `:1252`). So no edit is half-made when the other side reads. What can still go wrong is below.
+
+| Subject | What the code does today | What the design proposes |
+|---|---|---|
+| Undo | one history for the whole editor. An undo by one side undoes the last edit, whoever made it | the same. One buffer, one history. Question 14 |
+| The cursor of each side | each frame has its own cursor (`server.ts:656`). After a headless call every frame gets the cursor of the editor (`:681-700`). In the one-process mode the window of the human takes the cursor of the frame that typed last (`:611-652`) | step 12 ends the first; the local frame of step 8 ends the second. A cursor never moves because another side typed |
+| The mode of each frame | each frame has its own mode (`server.ts:659`), with the same two limits | the same as for the cursor |
+| A save by one side while the other types | `save-file` writes the buffer as it is at that moment: the text of both sides (`handlers/editing.ts:42-58`) | the same. A save never loses a keystroke, because no edit is half-made. Question 20 asks whether the other window should be told |
+| A region being edited by an agent | one visual selection for the whole editor (`editor/api/visual-ops.ts:101-104`). A selection of the agent is the selection of the human | one selection per frame. Question 15 |
+
+#### (6) Limits
+
+| Limit | Today | Proposal |
+|---|---|---|
+| How many agents may work in one buffer | no limit | no limit in the code. Each agent has a frame of its own. Question 18 |
+| Can the human stop an agent from a window | no | the human takes back the permission (`agent-revoke`). To stop the agent itself, the human closes the agent's connection: a new call `client-drop` with the id of the client, allowed only from a frame that the caller owns. Question 19 |
+
+**For the three users.** For a user who types `tmax file`: nothing changes until an agent asks to type in the window; then one prompt appears. For a script: a `keypress` on the frame of another client is refused, where today it goes through. tmax-use sends headless keys to daemons without windows (`tmax-use/src/frame.ts:101-106`), which step 12 leaves as they are. For the tests: new tests for each rule of this part; `test/unit/server-frame-sync.test.ts` changes with step 14.
+
 
 ## 5. The migration, in steps that keep today's behaviour for a human
 
@@ -670,14 +755,18 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 4. No start by accident | `-e`, `--test`, `--workspaces`, `--workspace-kill` do not start an editor; `--start` does. The two capture flags get the message and the code (§4.1) | the tests of the launcher for `tmax`, `tmax file`, `-w` and `--daemon` pass unchanged | new tests: each command with no editor exits 2 and names the socket; with `--start` it starts one and prints the line | the manual: the commands. The message itself says what to do. No version change |
 | 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
 | 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
-| 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers when they name no frame. `--capture --frame ID` is a new form of the command, and its answer is that of the frame named | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
+| 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers when they name no frame, with one exception on purpose: the answer of `insert` gains one field, which the client prints (`client/cli.ts:465-471`). `--capture --frame ID` is a new form of the command, and its answer is that of the frame named | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
 | 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. The quit signal from a headless call, by `eval` or by `keypress`, is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window, and its keys still go directly to the editor (`main.ts:235-243`). The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first: a headless `(editor-quit)` and a headless key that quits are both refused on a one-process editor without `force`; a key from a frame still quits; the local frame shows the buffer and the cursor of the window | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` or with a key gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
 | 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
 | 11. The observer role | The `hello` line with a role; the server refuses, before the router and before `connect-frame`, a call that is not on the list of the role (§4.7); `tmaxclient --observer` | a connection without `hello` is a full client, as today | new tests, seen to fail first: every call of the "may not" column is refused, `connect-frame` included; a connection without `hello` behaves as before | the manual: the role. No version change |
 | 12. The scratch context | A headless call gets the scratch context, except `open`. `context: "active-window"` names the window on purpose. A headless `keypress` is refused when a window is attached (§4.8) | the typing of the user is not touched: with an editor answering it is a `keypress` with a frame; in the one-process mode it goes directly to the editor (`main.ts:235-243`). `tmax file` with an editor running still opens the file in the new window | `server-frame-sync.test.ts` changes with the step. New tests, seen to fail first: `tmax file` with an editor running opens the file in the new window; a headless evaluation that switches the buffer leaves the buffer of the window; a call with `context: "active-window"` reaches the window; with no window attached, a headless key goes to the editor as before | the manual: the table of §4.8. The version: the refusal of the headless `keypress` |
 
-Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added.
+| 13. The frame belongs to its client | A `keypress` on the frame of another connection is refused with `refused`, unless the human gave the permission (§4.9) | a human types in a window: a `keypress` on a frame of its own connection. Nothing changes for it. A script that typed into the window of a human gets `refused` from now on | new tests, seen to fail first: a second connection's `keypress` on the frame is refused; the owner's is not; `render-state` and `capture` on the frame of another connection still answer | the version: a call that went through is refused. The manual: the rule |
+| 14. Two frames in one buffer see each other's edits | The server looks the buffer of a frame up by name each time it builds the state of the frame (§4.9) | nothing changes for a human: the window shows the buffer it is on | new tests, seen to fail first: an edit through one frame is in the state of a second frame on the same buffer, before the second frame types. The time between an edit and its appearance in the other window is measured and recorded | the manual |
+| 15. The permission to type in a window of a human | `agent-allow` and `agent-revoke` in the window; `request-frame` for the agent; `AGENT` in the status line; the lines in the `*daemon*` buffer; `client-drop` (§4.9) | nothing changes for a human until an agent asks: then one prompt is in the status line | new tests, seen to fail first: the prompt appears in the window asked for and in no other; `y` gives the permission and a `keypress` goes through; `agent-revoke` takes it back and the next `keypress` is refused; the `*daemon*` buffer has the lines | the version (the call is new), the manual |
+
+Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added. Steps 13 to 15 come from the window policy (§4.9).
 
 Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3 of the budget, and an evaluation without side effects on a copy of the state. Each is work of its own, and each waits for its question: Question 9 and Question 11.
 
@@ -695,6 +784,8 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 5 | The sweep keeps a socket file that is stale | The classes of #380. A test with a lock file whose pid is gone |
 | 6 | The local frame breaks the first window of the one-process mode | The tests of the embedded editor (`tmax-use/src/embedded-instance.ts`) and the tests of `main.ts` |
 | 7 | A test run touches the default socket again | The guards of #380 |
+| 7b | A script that typed into the window of a human is refused at step 13 | The refusal names `request-frame`. The headed steps of the playbooks are run before and after |
+| 7c | Step 14 makes a window show an edit of another side at its next poll, and a poll costs | The time of a poll is measured in the step. The repaint stays on a change (`client/tui-client.ts:263-269`) |
 | 8 | A script that sent headless keys to a window gets `no-frame` at step 12 | The refusal names `context: "active-window"`. The two headed steps of the playbooks are run before and after |
 | 9 | Level 2 of the budget is a change of the evaluator | The broad regression of the editor that `docs/learnings.md` asks for with every change of the evaluator |
 | 10 | An agent counts the observer role as a boundary | It is not one (§4.7). Question 12 |
@@ -716,7 +807,10 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 9 | `tmaxclient --budget` exists, with a test. `budgetMs` on the wire and `cancel` exist when levels 2 and 3 land (Question 9) |
 | 10 | An observer connection gets `refused` for every call of the "may not" column of §4.7, with a test per call |
 | 11 | The table of contexts of §4.8 is in the manual, with a test per row |
-| 12 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
+| 12 | A `keypress` on the frame of another connection is refused, with a test |
+| 13 | Two frames on one buffer: an edit through one is in the state of the other before the other types, with a test |
+| 14 | The permission to type in a window of a human: given, asked, taken back, each with a test |
+| 15 | The tests of §5 pass, and the full unit suite has the failures known on `main` and no other |
 
 ### 6.3 Out of scope
 
@@ -727,7 +821,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - The three decisions #380 leaves open (§4.3). They belong to #380.
 - Level 2 and level 3 of the budget (§4.6): a change of the evaluator and of `shell-command`.
 - An evaluation without side effects on a copy of the state (§4.7).
-- An agent getting a frame of its own by default. The user has not decided it, and it is not designed here.
+- An agent getting a frame of its own by default, as a feature of its own. The user has not decided that. §4.9 gives a frame an owner; it does not make a frame for a client that has none.
 - The sockets of other users and the permissions of the socket file. I did not read how the file is protected.
 
 ### 6.4 Questions for the user
@@ -803,12 +897,59 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 - (b) Today's rule stays: the window that was active. The scratch context is an option.
 - (c) Always the scratch context.
 
+**Question 14. Undo when two sides write in one buffer.**
+
+- (a) One history for the buffer, as today: an undo by one side undoes the last edit, whoever made it.
+- (b) One history for each side: an undo by the human undoes only the edits of the human.
+- (c) One history, and the status line says whose edit was undone.
+
+**Question 15. A region being edited by an agent.**
+
+- (a) One visual selection for each frame: the selection of the agent is not the selection of the human.
+- (b) One selection for the editor, as today.
+
+**Question 16. How the human takes the window back.**
+
+- (a) A command in the window, `agent-revoke`.
+- (b) Any key of the human in that window takes the permission back.
+- (c) Both.
+
+**Question 17. How the human sees the agent in the buffer.**
+
+- (a) The status line says that an agent is active in the buffer, and `AGENT` when it types in this window.
+- (b) As (a), and the lines of the last edit of the agent are marked for a moment.
+- (c) As (b), and a second cursor in the window, drawn weaker. This is new work in the rendering.
+
+**Question 18. How many agents may work in one buffer.**
+
+- (a) No limit.
+- (b) One agent for each buffer.
+- (c) A number the human sets.
+
+**Question 19. Stopping an agent from a window.**
+
+- (a) The human takes the permission back, and nothing more.
+- (b) The human can also close the connection of the agent, with a call from a frame the human owns.
+
+**Question 20. A save by one side while the other types.**
+
+- (a) As today: the save writes the text of both sides at that moment, and the other window is not told.
+- (b) As (a), and the status line of every other window on the buffer says that the buffer was saved.
+
+**Question 21. The one-process mode.**
+
+- (a) The window of the human becomes the local frame of step 8, so that an agent can work with the human there too.
+- (b) Agents and humans work together in the daemon mode only; in the one-process mode an agent has no frame on the buffer of the human.
+
 ### 6.5 What I did not check
 
 - I ran no test, no editor and no command of the launcher. Every incident in §3 is read from the code and from the issues, not reproduced.
 - I did not measure what a long evaluation does to the typing of a user (§4.6). It comes from reading the evaluator and `shell-command`.
 - I did not trace where the interpreter of the editor switches `shell-command` on (§4.7).
 - I did not read the two headed steps of the playbooks (§4.8).
+- I did not open two windows on one buffer to see whether an edit made in one appears in the other (§4.9). What §4.9 says of it comes from reading the server, the buffer and the client.
+- I did not read how the terminal client draws a second cursor or a marked line (§4.9). Question 17 names the second cursor as new work.
+- §4.9, its steps 13 to 15 and Question 14 to 21 were written after the tenth and last review round. Codex did not review them.
 - I did not find which path removed the default socket on 2026-11-28. Neither did #380.
 - I did not find which case made `--sweep` list a live editor as `stale-recycled`. The code gives two ways there (§3.2).
 - I did not read the branch `issue-380` beyond its list of commits, the files it changes, SPEC-339 and the comment on the issue. I did not read its ADR.
@@ -949,3 +1090,20 @@ Grade of round 9: 6/10.
 | 4 | The row R2 did not say that the removal can fail. | low | Fixed. |
 | 5 | §2.3 said three places remove a socket file; one of them removes a lock file. | low | Fixed. |
 | 6 | Step 7 said that the calls of today keep their answers, and gave `--capture` a frame. | low | Fixed: the claim holds for a call that names no frame. |
+
+Reviewed by: codex (round 10, on commit `ae5bdd9f`)
+
+This round read the whole RFC in chunks that were not truncated, made the three searches, checked twelve claims on the text that changed after round 9, and read the code of eight claims of earlier rounds again.
+
+Grade of round 10: 6/10.
+
+| # | Finding of round 10 | Severity | What changed |
+|---|---|---|---|
+| 1 | The proposed contexts were still not one rule: an edit had the scratch context and a read had the editor's state when no window was attached. | medium | Fixed: the second table of §4.8 states one rule for the whole proposed column. |
+| 2 | The kind of a mismatch is written `protocol_mismatch` on the wire, and the RFC names it with a hyphen, without saying how one becomes the other. | medium | Fixed in §4.4. |
+| 3 | The RFC said a `frameId` that names no frame acts as if none were named. Two calls answer an error; the others act on the editor, which is not the active frame. | medium | Fixed in both tables of §4.8. |
+| 4 | The `render-state` row had no context for the case without a window. | low | Fixed. |
+| 5 | Step 7 adds a field to the answer of `insert`, which the client prints. | low | Fixed: the exception is named. |
+| 6 | `connect-frame` does not get the `clientId` of the connection. | low | Fixed in §2.4. |
+
+Ten rounds were allowed. The grade did not reach 9. After round 10 the RFC received one more part, §4.9, and its steps and questions. **That part and those steps were not reviewed.**
