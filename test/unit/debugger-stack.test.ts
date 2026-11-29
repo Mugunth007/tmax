@@ -191,6 +191,24 @@ describe("RFC-043 phase 1: the newest frames are kept", () => {
     expect(valueOf(snapshot.frames[0]?.args[0])).toBe(254);
     expect(snapshot.limits).toEqual(["frames"]);
   });
+
+  test("the frames that were left out are the live frames below the retained ones, and not every frame the limit dropped before", async () => {
+    // Item 5: "A push and its pop stay in step." Two deep recursions that
+    // return, and a third that fails: the count is taken at the capture.
+    const interpreter = new TLispInterpreterImpl();
+    const source = `
+      (defun down (n) (if (= n 0) (undefined-at-bottom) (down (- n 1))))
+      (condition-case nil (down 300) (error nil))
+      (condition-case nil (down 300) (error nil))
+      (down 300)`;
+    const alone = snapshotOf(await new TLispInterpreterImpl().executeAsync!(
+      "(defun down (n) (if (= n 0) (undefined-at-bottom) (down (- n 1)))) (down 300)",
+    ))!;
+    const afterTwo = snapshotOf(await interpreter.executeAsync!(source))!;
+    expect(alone.omitted).toBeGreaterThan(0);
+    expect(afterTwo.frames).toHaveLength(alone.frames.length);
+    expect(afterTwo.omitted).toBe(alone.omitted);
+  });
 });
 
 describe("RFC-043 phase 1: an error in the arguments of a tail call", () => {

@@ -67,6 +67,12 @@ class FrameRing {
   private head = 0;
   /** The number of frames on the stack. */
   private count = 0;
+  /**
+   * The calls that are live and whose frame the limit removed. It grows when
+   * the stack is full and a frame is pushed. It does not shrink when a frame
+   * leaves: a frame that was removed is not brought back.
+   */
+  private removed = 0;
 
   /** The number of frames on the stack. */
   get length(): number {
@@ -84,6 +90,7 @@ class FrameRing {
       this.count += 1;
     } else {
       this.head = (this.head + 1) % MAX_STACK_DEPTH;
+      this.removed += 1;
     }
   }
 
@@ -105,6 +112,14 @@ class FrameRing {
   }
 
   /**
+   * The calls that are live and whose frame the limit removed.
+   * @returns The number of those calls
+   */
+  get removedCount(): number {
+    return this.removed;
+  }
+
+  /**
    * The frames of the stack.
    * @returns A new array, outermost first
    */
@@ -117,13 +132,25 @@ class FrameRing {
   }
 }
 
+/** A record of an evaluation with an empty stack. */
+const makeEvaluation = (id: number, source: SourceRevision | null, scope?: EvaluationScope): EvaluationRecord => ({
+  id,
+  ring: new FrameRing(),
+  get omitted(): number {
+    return this.ring.removedCount;
+  },
+  phase: "run",
+  source,
+  ...(scope ? { scope } : {}),
+});
+
 /** The debug state of one evaluation: its own stack, its ID and its phase. */
 export interface EvaluationRecord {
   readonly id: number;
   /** The stack: the newest frames, outermost first. */
   readonly ring: FrameRing;
-  /** Older frames that the frame limit left out. */
-  omitted: number;
+  /** The calls that are live and whose frame the limit removed. */
+  readonly omitted: number;
   phase: DebugPhase;
   /** The revision of the source that is evaluated. */
   readonly source: SourceRevision | null;
@@ -159,13 +186,7 @@ const toLocation = (span: SourceSpan | undefined): SnapshotLocation | null =>
 
 export class DebugState {
   private evaluationSequence = 0;
-  private defaultEvaluation: EvaluationRecord = {
-    id: 0,
-    ring: new FrameRing(),
-    omitted: 0,
-    phase: "run",
-    source: null,
-  };
+  private defaultEvaluation: EvaluationRecord = makeEvaluation(0, null);
   /** The evaluation that synchronous evaluator code runs in now. */
   private currentEvaluation: EvaluationRecord = this.defaultEvaluation;
   private tracedFunctions: Set<string> = new Set();
@@ -186,14 +207,7 @@ export class DebugState {
    */
   beginEvaluation(source?: SourceRevision, scope?: EvaluationScope): EvaluationRecord {
     this.evaluationSequence += 1;
-    return {
-      id: this.evaluationSequence,
-      ring: new FrameRing(),
-      omitted: 0,
-      phase: "run",
-      source: source ?? null,
-      ...(scope ? { scope } : {}),
-    };
+    return makeEvaluation(this.evaluationSequence, source ?? null, scope);
   }
 
   /**
@@ -293,8 +307,7 @@ export class DebugState {
     };
     if (span) frame.callSpan = span;
     // The newest frames are kept: when the stack is full, the oldest frame
-    // leaves, and it is counted.
-    if (target.ring.length >= MAX_STACK_DEPTH) target.omitted += 1;
+    // leaves, and the ring counts it.
     target.ring.push(frame);
   }
 
@@ -536,7 +549,7 @@ export class DebugState {
    * Put the debug state back to its start.
    */
   reset(): void {
-    this.defaultEvaluation = { id: 0, ring: new FrameRing(), omitted: 0, phase: "run", source: null };
+    this.defaultEvaluation = makeEvaluation(0, null);
     this.currentEvaluation = this.defaultEvaluation;
     this.tracedFunctions.clear();
     this.traceHistory = [];
