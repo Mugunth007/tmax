@@ -387,6 +387,8 @@ describe("#341 — the state a refusal leaves behind", () => {
     executeTlisp(ed, "(buffer-set-read-only t)");
     await ed.handleKey("R");
     for (const key of ["X", "Y", "Z"]) {
+      // Another message first: the refusal must be said again by THIS key.
+      executeTlisp(ed, '(editor-set-status "probe")');
       await ed.handleKey(key);
       expect(String(ed.getState().statusMessage ?? ""), `typed ${key}`).toContain("read-only");
     }
