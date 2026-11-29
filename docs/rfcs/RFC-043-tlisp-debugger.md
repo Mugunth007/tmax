@@ -593,6 +593,8 @@ Phase 1 gives the three kinds of place one function. It receives the error, the 
 - `M-x debugger-last-error` opens the latest report of the owner in that buffer.
 - When the owner goes away, its report and its buffer are deleted with it. In the single-process editor that is the shutdown.
 
+**Which errors open the buffer by itself (section 6.4, limit (f)).** The first bullet above holds for an error in code that is not the editor's own: a user frame or an unknown frame on the stack, or a failure in a user root or in an evaluated string. The errors of the editor's own code, its refusals and the defects of its modules, do not open the buffer by themselves. The report is kept for `debugger-last-error`. This rule was added when the code was reviewed, and the user has not decided on it.
+
 ### 5.9 TypeScript and T-Lisp: who does what
 
 The rule of the project: TypeScript provides facts and primitives, and T-Lisp owns the editor logic (`src/editor/CLAUDE.md:7`, `src/tlisp/CLAUDE.md:5`).
@@ -860,7 +862,7 @@ No pause. The control flow of the evaluator does not change. The request handlin
 | 9. The reporting function | built | `ErrorReporter` (`src/editor/error-report.ts`); `EvaluationScope` (`src/tlisp/evaluation-scope.ts`); `reportError` and `handleKey` (`src/editor/editor.ts`); the handler of `eval` and the handler of a key press (`src/server/rpc/handlers/editing.ts`). Every callback that starts T-Lisp on its own reports through one door, `reportCallbackResult`: a process filter, a sentinel, the filter and the completions of an HTTP request, a confirmation handler, the tick of the transient timer (`src/editor/tlisp-api.ts`, `src/editor/api/confirmation-ops.ts`) |
 | 10. `--backtrace` | built | `tlisp-backtrace` (`interpreter.ts`) reads the snapshot of the latest error |
 | 11. The report buffer | built, with the limits (a) to (c) below | `src/tlisp/core/commands/debugger.tlisp` |
-| 12. When the buffer opens | built | the same module |
+| 12. When the buffer opens | built, with the limit (f) below | the same module (`debugger-on-error`, `debugger-user-code-p`) |
 
 Two rules of section 5.3 and 5.7 hold in the code:
 
@@ -877,6 +879,7 @@ The limits of what is built:
   - 39, quit as a typed control outcome (5.11). Today the command boundary knows quit by its message.
   - 27 to 29, a scheduled entry for each callback.
 - (e) A rule that is not in this document, and that the user has not decided: the same message of a callback in a row is written to `*Messages*` once (`ErrorReporter.report`). A filter runs for each piece of output and a timer for each tick. Without the rule, one failing callback fills `*Messages*`.
+- (f) A rule that is not in this document, and that the user has not decided: the report buffer opens by itself only for an error that was made in code that is not the editor's own. A user frame or an unknown frame is on the stack, or the failure location is in a user root or in a string that was evaluated. For the other errors, the refusals of the editor (`Buffer is read-only`) and the defects of its modules, nothing opens and the status line is the one the command set. `M-x debugger-last-error` opens their report. Without the rule, `x` in a read-only buffer opened the report in the place of the buffer the user read. The full test suite found it (`test/unit/info-keyboard.test.ts`). The rule is `debugger-user-code-p`, in the module.
 
 The tests are `test/unit/debugger-*.test.ts` and `test/unit/debug-snapshot.test.ts`. A test that stands for one of the checks below names that check. `test/unit/debugger-sites.test.ts` runs the reporting function at the places that call it: a daemon in-process on a private socket (the handler of `eval`, the handler of a key press, a frame that goes away), a process filter, a sentinel, an HTTP request, a confirmation handler. This list does not say that a check is passed: each check has its own test or has none.
 
