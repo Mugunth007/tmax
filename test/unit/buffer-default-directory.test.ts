@@ -647,3 +647,70 @@ describe("#374 on the current main — grading rounds 1 to 3: where a relative p
     expect(str(ed, "(buffer-text)")).toContain("three.md");
   });
 });
+
+describe("#374, grading round 3: the two test gaps", () => {
+  const rowOf = (ed: Editor, name: string): number => {
+    const lines = Number(str(ed, "(buffer-line-count)"));
+    for (let i = 0; i < lines; i++) if (str(ed, `(buffer-line ${i})`).trim().replace(/\/$/, "") === name) return i;
+    throw new Error(`no row for ${name}`);
+  };
+  const status = (ed: Editor): string => ed.getState().statusMessage ?? "";
+
+  test("guard: dired C and + with a bare destination that exists in the LISTED folder are declined; nothing is overwritten", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(dired "${dirA}")`);
+    executeTlisp(ed, `(cursor-move ${rowOf(ed, "one.md")} 0)`);
+    await ed.handleKey("C");
+    answer(ed, "sibling.md"); // taken in the listed folder
+    expect(status(ed)).toContain("copy refused");
+    expect(status(ed)).toContain("destination exists");
+    expect(readFileSync(join(dirA, "sibling.md"), "utf8")).toBe("sibling\n"); // not overwritten
+    mkdirSync(join(dirA, "sub"));
+    await ed.handleKey("+");
+    answer(ed, "sub"); // exists in the listed folder
+    expect(status(ed)).toContain("already exists");
+    expect(statSync(join(dirA, "sub")).isDirectory()).toBe(true);
+  });
+
+  test("guard: dired C and + with a bare destination taken in the WORKING folder but free in the listed folder proceed", async () => {
+    writeFileSync(join(root, "taken.md"), "taken in the working folder\n");
+    mkdirSync(join(root, "plus-taken"));
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(dired "${dirA}")`);
+    executeTlisp(ed, `(cursor-move ${rowOf(ed, "one.md")} 0)`);
+    await ed.handleKey("C");
+    answer(ed, "taken.md");
+    expect(existsSync(join(dirA, "taken.md"))).toBe(true);
+    expect(readFileSync(join(dirA, "taken.md"), "utf8")).toBe("one\n");
+    expect(readFileSync(join(root, "taken.md"), "utf8")).toBe("taken in the working folder\n");
+    await ed.handleKey("+");
+    answer(ed, "plus-taken");
+    expect(existsSync(join(dirA, "plus-taken"))).toBe(true);
+  });
+
+  test("guard: a typed path with spaces, and one with a leading dash, counts from the folder of the current file", async () => {
+    writeFileSync(join(dirA, "my notes.md"), "notes\n");
+    writeFileSync(join(dirA, "-dash.md"), "dash\n");
+    const ed = await createStartedEditor("");
+    open(ed, join(dirA, "one.md"));
+    executeTlisp(ed, "(find-file)");
+    answer(ed, "my notes.md");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "my notes.md"));
+    expect(str(ed, "(buffer-text)")).toBe("notes\n");
+    executeTlisp(ed, "(find-file)");
+    answer(ed, "-dash.md");
+    expect(str(ed, "(buffer-filename)")).toBe(join(dirA, "-dash.md"));
+    expect(str(ed, "(buffer-text)")).toBe("dash\n");
+    executeTlisp(ed, "(mkdir)");
+    answer(ed, "a b c");
+    expect(existsSync(join(dirA, "a b c"))).toBe(true);
+    expect(existsSync(join(root, "a b c"))).toBe(false);
+    executeTlisp(ed, "(delete-file)");
+    answer(ed, "-dash.md");
+    expect(ed.getState().mode).toBe("mx");
+    expect(ed.getState().minibufferView?.prompt).toBe(`Delete ${join(dirA, "-dash.md")}? Type yes to confirm: `);
+    executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
+    executeTlisp(ed, '(editor-set-mode "normal")');
+    expect(existsSync(join(dirA, "-dash.md"))).toBe(true);
+  });
+});
