@@ -104,7 +104,7 @@ The sequence does not read the result of the `shutdown` call (`stop-sequence-dep
 
 **When a client goes away.** The connection closes: its frame is deleted, the next most recent frame becomes the active one, and the client is forgotten (`server.ts:1284-1292`, `:817-833`). An error on the connection does the same (`:1294-1301`). The buffers stay in the editor.
 
-**When it removes a socket file.** In three places.
+**When it removes a socket file.** In two places, and a lock file in one more.
 
 | Where | When |
 |---|---|
@@ -238,7 +238,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 
 **What happens.** `tmax --sweep` has listed a live editor as `stale-recycled`. Nothing tells an agent which editor a command will reach.
 
-**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors. `lsof` names the holders of the default socket only (`:375-390`); where `lsof` is not on the machine it names nobody (`:383`); its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). So an editor whose command line does not match, when its lock file lies in the scanned tree, is listed in a stale class (`:114-134`, `:247-260`).
+**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors. `lsof` names the holders of the default socket only (`:375-390`); where `lsof` is not on the machine it names nobody (`:383`). The lock file of such an editor is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). So an editor whose command line does not match and that `lsof` does not name, when its lock file lies in the scanned tree, is listed in a stale class (`:114-134`, `:247-260`).
 
 Which case produced the line the lead saw, I did not find. The code gives two ways there. The command line of the editor does not match the expression (`:100`). And nothing else names it: `lsof` is not on the machine (`:383`), or the editor is on another socket than the default one, the only one `lsof` is asked about (`:375-390`).
 
@@ -255,7 +255,7 @@ Which case produced the line the lead saw, I did not find. The code gives two wa
 | # | Where | Condition |
 |---|---|---|
 | R1 | a server that starts (`server.ts:867-873`) | the file exists and the `ping` gets no answer in 500 ms |
-| R2 | `tmax --stop` (`stop-sequence.ts:104-108`) | two refusals in a row |
+| R2 | `tmax --stop` (`stop-sequence.ts:104-108`) | two refusals in a row, and the removal succeeds |
 | R3 | `tmax --sweep --apply` (`sweep.ts:323-333`) | an orphan, a stale lock, or a lock marked `stale-recycled` |
 | R4 | `TmaxInstance.launch` (`tmax-use/src/instance.ts:80-108`, `:145-152`) | always, for the socket path it was given, which is the default one when none is given (`:125`) |
 | R5 | a server that stops, for its own file (`server.ts:1754-1758`) | it owns the socket |
@@ -465,10 +465,10 @@ The server checks the condition when the state of the frame changes, not in a lo
 | `no-frame` | the `frameId` names no frame | 4 |
 | `timeout` | a `wait`, or a request that got no answer in time | 5 |
 | `protocol-mismatch` | the versions differ | 6 |
-| `invalid-params` | a parameter has the wrong type | 7 |
+| `invalid-params` | a parameter has the wrong type, or the request is not a JSON-RPC 2.0 request | 7 |
 | `unresponsive` | the editor accepted the connection and did not answer | 8 |
 
-On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The router makes the answers of `-32602` and `-32600` itself (`router.ts:95-99`, `:373-392`, `:479-483`), so those two carry no `data.kind`: the client reads `invalid-params` from `-32602` and `protocol-mismatch` from `-32600`. The client keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code: the kind of `data` when there is one, else the kind of the code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
+On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The router makes three other answers itself: `-32602` for a wrong parameter, with `{field, expected}` and no kind (`router.ts:95-99`, `:479-483`); `-32600` for a protocol version that differs, with the kind `protocol_mismatch` already in its `data` (`:373-392`); and `-32600` for a line that is not a JSON-RPC 2.0 request, with no `data` (`:460-462`). The client reads the kind from `data` when there is one, and else from the code: `invalid-params` from `-32602` and from a `-32600` without `data`. It keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
 
 `tmax --test` keeps its three codes, 0, 1 and 2 (`launcher.ts:52`). The request id becomes a counter (`rpc-client.ts:96`). Question 3 asks about the exit codes and Question 6 about the version of the wire.
 
@@ -631,6 +631,8 @@ One more fact, for the word "session": a process has one editor and one session.
 - The call may name its context: `frameId` for a window, as today, or `context: "active-window"` for the window that was active, on purpose.
 - Buffers stay shared. A headless call that writes into a buffer changes that buffer for every window that shows it.
 
+A `frameId` that names no frame is refused with `no-frame` (§4.4) from step 3 on. Today the call goes on as if none were named.
+
 Question 13 asks which context a headless call gets by default.
 
 **Why `open` is the exception.** `tmax file` with an editor running opens the file on one connection, closes it, and then attaches the window on another (`client/cli.ts:290-308`, `:314-336`). The new window is made from the state that the `open` left in the editor. If a headless `open` went to a scratch context, the new window would not show the file. So `open` keeps the context it has today.
@@ -639,10 +641,10 @@ Question 13 asks which context a headless call gets by default.
 |---|---|---|
 | `open` | the active frame, or the editor | unchanged, on purpose (see below) |
 | `eval`, `insert`, `save-file`, `command` | the active frame, or the editor | the scratch context |
-| `query`, `capture` | the active frame, or the editor, for `capture`. `query` names a frame but reads the editor's own state, unless the frame is in another workspace | the scratch context. A headless `capture` after a headless `eval` shows the result of that call |
-| `render-state` | the editor | the scratch context, so that it agrees with `capture` |
+| `query`, `capture` | the active frame, or the editor, for `capture`. `query` names a frame but reads the editor's own state, unless the frame is in another workspace | the scratch context when a window is attached, the editor's own state when none is. A headless `capture` after a headless `eval` shows the result of that call |
+| `render-state` | the editor | the scratch context when a window is attached, so that it agrees with `capture` |
 | `keypress` | the active frame, or the editor | refused with `no-frame` when a window is attached, unless the call names a frame or `context: "active-window"`. The editor directly when no window is attached, as today |
-| `wait` | — | the frame named, else the rule of `query` |
+| `wait` | — | the frame named, else the rule of `query` and `capture` |
 | `status`, `clients`, `frames`, `ping`, `server-identity` | the server | unchanged |
 | `client-event` | the frame of the connection | unchanged |
 | `workspace-list`, `-new`, `-switch`, `-save`, `-kill`, `-rename`, `-load`, `-move-window` | the active workspace, or the one named | unchanged |
@@ -668,7 +670,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 | 4. No start by accident | `-e`, `--test`, `--workspaces`, `--workspace-kill` do not start an editor; `--start` does. The two capture flags get the message and the code (§4.1) | the tests of the launcher for `tmax`, `tmax file`, `-w` and `--daemon` pass unchanged | new tests: each command with no editor exits 2 and names the socket; with `--start` it starts one and prints the line | the manual: the commands. The message itself says what to do. No version change |
 | 5. The rows of `--stop` | Each row names the pid and the socket (§4.1). After #380 | the terminal user has no `--stop` path that changes: the rows are the same with the identity added | `stop-sequence.test.ts` and `stop-sequence-deps.test.ts`, changed with the step | the manual. No version change |
 | 6. The rules of `--sweep` | `--sweep` takes the first two rules of the `--editors` table (§4.2). After #380: a sweep never removes a socket file that a holder has | a dry run lists the same editors, with other classes where the old class was wrong | `server-sweep.test.ts` and `sweep-reap-escalation.test.ts`, changed with the step | the manual: the classes |
-| 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
+| 7. `wait`, `--capture --frame`, the receipt | The call `wait`; `--frame` honoured by `--capture`; `transientRevision` in the answer of `insert` (§4.4) | the calls of today keep their answers when they name no frame. `--capture --frame ID` is a new form of the command, and its answer is that of the frame named | new tests for `wait`: met at once, met after a key, not met in time; `--frame ID --capture` gives the frame's size | the manual: the call and the commands. No version change: the call is new |
 | 8. The local frame, and the gap in stopping | The first window gets a frame marked `local`. The quit signal from a headless call, by `eval` or by `keypress`, is refused on a one-process editor without `force` (§4.5). Question 5 | `tmax file` opens the same window, and its keys still go directly to the editor (`main.ts:235-243`). The tests that count the frames of the one-process mode change, on purpose | new tests, seen to fail first: a headless `(editor-quit)` and a headless key that quits are both refused on a one-process editor without `force`; a key from a frame still quits; the local frame shows the buffer and the cursor of the window | the version, when the refusal lands: an old script that stopped a one-process editor with `(editor-quit)` or with a key gets an error |
 | 9. The buffer | The `*daemon*` buffer shows the record and the list (§4.2). This is #389 | the window has one more buffer | the tests #389 names | the manual: the buffer |
 | 10. The budget, level 1 | `tmaxclient --budget MS`: the client stops waiting and exits with the code of `timeout` (§4.6). Nothing changes on the wire | `tmax file` is untouched: the terminal client has no budget | new tests, seen to fail first: a slow evaluation with a budget ends the command in time, with the line and the exit code 5 | the manual, the two READMEs of tmax-use. No version change |
@@ -708,7 +710,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 3 | `tmax --editors --json` lists every editor that has a lock file, with the record of §4.2 |
 | 4 | A `wait` call exists, with tests for met at once, met later, and not met |
 | 5 | Nine exit codes for the one-shot commands, 0 to 8, in a table of the manual |
-| 6 | The `data.kind` is on every `-32010` and `-32603` answer; the client gives `invalid-params` to every `-32602` answer and `protocol-mismatch` to every `-32600` answer |
+| 6 | The `data.kind` is on every `-32010` and `-32603` answer; the client gives `invalid-params` to every `-32602` answer and to a `-32600` answer without `data` |
 | 7 | The manual lists `--frames`, `--key`, `--keys`, `--capture`, `--json`, `--editors` and `wait` |
 | 8 | #380 is landed, with its grade |
 | 9 | `tmaxclient --budget` exists, with a test. `budgetMs` on the wire and `cancel` exist when levels 2 and 3 land (Question 9) |
@@ -932,3 +934,18 @@ Grade of round 8: 6/10.
 | 5 | The list of places that can hit a live editor left out the sweep, which §3.2 says can. | low | Fixed. |
 | 6 | One sentence on a private socket read as unconditional. | low | Fixed. |
 | 7 | The table of the calls did not say that a wrong parameter gets `-32602` first. | low | Fixed, and the `-32010` row names the exception of the router's own error type. |
+
+Reviewed by: codex (round 9, on commit `074d4e80`)
+
+This round read the whole RFC in chunks that were not truncated, made the three searches, checked twelve claims on the text that changed after round 8, and read the code of eight claims of earlier rounds again. It counted the rows of every table that the RFC sums up with a number, and found each count right.
+
+Grade of round 9: 6/10.
+
+| # | Finding of round 9 | Severity | What changed |
+|---|---|---|---|
+| 1 | `wait` and the reads still had two default contexts. | medium | Fixed: §4.8 says for each of `query`, `capture`, `render-state` and `wait` that the context is the scratch one when a window is attached and the editor's own state when none is. |
+| 2 | The error mapping made every `-32600` a mismatch of the protocol version, and said that these answers carry no kind. The router already writes the kind for a mismatch, and uses `-32600` also for a request that is not JSON-RPC 2.0. | medium | Fixed in §4.4 and measure 6. |
+| 3 | One sentence on the stale class left out the condition that `lsof` does not name the editor. | medium | Fixed in §3.2. |
+| 4 | The row R2 did not say that the removal can fail. | low | Fixed. |
+| 5 | §2.3 said three places remove a socket file; one of them removes a lock file. | low | Fixed. |
+| 6 | Step 7 said that the calls of today keep their answers, and gave `--capture` a frame. | low | Fixed: the claim holds for a call that names no frame. |
