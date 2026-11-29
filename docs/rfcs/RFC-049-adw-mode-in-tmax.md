@@ -327,7 +327,13 @@ ADW runs                                2 run, 2 wait for you, 1 done    follow:
  Enter open · g refresh · r follow on/off · q leave
 ```
 
-**Keys.** Proposed. The same key means the same thing in every buffer of the mode.
+**Keys.** Proposed. A key has one meaning in the mode. The table says in which buffers a key acts, and what it does there. Three groups:
+
+| Group | Keys | What holds |
+|---|---|---|
+| the same in every buffer | `j`, `k`, `g` | one row down or up; read the files again |
+| one meaning, by the buffer it is in | `Enter`, `b`, `q`, `Escape`, `o` | `Enter` follows the reference under the cursor (a run in the list, a row in a run). `b` and `q` go back one level. `o` acts on the live output: it opens it where a step is under the cursor, and stops it where the output is shown. `Escape` does what `q` does |
+| in some buffers only | `r`, `n`, `p`, `c`, `s`, `t` | `r` turns follow on or off in the list and in a run. `n` and `p` move between findings. `c` opens the coach document. `s` and `t` stop and resume a run (phase 3). The table gives each its buffers |
 
 | Key | In `*ADW*` | In `*ADW-<run>*` | In a detail buffer |
 |---|---|---|---|
@@ -442,7 +448,7 @@ The mode adds no call on the wire: the client polls as it does today.
 | Start a run | phase 4 | `start --task <file> --worktree <path>`, then `next <run>` (RFC-048 §4.9), through the launcher of the pipeline in tmux (`adws/adw-launch.ts:57-59`) | the same, and the rules below |
 | Take back the window an agent types in | not in this RFC | `agent-revoke` in the window, and `client-drop` (RFC-047 §4.9, steps 13 and 15) | both are proposals. The window policy of RFC-047 builds them |
 
-Four rules for every action that starts something.
+Four rules for every action that starts a process of the pipeline. `o` is not one of them: it starts one process of the mode's own (below), which reads a file and nothing more.
 
 | Rule | Why | Evidence |
 |---|---|---|
@@ -744,3 +750,15 @@ Grade of round 4: 10/10. No finding.
 |---|---|
 | the arguments of `bun` in the test stage (one line of T22) | the plan of round 5 |
 | #329 and #388, which the reviewer cannot reach | named in §8.5. The author's reading stands alone |
+
+Reviewed by: codex (round 5, on commit `34d796a4`)
+
+This round read the whole RFC as a document, in seven parts, and no code but one line. The plan had 17 claims: the line left over by round 4 (T22) and 16 on the document checked against itself (D1 to D16), and seven searches on the whole RFC (a thing the mode cannot show; slow when not in use; the editor of the user; the line between the program and the mode; two statements that disagree; a decision; a number without a source). The reviewer used 31,374 tokens. It confirmed 16 claims. It did not fully check one (D10, the row of the index): the limit of characters a line that the plan set hid the end of the row. Of the seven searches, six found nothing and one found a finding.
+
+Grade of round 5: 9/10.
+
+| # | Finding of round 5 | Severity | The class | What changed |
+|---|---|---|---|---|
+| 1 | §6.2 said "The same key means the same thing in every buffer of the mode". Its table gives `o` two actions: it opens the live output in a run and stops it where the output is shown | low | a general rule stated above a table that has exceptions | The sentence is replaced by a table of three groups of keys: those the same in every buffer (`j`, `k`, `g`); those with one meaning that act by the buffer they are in (`Enter`, `b`, `q`, `Escape`, `o`); and those that act in some buffers only (`r`, `n`, `p`, `c`, `s`, `t`). The round is at the bar, so no coach ran; the class was still looked for by the author. A second member: §6.5 said "Four rules for every action that starts something", and `o` starts a process of the mode's own as a child of the editor. The sentence now names the rules of the processes of the pipeline, and says that `o` is not one |
+
+No coach ran for round 5: the order asks for a coach in a round below 9.
