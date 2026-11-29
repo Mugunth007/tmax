@@ -66,8 +66,8 @@ What works today, then: evaluate, type keys, read the screen of the editor's own
 
 | Command | An editor answers on the socket | No editor answers |
 |---|---|---|
-| `tmax file` | the file goes through the editor and a window attaches (`:397-399`) | the editor and the window run in one process (`:401-403`; `main.ts:208-228`). That process also binds the socket |
-| `tmax` with no file | a window attaches to the last workspace, when the file of the last workspace holds a name (`:386-393`). Without such a name a second one-process editor starts, although an editor answers (`:401-403`); its socket is not started, because the path is taken (`server.ts:867-869`; `main.ts:221-228`) | the editor and the window run in one process, as above |
+| `tmax file` | the file goes through the editor and a window attaches (`:397-399`) | the editor and the window run in one process (`:401-403`; `main.ts:208-228`). That process tries to bind the socket. If that fails, the editor goes on without one and says nothing (`main.ts:221-228`) |
+| `tmax` with no file | a window attaches to the last workspace, when the file of the last workspace holds a name (`:386-393`). Without such a name a second one-process editor starts, although an editor answers (`:401-403`). Its start probes the socket: when the first editor answers, the second goes on without a socket and says nothing (`server.ts:867-869`; `main.ts:221-228`); when it does not answer in 500 ms, the second takes the socket file (`server.ts:870-873`) | the editor and the window run in one process, as above |
 | `tmax -e EXPR` | the expression is evaluated there | a daemon is started, and the answer comes from it: a new editor with an empty buffer (`:327-335`, `:108-131`; `server.ts:211-216`) |
 | `tmax --capture`, `--capture-html` | the frame is captured | an error that does not name the socket (`client/cli.ts:373-379`). Nothing is started: the two flags are diagnostic flags (`:239-242`, `:296-302`) |
 | `tmax --test` | the suite runs there | a daemon is started (`:247-249`) |
@@ -87,7 +87,7 @@ What works today, then: evaluate, type keys, read the screen of the editor's own
 | Step | Looks at | Result |
 |---|---|---|
 | 0 | the socket file | absent: "Daemon not running" (`:78-79`) |
-| 1 | a connection and `server-identity` | two refusals in a row: the socket file is removed, "Stale socket removed" (`:86-108`) |
+| 1 | a connection and `server-identity` | two refusals in a row: the socket file is removed, "Stale socket removed". When the removal fails: "socket owner changed or pid reused — not signaling" (`:86-108`) |
 | 3 | the mode in the identity | `embedded`: "embedded tmax session running (not stopped)", exit 1 (`:121-124`) |
 | 4 | the `shutdown` call, then one second | the socket file is gone: "Daemon stopped" (`:127-132`) |
 | 5 | identity again, `lsof`, the command line of the pid | all agree: `SIGTERM`, then "Daemon stopped (SIGTERM)" (`:137-162`) |
@@ -130,7 +130,7 @@ The codes on the wire:
 | `-32600` | not JSON-RPC 2.0; a protocol version that differs | `router.ts:460-462`, `:373-392` |
 | `-32601` | a call the server does not know | `router.ts:472-474` |
 | `-32602` | a parameter of the wrong type | `router.ts:95-99`, `:479-488` |
-| `-32010` | anything a handler throws: a T-Lisp error, an unknown command, a missing file name | `router.ts:499-530` |
+| `-32010` | anything a handler throws: a T-Lisp error, an unknown command, a missing file name. An error of the router's own type keeps its code | `router.ts:499-530`, the own code at `:503-506` |
 | `-32603` | an error outside the router | `server.ts:1256-1281` |
 
 ### 2.5 The sweep
@@ -174,7 +174,7 @@ The lock files are found under `/tmp`: in every name that begins with `tmax`, th
 
 ### 2.8 The calls
 
-"Any" means: any process that can open the socket. "Error" means the code `-32010`, with the diagnostic in `data` when one exists (`router.ts:515-517`, `:529`).
+"Any" means: any process that can open the socket. "Error" means the code `-32010`, with the diagnostic in `data` when one exists (`router.ts:515-517`, `:529`). Before any handler runs, a parameter of the wrong type gets `-32602` for every call (§2.4).
 
 | Call | What it does | Who may call it | What it returns on failure |
 |---|---|---|---|
@@ -230,7 +230,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 | M3 | The editor that starts next takes the socket file of the live one: a `ping` with no byte back in 500 ms makes the file "stale", and it is removed | `server.ts:845-856`, `:867-873` |
 | M4 | The one-process editor runs the same code, and says nothing when its own socket could not start | `main.ts:208`, `:221-228` |
 | M5 | Under `sudo`, `tmax -e` probes one socket and the client computes another | `launcher.ts:29`, `:330-332`; `socket-path.ts:16-18` |
-| M6 | With an editor answering, a bare `tmax` attaches a window only when the file of the last workspace holds a name. Without one it starts a second editor. That editor does not get the socket, which the first one holds, and says nothing | `launcher.ts:386-393`, `:401-403`; `main.ts:221-228`; `server.ts:867-869` |
+| M6 | With an editor answering, a bare `tmax` attaches a window only when the file of the last workspace holds a name. Without one it starts a second editor. When the first answers the probe, the second goes on without a socket, and says nothing. When the first does not answer in 500 ms, the second takes its socket file (M3) | `launcher.ts:386-393`, `:401-403`; `main.ts:221-228`; `server.ts:867-873` |
 
 **What an agent does today to avoid it.** It uses a socket of its own: it sets `TMAX_SOCKET` to a private path for every command, starts its own editor, and never works on the default socket. That is what the runner of tmax-use does (`tmax-use/test/runner.ts:134-138`; `tmax-use/src/embedded-instance.ts:14-21`). On the default socket there is no way to avoid M3.
 
@@ -238,7 +238,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 
 **What happens.** `tmax --sweep` has listed a live editor as `stale-recycled`. Nothing tells an agent which editor a command will reach.
 
-**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors; its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). When its lock file lies in the scanned tree, the sweep lists it in a stale class (`:114-134`, `:247-260`).
+**Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors. `lsof` names the holders of the default socket only (`:375-390`); where `lsof` is not on the machine it names nobody (`:383`); its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). So an editor whose command line does not match, when its lock file lies in the scanned tree, is listed in a stale class (`:114-134`, `:247-260`).
 
 Which case produced the line the lead saw, I did not find. The code gives two ways there. The command line of the editor does not match the expression (`:100`). And nothing else names it: `lsof` is not on the machine (`:383`), or the editor is on another socket than the default one, the only one `lsof` is asked about (`:375-390`).
 
@@ -260,7 +260,7 @@ Which case produced the line the lead saw, I did not find. The code gives two wa
 | R4 | `TmaxInstance.launch` (`tmax-use/src/instance.ts:80-108`, `:145-152`) | always, for the socket path it was given, which is the default one when none is given (`:125`) |
 | R5 | a server that stops, for its own file (`server.ts:1754-1758`) | it owns the socket |
 
-R1, R2 and R4 are the ones that can hit a live editor. A live daemon whose queue of connections is full refuses the next connection; SPEC-339 measured that on macOS at 128 waiting connections.
+All but R5 can hit a live editor: R3 does when a live editor falls in a stale class (§3.2). A live daemon whose queue of connections is full refuses the next connection; SPEC-339 measured that on macOS at 128 waiting connections.
 
 **The fix on the kept branch.** #380, branch `issue-380`: 17 commits on `4e73b8a8`, head `db3141e0`, not landed. Five grades of 7 of 10. Its comment says that the cap on its grading rounds was raised from five to ten on 2026-11-29. §4.3 says what it changes.
 
@@ -368,7 +368,7 @@ Question 2 asks whether the record should also be in every answer on the wire.
 |---|---|
 | an editor is known by its command line or by `lsof` on the default socket | an editor is known by its lock file, and it is `live` when its socket answers `server-identity` with the same pid and the same start time |
 | a lock file whose pid is alive and unknown is `stale-recycled` | a lock file whose pid is alive is `no answer` when nothing answers on its socket, and `stale` only when the pid is gone |
-| the uid is `userInfo().uid`. `canonical-live` is decided on the default socket only. A lock file is found only in the scanned tree. An editor whose command line does not match, that does not hold the default socket, and whose lock file is in the scanned tree falls in a stale class, though it is alive | the uid is that of `socket-path.ts`. Every socket path that has a lock file, and no stale class for an editor that answers |
+| the uid is `userInfo().uid`. `canonical-live` is decided on the default socket only. A lock file is found only in the scanned tree. An editor whose command line does not match, that `lsof` does not name as the holder of the default socket, and whose lock file is in the scanned tree falls in a stale class, though it is alive | the uid is that of `socket-path.ts`. Every socket path that has a lock file, and no stale class for an editor that answers |
 | the list and the reaping are one command | `--editors` lists. `--sweep` keeps its classes for the reaping and takes the first two rules of this table |
 
 Whether `--sweep` keeps a list of its own is Question 4.
@@ -444,7 +444,7 @@ The answer when the time passes:
 
 | Parameter | Meaning |
 |---|---|
-| `frameId` | the frame. Without it, the editor's own state |
+| `frameId` | the frame. Without it, the context of a headless call of §4.8: the scratch context when a window is attached, the editor's own state when none is |
 | `after` | a revision: the condition must hold in a state newer than this one |
 | `mode`, `buffer` | the mode, the current buffer |
 | `textContains` | a text that the buffer must hold |
@@ -468,7 +468,7 @@ The server checks the condition when the state of the frame changes, not in a lo
 | `invalid-params` | a parameter has the wrong type | 7 |
 | `unresponsive` | the editor accepted the connection and did not answer | 8 |
 
-On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The client keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
+On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-32602`, `-32700`). Every `-32010` and `-32603` gets a `data.kind`. The router makes the answers of `-32602` and `-32600` itself (`router.ts:95-99`, `:373-392`, `:479-483`), so those two carry no `data.kind`: the client reads `invalid-params` from `-32602` and `protocol-mismatch` from `-32600`. The client keeps the code, the kind and the `data` on the error it throws (`rpc-client.ts:123-124`), and the command maps the kind to the exit code: the kind of `data` when there is one, else the kind of the code. With `--json` an error is one object on the error output: `{ "kind": "tlisp-error", "message": "…", "editor": { "…": "the identity" } }`. Without `--json` the text of today stays, with the line of the identity before it.
 
 `tmax --test` keeps its three codes, 0, 1 and 2 (`launcher.ts:52`). The request id becomes a counter (`rpc-client.ts:96`). Question 3 asks about the exit codes and Question 6 about the version of the wire.
 
@@ -708,7 +708,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 3 | `tmax --editors --json` lists every editor that has a lock file, with the record of §4.2 |
 | 4 | A `wait` call exists, with tests for met at once, met later, and not met |
 | 5 | Nine exit codes for the one-shot commands, 0 to 8, in a table of the manual |
-| 6 | The `data.kind` is on every `-32010` answer |
+| 6 | The `data.kind` is on every `-32010` and `-32603` answer; the client gives `invalid-params` to every `-32602` answer and `protocol-mismatch` to every `-32600` answer |
 | 7 | The manual lists `--frames`, `--key`, `--keys`, `--capture`, `--json`, `--editors` and `wait` |
 | 8 | #380 is landed, with its grade |
 | 9 | `tmaxclient --budget` exists, with a test. `budgetMs` on the wire and `cancel` exist when levels 2 and 3 land (Question 9) |
@@ -916,3 +916,19 @@ Grade of round 7: 7/10.
 | 4 | §3.4 said `--sweep` lists the editors. It lists some of them. | low | Fixed. |
 | 5 | The status line said the user asked for nothing more, and a later paragraph names a second request. | low | Fixed: the status line names both requests. |
 | 6 | §6.5 said three cases where §3.2 says two ways. | low | Fixed. |
+
+Reviewed by: codex (round 8, on commit `1976d548`)
+
+This round read the whole RFC in chunks that were not truncated, made the three searches, checked ten claims on the text that changed after round 7, and read the code of twelve claims of earlier rounds again.
+
+Grade of round 8: 6/10.
+
+| # | Finding of round 8 | Severity | What changed |
+|---|---|---|---|
+| 1 | The error kinds promised an exit code for a wrong parameter, but the rule put a kind only on two codes. The router makes the answer of a wrong parameter itself. | medium | Fixed in §4.4 and measure 6: the client reads two kinds from the code, `invalid-params` and `protocol-mismatch`. |
+| 2 | The RFC said the one-process editor binds the socket, and that a second editor never gets it. The first can go on without a socket, and the second takes the socket file when the first does not answer in 500 ms. | medium | Fixed in §2.2 and M6. |
+| 3 | The sweep does not ask who holds the default socket: it asks `lsof`. Where `lsof` is missing, a holder is not named. | medium | Fixed in §3.2 and the table of `--editors`. |
+| 4 | `wait` had two default contexts: the editor's state in §4.4, the scratch context in §4.8. | medium | Fixed: §4.4 refers to §4.8. |
+| 5 | The list of places that can hit a live editor left out the sweep, which §3.2 says can. | low | Fixed. |
+| 6 | One sentence on a private socket read as unconditional. | low | Fixed. |
+| 7 | The table of the calls did not say that a wrong parameter gets `-32602` first. | low | Fixed, and the `-32010` row names the exception of the router's own error type. |
