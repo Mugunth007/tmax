@@ -14,13 +14,13 @@ On 2026-11-29 the user asked for three gaps to be added to the RFC: cancel and a
 
 ## 0. Summary
 
-An agent controls tmax through a Unix socket: it starts or finds an editor, sends calls, reads the answers. Four things make that unreliable today.
+An agent controls tmax through a Unix socket: it starts or finds an editor, sends calls, reads the answers. Seven things make that unreliable today. The first four are the lead's; the last three are the gaps the user asked to add.
 
 | # | The problem | The mechanism, in one line | The design, in one line |
 |---|---|---|---|
 | 1 | A command reaches the wrong editor without saying so | A one-shot command that nobody answers starts an editor; a start takes a socket file from an editor that answers too slowly (§3.1) | No one-shot command starts an editor. `--stop` names what it stopped (§4.1) |
 | 2 | No identity | The lock file has four fields; no answer, no list and no window shows which editor answers (§3.2) | One identity record per editor, in every answer and in one list command (§4.2) |
-| 3 | The socket is fragile | Five places in the daemon's own lifecycle remove a socket file; #380 closes the two in the server and has its own review to finish (§3.3) | Land #380; build on it; two decisions stay open (§4.3) |
+| 3 | The socket is fragile | Five places in the daemon's own lifecycle remove a socket file; #380 closes three of them and has its own review to finish (§3.3) | Land #380; build on it; three decisions stay open (§4.3) |
 | 4 | Too few control calls, one exit code | No call waits; `--capture` ignores `--frame`; the client flattens every error to one string and exit code 1 (§3.4) | A `wait` call, a receipt, a code per kind of failure (§4.4) |
 | 5 | No cancel and no time budget | A long evaluation holds the only thread of the process; nothing stops a call (§4.6) | A budget a client can count on, then a budget in the evaluator and `cancel` (§4.6) |
 | 6 | No way to watch without being able to change | No call checks a right; every connection can do everything (§4.7) | A read-only connection (§4.7) |
@@ -149,7 +149,9 @@ Four things decide whether a live editor is recognised:
 - its command line must match one regular expression (`sweep.ts:100`): a `bun` command with `src/server/server.ts`, `src/main.ts` or `bin/tmax` in it, or a path that ends in `dist/tmax`;
 - or `lsof` must name it as the holder of `/tmp/tmax-<uid>/server` (`:375-390`). Without `lsof`, the set is empty (`:383`);
 - `<uid>` is `userInfo().uid`, without `SUDO_UID` (`:452`, `:106-108`);
-- the default socket only, for the class `canonical-live` (`:106-108`, `:375-390`). The lock files of private sockets are found by the scan above. So an editor on a private socket can be listed, through its lock file, in one of the two stale classes.
+- the default socket only, for the class `canonical-live` (`:106-108`, `:375-390`).
+
+The lock files of private sockets are found only when they lie in the scanned tree: under a name of `/tmp` that begins with `tmax`, three folders deep (`:114-162`). An editor on a private socket is a live candidate when its command line matches the expression (`:228-235`). Only when its command line does not match does its lock file make it a candidate in a stale class (`:247-260`).
 
 The lock files are found under `/tmp`: in every name that begins with `tmax`, three folders deep, every file that ends in `.lock` (`:114-162`).
 
@@ -184,7 +186,7 @@ The lock files are found under `/tmp`: in every name that begins with `tmax`, th
 | `render-state` | the state of a frame, for rendering (`handlers/frames.ts:73-93`) | any | error |
 | `client-event` | what a client reports about itself: size, readiness, a render (`frames.ts:144-176`) | any | `-32602` without `event`; error |
 | `save-file` | saves the buffer to a file | any | error |
-| `capture` | the screen as lines or as HTML; takes a `frameId` (`frames.ts:95-140`) | any | error for a width or a height that is not a positive whole number |
+| `capture` | the screen as lines or as HTML; takes a `frameId` (`frames.ts:95-140`) | any | `-32602` for a width or a height that is not a number (`router.ts:193-194`); error for one that is not a positive whole number |
 | `ping` | `{status, server, frames}` (`handlers/lifecycle.ts:20-24`) | any | none |
 | `server-identity` | `{mode, pid}` (`lifecycle.ts:28-31`) | any | none |
 | `status` | counts, socket path, start time, uptime, the editor's mode and buffer, every client, every frame, the recent errors (`server.ts:783-810`) | any | none |
@@ -236,7 +238,7 @@ A call that stops an editor from outside has one guard: `shutdown` refuses the o
 
 **Mechanisms in the code.** An editor is recognised by its command line or by `lsof` (§2.5). A live editor whose command line does not match the expression, and that `lsof` does not name, is not in the list of live editors; its lock file is then classified by the pid alone: alive and not in the list means `stale-recycled` (`sweep.ts:228-245`, `:247-260`, `:185-189`). With `--apply` its socket file is removed (`:331-332`). An editor on a private socket cannot be `canonical-live`, because that class is decided on the default socket only (`:106-108`). The sweep still finds its lock file, under the name of its socket, and lists the editor in a stale class (`:114-134`).
 
-Which case produced the line the lead saw, I did not find. The code gives three: a command line that the expression does not match (`:100`), no `lsof` on the machine (`:383`), a private socket.
+Which case produced the line the lead saw, I did not find. The code gives two ways there. The command line of the editor does not match the expression (`:100`). And nothing else names it: `lsof` is not on the machine (`:383`), or the editor is on another socket than the default one, the only one `lsof` is asked about (`:375-390`).
 
 **What an agent does today.** It asks `server-identity` for the pid before it works, and asks again before it stops something. It cannot learn the build, the working folder or the list of editors.
 
@@ -364,7 +366,7 @@ Question 2 asks whether the record should also be in every answer on the wire.
 |---|---|
 | an editor is known by its command line or by `lsof` on the default socket | an editor is known by its lock file, and it is `live` when its socket answers `server-identity` with the same pid and the same start time |
 | a lock file whose pid is alive and unknown is `stale-recycled` | a lock file whose pid is alive is `no answer` when nothing answers on its socket, and `stale` only when the pid is gone |
-| the uid is `userInfo().uid`. `canonical-live` is decided on the default socket only; the lock files of private sockets are scanned, and their editors fall in a stale class | the uid is that of `socket-path.ts`. Every socket path that has a lock file, and no stale class for an editor that answers |
+| the uid is `userInfo().uid`. `canonical-live` is decided on the default socket only. A lock file is found only in the scanned tree. An editor whose command line does not match falls in a stale class, though it is alive | the uid is that of `socket-path.ts`. Every socket path that has a lock file, and no stale class for an editor that answers |
 | the list and the reaping are one command | `--editors` lists. `--sweep` keeps its classes for the reaping and takes the first two rules of this table |
 
 Whether `--sweep` keeps a list of its own is Question 4.
@@ -470,7 +472,7 @@ On the wire, the codes of the protocol stay as they are (`-32600`, `-32601`, `-3
 
 **The exit status of a terminal (#351).** It is not a call of the daemon. It is named here because an agent that runs a command in a terminal window needs it. The fix is the one the issue states: find where the status is lost and make `onExit` deliver it (`core/pty.ts:85-86`). RFC-042 §8 makes it a dependency of the control verbs. It is not designed here.
 
-**For the three users.** For a user who types `tmax file`: nothing changes. For a script: the exit code 1 of today becomes one of six codes; a script that tests for "not 0" keeps working; one that tests for "is 1" on every failure sees a change only in the code. For the tests: `server-rpc-router.test.ts` and the tests of the client pin the codes and the text; each is changed with the step that changes what it pins.
+**For the three users.** For a user who types `tmax file`: nothing changes. For a script: the exit code 1 of today becomes one of eight codes; a script that tests for "not 0" keeps working; one that tests for "is 1" on every failure sees a change only in the code. For the tests: `server-rpc-router.test.ts` and the tests of the client pin the codes and the text; each is changed with the step that changes what it pins.
 
 ### 4.5 The two modes
 
@@ -591,6 +593,8 @@ The last row of the right column is the hard one. T-Lisp has no evaluation witho
 
 **How the daemon tells the kinds apart.** The role is declared when the connection attaches, and the server keeps it on the record of the client (`server.ts:1141-1149`): the first line of the connection is `{"method":"hello","params":{"role":"observer"}}`. A connection that sends no `hello` is a full client, as today. The check cannot live in the router alone: `connect-frame` does not go through the router (`server.ts:1187-1190`), and it makes a frame (`:1226`). So the server makes the check where it handles each line, before the router and before `connect-frame`. A call that is not on the list of the role gets the error kind `refused` (§4.4), and an observer connection that sends `connect-frame` gets the same error: it never gets a frame.
 
+Question 12 asks whether the role should be declared by the client or granted by the editor.
+
 **A limit that the design must say.** The role is declared by the client. An agent that wants to change something simply does not declare it. So the declared role is a fence against accidents: a script that watches cannot damage by mistake. It is not a boundary against an agent that means to.
 
 **For the three users.** For a user who types `tmax file`: nothing changes. For a script: `tmaxclient --observer` before the flags: the client sends the `hello` line, and a call that is not on the list is refused on the client side before it is sent. For the tests: new tests, seen to fail first: an observer connection gets `refused` for each call of the right column; a connection without `hello` is unchanged.
@@ -700,7 +704,7 @@ Three pieces are named in §4.6 and §4.7 and are not steps: level 2 and level 3
 | 2 | Every error of a one-shot command names the socket and the pid, or says that none answers |
 | 3 | `tmax --editors --json` lists every editor that has a lock file, with the record of §4.2 |
 | 4 | A `wait` call exists, with tests for met at once, met later, and not met |
-| 5 | Eight exit codes for the one-shot commands, in a table of the manual |
+| 5 | Nine exit codes for the one-shot commands, 0 to 8, in a table of the manual |
 | 6 | The `data.kind` is on every `-32010` answer |
 | 7 | The manual lists `--frames`, `--key`, `--keys`, `--capture`, `--json`, `--editors` and `wait` |
 | 8 | #380 is landed, with its grade |
@@ -881,3 +885,16 @@ Grade of round 5: 7/10.
 | 2 | The table of the places that remove a socket file did not say that it leaves out the general file operations. | medium | Fixed in §3.3 and in the summary: the table is about the lifecycle of the daemon. |
 | 3 | The RFC said the script of the socket lifecycle starts its daemon on a socket of its own. It uses the default socket when `TMAX_SOCKET` is not set. | low | Fixed in §4.1. |
 | 4 | Two proposals did not name their question: the list of `--sweep` and `--editors`, and `build`. | low | Fixed: both name their question. |
+
+Reviewed by: codex (round 6, on commit `fbbbd6bd`)
+
+This round read the whole RFC in chunks that were not truncated, and made three searches in it: a sentence that credits the user with a decision, the reference to each question from the body, and a contradiction between two statements. It then checked nine claims on the text that changed after round 5. It ran no test.
+
+Grade of round 6: 7/10.
+
+| # | Finding of round 6 | Severity | What changed |
+|---|---|---|---|
+| 1 | The correction of round 5 went too far: a lock file is found only in the scanned tree, and an editor on a private socket whose command line matches is a live candidate. | medium | Fixed in §2.5, §3.2 and the table of `--editors`. |
+| 2 | A width that is not a number gets `-32602` from the router, not the error of the handler. | low | Fixed in the table of the calls. |
+| 3 | Question 12 was not referred to from the body. | low | Fixed in §4.7. |
+| 4 | Four counts did not agree: the summary said four problems and the table has seven; the summary said two open decisions of #380 and §4.3 has three; the exit codes were called six, eight and nine in three places. | low | All four are one number now: seven problems, three decisions, nine codes of which eight are failures. |
