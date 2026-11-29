@@ -30,7 +30,7 @@
  *   or was written as a guard for what already worked ("guard").
  */
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 
@@ -49,11 +49,21 @@ let home = "";
 let vault = "";
 let realHome = "";
 let a = ""; // the folder that holds the links, with its trailing slash
-const firstFolder = (dir: string): string => {
-  const name = readdirSync(dir).map(name => `${dir}/${name}`).find(path => !path.split("/").pop()!.startsWith(".") && statSync(path).isDirectory());
+/**
+ * A folder directly under DIR, by its real path, such that `<link>/..` is DIR
+ * for a link to it. Checked, not assumed: on macOS /home is a mount of
+ * another volume, and `/home/..` is not `/`.
+ */
+function firstFolder(dir: string): string {
+  const here = statSync(dir).ino;
+  const name = readdirSync(dir)
+    .filter(name => !name.startsWith("."))
+    .map(name => `${dir}/${name}`)
+    .map(path => { try { return realpathSync(path); } catch { return path; } })
+    .find(path => statSync(path).isDirectory() && lstatSync(`${path}/..`).ino === here);
   if (!name) throw new Error(`no folder inside ${dir} to point a link at`);
   return name;
-};
+}
 
 /** Answer the open prompt with YES. */
 function yes(ed: Editor): void {
