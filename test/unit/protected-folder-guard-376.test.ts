@@ -29,7 +29,7 @@
  *   Each title says whether the test was red before the fix ("red first")
  *   or was written as a guard for what already worked ("guard").
  */
-import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
+import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
@@ -318,5 +318,79 @@ describe("#376: dired — the rule cannot be reached through a link and `..`, an
     expect(existsSync(`${vault}/d/link-home`)).toBe(false); // the LINK is gone, not what it points to
     expect(homeSnapshot()).toBe(before); // the home folder is as it was
     await ed.handleKey("q");
+  });
+});
+
+describe("#376, grading round 1: the home folder whose own path is a link", () => {
+  // HOME may name a LINK to the home folder (as /home often is on Linux).
+  // lstat of "~" is then the link's identity, not the folder's — and a path
+  // through a link and `..` names the FOLDER. The roots are compared by the
+  // folder they denote.
+  const HOME_LINK = (): string => `${root}/home-link`;
+  beforeEach(() => {
+    rmSync(HOME_LINK(), { force: true }); // the link of the test before
+    symlinkSync(home, HOME_LINK());
+    process.env.HOME = HOME_LINK();
+  });
+  afterEach(() => {
+    process.env.HOME = home;
+  });
+
+  test("guard: the premise — the identity of ~ is that of a link", { timeout: 30_000 }, async () => {
+    expect(lstatSync(HOME_LINK()).isSymbolicLink()).toBe(true);
+    const ed = await createStartedEditor("");
+    expect(str(ed, `(file-entry-id "~")`)).toMatch(/^symlink:/);
+    expect(str(ed, `(file-entry-id "${HOME_BY_LINK()}")`)).toMatch(/^dir:/);
+  });
+
+  test("red first: the predicate", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    expect(truthy(ed, `(file-ops-destructive-p "${HOME_BY_LINK()}")`)).toBe(true);
+  });
+
+  test("red first: dired's predicate", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    expect(truthy(ed, `(editor/commands/dired/dired-destructive-p "${HOME_BY_LINK()}")`)).toBe(true);
+  });
+
+  test("red first: delete-directory is refused before any question; nothing changes", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    executeTlisp(ed, `(delete-directory "${HOME_BY_LINK()}")`);
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(homeSnapshot()).toBe(before);
+  });
+
+  test("red first: the recheck at the removal refuses too", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const before = homeSnapshot();
+    executeTlisp(ed, `(editor/commands/file-ops/delete-directory-do "${HOME_BY_LINK()}" "tree")`);
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(homeSnapshot()).toBe(before);
+  });
+
+  test("guard: the direct form is protected as before, and a folder INSIDE the home folder is not", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    expect(truthy(ed, '(file-ops-destructive-p "~")')).toBe(true);
+    expect(truthy(ed, '(file-ops-destructive-p "~/sub")')).toBe(false);
+  });
+});
+
+describe("#376, grading round 1: a HOME that names no folder", () => {
+  afterEach(() => {
+    process.env.HOME = home;
+  });
+
+  test("red first: a path that does not exist is not protected — two failed resolutions are not a match", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    process.env.HOME = `${root}/no-such-home`; // after the editor started: nothing creates it
+    expect(existsSync(process.env.HOME!)).toBe(false);
+    expect(truthy(ed, `(file-ops-destructive-p "${a}nosuch")`)).toBe(false);
+    expect(truthy(ed, '(file-ops-destructive-p "~")')).toBe(false);
+    executeTlisp(ed, `(delete-directory "${a}nosuch")`);
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(/no such directory/);
+    expect(status(ed)).not.toMatch(PROTECTED);
   });
 });
