@@ -697,7 +697,7 @@ Question 13 asks which context a headless call gets by default.
 | What does a window draw? | the answer of `render-state` for its own frame, which it asks for in a poll | `handlers/frames.ts:73-91`; `client/tui-client.ts:263-265`; `server/serialize.ts:164` |
 | In the one-process mode | no. The window of the human is the editor's own state. Each key of an attached frame copies that frame's view into the editor, so the window of the human jumps to the buffer and the cursor of that frame | `server.ts:611-652`; `main.ts:235-243` |
 
-So in the daemon mode two windows can be in one buffer with two cursors, but a window shows the other's edit only after it typed. I read this in the code. I did not open two windows to see it.
+So in the daemon mode two windows can be in one buffer with two cursors. A window shows the other's edit only after it typed, or after a call wrote the state of the editor into every frame. I read this in the code. I did not open two windows to see it.
 
 **What is missing, and the proposal.**
 
@@ -735,6 +735,15 @@ While an agent types in a window, the status line shows it: `AGENT`. The `*daemo
 | The last edit of the agent | nothing | the lines of the last edit are marked for a moment, as the flash spans of the editor do (`server.ts:970`). Decided, Question 17 (b) |
 | The cursor of the agent | nothing. Each frame has a cursor; a window shows only its own | not decided: a second cursor in the window stays out (Question 17) |
 | Lines in the `*daemon*` buffer | connections and disconnections | one line for each permission given or taken back, and one for a refused `keypress` on the frame of another client |
+
+**How the server knows an agent from a human, and who made an edit.** Today it does not. A connection begins as a client of type `cli` (`server.ts:1146`). The type and the name of a frame are what the client sends with `connect-frame`, and the terminal client sends `tui` (`server.ts:1198-1205`; `editor/remote-editor.ts:54-55`). The decided indicator and the decided marked lines both need more. Two things are new:
+
+| Needed | Proposal |
+|---|---|
+| The kind of a client | the client says in `connect-frame` that it is an agent: `clientType: "agent"`, and a `clientName`. The server keeps it on the record of the client. A client that sends `tui` counts as a human. The kind is declared, as the role of §4.7 is: a fence, not a boundary. The permission to type in a window does not depend on it: that permission is given by a key in the window. |
+| Who made an edit, and where | every request carries the `clientId` of its connection (`server.ts:1235-1243`). After a call that changed a buffer, the server notes on that buffer which client made the change and which lines changed, with the time. The note rides in the state of every frame on that buffer, as the flash spans do (`server.ts:970`). The lines of the last edit of an agent are the lines of that note, while the client is an agent and a moment has not passed. |
+
+"An agent is active in the buffer" then means: a client of the kind agent has a frame on that buffer, and that frame was active a short time ago. Each frame has the time of its last activity (`server.ts:674`). How long "a moment" and "a short time" are is a number of the implementation, written in the manual.
 
 #### (5) What can go wrong when two write at once
 
@@ -785,7 +794,7 @@ A human keeps `tmax`, `tmax file`, `tmax -w NAME` and `tmax --daemon` as they ar
 
 | 13. The frame belongs to its client | A `keypress` on the frame of another connection is refused with `refused`, unless the human gave the permission (§4.9) | a human types in a window: a `keypress` on a frame of its own connection. Nothing changes for it. A script that typed into the window of a human gets `refused` from now on | new tests, seen to fail first: a second connection's `keypress` on the frame is refused; the owner's is not; `render-state` and `capture` on the frame of another connection still answer | the version: a call that went through is refused. The manual: the rule |
 | 14. Two frames in one buffer see each other's edits | The server looks the buffer of a frame up by name each time it builds the state of the frame (§4.9) | nothing changes for a human: the window shows the buffer it is on | new tests, seen to fail first: an edit through one frame is in the state of a second frame on the same buffer, before the second frame types. The time between an edit and its appearance in the other window is measured and recorded | the manual |
-| 15. The permission, and what the human sees | `agent-allow` and `agent-revoke` in the window; `request-frame` for the agent, a pending request with an id; `AGENT` in the status line; the indicator "agent" in every window on the buffer; the lines of the last edit marked; the message after a save in the other windows; one selection per frame; `client-drop`; the lines in the `*daemon*` buffer (§4.9) | nothing changes for a human until an agent asks: then one prompt is in the status line | new tests, seen to fail first: the prompt appears in the window asked for and in no other, and the answer resolves that one call; `y` gives the permission and a `keypress` goes through; any key of the human takes the permission back at once, and so does `agent-revoke`; the status line of a second window on the buffer says that an agent is active and, after a save, that the buffer was saved; the lines of the last edit of an agent are marked for a moment in a window that shows the buffer; a selection in one frame is not the selection of another; `client-drop` from a frame the caller owns closes the connection of the agent, and from another frame is refused; the `*daemon*` buffer has the lines | the version (the calls are new), the manual |
+| 15. The permission, and what the human sees | `agent-allow` and `agent-revoke` in the window; `request-frame` for the agent, a pending request with an id; `AGENT` in the status line; the indicator "agent" in every window on the buffer; the lines of the last edit marked; the message after a save in the other windows; one selection per frame; `client-drop`; the kind of a client in `connect-frame`; the note of the last edit on each buffer; the lines in the `*daemon*` buffer (§4.9) | nothing changes for a human until an agent asks: then one prompt is in the status line | new tests, seen to fail first: the prompt appears in the window asked for and in no other, and the answer resolves that one call; `y` gives the permission and a `keypress` goes through; any key of the human takes the permission back at once, and so does `agent-revoke`; the status line of a second window on the buffer says that an agent is active and, after a save, that the buffer was saved; the lines of the last edit of an agent are marked for a moment in a window that shows the buffer; a client that says in `connect-frame` that it is an agent makes the indicator appear in the other windows on the buffer when it edits, and a client that does not say so makes neither appear; a selection in one frame is not the selection of another; `client-drop` from a frame the caller owns closes the connection of the agent, and from another frame is refused; the `*daemon*` buffer has the lines | the version (the calls are new), the manual |
 
 Steps 1 and 2 come first because every other step uses the record. Steps 5 and 6 wait for #380. Step 4 is the one that changes what a command does for a human too: Question 1. Steps 10 to 12 come from the three gaps the user added. Steps 13 to 15 come from the window policy (§4.9).
 
@@ -1176,3 +1185,16 @@ Grade of round 12: 6/10.
 | 4 | One row left out the case without a window. | low | Fixed. |
 | 5 | Step 15 named the marked lines and had no test for them. | low | Fixed. |
 | 6 | A count in the plan was wrong; the RFC states no such count. | — | Nothing to change. |
+
+Reviewed by: codex (round 13, on commit `9e48a3f0`)
+
+The plan was the same as that of round 12, on the corrected text. The reviewer confirmed all 46 claims. Its three open searches found two defects. It ran no test.
+
+Grade of round 13: 8/10.
+
+| # | Finding of round 13 | Severity | What changed |
+|---|---|---|---|
+| 1 | The decided indicator and the decided marked lines need a way to know that a client is an agent and who made an edit. The RFC named the outcomes and not the path. | medium | Fixed in §4.9 (4) and step 15: a client declares its kind in `connect-frame`; the server notes on each buffer which client changed which lines. Both are named as new. |
+| 2 | One sentence said a window shows another's edit only after it typed, and left out the case of a call that writes into every frame. | low | Fixed. |
+
+The three grades of these rounds are 7, 6 and 8 of 10. The grade did not reach 9. The two defects of round 13 were fixed after it and were not reviewed again.
