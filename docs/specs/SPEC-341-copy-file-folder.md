@@ -148,9 +148,27 @@ More rules of the copy, taken because the issue left them open:
     - [ ] a link inside a source that leads nowhere, and a link loop,
           are copied as their text;
     - [ ] the primitive answers a copy that left something behind as an
-          error that names it, both ways, and the command shows it.
-  - [ ] *The three things left to the name of a path* are pinned by name
-        (ADR-0331).
+          error that names it, both ways, and the command shows it;
+    - [ ] every row that intervenes also asserts that its intervention
+          happened: the four short-write rows run once with the
+          intervention and once without, and the predicate tells them
+          apart;
+    - [ ] *The source*: a source file replaced by another file, by a link
+          and by a folder between the look and the open fails the copy
+          before anything is made; the same for a file inside the source,
+          with nothing of the copy left; a source folder and a folder
+          inside it replaced between the look and the open fail before
+          that destination is made; a link inside the source replaced
+          between its look and its reading fails the copy; a source whose
+          identification fails is closed; a source that is a device is
+          not copied and fails;
+    - [ ] *SAID, of the source:* a folder of the source replaced between
+          its identification and the listing of its children: the copy
+          holds the children of the folder that has the name then; the
+          root of the source put at its resolved name before the first
+          look is the source the copy sees.
+  - [ ] *What is left to the name of a path* — of the copy three things,
+        of the source four — are pinned by name (ADR-0331).
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

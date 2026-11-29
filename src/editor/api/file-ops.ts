@@ -184,15 +184,25 @@ function destinationInsideSource(source: string, dest: string): boolean {
 //    changed is the folder identified, whatever sits at the name later.
 //    A file is identified and given its mode through the descriptor its
 //    own `open` gave.
+// 4. A SOURCE ENTRY IS FOUND TO BE THE ENTRY IT WAS SEEN TO BE before
+//    anything is made from it (`fill`): it is looked at, opened as what
+//    it was seen to be (a link not followed), and identified through the
+//    descriptor. Is it another entry, the copy fails. A file is read
+//    through that same descriptor.
 //
-// What is left to the name of a path, and said in ADR-0331: (a) a folder
-// or a link is identified in the call after the call that makes it — one
-// removed and replaced in that instant is taken for the copy's; (b) a
-// child is reached through the name of its parent — a parent replaced in
-// the meantime is filled; (c) "is it still my entry" and "remove it" are
-// two calls (`unlink` and `rmdir` work by name only) — an entry replaced
-// between them is removed. A folder that is not empty is never removed
-// (`rmdir` refuses it).
+// What is left to the name of a path, and said in ADR-0331 — of the copy:
+// (a) a folder or a link is identified in the call after the call that
+// makes it — one removed and replaced in that instant is taken for the
+// copy's; (b) a child is reached through the name of its parent — a
+// parent replaced in the meantime is filled; (c) "is it still my entry"
+// and "remove it" are two calls (`unlink` and `rmdir` work by name only)
+// — an entry replaced between them is removed. A folder that is not
+// empty is never removed (`rmdir` refuses it). Of the source: (d) its
+// root is resolved by name before the first look; (e) the children of a
+// folder of it are listed through its name (`readdir` works by name
+// only), and each child is looked at through that name; (f) a link of it
+// is read by name — looked at, read, looked at again; (g) a file of it
+// changed in place while it is read is copied as it changes.
 
 /** One entry of a tree: what tells it from another entry at the same name. */
 export interface Entry {
@@ -220,7 +230,7 @@ export type CopyOp =
   | { op: "fchmod"; file: Opened; mode: number }
   | { op: "close"; file: Opened }
   | { op: "link"; text: string; to: string }
-  | { op: "openRead"; path: string }
+  | { op: "openSource"; path: string; folder: boolean }
   | { op: "read"; source: Opened; block: Buffer }
   | { op: "write"; file: Opened; block: Buffer; offset: number; length: number }
   | { op: "readdir"; path: string }
@@ -235,7 +245,11 @@ export type CopyOutcome = { ok: true } | { ok: false; residue: string[] };
 export interface CopyHooks {
   /** Called before each call of the copy. What it throws is that call's failure. */
   before?(op: CopyOp): void | Promise<void>;
-  /** Answers FOR a call: returns what the call is to answer. `perform` is the real call. */
+  /**
+   * Answers FOR a call: returns what the call is to answer. `perform` is
+   * the real call — a value under the synchronous driver, a promise under
+   * the asynchronous one (a hook that needs its value awaits it there).
+   */
   answer?(op: CopyOp, perform: () => unknown): unknown;
 }
 
@@ -281,7 +295,7 @@ export function* copySteps(source: string, target: string, sourceIsFolder: boole
       }
       yield* note(made, { path: parent, id: null, folder: true });
     }
-    yield* fill(source, target, sourceIsFolder, made);
+    yield* fill(source, target, sourceIsFolder, made, true);
     // The folders get the mode of the folders they copy, the deepest first, once they are full.
     for (const entry of [...made].reverse()) {
       if (entry.finalMode === undefined || entry.id === null || entry.id.mode === entry.finalMode) continue;
@@ -371,45 +385,73 @@ function* modeOf(entry: Made, mode: number): Generator<CopyOp, void, unknown> {
   }
 }
 
-/** Make `to` the copy of `from`, entry by entry. */
-function* fill(from: string, to: string, folder: boolean, made: Made[]): Generator<CopyOp, void, unknown> {
-  const source = (yield { op: "lstat", path: from }) as Entry;
-  if (!folder) {
+/**
+ * Make `to` the copy of `from`, entry by entry. A source entry is looked
+ * at, opened as what it was seen to be (a link not followed), and
+ * identified through the descriptor: when it is not the entry that was
+ * looked at, the copy fails before anything is made from it. A file is
+ * read through that same descriptor. `root` says that `from` is the
+ * source itself (a source that is neither a file nor a folder is not
+ * copied: the copy fails).
+ */
+function* fill(from: string, to: string, folder: boolean, made: Made[], root = false): Generator<CopyOp, void, unknown> {
+  const look = (yield { op: "lstat", path: from }) as Entry;
+  if (root && look.folder !== folder) throw new Error("file-copy: the source changed while it was copied");
+  if (look.link) {
+    // A link inside the source: its text as it is, not followed. It is read by
+    // name, so it is looked at again after the reading: another link there is
+    // not copied.
+    const text = (yield { op: "readlink", path: from }) as string;
+    const again = (yield { op: "lstat", path: from }) as Entry;
+    if (!again.link || !sameEntry(again, look)) throw new Error("file-copy: the source changed while it was copied");
+    yield { op: "link", text, to };
+    yield* note(made, { path: to, id: null, folder: false });
+    return;
+  }
+  // A pipe, a socket or a device is not copied (ADR-0331) — and is not opened.
+  if (!look.folder && !look.file) {
+    if (root) throw new Error("file-copy: the source is not a file or a folder");
+    return;
+  }
+  const source = (yield { op: "openSource", path: from, folder: look.folder }) as Opened;
+  let sourceOpen = true;
+  try {
+    // Through the descriptor: the identity of the entry that was OPENED.
+    const seen = (yield { op: "fdentry", file: source }) as Entry;
+    if (seen.folder !== look.folder || !sameEntry(seen, look)) throw new Error("file-copy: the source changed while it was copied");
+    if (look.folder) {
+      // A folder of the source is not read through its descriptor (its children
+      // are listed by name): it is closed as soon as it is identified.
+      yield { op: "close", file: source };
+      sourceOpen = false;
+      // Made with the owner's permissions on, so that it can be filled; the mode of its source comes at the end.
+      yield { op: "mkdir", path: to, mode: seen.mode | 0o700 };
+      yield* note(made, { path: to, id: null, folder: true, finalMode: seen.mode });
+      // The children are listed through the name of the folder (said in ADR-0331).
+      const names = ((yield { op: "readdir", path: from }) as string[]).sort();
+      for (const name of names) {
+        yield* fill(`${from}${sep}${name}`, `${to}${sep}${name}`, true, made);
+      }
+      return;
+    }
     // `wx`: made only when no entry has the name (the kernel refuses EEXIST).
-    const file = (yield { op: "open", path: to, mode: source.mode }) as Opened;
+    const file = (yield { op: "open", path: to, mode: seen.mode }) as Opened;
     try {
       // Written down first (identity not read yet), then identified through
       // the descriptor: the identity of THIS file, whoever puts what at the name.
       const mine: Made = { path: to, id: null, folder: false };
       made.push(mine);
       mine.id = (yield { op: "fdentry", file }) as Entry;
-      yield* transfer(from, file);
+      // Read from the source's own descriptor, the one that was identified.
+      yield* transfer(source, file);
       // `open` lets the umask take bits away: the mode of the source is put on.
-      yield { op: "fchmod", file, mode: source.mode };
+      yield { op: "fchmod", file, mode: seen.mode };
     } finally {
       yield { op: "close", file };
     }
-    return;
-  }
-  // Made with the owner's permissions on, so that it can be filled; the mode of its source comes at the end.
-  yield { op: "mkdir", path: to, mode: source.mode | 0o700 };
-  yield* note(made, { path: to, id: null, folder: true, finalMode: source.mode });
-  const names = ((yield { op: "readdir", path: from }) as string[]).sort();
-  for (const name of names) {
-    const childFrom = `${from}${sep}${name}`;
-    const childTo = `${to}${sep}${name}`;
-    const child = (yield { op: "lstat", path: childFrom }) as Entry;
-    if (child.link) {
-      // The target text as it is: not followed (no loop, nothing outside pulled in).
-      const text = (yield { op: "readlink", path: childFrom }) as string;
-      yield { op: "link", text, to: childTo };
-      yield* note(made, { path: childTo, id: null, folder: false });
-    } else if (child.folder) {
-      yield* fill(childFrom, childTo, true, made);
-    } else if (child.file) {
-      yield* fill(childFrom, childTo, false, made);
-    }
-    // A pipe, a socket or a device is not copied (ADR-0331).
+  } finally {
+    // The source is closed on every way out, the failed ones too.
+    if (sourceOpen) yield { op: "close", file: source };
   }
 }
 
@@ -417,28 +459,25 @@ function* fill(from: string, to: string, folder: boolean, made: Made[]): Generat
 const BLOCK = 1 << 20;
 
 /**
- * Write the content of `from` into the open file `file`. The loop lives
- * here, once, for both drivers: each answers only how many bytes it read
- * or wrote. A write that makes no progress, or claims more than was
- * asked, fails the copy: the file would be wrong, or the loop would not end.
+ * Write the content of the open source file `source` (looked at, opened
+ * and identified as the same entry) into the open file `file`. The loop
+ * lives here, once, for both drivers: each answers only how many bytes
+ * it read or wrote. A write that makes no progress, or claims more than
+ * was asked, fails the copy: the file would be wrong, or the loop would
+ * not end.
  */
-function* transfer(from: string, file: Opened): Generator<CopyOp, void, unknown> {
-  const source = (yield { op: "openRead", path: from }) as Opened;
-  try {
-    const block = Buffer.allocUnsafe(BLOCK);
-    for (;;) {
-      const read = (yield { op: "read", source, block }) as number;
-      if (read <= 0) break;
-      for (let offset = 0; offset < read;) {
-        const written = (yield { op: "write", file, block, offset, length: read - offset }) as number;
-        if (!(written > 0) || written > read - offset) {
-          throw Object.assign(new Error("file-copy: a write of the copy made no progress"), { code: "EIO" });
-        }
-        offset += written;
+function* transfer(source: Opened, file: Opened): Generator<CopyOp, void, unknown> {
+  const block = Buffer.allocUnsafe(BLOCK);
+  for (;;) {
+    const read = (yield { op: "read", source, block }) as number;
+    if (read <= 0) break;
+    for (let offset = 0; offset < read;) {
+      const written = (yield { op: "write", file, block, offset, length: read - offset }) as number;
+      if (!(written > 0) || written > read - offset) {
+        throw Object.assign(new Error("file-copy: a write of the copy made no progress"), { code: "EIO" });
       }
+      offset += written;
     }
-  } finally {
-    yield { op: "close", file: source };
   }
 }
 
@@ -457,6 +496,8 @@ function entryOf(stat: fs.Stats | fs.BigIntStats): Entry {
 
 /** Open a folder as what it is — a folder, a link not followed. */
 const FOLDER_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
+/** A file of the source, opened as a file and a link not followed; without waiting (a pipe put in its place must not hold the copy). */
+const SOURCE_FILE_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
 
 /** The synchronous driver: every call with the synchronous functions of fs. It decides nothing. */
 export function copySync(source: string, target: string, sourceIsFolder: boolean, parents: string[] = [], hooks: CopyHooks = {}): CopyOutcome {
@@ -470,7 +511,7 @@ export function copySync(source: string, target: string, sourceIsFolder: boolean
       case "fchmod": fs.fchmodSync(op.file.fd, op.mode); return undefined;
       case "close": fs.closeSync(op.file.fd); return undefined;
       case "link": fs.symlinkSync(op.text, op.to); return undefined;
-      case "openRead": return { fd: fs.openSync(op.path, "r") };
+      case "openSource": return { fd: fs.openSync(op.path, op.folder ? FOLDER_FLAGS : SOURCE_FILE_FLAGS) };
       case "read": return fs.readSync(op.source.fd, op.block, 0, op.block.length, null);
       case "write": return fs.writeSync(op.file.fd, op.block, op.offset, op.length);
       case "readdir": return fs.readdirSync(op.path);
@@ -511,8 +552,8 @@ export async function copy(source: string, target: string, sourceIsFolder: boole
       case "fchmod": await op.file.handle!.chmod(op.mode); return undefined;
       case "close": await op.file.handle!.close(); return undefined;
       case "link": await fs.promises.symlink(op.text, op.to); return undefined;
-      case "openRead": {
-        const handle = await fs.promises.open(op.path, "r");
+      case "openSource": {
+        const handle = await fs.promises.open(op.path, op.folder ? FOLDER_FLAGS : SOURCE_FILE_FLAGS);
         return { fd: handle.fd, handle };
       }
       case "read": return (await op.source.handle!.read(op.block, 0, op.block.length, null)).bytesRead;

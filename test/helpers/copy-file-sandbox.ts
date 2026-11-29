@@ -12,7 +12,7 @@ import { expect } from "bun:test";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { copy, copySync, readDestination, type CopyHooks, type CopyOp, type CopyOutcome } from "../../src/editor/api/file-ops.ts";
+import { copy, copySync, readDestination, type CopyHooks, type CopyOp, type CopyOutcome, type Opened } from "../../src/editor/api/file-ops.ts";
 import { createStartedEditor } from "./editor-fixture.ts";
 
 // ── the sandbox ────────────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ export function recorder(): { hooks: CopyHooks; ops: () => CopyOp[] } {
 
 /** Every call a copy can make. A call that moves or writes onto a name is not among them, and none stages. */
 export const THE_CALLS_OF_A_COPY = new Set<string>([
-  "mkdir", "opendir", "open", "fdentry", "fchmod", "close", "link", "openRead", "read", "write", "readdir", "lstat", "readlink", "unlink", "rmdir",
+  "mkdir", "opendir", "openSource", "open", "fdentry", "fchmod", "close", "link", "read", "write", "readdir", "lstat", "readlink", "unlink", "rmdir",
 ]);
 
 /** A source folder with `a.txt`, `b.txt` and `c.txt` (the copy makes them in that order). */
@@ -276,3 +276,26 @@ export function diskKeepsSetId(folder: string): boolean {
 
 /** Whether the disk of the sandboxes keeps the set-id bit of a folder. Measured once. */
 export const SANDBOX_KEEPS_SET_ID = diskKeepsSetId(tmpdir());
+
+// ── a hook that knows the file the copy MADE ───────────────────────────────
+
+/** A call that has an open file: the call and that file. */
+export type OnFile = (call: CopyOp & { file: Opened }, made: Opened) => void;
+
+/**
+ * Act on the calls made on the file the copy MADE — the one its own
+ * `open` answered, not a source's. The hook answers for every call so that
+ * it sees what `open` answered; under the asynchronous driver it awaits
+ * the call (a synchronous hook cannot know a promise's value).
+ */
+export function onTheMadeFile(driver: "sync" | "async", act: OnFile): CopyHooks {
+  let made: Opened | undefined;
+  const seen = (call: CopyOp, answer: unknown): unknown => {
+    if (call.op === "open") made = answer as Opened;
+    else if (made !== undefined && "file" in call && call.file === made) act(call as CopyOp & { file: Opened }, made);
+    return answer;
+  };
+  return driver === "sync"
+    ? { answer: (call, perform) => seen(call, perform()) }
+    : { answer: async (call, perform) => seen(call, await perform()) };
+}

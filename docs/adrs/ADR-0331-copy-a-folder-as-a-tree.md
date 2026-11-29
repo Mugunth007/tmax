@@ -87,11 +87,21 @@ describes the rules that close each kind as a whole.
       folder identified, whatever sits at the name afterwards. A file is
       identified and given its mode through the descriptor its own
       `open` gave.
-   4. *Every byte read is written.* The loop that reads and writes a
+   4. *A source entry is found to be the entry it was seen to be* before
+      anything is made from it. It is looked at (`lstat`, which follows
+      no link and never waits), opened as what it was seen to be — a
+      link not followed — and identified through the descriptor. Is it
+      another entry, or another kind of entry, the copy fails before
+      anything is made from it. A file is read through that same
+      descriptor, and closed on every way out. A link inside the source
+      is looked at, read, and looked at again: another link there is not
+      copied. A pipe, a socket or a device inside the source is not
+      opened and not copied; as the source itself, it fails the copy.
+   5. *Every byte read is written.* The loop that reads and writes a
       file, one block at a time, lives in the procedure; a driver only
       answers how many bytes it read or wrote. A write that makes no
       progress, or claims more than was asked, fails the copy.
-   5. *A failure is all or said.* A copy that failed and left nothing
+   6. *A failure is all or said.* A copy that failed and left nothing
       answers `false`. One that left something of its own behind answers
       an error that names it; the command shows it.
 
@@ -137,8 +147,35 @@ and `test/unit/copy-file-calls.test.ts`):
   empty is not removed in any case (`rmdir` refuses it), so whatever was
   put into it stays.
 
-What a descriptor closes: the mode of a folder is put on the folder that
-was identified, never on whatever has the name later.
+What a descriptor closes, for the copy: the mode of a folder is put on
+the folder that was identified, never on whatever has the name later.
+
+**Of the source**, the same three reach it too, and four more are its own
+(each is pinned by a row that says what it is):
+
+- **Its root is resolved by name before the first look.** The primitive
+  resolves the source (`realpath`) and the procedure looks at that name
+  later: an entry put there before the first look is the source the copy
+  sees, and it is copied.
+- **The children of a folder of the source are listed through its name**
+  (`readdir` works by name only in Bun), and each child is looked at
+  through that name. A folder of the source replaced between its
+  identification and the listing: its children, as listed then, are what
+  is copied. Each child is then opened and identified as the entry it
+  was seen to be — so a child replaced after its own look fails the
+  copy.
+- **A link of the source is read by name.** It is looked at, read, and
+  looked at again; the two looks tell a replacement, not an exchange and
+  a restoration between the calls.
+- **A file of the source changed in place while it is read** is copied
+  as it changes. The copy is not a snapshot of the source.
+- **A device put in place of a file before its open is opened** before
+  the descriptor says it is not a file. (A pipe does not hold the copy:
+  the open does not wait. A socket makes the open fail.)
+
+Between the look at a source file or folder and its open, nothing can
+come that is not told: the entry opened is identified through its
+descriptor and compared with the look.
 
 ## Consequences
 

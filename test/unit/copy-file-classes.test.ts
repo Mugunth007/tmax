@@ -19,9 +19,9 @@
  *   4. LINKS — a link is copied as its text; where it leads from the copy
  *      is said for each kind of text.
  *
- *   What is left to the name of a path is pinned at the end and in
- *   `copy-file-calls.test.ts`, by name (ADR-0331): the tests say what it
- *   is, not more. The calls of the copy themselves — every made entry
+ *   What is left to the name of a path — of the copy, and of the source
+ *   — is pinned at the end and in `copy-file-calls.test.ts`, by name
+ *   (ADR-0331): the tests say what it is, not more. The calls of the copy themselves — every made entry
  *   written down before it is identified, the mode of a folder through a
  *   descriptor, every byte written — are the tables of that file.
  */
@@ -33,7 +33,7 @@ import { readDestination, residueMessage, type CopyHooks, type CopyOp } from "..
 
 // ── the harness: test/helpers/copy-file-sandbox.ts ─────────────────────────
 
-import { abc, actBefore, callPrimitive, changes, drop, DRIVERS, expectUntouched, failure, pathOf, plan, recorder, relativeTo, sandbox, snapshot, THE_CALLS_OF_A_COPY, callTheCommand } from "../helpers/copy-file-sandbox.ts";
+import { abc, actBefore, callPrimitive, callTheCommand, changes, drop, DRIVERS, expectUntouched, failure, onTheMadeFile, pathOf, plan, recorder, relativeTo, sandbox, snapshot, THE_CALLS_OF_A_COPY } from "../helpers/copy-file-sandbox.ts";
 
 // ── 1. kernel path semantics ───────────────────────────────────────────────
 
@@ -193,8 +193,9 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
           const act = actBefore("mkdir", target, () => taken.make(target));
           const outcome = await driver.run({ ...plan(source, target), hooks: { before: (call) => { log.before?.(call); act.before?.(call); } } });
           expect(outcome).toEqual({ ok: false, residue: [] });
-          // The calls stopped at the one that would have made the destination.
-          expect(ops().map((call) => call.op)).toEqual(["lstat", "mkdir"]);
+          // The calls stopped at the one that would have made the destination: the source was looked at,
+          // opened and identified, and nothing of the destination was made.
+          expect(ops().map((call) => call.op)).toEqual(["lstat", "openSource", "fdentry", "close", "mkdir"]);
           expect(taken.holds(target)).toEqual(put);
           expect(readdirSync(source).sort()).toEqual(["a.txt", "b.txt", "c.txt"]);
         } finally {
@@ -216,11 +217,13 @@ describe("#369 class 2 — nothing is written over an entry; a failed copy remov
           if (sourceKind === "file") {
             // Made through a descriptor of its own, identified through it, its bytes written
             // one block at a time, its mode put on through the same descriptor.
-            // (The file is shorter than a block: one block read, one written, then the read that meets the end.)
-            expect(kinds).toEqual(["lstat", "open", "fdentry", "openRead", "read", "write", "read", "close", "fchmod", "close"]);
+            // (The source is looked at, opened as a file and identified as the same entry; the file is
+            // shorter than a block: one block read, one written, then the read that meets the end.)
+            expect(kinds).toEqual(["lstat", "openSource", "fdentry", "open", "fdentry", "read", "write", "read", "fchmod", "close", "close"]);
           } else {
-            // The destination folder: made, then opened and identified through the descriptor, then filled.
-            expect(kinds.slice(0, 5)).toEqual(["lstat", "mkdir", "opendir", "fdentry", "close"]);
+            // The source folder: looked at, opened, identified as the same entry, closed; the destination
+            // folder: made, then opened and identified through the descriptor, then filled.
+            expect(kinds.slice(0, 8)).toEqual(["lstat", "openSource", "fdentry", "close", "mkdir", "opendir", "fdentry", "close"]);
             expect(kinds).toContain("open");
             expect(kinds).toContain("link");
           }
@@ -537,7 +540,10 @@ describe("#369 class 3 — failure and mode integrity: the modes are the source'
       const root = sandbox();
       try {
         const target = join(root, "the-copy");
-        const hooks = actBefore("fdentry", "", () => { throw failure("EIO"); });
+        // The identity read that fails is the one of the file the copy MADE, not the source's.
+        const hooks = onTheMadeFile(driver.name, (call) => {
+          if (call.op === "fdentry") throw failure("EIO");
+        });
         expect(await driver.run({ ...plan(join(root, "file.txt"), target), hooks })).toEqual({ ok: false, residue: [target] });
         // The file is there, empty: made by the copy, which could not tell it from another's.
         expect(readFileSync(target, "utf8")).toBe("");
@@ -615,7 +621,7 @@ describe("#369 class 4 — a link is copied as its text; where it leads from the
 
 // ── the two instants this platform leaves open ─────────────────────────────
 
-describe("#369 — what is left to the name of a path (ADR-0331): two of the three, pinned as what they are", () => {
+describe("#369 — what is left to the name of a path, of the copy (ADR-0331): two of the three, pinned as what they are", () => {
   for (const driver of DRIVERS) {
     test(`${driver.name}: a folder of the copy removed and replaced between the call that makes it and the call that identifies it is filled as if it were the copy`, async () => {
       const root = sandbox();

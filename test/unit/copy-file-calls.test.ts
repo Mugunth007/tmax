@@ -24,10 +24,10 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { copyHooks, readDestination, type CopyHooks, type CopyOp } from "../../src/editor/api/file-ops.ts";
-import { abc, actBefore, callPrimitive, callTheCommand, changes, diskKeepsSetId, drop, DRIVERS, failIdentityAfter, failure, full, NOTHING, patternFile, pathOf, plan, SANDBOX_KEEPS_SET_ID, sandbox, snapshot } from "../helpers/copy-file-sandbox.ts";
+import { abc, actBefore, callPrimitive, callTheCommand, changes, diskKeepsSetId, drop, DRIVERS, failIdentityAfter, failure, full, NOTHING, onTheMadeFile, patternFile, plan, SANDBOX_KEEPS_SET_ID, sandbox, snapshot } from "../helpers/copy-file-sandbox.ts";
 import { tmpdir } from "node:os";
 
 /** What the kernel says of a spelling: "a folder", "not there", or its error code. */
@@ -201,13 +201,15 @@ describe("#369 — the mode of a made folder goes through a descriptor of that f
         const source = readOnlyTree(root);
         const target = join(root, "the-copy");
         const moved = join(root, "moved-away");
-        // The identities read through a descriptor, in order: the destination folder, the inner
-        // folder, the file in it, the inner folder again (its final mode), the destination
-        // folder again (its final mode). The fifth is the one before which the name changes.
+        // The identities read through a descriptor, in order: the source root, the destination
+        // folder, the source's inner folder, the file of the source's inner folder, the inner
+        // folder of the copy, the file of the copy, the inner folder again (its final mode),
+        // the destination folder again (its final mode). The eighth is the one before which
+        // the name changes.
         let acted = 0;
-        const hooks = actBefore("fdentry", "", () => { renameSync(target, moved); mkdirSync(target, 0o755); acted += 1; }, 5);
+        const hooks = actBefore("fdentry", "", () => { renameSync(target, moved); mkdirSync(target, 0o755); acted += 1; }, 8);
         const outcome = await driver.run({ ...plan(source, target), hooks });
-        expect(acted, "the hook acted once, at the fifth identity read").toBe(1);
+        expect(acted, "the hook acted once, at the eighth identity read").toBe(1);
         expect(outcome).toEqual({ ok: true });
         expect(lstatSync(target).mode & 0o777).toBe(0o755);
         expect(readdirSync(target)).toEqual([]);
@@ -308,40 +310,78 @@ describe("#369 — the mode of a made folder goes through a descriptor of that f
 
 describe("#369 — every byte read is written, whatever a write answers", () => {
   const BLOCK = 1 << 20;
-  type Answer = (call: Extract<CopyOp, { op: "write" }>, writes: number, written: number) => number;
+  /** One write as the copy made it: its number, the bytes written before it, what it asked, what it wrote. */
+  type Write = { call: number; before: number; asked: number; wrote: number };
 
-  /** Answer for every write: the test writes what it says it wrote. */
-  const writesAnswering = (how: Answer): CopyHooks => {
-    let calls = 0;
+  /** Answer for every write with `how` bytes written for real, and log each write. */
+  const writesAnswering = (how: (call: { asked: number; before: number }, callNumber: number) => number): { hooks: CopyHooks; log: () => Write[] } => {
+    const log: Write[] = [];
     let written = 0;
     return {
-      answer(call, perform) {
-        if (call.op !== "write") return perform();
-        calls += 1;
-        const n = how(call, calls, written);
-        return writeSync(call.file.fd, call.block, call.offset, n);
+      log: () => log,
+      hooks: {
+        answer(call, perform) {
+          if (call.op !== "write") return perform();
+          const wrote = writeSync(call.file.fd, call.block, call.offset, how({ asked: call.length, before: written }, log.length + 1));
+          log.push({ call: log.length + 1, before: written, asked: call.length, wrote });
+          written += wrote;
+          return wrote;
+        },
       },
     };
   };
 
-  const ROWS: { name: string; length: number; how: Answer }[] = [
-    { name: "no write takes more than seven bytes", length: 40_000, how: (call) => Math.min(7, call.length) },
-    { name: "the first write of the file takes a thousand bytes of its block", length: 2_500_000, how: (call, calls) => (calls === 1 ? 1_000 : call.length) },
-    { name: "a later write inside a block takes one byte, again and again", length: 300_000, how: (call, calls) => (calls === 2 || calls === 3 ? 1 : call.length) },
-    { name: "the first write of the second block takes half of it", length: 2_500_000, how: (call, _calls, written) => (written === BLOCK ? call.length / 2 : call.length) },
+  /** Run one write row: with the intervention (it happened, and the copy is the whole file) and without it (it did not happen). */
+  async function writeRow(driver: (typeof DRIVERS)[number], length: number, how: (call: { asked: number; before: number }, callNumber: number) => number, happened: (log: Write[]) => boolean): Promise<void> {
+    const root = sandbox();
+    try {
+      const content = patternFile(join(root, "big"), length);
+      // Without the intervention the predicate is false: it can tell the row's case from a plain copy.
+      const plain = writesAnswering((call) => call.asked);
+      expect(await driver.run({ ...plan(join(root, "big"), join(root, "plain")), hooks: plain.hooks })).toEqual({ ok: true });
+      expect(happened(plain.log()), "the predicate tells the intervention from a plain copy").toBe(false);
+      // With it.
+      const withIt = writesAnswering(how);
+      expect(await driver.run({ ...plan(join(root, "big"), join(root, "the-copy")), hooks: withIt.hooks })).toEqual({ ok: true });
+      expect(happened(withIt.log()), "the intervention happened as the row says").toBe(true);
+      expect(readFileSync(join(root, "the-copy")).equals(content)).toBe(true);
+    } finally {
+      drop(root);
+    }
+  }
+
+  const ROWS: { name: string; length: number; how: (call: { asked: number; before: number }, callNumber: number) => number; happened: (log: Write[]) => boolean }[] = [
+    {
+      name: "no write takes more than seven bytes",
+      length: 40_000,
+      how: (call) => Math.min(7, call.asked),
+      // 40,000 bytes, seven at a time: 5,714 writes of seven bytes, then one of two.
+      happened: (log) => log[0]?.asked === 40_000 && log[0]?.wrote === 7 && log.length === 5_715 && log.slice(0, -1).every((write) => write.wrote === 7) && log.at(-1)?.wrote === 2,
+    },
+    {
+      name: "the first write of the file takes a thousand bytes of its block",
+      length: 2_500_000,
+      how: (call, callNumber) => (callNumber === 1 ? 1_000 : call.asked),
+      happened: (log) => log[0]?.asked === BLOCK && log[0]?.wrote === 1_000 && log[1]?.asked === BLOCK - 1_000 && log[1]?.wrote === BLOCK - 1_000,
+    },
+    {
+      name: "two later writes inside the first block take one byte each, again and again",
+      length: 300_000,
+      how: (call, callNumber) => (callNumber === 1 ? 1_000 : callNumber === 2 || callNumber === 3 ? 1 : call.asked),
+      happened: (log) => log[0]?.wrote === 1_000 && log[1]?.asked === 299_000 && log[1]?.wrote === 1 && log[2]?.asked === 298_999 && log[2]?.wrote === 1 && log[3]?.asked === 298_998 && log[3]?.wrote === 298_998,
+    },
+    {
+      name: "the first write of the second block takes half of it",
+      length: 2_500_000,
+      // The second block of a 2,500,000-byte file is a whole block: it asks for the block and takes half.
+      how: (call) => (call.before === BLOCK ? call.asked / 2 : call.asked),
+      happened: (log) => { const second = log.find((write) => write.before === BLOCK); return second?.asked === BLOCK && second?.wrote === BLOCK / 2 && log.some((write) => write.before === BLOCK + BLOCK / 2 && write.asked === BLOCK / 2 && write.wrote === BLOCK / 2); },
+    },
   ];
   for (const driver of DRIVERS) {
     for (const row of ROWS) {
-      test(`${driver.name}: ${row.name}: the copy is the whole file`, async () => {
-        const root = sandbox();
-        try {
-          const content = patternFile(join(root, "big"), row.length);
-          const target = join(root, "the-copy");
-          expect(await driver.run({ ...plan(join(root, "big"), target), hooks: writesAnswering(row.how) })).toEqual({ ok: true });
-          expect(readFileSync(target).equals(content)).toBe(true);
-        } finally {
-          drop(root);
-        }
+      test(`${driver.name}: ${row.name}: the intervention happened as said, and the copy is the whole file`, async () => {
+        await writeRow(driver, row.length, row.how, row.happened);
       });
     }
 
@@ -350,7 +390,7 @@ describe("#369 — every byte read is written, whatever a write answers", () => 
       try {
         patternFile(join(root, "big"), 3_000);
         const target = join(root, "the-copy");
-        const outcome = await driver.run({ ...plan(join(root, "big"), target), hooks: writesAnswering(() => 0) });
+        const outcome = await driver.run({ ...plan(join(root, "big"), target), hooks: writesAnswering(() => 0).hooks });
         expect(outcome).toEqual({ ok: false, residue: [] });
         expect(readdirSync(root).includes("the-copy")).toBe(false);
       } finally {
@@ -415,6 +455,210 @@ describe("#369 — every byte read is written, whatever a write answers", () => 
       }
     });
   }
+});
+
+// ── 4b. the source ─────────────────────────────────────────────────────────
+
+describe("#369 — a source entry is looked at, opened as what it was seen to be, and found to be that same entry before anything is made from it", () => {
+  /** Replace the source entry at `path` right before the call that opens it; say whether the hook fired. */
+  function replacedBeforeItsOpen(path: string, put: () => void): { hooks: CopyHooks; fired: () => number } {
+    let fired = 0;
+    return { fired: () => fired, hooks: actBefore("openSource", path, () => { put(); fired += 1; }) };
+  }
+
+  /** A sentinel file and what it holds. */
+  const SENTINEL = "another file's bytes";
+
+  /** What the source is replaced with: how it is put at `at`, what it holds, and what that is. */
+  const PUT: { name: string; put: (root: string, at: string) => void; holds: (at: string) => unknown; asPut: unknown }[] = [
+    { name: "another file", put: (_root, at) => { rmSync(at); writeFileSync(at, SENTINEL); }, holds: (at) => readFileSync(at, "utf8"), asPut: SENTINEL },
+    { name: "a link to another file", put: (root, at) => { rmSync(at); writeFileSync(join(root, "the-other"), SENTINEL); symlinkSync("the-other", at); }, holds: (at) => readlinkSync(at), asPut: "the-other" },
+    { name: "a folder", put: (_root, at) => { rmSync(at); mkdirSync(at); }, holds: (at) => readdirSync(at), asPut: [] },
+  ];
+
+  /** Run with the recording of every call, to tell what was made before the failure. */
+  const withLog = (hooks: CopyHooks): { hooks: CopyHooks; ops: () => CopyOp[] } => {
+    const ops: CopyOp[] = [];
+    return { ops: () => ops, hooks: { before: (call) => { ops.push(call); hooks.before?.(call); } } };
+  };
+
+  for (const driver of DRIVERS) {
+    for (const put of PUT) {
+      test(`${driver.name}: the source file replaced by ${put.name} between the look and the open: the copy fails before anything is made, and the replacement is as it was put`, async () => {
+        const root = sandbox();
+        try {
+          const source = join(root, "file.txt");
+          const before = snapshot(root);
+          const act = replacedBeforeItsOpen(source, () => put.put(root, source));
+          const log = withLog(act.hooks);
+          const target = join(root, "the-copy");
+          expect(await driver.run({ ...plan(join(root, "file.txt"), target), hooks: log.hooks })).toEqual({ ok: false, residue: [] });
+          expect(act.fired(), "the hook acted at the open of the source").toBe(1);
+          expect(log.ops().filter((call) => call.op === "open" || call.op === "mkdir"), "nothing was made for the destination").toEqual([]);
+          expect(existsSync(target)).toBe(false);
+          expect(put.holds(source), "the replacement is as it was put").toEqual(put.asPut);
+          const diff = changes(before, snapshot(root));
+          expect(diff.changed, "only the source changed").toEqual(["file.txt"]);
+          // (The file the link points to is the one other entry the hook made.)
+          expect(diff.added.every((added) => added === "the-other")).toBe(true);
+        } finally {
+          drop(root);
+        }
+      });
+
+      test(`${driver.name}: a file inside the source replaced by ${put.name} between its look and its open: the copy fails, nothing of it stays, and the replacement is as it was put`, async () => {
+        const root = sandbox();
+        try {
+          const source = full(root);
+          const note = join(source, "note.txt");
+          const act = replacedBeforeItsOpen(note, () => put.put(root, note));
+          const target = join(root, "the-copy");
+          expect(await driver.run({ ...plan(source, target), hooks: act.hooks })).toEqual({ ok: false, residue: [] });
+          expect(act.fired()).toBe(1);
+          expect(existsSync(target), "the copy's own entries went").toBe(false);
+          expect(put.holds(note), "the replacement is as it was put").toEqual(put.asPut);
+        } finally {
+          drop(root);
+        }
+      });
+    }
+
+    test(`${driver.name}: the source folder replaced by another folder between the look and the open: the copy fails before anything is made`, async () => {
+      const root = sandbox();
+      try {
+        const source = full(root);
+        const other = join(root, "another-folder");
+        mkdirSync(other);
+        writeFileSync(join(other, "other.txt"), "other");
+        const act = replacedBeforeItsOpen(source, () => { renameSync(source, join(root, "moved-away")); renameSync(other, source); });
+        const log = withLog(act.hooks);
+        const target = join(root, "the-copy");
+        expect(await driver.run({ ...plan(source, target), hooks: log.hooks })).toEqual({ ok: false, residue: [] });
+        expect(act.fired()).toBe(1);
+        expect(log.ops().filter((call) => call.op === "mkdir" && call.path === target)).toEqual([]);
+        expect(existsSync(target)).toBe(false);
+      } finally {
+        drop(root);
+      }
+    });
+
+    test(`${driver.name}: a folder inside the source replaced by another folder between its look and its open: the copy fails before that child is made, and nothing of the copy stays`, async () => {
+      const root = sandbox();
+      try {
+        const source = full(root);
+        const inner = join(source, "inner");
+        const other = join(root, "another-folder");
+        mkdirSync(other);
+        writeFileSync(join(other, "other.txt"), "other");
+        const act = replacedBeforeItsOpen(inner, () => { renameSync(inner, join(root, "moved-away")); renameSync(other, inner); });
+        const log = withLog(act.hooks);
+        const target = join(root, "the-copy");
+        expect(await driver.run({ ...plan(source, target), hooks: log.hooks })).toEqual({ ok: false, residue: [] });
+        expect(act.fired()).toBe(1);
+        expect(log.ops().filter((call) => call.op === "mkdir" && call.path === join(target, "inner"))).toEqual([]);
+        expect(existsSync(target)).toBe(false);
+      } finally {
+        drop(root);
+      }
+    });
+
+    test(`${driver.name}: a link inside the source replaced by a link of another text between its look and its reading: the copy fails, and nothing of it stays`, async () => {
+      const root = sandbox();
+      try {
+        const source = full(root);
+        const link = join(source, "link.txt");
+        let fired = 0;
+        const hooks = actBefore("readlink", link, () => { rmSync(link); symlinkSync("elsewhere.txt", link); fired += 1; });
+        const target = join(root, "the-copy");
+        expect(await driver.run({ ...plan(source, target), hooks })).toEqual({ ok: false, residue: [] });
+        expect(fired).toBe(1);
+        expect(readlinkSync(link)).toBe("elsewhere.txt");
+        expect(existsSync(target)).toBe(false);
+      } finally {
+        drop(root);
+      }
+    });
+
+    test(`${driver.name}: a source file whose identification fails: the copy fails before anything is made, and the source is closed`, async () => {
+      const root = sandbox();
+      try {
+        // The hook keeps what the open of the SOURCE answered, fails the identification of that
+        // very file, and the test then asks whether its descriptor is still open.
+        let opened: { fd: number; handle?: { fd: number } } | undefined;
+        let acted = 0;
+        const seen = (call: CopyOp, answer: unknown): unknown => {
+          if (call.op === "openSource") opened = answer as { fd: number };
+          else if (call.op === "fdentry" && opened !== undefined && call.file.fd === opened.fd) { acted += 1; throw failure("EIO"); }
+          return answer;
+        };
+        const hooks: CopyHooks = driver.name === "sync"
+          ? { answer: (call, perform) => seen(call, perform()) }
+          : { answer: async (call, perform) => seen(call, await perform()) };
+        const before = snapshot(root);
+        const target = join(root, "the-copy");
+        expect(await driver.run({ ...plan(join(root, "file.txt"), target), hooks })).toEqual({ ok: false, residue: [] });
+        expect(acted).toBe(1);
+        expect(existsSync(target)).toBe(false);
+        expect(changes(before, snapshot(root))).toEqual(NOTHING);
+        if (driver.name === "sync") expect(() => fstatSync(opened!.fd)).toThrow();
+        else expect(opened!.handle!.fd, "a closed handle has no descriptor any more").toBe(-1);
+      } finally {
+        drop(root);
+      }
+    });
+
+    test(`${driver.name}: SAID, NOT CLOSED — a folder of the source replaced after it was identified and before its children are listed (they are listed by name): the copy holds the children of the folder that has the name then`, async () => {
+      const root = sandbox();
+      try {
+        const source = full(root);
+        const other = join(root, "another-folder");
+        mkdirSync(other);
+        writeFileSync(join(other, "other.txt"), "other");
+        let fired = 0;
+        const hooks = actBefore("readdir", source, () => { renameSync(source, join(root, "moved-away")); renameSync(other, source); fired += 1; });
+        const target = join(root, "the-copy");
+        expect(await driver.run({ ...plan(source, target), hooks })).toEqual({ ok: true });
+        expect(fired).toBe(1);
+        expect(readdirSync(target)).toEqual(["other.txt"]);
+      } finally {
+        drop(root);
+      }
+    });
+  }
+
+  test("the root of the source is resolved by name before the first look: an entry put there before that look is the source the copy sees (SAID, NOT CLOSED)", async () => {
+    const root = sandbox();
+    try {
+      const source = join(root, "file.txt");
+      const other = join(root, "the-other");
+      writeFileSync(other, SENTINEL);
+      let fired = 0;
+      copyHooks.before = (call) => {
+        if (call.op === "lstat" && call.path === realpathSync(source) && fired === 0) { renameSync(source, join(root, "moved-away")); renameSync(other, source); fired += 1; }
+      };
+      try {
+        expect(await callPrimitive(source, join(root, "the-copy"), "sync")).toEqual({ value: true });
+        expect(fired).toBe(1);
+        expect(readFileSync(join(root, "the-copy"), "utf8")).toBe(SENTINEL);
+      } finally {
+        copyHooks.before = undefined;
+      }
+    } finally {
+      drop(root);
+    }
+  });
+
+  test("a source that is neither a file nor a folder (a device): the copy fails and makes nothing", async () => {
+    const root = sandbox();
+    try {
+      const before = snapshot(root);
+      expect(await callPrimitive("/dev/null", join(root, "the-copy"), "sync")).toEqual({ value: false });
+      expect(await callPrimitive("/dev/null", join(root, "the-copy"), "async")).toEqual({ value: false });
+      expect(changes(before, snapshot(root))).toEqual(NOTHING);
+    } finally {
+      drop(root);
+    }
+  });
 });
 
 // ── 5. modes and failures ──────────────────────────────────────────────────
@@ -509,25 +753,17 @@ describe("#369 — the modes with their special bits, a folder that cannot be re
       try {
         const source = abc(root);
         const before = snapshot(root);
-        // The closes of the copy of a.txt, in order: the destination folder's (after it was
-        // identified), the SOURCE file's (after its content was read), the copy's own.
-        // The test closes what it makes fail, so that nothing stays open.
-        let closes = 0;
+        // The close that fails is the one of the file the copy MADE. The test closes it, so that
+        // nothing stays open (under the asynchronous driver the close is only begun here).
         let acted = 0;
-        const hooks: CopyHooks = {
-          answer(call, perform) {
-            if (call.op !== "close") return perform();
-            closes += 1;
-            if (closes !== 3) return perform();
-            acted += 1;
-            // (Under the asynchronous driver the close is begun here; the hook itself stays synchronous.)
-            call.file.handle?.close().catch(() => undefined);
-            throw failure("EIO");
-          },
-        };
+        const hooks = onTheMadeFile(driver.name, (call) => {
+          if (call.op !== "close") return;
+          acted += 1;
+          call.file.handle?.close().catch(() => undefined);
+          throw failure("EIO");
+        });
         expect(await driver.run({ ...plan(source, join(root, "the-copy")), hooks })).toEqual({ ok: false, residue: [] });
         expect(acted).toBe(1);
-        expect(closes).toBe(3);
         expect(changes(before, snapshot(root))).toEqual(NOTHING);
       } finally {
         drop(root);
