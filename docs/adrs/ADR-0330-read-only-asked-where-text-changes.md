@@ -38,10 +38,11 @@ would have left the next primitive open in the same way.
    are the listing's own writer and do not ask.
 5. **One operator asks before it touches anything else.** A paste from a
    named register swaps the unnamed register for the named one, pastes,
-   and swaps back. A refused paste would leave the swap in place, so
-   `vim-paste-after` and `vim-paste-before` ask `buffer-read-only-p`
-   before the swap. The primitive still asks: it is the one every other
-   caller has.
+   and swaps back. A refused paste would leave the swap in place — and
+   the register prefix pending for the next command. So `vim-paste-after`
+   and `vim-paste-before` take the prefix, then ask `buffer-read-only-p`,
+   then swap. The primitive still asks: it is the one every other caller
+   has.
 
 ## Consequences
 

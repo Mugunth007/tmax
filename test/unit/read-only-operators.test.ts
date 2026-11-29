@@ -153,23 +153,36 @@ describe("#341 — the primitives themselves (what T-Lisp calls)", () => {
     }
   });
 
-  test("a paste from a named register is refused and leaves the unnamed register as it was", async () => {
-    for (const keys of [['"', "a", "p"], ['"', "a", "P"]]) {
+  test("a paste from a named register is refused and leaves the registers, and the next plain paste, as they were", async () => {
+    for (const plain of ["p", "P"] as const) {
+      const refused = ['"', "a", plain] as string[];
+      const label = refused.join("");
+      // Two editors: one gets the refused paste first, the other only the plain paste.
       const ed = await createStartedEditor(TEXT);
-      const label = keys.join("");
-      // The unnamed register gets the first line (a yank); the named one holds something else,
-      // so a swap left behind by a refused paste could be seen.
-      for (const key of ["y", "y"]) await ed.handleKey(key);
-      executeTlisp(ed, '(set-register "a" "named")');
+      const control = await createStartedEditor(TEXT);
+      for (const editor of [ed, control]) {
+        // The unnamed register gets the first line (a yank); the named one holds something else,
+        // so a swap left behind by a refused paste could be seen.
+        for (const key of ["y", "y"]) await editor.handleKey(key);
+        executeTlisp(editor, '(set-register "a" "named")');
+      }
       const unnamed = str(ed, UNNAMED_REGISTER);
       // Linewise: the yank keeps the end of the line.
       expect(unnamed, label).toBe("hello\n");
+
       executeTlisp(ed, "(buffer-set-read-only t)");
-      for (const key of keys) await ed.handleKey(key);
+      for (const key of refused) await ed.handleKey(key);
       expect(text(ed), label).toBe(TEXT);
       expect(String(ed.getState().statusMessage ?? ""), label).toContain("read-only");
       expect(str(ed, UNNAMED_REGISTER), label).toBe(unnamed);
       expect(str(ed, '(get-register "a")'), label).toBe("named");
+
+      // The prefix belonged to the refused command: the next plain paste reads the unnamed register.
+      executeTlisp(ed, "(buffer-set-read-only nil)");
+      await ed.handleKey(plain);
+      await control.handleKey(plain);
+      expect(text(ed), label).toBe(text(control));
+      expect(text(ed), label).not.toContain("named");
     }
   });
 

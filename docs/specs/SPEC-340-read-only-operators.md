@@ -41,7 +41,8 @@ then act on the wrong row.
 - [ ] The flag is per editor and per buffer (another buffer of the same
       editor and another editor stay writable).
 - [ ] A paste from a named register (`"a p`, `"a P`) is refused and leaves
-      the unnamed register as it was.
+      the unnamed register as it was; the prefix belongs to the refused
+      command, so the next plain paste reads the unnamed register.
 - [ ] The code that renders a generated buffer still works: it lifts the
       flag around its own write (`buffer-set-read-only nil`, write,
       `buffer-set-read-only t`), and `buffer-append-to` still writes
