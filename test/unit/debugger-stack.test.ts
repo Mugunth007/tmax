@@ -373,3 +373,33 @@ describe("RFC-043 phase 1: the phase of an error", () => {
     ).toBe("macro");
   });
 });
+
+describe("RFC-043 phase 1: the failure location is the expression that failed", () => {
+  // Check 33: the snapshot is taken at the boundary of a visit of the
+  // expression that fails, also when a form evaluates that expression without
+  // going through `eval` or `evalAsync`. On the sync path and on the async path.
+  const programs: ReadonlyArray<readonly [string, string]> = [
+    ["a branch of if that is one symbol", "(if t nosuchsym 1)"],
+    ["a clause of cond that is one symbol", "(cond (nil 1) (t nosuchsym))"],
+    ["a body of progn that is one symbol", "(progn 1 nosuchsym)"],
+    ["the test of a while", "(while nosuchsym 1)"],
+    ["the body of a when", "(when t nosuchsym)"],
+    ["the body of an and", "(and t nosuchsym)"],
+    ["the body of a function, called in tail position", "(defun f (x) nosuchsym) (f 1)"],
+    ["the value of a binding of a let", "(let ((a 1)) (let ((b nosuchsym)) b))"],
+  ];
+
+  for (const path of ["sync", "async"] as const) {
+    for (const [shape, source] of programs) {
+      test(`${path} path: ${shape}`, async () => {
+        const interpreter = new TLispInterpreterImpl();
+        const result = path === "sync"
+          ? interpreter.execute(source)
+          : await interpreter.executeAsync!(source);
+        const failure = snapshotOf(result)?.failure;
+        expect(failure).toBeDefined();
+        expect([failure?.line, failure?.column]).toEqual([0, source.indexOf("nosuchsym")]);
+      });
+    }
+  }
+});
