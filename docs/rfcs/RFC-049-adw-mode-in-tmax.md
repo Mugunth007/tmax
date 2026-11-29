@@ -325,6 +325,7 @@ The list, the run and the coach buffers are drawn again from the files at each r
 | `*ADW-<run>*` | the state file when the run is one of the pipeline of today; `run.json` when there is one; `gate.json`, `final.json` and the verdict of each round when they exist; the name of each coach document; and the whole of its log of steps (`orchestrator/events.jsonl` for a run of the pipeline of today; the record of the run for a run of RFC-048: RFC-048 §4.6), which has a line for a step |
 | `*ADW-<run>-coach-<r>*` | one coach document |
 | `*ADW*`, in phase 4 | the record of the door (RFC-048 §4.5.6) |
+| `*ADW*` and `*ADW-<run>*`, in phase 4 | the file of the workflows of each project that has a run shown (§6.6) |
 
 A field whose file is absent is shown as absent, and nothing takes its place.
 
@@ -333,7 +334,7 @@ A field whose file is absent is shown as absent, and nothing takes its place.
 | The process | What the buffer shows |
 |---|---|
 | the question to the program, for the runs of RFC-048 of a root (below) | "state: asking", then the state and the round, or "state: no answer" |
-| `gh issue view`, for a row that has no title from the files and names an issue (below) | the number of the issue, then the title at the next refresh after it arrived |
+| `gh issue view`, for a row that has no title from the files and names an issue (below) | the number of the issue, then the title when it has arrived: the list is drawn again then |
 | `tail -n 200 -f` on the raw output of a step, started by `o` | the text of the output buffer, as it arrives. Each line lifts the read-only flag, is appended, and the flag is put back, as fikra does (`fikra/event.tlisp:631-635`) |
 | `uptime`, at each refresh of the list in phase 4 | "load: asking", then the load, or "load: no answer" |
 | `git diff`, in phase 3, when the buffer of a diff is opened | "diff: asking", then the diff, or "no diff" when a commit is missing |
@@ -409,7 +410,7 @@ Three rules of today hold.
 |---|---|---|
 | 1 | the title in `run.json` (§6.1) | a file |
 | 2 | the first heading of the spec that the run names, when that spec exists and has a heading (`spec_path`, `dispatcher-runtime.ts:404`) | a file |
-| 3 | the title of the issue on the board, when the run names an issue | `gh issue view <n> --json title`, through `make-process`, once for an issue. A refresh that finds a row without words from the two sources before starts that process, when none was started for the issue. It needs the network, so it arrives later. A row never waits for it: until it arrives, the row shows what the rule above says. When it has arrived, a row shows it at its next refresh |
+| 3 | the title of the issue on the board, when the run names an issue | `gh issue view <n> --json title`, through `make-process`, once for an issue. A refresh that finds a row without words from the two sources before starts that process, when none was started for the issue. It needs the network, so it arrives later. A row never waits for it: until it arrives, the row shows what the rule above says. When it has arrived, the list is drawn again, if the list is open; else the row shows the title at the next refresh |
 | 4 | the id of the run | — |
 
 **Where a run is.** The row shows a state by its name, as a file or the answer of the program gives it, and the round as the answer gives it.
@@ -479,7 +480,7 @@ Four ways.
 |---|---|
 | the root that holds the runs | a run is added or removed |
 | the folder of every run in the list | a file is added to it or removed from it |
-| every file that an open view reads at each refresh, as the table "What a refresh reads" names them: the state file, `run.json`, the verdicts, the log of steps, `gate.json`, `final.json`, the coach document that is open, and in phase 4 the record of the door | its content changed |
+| every file that an open view reads at each refresh, as the table "What a refresh reads" names them: the state file, `run.json`, the verdicts, the log of steps, `gate.json`, `final.json`, the coach document that is open, and in phase 4 the record of the door and the file of the workflows of the project (§6.6) | its content changed |
 | the log of steps of every run of RFC-048 in the list, when the list itself is open | a change makes the mode ask the program again (§6.2) |
 
 | Not watched, on purpose | Why |
@@ -633,7 +634,7 @@ Each planned phase (1 to 4) is usable on its own, once what it needs exists. Pha
 | 1. A read-only view | open `*ADW*`; see the runs and their state; open a run and see its steps and its events; press `g`; leave and come back to the same buffer and cursor. For a run of the pipeline of today, the state comes from `adw-state.json` and the steps and the events from `orchestrator/events.jsonl`, the files of `main`. For a run of RFC-048, the state comes from the answer of the program, and a round, a coach document and a finding are shown when the files of RFC-048 exist | nothing for the runs of the pipeline of today. The state of a run of RFC-048 needs its question for every run at once (§6.1); the rounds and the coach documents need its steps 2 and 3; the first source of a title needs `run.json`, which is a need (Question 10), and without it the title comes from the spec and from the board | unit tests on a folder of fixture runs, one test per file shape, each with a well-formed and a malformed file; the measures M1 to M5 and M8 of §8.2; a playbook of tmax-use that opens, presses Enter, presses `q`, and expects the buffer and the cursor of the start |
 | 2. Live updates | `r` turns follow on. A change in a watched file (§6.3) is on screen without a key. `o` shows the recent and the live output of a step | nothing more than phase 1 | no timer of the mode runs after the last buffer of the mode closes, and none after `r` turned follow off (M6); no process of the mode runs after the last buffer closes (M3); the time from an event to its row on screen is measured as M9 says, against its target of 2 s; the tick makes no read when no file changed (M7); the benchmark `render` stays within its floor; no timer of the mode runs after a reload of the module |
 | 3. Actions | stop a run, resume a run, record a decision of the lead. Each asks a question in the minibuffer first. See the diff a round graded (row 6 of §4) | its commands `stop`, `resume`, `resume --accept`, `status` (steps 2 and 3). For the diff: the head in the verdict, and the commit the run started from in `run.json`, which is a need (Question 10) | each action writes one line in `*Messages*` with the command it started; a test that no process of the pipeline is a child of the editor; the file of the default socket is the same before and after a run that a test starts from the mode; the three paths of the private environment are in the environment of the process (RFC-048 §4.5.4) |
-| 4. A run per project, and other projects | start a run from a task head of the project; see the runs of each root of `adw-project-roots`; see the load of the machine and who holds the heavy run (row 8 of §4) | `start`, `next` (steps 2 and 3); the door and the private environment (step 1), and the record of the door for the header line; `run.json` | a second project with a fixture folder; the rules 1 to 4 of §6.5, each with a test |
+| 4. A run per project, and other projects | start a run from a task head of the project; see the runs of each root of `adw-project-roots`; see the load of the machine and who holds the heavy run (row 8 of §4); see the workflows of the project (§6.6) | `start`, `next` (steps 2 and 3); the door and the private environment (step 1), and the record of the door for the header line; `run.json` | a second project with a fixture folder; the rules 1 to 4 of §6.5, each with a test |
 | 5. The agents inside tmax | an agent works in a terminal window of tmax, next to the buffer of the mode | nothing | waits for Q6, RFC-042 (#362 to #366), #351, and the window policy of RFC-047 §4.9 (steps 13 to 15): no agent types in a window without the permission of its human. Not planned here |
 
 Phase 3 waits for RFC-048. Phase 2 does not. So the order can be 1, 2, 3, 4, or 1, 3, 2, 4, by what lands first.
@@ -921,3 +922,33 @@ Grade of round 9: 6/10.
 | 5 | The plan said that the table of §4 has four columns; it has five | low | an error of the plan | Nothing in the RFC |
 
 Other members, found by the coach and closed in the same revision: the reads and the calls of phases 3 and 4 are in the tables of §6.2 (the buffer of a diff; the load and the record of the door in the header line of the list); the question to the program is one for every run of a root, and a run view asks the same question; the phases of §7 name what they need from RFC-048 (`run.json` for a title and for the diff, the record of the door, a way to see a change in the result files); M4 says that "reads" names the files and counts the processes apart; the resolve logs of a test are no longer said to be read by the mode, since no view shows them. One wrong line was found by the author: the raw output of a stage was cited at `adws/README.md:144`, which is a resolve log. The files are at lines 131, 134, 139, 142 and 148.
+
+Reviewed by: codex (round 10, the last, on commit `a0f49ae8`)
+
+This round read the whole RFC again and ran the seven searches a sixth time. The plan had 8 claims (C37 to C42 on the text that changed, D12 and D13). The reviewer used 39,977 tokens and confirmed all eight. No claim was left unchecked. Of the seven searches, five found nothing: a thing the mode cannot show with the primitives that exist; a process or a timer that runs when no buffer of the mode is open; a path to the socket, the window or the thread of the user; a place where the mode decides; a number without a source. The search for two statements that disagree found two, of the class of round 9.
+
+Grade of round 10: 8/10. The cap of ten rounds is reached with it.
+
+| # | Finding of round 10 | Severity | The class | What changed |
+|---|---|---|---|---|
+| 1 | The sentence before the table of what a refresh starts says that the buffer is drawn again when an answer arrives. The row of `gh` said that a title shows at the next refresh. Two times for one thing | low | one thing described in two places | The title of the board follows the general rule: when it has arrived, the list is drawn again, if the list is open. Else the row shows it at the next refresh. Changed in the table of §6.2 and in the table of what a row says |
+| 2 | §6.6 says that the mode reads the file of the workflows of a project when a run of that project is opened. That read was in neither the table of what a refresh reads nor the rule of what the tick watches | medium | a thing named in one place and not carried to the others (the class of round 9, in a section that the coach of round 9 was not asked to read) | The read is a row of the table of what a refresh reads, in phase 4, and it is named in the rule of what the tick watches. The row of phase 4 in §7 says that the user sees the workflows of the project |
+
+**The end of the review.** No coach ran for round 10 and no grade followed it: the order allows ten rounds. The two findings of round 10 were fixed by the author after the last grade, and nobody graded that fix. So two things are true at once: the last grade on a whole text is 8/10, and the final text differs from the graded one by the two fixes above.
+
+**The grades, and what each one covered.**
+
+| Round | Grade | What the reviewer checked in that round |
+|---|---|---|
+| 1 | 7/10 | the whole document against itself (11 claims); 2 of 31 claims on the code and on the files |
+| 2 | 9/10 | the text that changed and the special buffers (20 claims) |
+| 3 | 8/10 | the timer, the files, the server, the terminal client, the major modes, the loader (13 claims) |
+| 4 | 10/10 | the rest of the code and the files outside this worktree (16 claims), but not #329 and #388, which the reviewer could not reach |
+| 5 | 9/10 | the whole document, with seven searches |
+| 6 | 7/10 | the whole document, with the seven searches a second time |
+| 7 | 8/10 | the whole document, a third time |
+| 8 | 7/10 | the whole document, a fourth time |
+| 9 | 6/10 | the whole document, a fifth time |
+| 10 | 8/10 | the whole document, a sixth time |
+
+The grades of 9 and 10 were given on parts of the plan (rounds 2 and 4) and on a whole text (round 5) that the later whole-text rounds showed to hold statements that disagreed with each other. No round on the final text reached 9. The claims on the code were checked in rounds 2 to 5 and were not the cause of any finding after round 4: every finding from round 5 on is a statement of the design that disagreed with another statement. The coaches of rounds 1, 3, 6, 7, 8 and 9 ran (CODEX/COACH-1.md, COACH-3.md, COACH-6.md, COACH-7.md, COACH-8.md, COACH-9.md), and each found more members of the class than the grader had named. The records of those rounds say what was found and changed.
