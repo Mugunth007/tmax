@@ -112,9 +112,11 @@ tmax folder survive.
   own tmax is reported as a failure of the guard. The message says so.
 - The guard sees changes of the FILE. A test that only talks to a live
   default socket (a client with no `TMAX_SOCKET`) is not seen by it.
-- The step of the full suite that removed the file on 2026-11-28 was
-  not reproduced with `TMAX_SOCKET` set. From now on such a step fails
-  the run and is named.
+- The step of the full suite that removed the file (cause 4 above) is
+  fixed and covered by a test that fails without the fix. A guard sees a
+  change of the file only from then on: until this change is on main, a
+  full unit suite on main's code removes the socket while the user's
+  editor runs. From now on such a step fails the run and is named.
 
 ## Related
 

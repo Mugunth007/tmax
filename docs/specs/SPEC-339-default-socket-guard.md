@@ -68,10 +68,12 @@ under Completion criteria):
 - **`tmax --stop` said "Daemon stopped"** when only the socket file was
   gone.
 
-Not found: a step of the full unit suite that touches the default socket
-while `TMAX_SOCKET` is set. With the guards of this change in place, a
-full run on this branch produced no such step. From now on a run that
-has one fails and names the file.
+The step of the full unit suite that did it is the last finding above
+(`sweep-reap-escalation.test.ts`); it is fixed, and its regression test
+fails without the fix. No other step was found: with the guards of this
+change in place, each top-level test file was run alone against a
+stand-in at the default path, and a full run on this branch named no
+file. From now on a run that has such a step fails and names the file.
 
 ## Completion criteria
 
