@@ -11,7 +11,7 @@ each run carried a private `TMAX_SOCKET`. The editor kept serving the
 windows already connected, but no new `tmax <file>` could reach it and
 `tmax --stop` reached nothing, until the editor was restarted.
 
-Three ways to lose the file were found in the code:
+Four ways to lose the file were found in the code:
 
 1. `TmaxServer.acquireSocket` called a socket file "stale" when its
    `ping` got no answer within 500 ms, and removed it. A busy daemon

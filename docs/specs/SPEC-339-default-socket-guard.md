@@ -78,8 +78,8 @@ under Completion criteria):
 - **`tmax --stop` said "Daemon stopped"** when only the socket file was
   gone.
 
-The step of the full unit suite that did it is the last finding above
-(`sweep-reap-escalation.test.ts`); it is fixed, and its regression test
+The step of the full unit suite that did it is the finding called THE CAUSE
+above (`sweep-reap-escalation.test.ts`); it is fixed, and its regression test
 fails without the fix. No other step was found: with the guards of this
 change in place, each top-level test file was run alone against a
 stand-in at the default path, and a full run on this branch named no
