@@ -431,3 +431,36 @@ describe("#376: the same paths with a trailing slash", () => {
     expect(existsSync("/")).toBe(true);
   });
 });
+
+describe("#376: what the kept file-realpath comparison still refuses although it is not protected (FOR THE USER)", () => {
+  // The order kept the earlier comparison (the smallest change). It folds
+  // `..` by hand, so a path whose TEXTUAL form is a protected tree is
+  // refused although the path names something else. Nothing is deleted by
+  // a refusal; the cost is a misleading message and a path the user must
+  // write differently. Whether this comparison should go is the user's
+  // question: the identity comparison alone decides both cases correctly.
+  // Codex round 2, finding 1 and test gap 2. Guards of today's behaviour.
+  test("guard: a missing entry followed by `..` whose textual form is the home folder is refused (misleading: nothing is there)", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    const path = `${home}/no-such/..`;
+    expect(existsSync(`${home}/no-such`)).toBe(false);
+    expect(truthy(ed, `(file-entry-id "${path}")`)).toBe(false);
+    expect(truthy(ed, `(file-ops-destructive-p "${path}")`)).toBe(true); // the identity comparison says no; the realpath comparison says yes
+    executeTlisp(ed, `(delete-directory "${path}")`);
+    expect(status(ed)).toMatch(PROTECTED);
+  });
+
+  test("guard: an ORDINARY folder through a link and `..` whose textual form is the home folder is refused", { timeout: 30_000 }, async () => {
+    const ed = await createStartedEditor("");
+    symlinkSync(`${vault}/plain/sub`, `${home}/link-plain`); // a link inside the home folder
+    const path = `${home}/link-plain/..`; // names vault/plain; textually the home folder
+    expect(str(ed, `(file-realpath "${path}")`)).toBe(str(ed, `(file-realpath "~")`));
+    expect(existsSync(`${vault}/plain/f.txt`)).toBe(true);
+    expect(truthy(ed, `(file-ops-destructive-p "${path}")`)).toBe(true);
+    executeTlisp(ed, `(delete-directory "${path}")`);
+    expect(ed.getState().mode).toBe("normal");
+    expect(status(ed)).toMatch(PROTECTED);
+    expect(existsSync(`${vault}/plain/f.txt`)).toBe(true); // refused: the ordinary folder keeps its content
+    for (const [name, content] of HOME_FILES) expect(readFileSync(`${home}/${name}`, "utf8"), name).toBe(content);
+  });
+});
