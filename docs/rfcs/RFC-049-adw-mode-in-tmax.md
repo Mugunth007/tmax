@@ -135,7 +135,7 @@ What exists for a file: `file-modtime` (a string, `api/file-ops.ts:230-255`), `f
 
 One fact of step 3, by reading the code. The first field is `bufferRevision`, and on the wire it is `Date.now()` of each answer (`serialize.ts:294`). The client stores what each answer brought (`editor/remote-editor.ts:184-185`). So the first comparison is true whenever two polls fall in different milliseconds, and the client renders at each poll. The comment of `test/unit/repaint-decision.test.ts:9-10` says the same. The type of the wire calls it a "monotonic counter" (`server/rpc/types.ts:197`). I did not measure this.
 
-So a buffer that T-Lisp changed is on screen at the next poll: at most 200 ms later, plus one render.
+So a buffer that T-Lisp changed is on screen at the poll after the change. The polls come every 200 ms. Between a change and its appearance there are also the answer of the daemon to the call of the poll (`:387`) and the render. A daemon slow to answer delays it. While the client reconnects, the poll returns without asking (`:386`), so nothing new is shown until the client is back.
 
 **What a refresh costs.** The only numbers are the baselines of `bench/README.md`. I ran no benchmark.
 
@@ -412,22 +412,22 @@ C replaces B when #329 lands **and** its two known defects are fixed. The reader
 | Reading | The rule | How it is shown |
 |---|---|---|
 | L1 | The module is loaded by the key binding that opens the mode, as fikra loads its chat (`fikra/mode.tlisp:113`). No file loaded at the start requires it. Today `normal.tlisp` requires dired, fikra, stagehand and grep at the start (`bindings/normal.tlisp:87`, `:112`, `:114-126`) | a search of the four files of the start (`editor/runtime/binding-runtime.ts:44-48`) and of what they require |
-| L2 | A refresh reads the files of the runs shown and no more. The list reads the state file of each run: small. A run reads its event log from its end, through `tail` started with `make-process`, never with `read-file-content`, which reads a whole file (`api/file-ops.ts:162-204`) | a count of the bytes read by one refresh, in a test |
-| L3 | The timer starts when follow is turned on while a buffer of the mode is open. It stops when follow is turned off, and when `q` kills the last buffer of the mode. It does not stop when a buffer of the mode is left open and hidden: T-Lisp cannot know that (§8.1, risk 4). Its tick makes one `stat` call per watched file and reads nothing when no time changed | a test that counts the timers of the editor after `q`: zero. A test that counts them after `r` turned follow off: zero |
+| L2 | A refresh reads the files of the runs shown and no more. The list reads the state file of each run: small. A run reads its event log from its end, through `tail` started with `make-process`, never with `read-file-content`, which reads a whole file (`api/file-ops.ts:162-204`) | a test that watches what the mode reads: the bytes returned to the mode by one refresh of a fixture of 20 state files of known size |
+| L3 | The timer starts when follow is turned on while a buffer of the mode is open. It stops when follow is turned off, and when `q` kills the last buffer of the mode. It does not stop when a buffer of the mode is left open and hidden: T-Lisp cannot know that (§8.1, risk 4). Its tick makes one `stat` call per watched file and reads nothing when no time changed | a test that watches the starts and stops of the timer of the mode: after `q` kills the last buffer, and after `r` turns follow off, no timer of the mode runs. It watches the starts and stops themselves, not a variable of the mode: a variable can say "stopped" while an interval leaked (the lesson of `fikra/transient.tlisp:100-102`) |
 | L4 | The module is one file per buffer, and one file for the readers. A reader is the only code that knows the shape of a file | a line count (§8.2, M8) |
 | L5 | The rows are text in a buffer. The state is a character in the first column and a word. No widget | — |
 
 **What one refresh costs, in the terms of the render pipeline.**
 
 1. T-Lisp rewrites the buffer: the read-only flag to nil, a delete, an insert, the flag back (four primitives, as `describe.tlisp:54-60` does).
-2. The next poll of the client, at most 200 ms later (`client/tui-client.ts:403`), brings the new rows: only the viewport (`server/serialize.ts:87-90`).
+2. The next poll of the client. The polls come every 200 ms (`client/tui-client.ts:403`). Each asks the daemon for the state and waits for the answer (`:387`), which carries only the viewport (`server/serialize.ts:87-90`). A slow answer delays the new rows. No poll asks while the client reconnects (`:386`).
 3. The client renders: the spans of the viewport and the rows (`tui-client.ts:107-137`). The decision to render is already yes at each poll (§3.2), so the mode adds no render.
 
 The nearest measure of step 3 is the `render` benchmark: about 0.3 ms a frame (`bench/README.md:39`). That benchmark measures `captureFrame`, the render of Steep, not the `render` of the terminal client. The README calls that cost "shared by Steep + TUI" (`:19`). So the number is an order of size, not a measure of the client.
 
 The mode adds no call on the wire: the client polls as it does today.
 
-**The idle cost.** Before the mode is first opened: no timer, no read, no code of the mode loaded. With every buffer of the mode closed: no timer and no read. The module stays loaded after the first open. The client polls as it does today.
+**The idle cost.** Before the mode is first opened: no timer of the mode, no read of the mode, no code of the mode loaded. With every buffer of the mode closed: no timer of the mode and no read of the mode. The timer of fikra is not the timer of the mode, and can run on its own (`tlisp-api.ts:155-177`). The module stays loaded after the first open. The client polls as it does today.
 
 ### 6.5 Actions
 
@@ -535,7 +535,7 @@ Each phase is usable on its own.
 | Phase | What the user can do | What it needs from RFC-048 | How it is checked |
 |---|---|---|---|
 | 1. A read-only view | open `*ADW*`; see the runs and their state; open a run and see its steps and its events from the files of `main`; press `g`; leave and come back to the same buffer and cursor. A round, a coach document and a finding are shown when the run has the files of RFC-048 | nothing for the files of `main`. The rounds and the coach documents need its steps 2 and 3 | unit tests on a folder of fixture runs, one test per file shape, each with a well-formed and a malformed file; the measures M1 to M5 and M8 of §8.2; a playbook of tmax-use that opens, presses Enter, presses `q`, and expects the buffer and the cursor of the start |
-| 2. Live updates | `r` turns follow on. A change in a run followed is on screen without a key. `o` shows the tail of the output of a step | nothing | the timer is zero after `q`, and zero after `r` turned follow off (M6); a change is on screen in 2 s or less (M9); the tick reads nothing when no file changed (M7); the benchmark `render` stays within its floor; the timer is stopped after a reload of the module |
+| 2. Live updates | `r` turns follow on. A change in a run followed is on screen without a key. `o` shows the tail of the output of a step | nothing | no timer of the mode runs after `q`, and none after `r` turned follow off (M6); the time from an event to its row on screen is measured as M9 says, against its target of 2 s; the tick makes no read when no file changed (M7); the benchmark `render` stays within its floor; no timer of the mode runs after a reload of the module |
 | 3. Actions | stop a run, resume a run, record a decision of the lead. Each asks a question in the minibuffer first | its commands `stop`, `resume`, `resume --accept`, `status` (steps 2 and 3) | each action writes one line in `*Messages*` with the command it started; a test that no process of the pipeline is a child of the editor; the file of the default socket is the same before and after a run that a test starts from the mode; the three paths of the private environment are in the environment of the process (RFC-048 §4.5.4) |
 | 4. A run per project, and other projects | start a run from a task head of the project; see the runs of each root of `adw-project-roots` | `start`, `next` (steps 2 and 3); the door and the private environment (step 1); `run.json` | a second project with a fixture folder; the rules 1 to 4 of §6.5, each with a test |
 | 5. The agents inside tmax | an agent works in a terminal window of tmax, next to the buffer of the mode | nothing | waits for Q6, RFC-042 (#362 to #366), #351, and the window policy of RFC-047 §4.9 (steps 13 to 15): no agent types in a window without the permission of its human. Not planned here |
@@ -558,7 +558,7 @@ Phase 3 waits for RFC-048. Phase 2 does not. So the order can be 1, 2, 3, 4, or 
 | 8 | A path from a file that an agent wrote breaks out of its quotes | a list for every command; the lesson of stagehand (`stagehand/status.tlisp:554-559`) |
 | 9 | A read of a long file stops the editor: `read-file-content` reads the whole file (`api/file-ops.ts:162-204`) | the module never reads an event log or a raw output with it; M7 |
 | 10 | The titles of the board need the network and `gh` | they come through `make-process`; a row without a title shows the id and the first heading of the spec |
-| 11 | A row grows out of date between two ticks | one second, by design. `g` reads now |
+| 11 | A row grows out of date | the mode looks for a change every second. A read, a slow answer of the daemon or a reconnection makes a row older than that. `g` reads now |
 | 12 | Two windows show one buffer of the mode | both show the same rows. The cursor of each window is its own (RFC-047 §4.9 part 2) |
 
 ### 8.2 Measures of done
@@ -571,8 +571,8 @@ The numbers are proposals. The user decides them with Q1 and Q2.
 |---|---|
 | M1 | The module is not loaded until the mode is opened. A search of the files of the start finds no `require-module` of the mode |
 | M2 | The benchmark `startup` does not rise by more than 5 % (the determinism of the harness, `bench/README.md:110`) |
-| M3 | With no buffer of the mode open, the editor has no timer of the mode: zero |
-| M4 | One refresh of the list with 20 runs reads 20 state files and less than 200 KB |
+| M3 | With no buffer of the mode open, no timer of the mode runs. It is watched at the starts and stops of that timer, as the row L3 of §6.4 says |
+| M4 | One refresh of the list reads the state file of each run and nothing else. On a fixture of 20 state files of about 1 KB, the mode reads about 20 KB in that refresh, counted as the bytes returned to the mode |
 | M5 | A refresh uses no `shell-exec` and no `read-file-content` on a file that grows |
 | M8 | The module of phases 1 to 3 has at most 1,500 lines of T-Lisp |
 
@@ -580,11 +580,11 @@ The numbers are proposals. The user decides them with Q1 and Q2.
 
 | # | Measure |
 |---|---|
-| M6 | The timer runs while follow is on and a buffer of the mode is open. It stops when follow is turned off, and when `q` kills the last buffer |
-| M7 | A tick with no change makes one `stat` call per watched file and reads no file |
-| M9 | An event written by the program is on screen within 2 s: one tick of 1 s, one poll of 200 ms, one render |
+| M6 | The timer runs while follow is on and a buffer of the mode is open. It stops when follow is turned off, and when `q` kills the last buffer. No timer of the mode runs then, watched as M3 says |
+| M7 | A tick with no change makes one `stat` call per watched file and no read. The calls are counted at the calls the tick itself makes |
+| M9 | A target, not a bound. From an event written by the program to its row on screen: at most 2 s, measured in a test with the client connected and a daemon that answers at once. The time counts the tick (one tick of 1 s), the reads, the poll (200 ms), the answer of the daemon and the render. A slow daemon or a reconnection makes it longer |
 | M10 | After a refresh, the cursor is on the row that has the reference it had |
-| M11 | With follow off, nothing on the screen changes until `g` |
+| M11 | With follow off, the rows of the mode get no automatic refresh until `g` or another key of the mode. A refresh that had begun before follow was turned off may still land |
 
 ### 8.3 Out of scope
 
@@ -720,3 +720,16 @@ Grade of round 2: 9/10.
 | 3 | The plan said §6.4 ends with the idle cost; one sentence on the client follows | low | Nothing in the RFC. The finding is on the plan |
 
 **What this grade covers.** Round 2 checked one third of the claims on the code. The claims on the timer, the files, the server, the terminal client, the major modes and the pipeline (T9 to T26 of round 1) and three on the files outside this worktree (I3 to I5) were not checked by anyone at this point. So rounds 3 and 4 were run on purpose, to check them. The grade of the last round stands with the record of what each round checked.
+
+Reviewed by: codex (round 3, on commit `dac91733`)
+
+The plan had 13 claims: one on the record of round 2 (C11), the two that round 2 left unchecked (T1, T5), and ten on the code (T9 to T18 of round 1: the timer, the files, the server, the terminal client, the major modes, the loader). The reviewer used 28,533 tokens. It confirmed 10. It did not fully check T1 and T9 (the ranges of the plan stopped before one line of each), it did not check T16 (an output was truncated), and it could not run its third search (the section to compare with was outside the ranges of the plan). Those are errors of the plan. It ran no test.
+
+The coach ran between the grader and the fix (CODEX/COACH-3.md, read-only).
+
+Grade of round 3: 8/10.
+
+| # | Finding of round 3 | Severity | The class (the coach) | What changed |
+|---|---|---|---|---|
+| 1 | §6.4 asked for a test that counts the timers of the editor after `q`: zero. The timer of fikra can run on its own, so that count is not the mode's to make | medium | a check that counts more than its subject, or that names no place where it is observed | Every check and measure says what it counts and where: the timer of the mode, watched at its starts and stops (the row L3 of §6.4, M3, M6, phase 2). The idle cost says "of the mode". Other members, found by the coach: the bytes of a refresh (the row L2, M4), the reads of a tick (M7), and M11, which now speaks of the rows of the mode and of a refresh that had begun |
+| 2 | §3.2 said a changed buffer is on screen "at most 200 ms later". The poll waits for the answer of the daemon, and does not ask while the client reconnects | low | a time stated as a bound where one step has no fixed time | The 200 ms is a rate of polling, not a bound (§3.2, §6.4). M9 is a target, measured with the client connected and a daemon that answers at once, and it counts the whole time. Other members, found by the coach: the check of phase 2 and risk 11 |
