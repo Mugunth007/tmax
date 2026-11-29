@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-29. Not approved. No implementation before the user decides. The user asked for this RFC and said that its "big thing" is more observability in a light and dynamic TUI. Nothing else is decided. The questions in §8.4 are open.
 
-**Related:** RFC-048 (the pipeline as a program: proposed, not on `main`; its branch `rfc048-pipeline-as-program`), [RFC-050](RFC-050-adw-mode-open-parts.md) (the parts taken out of this RFC on 2026-11-30), [RFC-047](RFC-047-daemon-as-agent-control-surface.md) (§4.9, the window policy; its calls), [RFC-042](RFC-042-agent-aware-workspaces.md) (layout tabs: decided, not built), [RFC-046](RFC-046-fikra-shared-machinery-modules.md), [RFC-020](RFC-020-adw-observability.md) (observability of the pipeline in tmux), [RFC-017](RFC-017-agent-activity-log.md), `adws/README.md`, #329 (a file-watching primitive: open, blocked), #365 (control verbs), #351 (exit status of a terminal), ADR-0094, ADR-0106
+**Related:** RFC-048 (the pipeline as a program: proposed and not approved; on `main`), [RFC-050](RFC-050-adw-mode-open-parts.md) (the parts taken out of this RFC on 2026-11-30), [RFC-047](RFC-047-daemon-as-agent-control-surface.md) (§4.9, the window policy; its calls), [RFC-042](RFC-042-agent-aware-workspaces.md) (layout tabs: decided, not built), [RFC-046](RFC-046-fikra-shared-machinery-modules.md), [RFC-020](RFC-020-adw-observability.md) (observability of the pipeline in tmux), [RFC-017](RFC-017-agent-activity-log.md), `adws/README.md`, #329 (a file-watching primitive: open, blocked), #365 (control verbs), #351 (exit status of a terminal), ADR-0094, ADR-0106
 
 Every line number is from this worktree, at `b501b897`. Paths without a directory are under `src/`. A path under `tmax.wt-*` is a sibling worktree, read only.
 
@@ -27,7 +27,7 @@ The proposal is one editor mode. It reads what the pipeline program writes and s
 | 1 | The state of a run is in files with different names and places | One mode reads the files of a run folder, each through one reader (§6.1, §6.2) |
 | 2 | Nothing updates itself | A slow poll while follow is on and a buffer of the mode is open, and only then (§6.3) |
 | 3 | The user reads messages to steer | Keys on the buffers of the mode call the commands of the program, started outside the editor (§6.5) |
-| 4 | Reports name issues by number | A row uses a title from a file or from the board when one exists, else the run id (§6.2) |
+| 4 | Reports name issues by number | A row uses a title from a file or from the board when one exists. While a title from the board is pending: the number, else the run id (§6.2) |
 
 ## 2. Who uses it, and for what
 
@@ -234,7 +234,7 @@ A list of things the user can see. "Today" is where it can be seen now.
 | 5 | The recent events of an open run | the event log of the run (RFC-048 §4.6) | by reading the file again |
 | 6 | The diff that is under grade | the commit the round graded: the head in the verdict file; `git diff` in that worktree | by hand |
 | 7 | The live output of one step | `raw-output.jsonl` of the stage (`adws/README.md:131`, `:134`, `:139`, `:142`, `:148`) | the window of tmux |
-| 8 | The state of the machine: the load, the swap, who holds the lock of a heavy run | the record of the door (RFC-048 §4.5.6, proposed); the load from `uptime` | by hand. No lock exists on `main` |
+| 8 | The state of the machine: the load, and who holds the lock of a heavy run | the record of the door (RFC-048 §4.5.6, proposed); the load from `uptime` | by hand. No lock exists on `main`. The swap is not shown: no command for it was found that works on every system of the user |
 | 9 | The checkpoints that wait for the user | a run in a stopped state (RFC-048 §4.1.1); a run with `status: "planned"` (`dispatcher-runtime.ts:400`); a heavy run whose line in the record of the door has no end, which stops every later heavy run until a person runs `recover` (RFC-048 §4.5.6); an approval that waits in fikra (`fikra/approvals.tlisp:137`) | by a message |
 | 10 | Which issue or RFC each row is, in words | the first heading of the spec the run names (`spec_path`, `dispatcher-runtime.ts:404`); then the title on the board | the board, by number |
 
@@ -356,7 +356,7 @@ Three rules of today hold.
 |---|---|---|
 | 1 | the title in `run.json` (§6.1) | a file |
 | 2 | the first heading of the spec that the run names (`spec_path`, `dispatcher-runtime.ts:404`) | a file |
-| 3 | the title of the issue on the board | `gh issue view <n> --json title`, through `make-process`. It needs the network, so it arrives later. Until it arrives, a row shows what the sources before gave, else the number |
+| 3 | the title of the issue on the board | `gh issue view <n> --json title`, through `make-process`. It needs the network, so it arrives later. Until it arrives, a row shows what the sources before gave, else the number, else the run id |
 | 4 | the id of the run | — |
 
 **A key of the mode against a vim key.** `r`, `n`, `p`, `c`, `o`, `b`, `s` and `t` may also be bound in normal mode. Each is bound in the mode, and the first rule of the table before runs the binding of the mode first.
@@ -557,7 +557,7 @@ Phase 3 waits for RFC-048. Phase 2 does not. So the order can be 1, 2, 3, 4, or 
 | 7 | A run started from the mode gives the tests the socket of the user | the rules 1 to 4 of §6.5, each with a test (phase 4) |
 | 8 | A path from a file that an agent wrote breaks out of its quotes | a list for every command; the lesson of stagehand (`stagehand/status.tlisp:554-559`) |
 | 9 | A read of a long file stops the editor: `read-file-content` reads the whole file (`api/file-ops.ts:162-204`) | the module never reads an event log or a raw output with it; M7 |
-| 10 | The titles of the board need the network and `gh` | they come through `make-process`; a row uses the earlier sources, or the run id, until a board title arrives |
+| 10 | The titles of the board need the network and `gh` | they come through `make-process`; a row uses the earlier sources, else the number, else the run id, until a board title arrives |
 | 11 | A row grows out of date | while follow is on, the mode checks the watched files every second. A read, a slow answer of the daemon or a reconnection makes a row older than that. `g` refreshes the list or the run now |
 | 12 | Two windows show one buffer of the mode | both show the same rows. The cursor of each window is its own (RFC-047 §4.9 part 2) |
 

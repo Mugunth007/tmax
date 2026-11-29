@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-11-30. Not approved. Nothing here is decided. Every part waits for [RFC-049](RFC-049-adw-mode-in-tmax.md).
 
-**Related:** [RFC-049](RFC-049-adw-mode-in-tmax.md) (the mode: what it shows, its keys, and how it updates), RFC-048 (the pipeline as a program: proposed, not on `main`), [RFC-047](RFC-047-daemon-as-agent-control-surface.md), #329
+**Related:** [RFC-049](RFC-049-adw-mode-in-tmax.md) (the mode: what it shows, its keys, and how it updates), RFC-048 (the pipeline as a program: proposed and not approved), [RFC-047](RFC-047-daemon-as-agent-control-surface.md), #329
 
 ## Why this document exists
 
