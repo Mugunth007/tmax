@@ -32,21 +32,12 @@ not run at once:
    still be free. Otherwise the command refuses and says why. These
    are identities, not bytes. The destination is bound to the place it
    names when the warning opens: a relative one counts from the working
-   folder of that moment and keeps that meaning, whatever the working
-   folder becomes while the question is open (round 9).
-5. An answer handler works only for the question that is being
-   answered — Enter pressed on the live question. Called by hand, or
-   after its question was cancelled or replaced, it refuses. What the
-   question promised is kept privately by the module that asked, bound
-   to that opening; nothing in the session of the question can change
-   it while it is open. (Round 2 and round 3: the same holds for the
-   two confirms that already existed, `delete-file` and
-   `delete-directory`, whose deletion policy does not change.) The
-   authority of an answer lasts for its accept call only: when that
-   call fails — the accept function replaced by one that signals an
-   error, a failure while the question is closed — before or after the
-   handler took it, no later call can act. (Round 4; the cleanup form
-   `unwind-protect`, ADR-0333.)
+   folder of that moment (round 9), and the folder it lies in must be
+   the same readable folder at the opening and at `yes` — a link in its
+   path retargeted, the folder replaced, removed or not there at the
+   opening, `~` come to mean another folder: each is a refusal (round
+   10). The last entry must still be absent. The warning shows the
+   destination as given.
 6. What a command answers is an OUTCOME — a list of exactly two
    strings: asked, ran, or refused, and what was said — never a value a
    caller must guess from; any other value is not an outcome. A caller with a follow-up
@@ -104,6 +95,15 @@ The rule holds wherever the two commands are called from: the prompts
       with the working folder changed while the warning is open: `yes`
       calls the primitive with the destination of the FIRST folder, for
       rename and for copy — seen to fail first on the code of round 8.
+
+- [ ] (Round 10) The folder of the destination, for rename and for copy,
+      while the warning is open: a link in the path retargeted (also
+      with trailing slashes on the destination), the folder replaced,
+      the folder removed, the folder absent at the opening and present
+      at `yes`, HOME changed for a destination under `~` — `yes` is
+      refused and no primitive is called; with the folder unchanged,
+      `yes` calls the primitive once. Seen to fail first on the code of
+      round 9.
 
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345

@@ -37,7 +37,11 @@ does not run at once.**
    source is not asked about again. The destination is bound to the
    place it names when the warning opens: a relative one counts from
    the working folder of that moment and keeps that meaning while the
-   question is open (round 9).
+   question is open (round 9); and the folder it lies in must be the
+   same readable folder at the opening and at `yes` — read through the
+   path as the filesystem reads it, so a link in the path retargeted, a
+   folder replaced, removed or absent at the opening, or `~` come to
+   mean another folder is a refusal (round 10, the coach of round 9).
 5. An answer handler works only for the question that is being
    answered — Enter pressed on the live question. Called by hand, or
    after its question was cancelled or replaced, it refuses and does

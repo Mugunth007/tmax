@@ -357,9 +357,22 @@ nothing is there or ID was never read."
 coach of round 8). A relative DEST counts from the process working
 folder of the moment the warning opens — the folder the refusals read it
 in — and stays that place whatever the working folder becomes while the
-question is open: `yes` cannot come to mean another place than the one
-the warning named. The warning shows DEST as given."
+question is open. A DEST under ~ is left as given (no T-Lisp function
+reads the literal HOME): the identity of its folder, kept by the
+question, is what refuses when ~ comes to mean another folder. So `yes`
+cannot come to mean another place than the one the warning named. The
+warning shows DEST as given."
   (funcall "file-expand-path" dest (process-cwd)))
+
+(defun file-ops-dest-parent (dest)
+  "The folder DEST's last component lies in (#387, the coach of round 9):
+  DEST without its last component, trailing slashes dropped first (the
+  root stays the root). nil when DEST has no slash. It is never
+  computed as DEST/..: the last component need not exist."
+  (let ((p (file-ops-strip-trailing-slashes dest)))
+    (if (string= p "/")
+      "/"
+      (funcall "file-default-dir-name" p))))
 
 (defun file-ops-ask-protected-source (verb source dest after)
   "Open the warning for a protected SOURCE (#387). AFTER, when given,
@@ -371,18 +384,24 @@ outcome \"file-ops-asked\" with what the status line is told meanwhile.
 What \"yes\" may do is kept in the private record of the question: the
 entry named, the folder that entry denotes (the system goes through
 links to find it), and the destination — bound, by
-file-ops-dest-at-opening, to the place it names when the warning opens."
-  (file-ops-open-confirm
-    (concat "Warning: " source " is " (file-ops-protected-name source)
-            ". " (if (string= verb "rename") "Rename" "Copy")
-            " it to " dest "? Type yes to confirm: ")
-    "file-ops-protected-answer"
-    (hashmap "file-ops-verb" verb
-             "file-ops-source" source
-             "file-ops-entry" (file-entry-id source)
-             "file-ops-denoted" (file-ops-denoted-id source)
-             "file-ops-dest" (file-ops-dest-at-opening dest))
-    after)
+file-ops-dest-at-opening, to the place it names when the warning opens,
+and, by the identity of the folder that place lies in, to the folder it
+lay in THEN (file-ops-dest-parent)."
+  (let ((bound (file-ops-dest-at-opening dest)))
+    (let ((parent (file-ops-dest-parent bound)))
+      (file-ops-open-confirm
+        (concat "Warning: " source " is " (file-ops-protected-name source)
+                ". " (if (string= verb "rename") "Rename" "Copy")
+                " it to " dest "? Type yes to confirm: ")
+        "file-ops-protected-answer"
+        (hashmap "file-ops-verb" verb
+                 "file-ops-source" source
+                 "file-ops-entry" (file-entry-id source)
+                 "file-ops-denoted" (file-ops-denoted-id source)
+                 "file-ops-dest" bound
+                 "file-ops-dest-parent" parent
+                 "file-ops-dest-parent-id" (if parent (file-ops-denoted-id parent) nil))
+        after)))
   (file-ops-answer "file-ops-asked"
       (concat (file-ops-command-name verb) ": waiting for a confirmation")))
 
@@ -407,6 +426,8 @@ folder is not seen, and the check and the move are two steps, not one."
           (entry (file-ops-promised record "file-ops-entry"))
           (denoted (file-ops-promised record "file-ops-denoted"))
           (dest (file-ops-promised record "file-ops-dest"))
+          (parent (file-ops-promised record "file-ops-dest-parent"))
+          (parent-id (file-ops-promised record "file-ops-dest-parent-id"))
           ;; The follow-up came with this record: it is this question's.
           (after (file-ops-followup record)))
       (if (not (string= answer "yes"))
@@ -421,6 +442,14 @@ folder is not seen, and the check and the move are two steps, not one."
             ((not (file-ops-same-entry-p (concat source "/.") (file-ops-same-denoted denoted)))
               (file-ops-answer "file-ops-refused"
                 (concat name ": refused — the folder the source names changed: " source)))
+            ((not (and parent (file-ops-id-equal (file-ops-denoted-id parent) parent-id)))
+              ;; The folder the destination lay in when the warning opened must be
+              ;; the same folder now (the coach of round 9): a link in the path
+              ;; retargeted, the folder replaced, removed, or not there at the
+              ;; opening — each is a refusal, as is a folder that cannot be read
+              ;; at either moment.
+              (file-ops-answer "file-ops-refused"
+                (concat name ": refused — the folder of the destination changed or cannot be read: " dest)))
             ((file-entry-id dest)
               ;; renameSync and a copy write over an existing destination:
               ;; taken is an ENTRY of that name (lstat), a dangling link too.

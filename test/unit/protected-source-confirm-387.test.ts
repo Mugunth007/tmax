@@ -1607,3 +1607,76 @@ describe("#387 round 9 — a relative destination is bound to the working folder
   }
 });
 
+// ══ ROUND 10 — the destination is bound to what its path DENOTED when the warning opened ══
+//
+// Round 9 bound a relative destination against a change of the working folder. The grader of
+// round 9 showed the class one level deeper: a destination whose PARENT PATH contains a link
+// (`link/target`, `link` pointing to folder A) went to folder B when the link was retargeted
+// while the warning was open. The coach of round 9 closed the class: every fact the warning
+// names is bound to what it denotes at the opening and required again at `yes`; a fact whose
+// denotation cannot be read is a refusal. Both primitives are stubs in every row.
+
+describe("#387 round 10 — the folder of the destination must be the one it denoted when the warning opened", () => {
+  for (const verb of ["rename", "copy"] as const) {
+    const primitive = verb === "rename" ? "file-rename" : "file-copy";
+    const other = verb === "rename" ? "file-copy" : "file-rename";
+
+    /** Open the warning for the private HOME with DEST, both primitives stubbed; answers what the stubs recorded. */
+    const open = async (ed: Editor, dest: string, log: Log): Promise<void> => {
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      spyPrimitive(ed, primitive, log);
+      spyPrimitive(ed, other, log);
+      executeTlisp(ed, `(funcall "${verb}-file-do" ${JSON.stringify(home)} ${JSON.stringify(dest)})`);
+      expect(mode(ed)).toBe("mx");
+      expect(prompt(ed)).toContain(dest);
+      expect(log).toEqual([]);
+    };
+
+    for (const change of [
+      { what: "the link in the destination's path is retargeted to another folder", dest: () => `${vault}/dest-link/target`, act: () => { rmSync(`${vault}/dest-link`); symlinkSync(`${vault}/dest-b`, `${vault}/dest-link`); } },
+      { what: "the link in the path of a destination with trailing slashes is retargeted", dest: () => `${vault}/dest-link/target/`, act: () => { rmSync(`${vault}/dest-link`); symlinkSync(`${vault}/dest-b`, `${vault}/dest-link`); } },
+      { what: "the folder of the destination is replaced by another of the same name", dest: () => `${vault}/parent/target`, act: () => { renameSync(`${vault}/parent`, `${vault}/parent-aside`); mkdirSync(`${vault}/parent`); } },
+      { what: "the folder of the destination disappears", dest: () => `${vault}/parent/target`, act: () => { renameSync(`${vault}/parent`, `${vault}/parent-aside`); } },
+      { what: "the folder of the destination did not exist at the opening and appears", dest: () => `${vault}/not-there-yet/target`, act: () => { mkdirSync(`${vault}/not-there-yet`, { recursive: true }); } },
+      { what: "HOME changes for a destination under ~", dest: () => "~/target", act: () => { mkdirSync(`${vault}/other-home`, { recursive: true }); process.env.HOME = `${vault}/other-home`; } },
+    ]) {
+      test(`red first (round 10): ${verb} — ${change.what} while the warning is open; yes is refused and no primitive is called`, async () => {
+        const ed = await createStartedEditor("");
+        // The fixtures: two folders and a link to the first; a folder that will be replaced or removed.
+        mkdirSync(`${vault}/dest-a`, { recursive: true });
+        mkdirSync(`${vault}/dest-b`, { recursive: true });
+        rmSync(`${vault}/dest-link`, { recursive: true, force: true });
+        symlinkSync(`${vault}/dest-a`, `${vault}/dest-link`);
+        mkdirSync(`${vault}/parent`, { recursive: true });
+        const log: Log = [];
+        await open(ed, change.dest(), log);
+        try {
+          change.act();
+          feed(ed, "yes");
+          expect(log).toEqual([]);
+          expect(status(ed)).toMatch(/refused/);
+          expect(status(ed)).toMatch(/destination/);
+          expect(homeIsWhole()).toBe(true);
+          // Nothing landed in any of the folders the destination could have meant.
+          for (const folder of ["dest-a", "dest-b", "parent", "parent-aside", "not-there-yet", "other-home"]) {
+            expect(existsSync(`${vault}/${folder}/target`)).toBe(false);
+          }
+        } finally {
+          process.env.HOME = home;
+        }
+      });
+    }
+
+    test(`guard: ${verb} — the folder of the destination unchanged while the warning is open: yes calls ${primitive} once, with the bound destination`, async () => {
+      const ed = await createStartedEditor("");
+      mkdirSync(`${vault}/dest-a`, { recursive: true });
+      rmSync(`${vault}/dest-link`, { recursive: true, force: true });
+      symlinkSync(`${vault}/dest-a`, `${vault}/dest-link`);
+      const log: Log = [];
+      await open(ed, `${vault}/dest-link/target`, log);
+      feed(ed, "yes");
+      expect(log).toEqual([`${primitive}[${home}, ${vault}/dest-link/target]`]);
+    });
+  }
+});
+
