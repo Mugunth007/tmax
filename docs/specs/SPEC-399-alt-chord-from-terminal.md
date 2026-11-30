@@ -105,7 +105,9 @@ other row is checked in the editor too.
 - In terminal mode (`M-x shell`) every Alt key goes to the shell as its two
   bytes, Escape and the byte — bound in a keymap or not: the shell decides
   what the key means there. Before this change that mode received nothing.
-- A lone Escape leaves each of them.
+- A lone Escape leaves the command line, M-x and replace mode. In terminal
+  mode it is a key like any other: it goes to the shell, and the mode
+  stays. `C-\` is what leaves terminal mode.
 
 A binding on an Alt key runs from the bytes in every mode that has one: in
 a major mode, in the command line, in visual mode, in insert mode.
@@ -149,14 +151,26 @@ way to M-x is `SPC ;`).
       it is two keys (K6, as C3 says); for the six keys that begin with
       `ESC O`, cut after the `O`, it is `M-O` and the letter.
 - [ ] C6. Escape and `O` is `M-O`, at once.
-- [ ] C7. The test runs every byte against every shape before the grader
-      does: each printable byte in one piece; every byte that is not one;
-      each in two pieces; every sequence of the table whole and at every
-      cut, with what each cut gives under K6; a chord with text and
-      sequences around it; every cell of the matrix in the three modes;
-      and each mode and each layer a key can reach (the command line,
-      M-x, replace, terminal mode, a major mode, a key that waits for the
-      next one, the Steep frontend).
+- [ ] C7. The test runs, before the grader does: each of the 256 byte
+      values after an Escape, in one piece and in two pieces; every
+      sequence of the table whole and at every cut, with what each cut
+      gives under K6; every cell of the matrix in the three modes; and each
+      mode and each layer a key can reach (the command line, M-x, replace,
+      terminal mode, a major mode, a key that waits for the next one, the
+      Steep frontend). And so that no chosen example matters: a second
+      implementation of the rule, written in the test from this spec, is
+      compared with the decoder on
+      - every piece of length 1 to 4 over thirteen bytes the rule branches
+        on (30,940 pieces): Escape, `[`, `O`, `A`, `:`, `;`, `a`, `b`, `c`,
+        Enter, Backspace, a control byte, `é`;
+      - each of those cut in two pieces at every place (91,254 cuts), each
+        call compared, with what waits;
+      - every sequence of the table with each of those bytes and with a
+        chord before and after it, and every two sequences of the table:
+        whole, and cut at every place.
+      That is a bounded proof. It does not cover a piece longer than four
+      of those bytes, or a byte outside the thirteen, beyond the rows named
+      before it.
 - [ ] C8. Typecheck is clean in the four projects; the tests of the input
       layer and of the key handling pass; the full unit suite and the
       tmax-use sweep give the known set.

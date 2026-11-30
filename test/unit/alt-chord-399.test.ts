@@ -23,11 +23,21 @@ import { executeTlisp } from "../helpers/editor-fixture.ts";
  * Escape and acts at once, with no delay and no window. Two keys sent apart are Escape,
  * then the key.
  *
- * Three doors, each with its own proof:
+ * Five doors, each with its own proof:
  * 1. THE REAL PATH. The TUI client in a pseudo-terminal, reading the bytes a terminal
  *    writes. This is the door that was broken.
- * 2. THE DECODER. Every byte, against every shape of the piece it comes in.
- * 3. THE EDITOR. What the keys the decoder makes do in normal, insert and visual mode.
+ * 2. THE DECODER. Every byte value; the sequences of the table, whole and cut; and a
+ *    second implementation of the rule, compared with the decoder on every piece of up to
+ *    four bytes over the bytes the rule branches on.
+ * 3. THE EDITOR. What the keys the decoder makes do in every mode: the matrix of the spec
+ *    in normal, insert and visual mode; the command line, M-x, replace mode; a binding on
+ *    an Alt key in each mode that can have one.
+ * 4. TERMINAL MODE (M-x shell). An Alt key reaches the shell as its two bytes.
+ * 5. THE LAYERS between the terminal and the editor: the Steep message, "is this key
+ *    text".
+ *
+ * The expected values are written in this file. Nothing expected comes from the decoder
+ * under test.
  */
 
 const ESC = "\x1b";
@@ -257,7 +267,7 @@ describe("#399 door 1 — the real TUI client, the bytes of a terminal", () => {
   }, 60_000);
 });
 
-describe("#399 door 2 — the decoder: every byte, every shape of the piece", () => {
+describe("#399 door 2 — the decoder: every byte, the sequences, and a second implementation of the rule", () => {
   /**
    * What a byte is as ONE key, written here by hand — the rule of the decoder that was
    * there before this change (Enter and Backspace by their bytes). The expected values of
@@ -352,6 +362,7 @@ describe("#399 door 2 — the decoder: every byte, every shape of the piece", ()
     // The shape a wrong decoder could lose: a chord followed by several characters.
     const shapes: readonly (readonly [string, string[]])[] = [
       ["\x1b:ab", ["\x1b:", "a", "b"]],
+      ["\x1b:ac", ["\x1b:", "a", "c"]],
       ["ab\x1b:", ["a", "b", "\x1b:"]],
       ["\x1b:ab\x1b;cd", ["\x1b:", "a", "b", "\x1b;", "c", "d"]],
       ["\x1b:\x1b[Aab", ["\x1b:", "Up", "a", "b"]],
@@ -367,6 +378,116 @@ describe("#399 door 2 — the decoder: every byte, every shape of the piece", ()
     for (const [piece, keys] of shapes) {
       expect([JSON.stringify(piece), whole(piece)]).toEqual([JSON.stringify(piece), { keys, pending: "" }]);
     }
+  });
+
+  /**
+   * A SECOND implementation of the rule, written here from the spec, with the table of the
+   * test. It does not call the decoder under test and takes nothing from it. Compared with
+   * the decoder over every piece of input below, it makes the proof independent of which
+   * example is chosen: a piece the two disagree on is a wrong decoder, whichever it is.
+   */
+  const reference = (chunk: string, pending = ""): Tokens => {
+    let rest = pending + chunk;
+    const keys: string[] = [];
+    while (rest !== "") {
+      // 1. A sequence the table knows is that key.
+      const known = TABLE.find(([sequence]) => rest.startsWith(sequence));
+      if (known) {
+        keys.push(known[1]);
+        rest = rest.slice(known[0].length);
+        continue;
+      }
+      // 2. An Escape and a printable byte of ASCII, but `[`, are one key.
+      const next = rest[1];
+      if (rest[0] === ESC && next !== undefined && next >= "\x20" && next <= "\x7e" && next !== "[") {
+        keys.push(rest.slice(0, 2));
+        rest = rest.slice(2);
+        continue;
+      }
+      // 3. The start of a sequence of the table that is no key by itself waits.
+      if (rest.length > 1 && TABLE.some(([sequence]) => sequence.startsWith(rest))) {
+        return { keys, pending: rest };
+      }
+      // 4. and 5. The byte is a key of its own (an Escape alone too).
+      const [character, ...tail] = Array.from(rest);
+      keys.push(standalone(character!)[0]!);
+      rest = tail.join("");
+    }
+    return { keys, pending: "" };
+  };
+
+  /** The bytes the rule branches on: the start of a sequence, the `O` of the `O` kind, the
+   *  end of a sequence, a printable byte as a chord and as text, and the bytes that are
+   *  renamed when they are alone. */
+  const ALPHABET: readonly string[] = [ESC, "[", "O", "A", ":", ";", "a", "b", "c", "\r", "\x7f", "\x01", "é"];
+  /** Every piece of length 1 to `length` over the alphabet. */
+  const piecesOfLength = (maxLength: number): string[] => {
+    let level: string[] = [""];
+    const all: string[] = [];
+    for (let size = 1; size <= maxLength; size += 1) {
+      level = level.flatMap((piece) => ALPHABET.map((byte) => piece + byte));
+      all.push(...level);
+    }
+    return all;
+  };
+  /** Every way to cut a piece in two non-empty pieces. */
+  const cutsOf = (piece: string): [string, string][] =>
+    Array.from(piece).slice(1).map((_unused, cut) => {
+      const units = Array.from(piece);
+      return [units.slice(0, cut + 1).join(""), units.slice(cut + 1).join("")] as [string, string];
+    });
+  /** The decoder and the reference give the same keys, and the same thing waits. */
+  const agreeOn = (piece: string): void => {
+    expect([JSON.stringify(piece), whole(piece)]).toEqual([JSON.stringify(piece), reference(piece)]);
+  };
+  /** …read as two pieces: each call gives what the reference gives at the same call. */
+  const agreeOnCut = (first: string, second: string): void => {
+    const theirs = [reference(first), reference(second, reference(first).pending)];
+    expect([JSON.stringify(first), JSON.stringify(second), apart(first, second)]).toEqual([JSON.stringify(first), JSON.stringify(second), theirs]);
+  };
+
+  test("the decoder and a second implementation of the rule agree on every piece of up to four bytes", () => {
+    const pieces = piecesOfLength(4);
+    expect(pieces).toContain(":;"); // two chords in a row, in the set too
+    // 13 + 13² + 13³ + 13⁴: one alphabet of thirteen bytes, every piece of length 1 to 4.
+    expect(pieces).toHaveLength(13 + 169 + 2197 + 28561);
+    expect(pieces).toContain("\x1b:ac"); // the shape the grader named in round 3
+    expect(pieces).toContain("\x1b:\x1b;"); // two chords in a row, in the set too
+    for (const piece of pieces) agreeOn(piece);
+  });
+
+  test("…and on each of those pieces cut in two pieces at every place, each call compared with what waits", () => {
+    let cuts = 0;
+    for (const piece of piecesOfLength(4)) {
+      for (const [first, second] of cutsOf(piece)) {
+        cuts += 1;
+        agreeOnCut(first, second);
+      }
+    }
+    // A piece of length n has n - 1 cuts.
+    expect(cuts).toBe(169 + 2197 * 2 + 28561 * 3);
+  });
+
+  test("…and around every sequence of the table: each byte of the alphabet and a chord before and after it, and every two sequences; whole and cut", () => {
+    const around: readonly string[] = [...ALPHABET, `${ESC}:`, `${ESC}O`];
+    const pieces: string[] = [
+      ...TABLE.flatMap(([sequence]) => [
+        sequence,
+        ...around.map((byte) => sequence + byte),
+        ...around.map((byte) => byte + sequence),
+      ]),
+      ...TABLE.flatMap(([one]) => TABLE.map(([two]) => one + two)),
+    ];
+    expect(pieces).toHaveLength(31 * (1 + 2 * 15) + 31 * 31);
+    let cuts = 0;
+    for (const piece of pieces) {
+      agreeOn(piece);
+      for (const [first, second] of cutsOf(piece)) {
+        cuts += 1;
+        agreeOnCut(first, second);
+      }
+    }
+    expect(cuts).toBeGreaterThan(31 * 31 * 3);
   });
 
   test("Escape alone in a piece is the Escape key at once: nothing waits", () => {
@@ -715,6 +836,25 @@ describe("#399 door 3 — what the keys do in the editor", () => {
     expect(stateOf(ed)).toEqual({ ...MX, minibuffer: { prompt: "M-x ", input: "ab" } });
   }, 300_000);
 
+  test("M-x with text typed: a chord with no binding changes nothing — the text, the prompt and the status line stay", async () => {
+    const ed = await createStartedEditor("");
+    await ed.handleKey(" ");
+    await ed.handleKey(";");
+    for (const ch of "ab") await ed.handleKey(ch);
+    const BEFORE = st("mx", "", "", 0, 0, { minibuffer: { prompt: "M-x ", input: "ab" } });
+    expect(stateOf(ed)).toEqual(BEFORE);
+    await type(ed, `${ESC}:`);
+    expect(stateOf(ed)).toEqual(BEFORE);
+  }, 300_000);
+
+  test("replace mode: a lone Escape leaves it, and changes nothing", async () => {
+    const ed = await createStartedEditor("hello");
+    await ed.handleKey("R");
+    expect(stateOf(ed)).toEqual(st("replace", "", "hello", 0, 0));
+    await type(ed, ESC);
+    expect(stateOf(ed)).toEqual(st("normal", "", "hello", 0, 0));
+  }, 300_000);
+
   test("a key that waits for the next one takes a chord as ONE key, named M-<byte>", async () => {
     // `g` then the chord: the two-key sequence g M-b has no binding.
     const g = await createStartedEditor("hello");
@@ -852,5 +992,6 @@ describe("#399 door 5 — what a key is to the layers between the terminal and t
       .toEqual([false, false, false, true, false]);
   });
 });
+
 
 
