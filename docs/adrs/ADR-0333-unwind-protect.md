@@ -33,15 +33,25 @@ editor code asks for it". This is that case.
 (unwind-protect BODY CLEANUP...)
 ```
 
-1. BODY is evaluated, then every CLEANUP form — on every exit of BODY: a
-   return, an error, a `return-from` through it, a host exception.
-2. The answer is BODY's value, or BODY's error UNTOUCHED: the same
-   object, with its variant, details and diagnostic. Nothing is caught
-   for good: an exception that left BODY is thrown on as it is.
-3. When BODY succeeded and a CLEANUP form fails, the first such failure is
-   the answer — and the cleanup forms after it still run: each is a
-   cleanup. A cleanup form that throws stops the ones after it, as a
-   throw does.
+1. After any exit of BODY — a return, an error, a `return-from` through
+   it — the CLEANUP forms run in order, until all have run or one throws.
+   A cleanup that answers an error does not stop the ones after it; a
+   cleanup that throws does.
+2. ONE precedence rule when more than one thing fails (an error and a
+   throw are both failures):
+   1. BODY threw: that exception is thrown on, the same object;
+   2. BODY answered an error: that error object is the answer, with its
+      variant, details and diagnostic;
+   3. else the FIRST failure of a CLEANUP: its error is the answer, or its
+      exception is thrown on, as it is;
+   4. else the value of BODY.
+3. A failure that loses this precedence is suppressed silently: a
+   cleanup's error when BODY failed, a cleanup's `return-from` when BODY
+   failed or an earlier cleanup answered an error. That is the price of
+   the rule: losing BODY's failure — the editor's quit signal among them —
+   would be worse than losing a cleanup's exit. (Common Lisp lets a
+   non-local exit from a cleanup form take control instead; here an error
+   is a value, not an unwinding in progress.)
 4. BODY is not in tail position in the form (a cleanup must run after
    it); tail calls inside BODY are still tail calls.
 5. No cleanup form is allowed (`(unwind-protect BODY)` answers BODY). No
@@ -49,9 +59,10 @@ editor code asks for it". This is that case.
 
 It is a special form of the evaluator
 (`src/tlisp/evaluator/special-form-dispatch.ts`, `evalUnwindProtect` in
-`src/tlisp/evaluator.ts`), synchronous and asynchronous alike, as every
-form that has one behaviour. Its one `try`/`catch` is what makes the
-cleanups run on a throw; it re-throws the same object.
+`src/tlisp/evaluator.ts`). Both entry points (`execute`, `executeAsync`)
+reach it; its subforms are evaluated synchronously. Its `try`/`catch` is
+what makes the cleanups run on a throw; a winning exception is thrown on
+as the same object.
 
 ## Consequences
 

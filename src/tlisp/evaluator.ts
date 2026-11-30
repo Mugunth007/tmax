@@ -2320,28 +2320,42 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
   }
 
   /**
-   * Evaluate unwind-protect (RFC-016 tier 3, asked for by #387).
+   * Evaluate unwind-protect (RFC-016 tier 3, asked for by #387; ADR-0333).
    *
    * Syntax: (unwind-protect body-form cleanup-form...)
    *
-   * Evaluates body-form, then every cleanup-form — whether the body returned,
-   * signalled an error (Either.left) or threw (a `return-from`, a host
-   * exception). Answers the body's result or the body's error UNTOUCHED: the
-   * same object, with its variant, details and diagnostic. (A condition-case
-   * handler cannot: it is given the message alone.) When the body succeeded
-   * and a cleanup-form fails, the first such failure is the answer — and the
-   * cleanup forms after it still run: each is a cleanup. A cleanup-form that
-   * throws stops the ones after it, as a throw does. The body is not in tail position here — a cleanup must
-   * run after it — so its tail calls are run before the cleanups; tail-call
-   * optimization still holds inside the body.
+   * After any exit of body-form — a return, an error (Either.left), a throw
+   * (a `return-from`) — the cleanup forms run in order until all have run or
+   * one throws: a cleanup that answers an error does not stop the ones after
+   * it; a cleanup that throws does.
    *
-   * The one try/catch of the evaluator's special forms: it is what makes the
-   * cleanups run on a throw. Nothing is caught for good — the exception that
-   * left the body is thrown on as the same object.
+   * ONE precedence rule when more than one thing fails (errors are values
+   * here, a `return-from` is not: both are failures):
+   *   1. the body threw: that exception is thrown on, the same object;
+   *   2. the body answered an error: that error object is the answer;
+   *   3. else the FIRST failure of a cleanup: its error is the answer, or its
+   *      exception is thrown on, as it is;
+   *   4. else the body's value.
+   * So a body error is returned as the same error object, and a body throw is
+   * rethrown as the same exception, even if a cleanup fails. A failure that
+   * loses this precedence is suppressed silently: a cleanup's error when the
+   * body failed, a cleanup's `return-from` when the body failed or an earlier
+   * cleanup answered an error. That is the price of the rule — losing the
+   * body's failure (the editor's quit signal among them) would be worse.
+   * (A condition-case handler cannot do any of this: it is given the message
+   * of the error alone.)
+   *
+   * The body is not in tail position here — a cleanup must run after it — so
+   * its tail calls are run before the cleanups; tail-call optimization still
+   * holds inside the body.
+   *
+   * The try/catch is what makes the cleanups run on a throw. Both entry
+   * points (`execute`, `executeAsync`) reach this form; its subforms are
+   * evaluated synchronously.
    *
    * @param elements - List elements: ['unwind-protect', body-form, cleanup...]
    * @param env - Environment
-   * @returns Either with the body's error or the body's value
+   * @returns Either with the answer's error or its value
    */
   private evalUnwindProtect(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {
     if (elements.length < 2) {
@@ -2353,36 +2367,40 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       });
     }
 
+    // A failure of a cleanup: an error it answered, or the exception it threw.
+    type CleanupFailure = { kind: "left"; error: EvalError } | { kind: "throw"; error: unknown };
+
     let result: Either<EvalError, TLispValue> = Either.right(createNil());
-    let escaped: unknown = undefined;
-    let threw = false;
+    let bodyThrew = false;
+    let bodyException: unknown = undefined;
     try {
       result = this.eval(elements[1]!, env);
     } catch (error) {
-      threw = true;
-      escaped = error;
+      bodyThrew = true;
+      bodyException = error;
     }
 
-    let cleanupError: EvalError | undefined = undefined;
+    let firstFailure: CleanupFailure | undefined = undefined;
     for (const form of elements.slice(2)) {
       try {
         const cleaned = this.eval(form, env);
-        if (Either.isLeft(cleaned) && cleanupError === undefined) {
-          cleanupError = cleaned.left;
+        if (Either.isLeft(cleaned) && firstFailure === undefined) {
+          firstFailure = { kind: "left", error: cleaned.left };
         }
       } catch (error) {
-        // The body's exception wins; a cleanup's is thrown on only when none did.
-        if (!threw) {
-          threw = true;
-          escaped = error;
-        }
+        // A throw ends the cleanups. It is their first failure only when none
+        // answered an error before it.
+        if (firstFailure === undefined) firstFailure = { kind: "throw", error };
         break;
       }
     }
 
-    if (threw) throw escaped;
+    if (bodyThrew) throw bodyException;
     if (Either.isLeft(result)) return result;
-    if (cleanupError !== undefined) return Either.left(cleanupError);
+    if (firstFailure !== undefined) {
+      if (firstFailure.kind === "throw") throw firstFailure.error;
+      return Either.left(firstFailure.error);
+    }
     return result;
   }
 

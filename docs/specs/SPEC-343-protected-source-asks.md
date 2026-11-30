@@ -120,7 +120,13 @@ The rule holds wherever the two commands are called from: the prompts
       return, an error, a `return-from`, a host exception; the body's
       error is the same object; a cleanup's failure when the body
       succeeded is the answer; tail calls inside the body still are
-      tail calls — on both evaluation paths.
+      tail calls — through both entry points.
+- [ ] (Round 5) One precedence rule for `unwind-protect`, every cell of
+      the matrix of three exits of the body by three exits of a cleanup:
+      the body's throw goes on; else the body's error object; else the
+      first failure of a cleanup (an error does not stop the cleanups
+      after it, a throw does); else the body's value. The quit signal
+      as the body survives a cleanup that throws.
 - [ ] (Round 3) An outcome is a list of exactly two strings: a list with
       a third element is not one; dired refreshes for a valid
       `file-ops-ran` only and says nothing for a value that is not a
