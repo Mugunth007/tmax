@@ -31,8 +31,10 @@
  *   writes every call with its operands (spyPrimitive), so a status text
  *   two paths can print is no longer evidence. A row of round 2 says
  *   which it is: "red first (round 2)" fails on 6e0a71b4 (the code of round
- *   1 — GRADE/387/evidence/6-red-first-round-2-on-6e0a71b4.log); "guard"
- *   passes there too and holds a protection that already worked.
+ *   1 — GRADE/387/evidence/6-red-first-round-2-on-6e0a71b4.log); "red
+ *   first (round 3)" fails on bafa0b89 (the code of round 2 —
+ *   GRADE/387/evidence/12-red-first-round-3-on-bafa0b89.log); "guard"
+ *   passes on both and holds a protection that already worked.
  */
 
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
@@ -418,7 +420,7 @@ type Log = string[];
  * written into LOG as `name[operand, …]`; the spy answers true and never touches the
  * disk — or, with FAIL, signals that error. The editor is the test's own, so nothing is
  * left behind. */
-function spyPrimitive(ed: Editor, name: "file-rename" | "file-copy" | "file-remove", log: Log, fail?: string): void {
+function spyPrimitive(ed: Editor, name: "file-rename" | "file-copy" | "file-remove" | "file-rmdir", log: Log, fail?: string): void {
   const primitive = ed.getInterpreter().builtinsEnv.lookup(name);
   if (!primitive || primitive.type !== "function") throw new Error(`no primitive ${name}`);
   ed.getInterpreter().defineBuiltin(name, (args) => {
@@ -974,3 +976,257 @@ describe("#387 round 2 — in dired, the listing is refreshed once the work is d
 });
 /** A second destination, for a row whose first one was used. */
 const onto2 = (): string => `${dest}/the-second`;
+
+// ══ ROUND 3 — the two classes of the second coach (GRADE/387/COACH-2.md) ═══
+//
+// The session of an open question can be read and rewritten by any T-Lisp
+// code (minibuffer-state-get / minibuffer-state-set): the first version of
+// round 2 kept what a question promised there. From here on a row rewrites
+// the session the way such code would (writeMark, copyMarks) and holds that
+// `yes` does what the WARNING said — or refuses; never what the session says.
+
+/** Rewrite one entry of the open question's session. VALUE is T-Lisp (a string in quotes). */
+function writeMark(ed: Editor, name: string, value: string): void {
+  executeTlisp(ed, `(minibuffer-state-set (hashmap-set (minibuffer-state-get) ${JSON.stringify(name)} ${value}))`);
+}
+
+/** Keep the session of the open question in `zz-session` (what code that wants to copy it would do). */
+const keepSession = (ed: Editor): void => {
+  executeTlisp(ed, "(defvar zz-session nil)");
+  executeTlisp(ed, "(setq zz-session (minibuffer-state-get))");
+};
+/** Copy every entry a file-ops confirm of the first version of round 2 kept in a session, from `zz-session` into the open question. */
+function copyMarks(ed: Editor): void {
+  executeTlisp(ed, `(dolist (k (list "file-ops-question" "file-ops-handler" "file-ops-verb" "file-ops-source" "file-ops-entry" "file-ops-denoted" "file-ops-dest" "file-ops-path" "file-ops-kind"))
+    (minibuffer-state-set (hashmap-set (minibuffer-state-get) k (hashmap-get zz-session k))))`);
+}
+
+/** Open a prompt by hand whose accept function is HANDLER (no command of the editor opened it). */
+const handOpen = (ed: Editor, handler: string): void => {
+  executeTlisp(ed, `(read-from-minibuffer "forged: " "" "file-ops-history" ${JSON.stringify(handler)})`);
+  expect(mode(ed), "the hand-opened prompt is open").toBe("mx");
+};
+
+describe("#387 round 3 — yes does what the warning said, whatever was written into the session meanwhile", () => {
+  for (const verb of ["rename", "copy"] as const) {
+    const primitive = verb === "rename" ? "file-rename" : "file-copy";
+    const other = verb === "rename" ? "file-copy" : "file-rename";
+
+    test(`red first (round 3): ${verb} — the destination rewritten in the session while the warning is open; yes acts on the destination the WARNING named`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      const log: Log = [];
+      spyPrimitive(ed, primitive, log);
+      spyPrimitive(ed, other, log);
+      executeTlisp(ed, "(defvar zz-after 0)");
+      warn(ed, verb, home, AFTER);
+      writeMark(ed, "file-ops-dest", `"${vault}/elsewhere"`);
+      feed(ed, "yes");
+      expect(log).toEqual([`${primitive}[${home}, ${onto()}]`]);
+      expect(followUps(ed)).toBe(1);
+      expect(status(ed)).toMatch(new RegExp(`^${verb === "rename" ? "Renamed" : "Copied"} `));
+    });
+
+    test(`red first (round 3): ${verb} — the verb rewritten in the session while the warning is open; yes runs the command the WARNING named`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      const log: Log = [];
+      spyPrimitive(ed, primitive, log);
+      spyPrimitive(ed, other, log);
+      warn(ed, verb, home);
+      writeMark(ed, "file-ops-verb", `"${verb === "rename" ? "copy" : "rename"}"`);
+      feed(ed, "yes");
+      expect(log).toEqual([`${primitive}[${home}, ${onto()}]`]);
+    });
+
+    test(`red first (round 3): ${verb} — the source, both identities and the destination rewritten together, each matching the new source; yes acts on the source the WARNING named`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      const log: Log = [];
+      spyPrimitive(ed, primitive, log);
+      spyPrimitive(ed, other, log);
+      warn(ed, verb, home);
+      // A coherent substitution: an ordinary folder, with its own two identities and its own destination.
+      const standIn = `${vault}/plain`;
+      writeMark(ed, "file-ops-source", `"${standIn}"`);
+      writeMark(ed, "file-ops-entry", JSON.stringify(str(ed, `(file-entry-id "${standIn}")`)));
+      writeMark(ed, "file-ops-denoted", JSON.stringify(str(ed, `(file-entry-id "${standIn}/.")`)));
+      writeMark(ed, "file-ops-dest", `"${vault}/elsewhere"`);
+      feed(ed, "yes");
+      expect(log).toEqual([`${primitive}[${home}, ${onto()}]`]);
+      expect(existsSync(`${vault}/plain/f.txt`)).toBe(true);
+    });
+  }
+
+  test("red first (round 3): the source entry replaced and the new entry's identities written into the session; yes refuses and makes no call", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    warn(ed, "rename", home);
+    renameSync(home, `${root}/moved-away`);
+    mkdirSync(home);
+    writeMark(ed, "file-ops-entry", JSON.stringify(str(ed, `(file-entry-id "${home}")`)));
+    writeMark(ed, "file-ops-denoted", JSON.stringify(str(ed, `(file-entry-id "${home}/.")`)));
+    feed(ed, "yes");
+    expect(log).toEqual([]);
+    expect(status(ed)).toMatch(/refused/);
+    expect(readFileSync(`${root}/moved-away/marker.txt`, "utf8")).toBe("m\n");
+  });
+
+  test("red first (round 3): the folder the link leads to replaced and its new identity written into the session; yes refuses and makes no call", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-copy", log);
+    const link = `${a}/link-home`;
+    warn(ed, "copy", link);
+    replaceReferent(link);
+    writeMark(ed, "file-ops-denoted", JSON.stringify(str(ed, `(file-entry-id "${link}/.")`)));
+    feed(ed, "yes");
+    expect(log).toEqual([]);
+    expect(status(ed)).toMatch(/refused/);
+  });
+
+  test("red first (round 3): the number of the opening rewritten in the session; yes still calls the question's own follow-up once", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    executeTlisp(ed, "(defvar zz-after 0)");
+    warn(ed, "rename", home, AFTER);
+    writeMark(ed, "file-ops-question", '"999"');
+    feed(ed, "yes");
+    expect(log).toEqual([`file-rename[${home}, ${onto()}]`]);
+    expect(followUps(ed)).toBe(1);
+  });
+});
+
+describe("#387 round 3 — a question opened by hand, or a session rewritten, authorizes nothing", () => {
+  test("red first (round 3): delete-file — the path rewritten in the session; yes removes the file the QUESTION named", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    writeFileSync(`${vault}/other.txt`, "other\n");
+    const log: Log = [];
+    spyPrimitive(ed, "file-remove", log);
+    executeTlisp(ed, `(delete-file "${vault}/plain/f.txt")`);
+    expect(prompt(ed)).toContain(`${vault}/plain/f.txt`);
+    writeMark(ed, "file-ops-path", `"${vault}/other.txt"`);
+    feed(ed, "yes");
+    expect(log).toEqual([`file-remove[${vault}/plain/f.txt]`]);
+  });
+
+  for (const [what, name, value] of [
+    ["the kind", "file-ops-kind", "empty"],
+    ["the path", "file-ops-path", "THE_A"],
+  ] as const) {
+    test(`red first (round 3): delete-directory — ${what} rewritten in the session; yes removes what the QUESTION named, the way it named`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      const log: Log = [];
+      spyPrimitive(ed, "file-remove", log);
+      spyPrimitive(ed, "file-rmdir", log);
+      executeTlisp(ed, `(delete-directory "${vault}/plain")`);
+      expect(prompt(ed)).toContain("Recursively delete");
+      writeMark(ed, name, `"${value.replace("THE_A", `${vault}/a`)}"`);
+      feed(ed, "yes");
+      expect(log).toEqual([`file-remove[${vault}/plain, true]`]);
+    });
+  }
+
+  test("red first (round 3): no question of the editor at all — a prompt opened by hand for a file-ops handler, with a path written into its session; yes does nothing", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    writeFileSync(`${vault}/other.txt`, "other\n");
+    const log: Log = [];
+    spyPrimitive(ed, "file-remove", log);
+    handOpen(ed, "delete-file-do");
+    writeMark(ed, "file-ops-handler", '"delete-file-do"');
+    writeMark(ed, "file-ops-question", '"1"');
+    writeMark(ed, "file-ops-path", `"${vault}/other.txt"`);
+    feed(ed, "yes");
+    expect(log).toEqual([]);
+    expect(status(ed)).toMatch(/refused/);
+  });
+
+  test("red first (round 3): a cancelled warning's session copied onto a prompt opened by hand in its place; yes runs neither the work nor the follow-up", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    executeTlisp(ed, "(defvar zz-after 0)");
+    warn(ed, "rename", home, AFTER);
+    keepSession(ed);
+    executeTlisp(ed, '(minibuffer-dispatch-key "Escape")');
+    handOpen(ed, "file-ops-protected-answer");
+    copyMarks(ed);
+    feed(ed, "yes");
+    expect(log).toEqual([]);
+    expect(followUps(ed)).toBe(0);
+    expect(homeIsWhole()).toBe(true);
+  });
+
+  test("red first (round 3): the accept function of a live warning rewritten to another file-ops handler, with a path for it; yes runs nothing", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    writeFileSync(`${vault}/other.txt`, "other\n");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    spyPrimitive(ed, "file-remove", log);
+    warn(ed, "rename", home);
+    executeTlisp(ed, '(minibuffer-state-set (hashmap-set (minibuffer-state-get) "accept-function" "delete-file-do"))');
+    writeMark(ed, "file-ops-handler", '"delete-file-do"');
+    writeMark(ed, "file-ops-path", `"${vault}/other.txt"`);
+    feed(ed, "yes");
+    expect(log).toEqual([]);
+    expect(homeIsWhole()).toBe(true);
+  });
+
+  test("guard: the scope of the question — the work without a question is one call away for code (rename-file-run is exported)", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    executeTlisp(ed, `(funcall "rename-file-run" "${vault}/plain/f.txt" "${vault}/moved.txt")`);
+    expect(log).toEqual([`file-rename[${vault}/plain/f.txt, ${vault}/moved.txt]`]);
+    expect(mode(ed)).not.toBe("mx");
+  });
+});
+
+describe("#387 round 3 — an outcome is a list of exactly two strings", () => {
+  test("red first (round 3): a list with a third element is not an outcome, whatever the first two say", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    for (const tag of ["file-ops-asked", "file-ops-ran", "file-ops-refused"]) {
+      expect(str(ed, `(funcall "file-ops-outcome" (list "${tag}" "said"))`)).toBe(tag);
+      for (const wrong of [`(list "${tag}" "said" "extra")`, `(list "${tag}" "said" 1 2)`, `(list "${tag}" 1)`, `(list "${tag}")`]) {
+        expect(isNil(ed, `(funcall "file-ops-outcome" ${wrong})`), wrong).toBe(true);
+      }
+    }
+  });
+
+  test("red first (round 3): dired refreshes for a valid outcome only — every other shape: no refresh, no error, nothing said", async () => {
+    const ed = await createStartedEditor("");
+    const log: Log = [];
+    await diredOn(ed, root, "home");
+    spyRefresh(ed, root, log);
+    const before = status(ed);
+    let said = before;
+    for (const wrong of [`(list "file-ops-ran" "said" "extra")`, `(list "file-ops-ran" "said" 1 2)`, `(list "file-ops-ran" 1)`, `(list "file-ops-ran")`, `(list 1 "x")`, `(list "file-ops-done" "x")`, '"file-ops-ran"', "nil", "t", "5", "(list)"]) {
+      executeTlisp(ed, `(funcall "dired-after-file-op" ${wrong})`);
+      expect(log, wrong).toEqual([]);
+      // A string that is not an outcome is said as it is (file-ops-said gives it back);
+      // any other shape says nothing.
+      if (wrong === '"file-ops-ran"') said = "file-ops-ran";
+      expect(status(ed), wrong).toBe(said);
+    }
+    executeTlisp(ed, '(funcall "dired-after-file-op" (list "file-ops-refused" "not done"))');
+    expect(log).toEqual([]);
+    expect(status(ed)).toBe("not done");
+    executeTlisp(ed, '(funcall "dired-after-file-op" (list "file-ops-asked" "waiting"))');
+    expect(log).toEqual([]);
+    executeTlisp(ed, '(funcall "dired-after-file-op" (list "file-ops-ran" "it ran"))');
+    expect(log).toEqual(["refresh"]);
+    expect(status(ed)).toBe("it ran");
+  });
+});

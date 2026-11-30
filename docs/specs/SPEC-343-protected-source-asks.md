@@ -32,14 +32,16 @@ not run at once:
    still be free. Otherwise the command refuses and says why. These
    are identities, not bytes.
 5. An answer handler works only for the question that is being
-   answered — Enter pressed on the live question, and it takes that
-   question's session once. Called by hand, or after its question was
-   cancelled or replaced, it refuses. (Round 2,
-   the coach's class 2: the same holds for the two confirms that
-   already existed, `delete-file` and `delete-directory`, whose
-   deletion policy does not change.)
-6. What a command answers is an OUTCOME — asked, ran, or refused —
-   never a string a caller must guess from. A caller with a follow-up
+   answered — Enter pressed on the live question. Called by hand, or
+   after its question was cancelled or replaced, it refuses. What the
+   question promised is kept privately by the module that asked, bound
+   to that opening; nothing in the session of the question can change
+   it while it is open. (Round 2 and round 3: the same holds for the
+   two confirms that already existed, `delete-file` and
+   `delete-directory`, whose deletion policy does not change.)
+6. What a command answers is an OUTCOME — a list of exactly two
+   strings: asked, ran, or refused, and what was said — never a value a
+   caller must guess from; any other value is not an outcome. A caller with a follow-up
    (dired refreshes its listing) does it once the work is done: through
    the function it passed when the command asked first, at once when
    the command ran at once; never while the question is open, and
@@ -95,6 +97,18 @@ The rule holds wherever the two commands are called from: the prompts
 - [ ] (Round 2) `rename-file-do` and `copy-file-do` answer an outcome
       (asked, ran, refused), read by `file-ops-outcome` and
       `file-ops-said`; any other shape reads as no outcome.
+- [ ] (Round 3) While a question is open, its session can be rewritten by
+      code (the destination, the verb, the source with both identities,
+      the path of a delete, the kind of a delete-directory, the number
+      of the opening, the accept function): `yes` does what the WARNING
+      said or refuses — never what the session says.
+- [ ] (Round 3) A prompt opened by hand for a file-ops handler — with no
+      question of the editor, or in place of a cancelled one with its
+      session copied onto it — authorizes no work and no follow-up.
+- [ ] (Round 3) An outcome is a list of exactly two strings: a list with
+      a third element is not one; dired refreshes for a valid
+      `file-ops-ran` only and says nothing for a value that is not a
+      string.
 - [ ] (Round 2) In dired, the listing is refreshed exactly once the
       work is done (after a confirmed action and after an immediate
       one) and never while the question is open, after a cancel, or

@@ -93,60 +93,90 @@ message before the call."
 
 ;; ── delete-file (#361, confirmed) ─────────────────────────────────────
 
-;; ── a confirm of this module: one question, one identity (#387) ───────
+;; ── a confirm of this module: one private record, bound to its opening ──
 ;;
 ;; A confirm of this module — delete-file, delete-directory, and the
-;; warning of #387 — is opened by file-ops-open-confirm. The question gets
-;; an identity no other question of this module has, and what it promises
-;; (the path, the kind, the source, the destination) is written into the
-;; SESSION of the question — not into a variable of this module. Nothing
-;; outlives the question: cancelled, replaced or abandoned, its record is
-;; gone with its session.
+;; warning of #387 — is opened by file-ops-open-confirm. WHAT THE QUESTION
+;; PROMISES (the path, the kind, the source, the entry's identity, the
+;; folder it denotes, the destination, the follow-up) and WHICH HANDLER
+;; answers it are kept in ONE record that is private to this module
+;; (file-ops-pending): it is not exported, no function returns it, and
+;; nothing in the session of the question carries an operand — a session
+;; can be read and rewritten by any code while the question is open
+;; (minibuffer-state-get / minibuffer-state-set).
 ;;
+;; The record is bound to the OPENING of its question by the number the
+;; minibuffer gives that opening and keeps to itself (minibuffer-opening).
 ;; Its answer handler does its work only when that question is being
-;; ANSWERED — Enter on the live question. minibuffer-accept keeps the
-;; session being answered known for the length of that one call, and the
-;; handler TAKES it once, first thing (file-ops-take-question): a handler
-;; called by hand, or after its question was cancelled or replaced, finds
-;; no session and refuses. (An
-;; answer handler receives only the answer: a secret token could not reach
-;; it through that argument. The dispatch itself is the authorization.)
+;; ANSWERED — Enter on it: the dispatch hands that number out once
+;; (minibuffer-take-answer), and file-ops-take-question gives the record
+;; out only when the number is its own and HANDLER is the record's. So:
+;; a handler called by hand gets nothing; a handler called after its
+;; question was cancelled or replaced gets nothing (no later opening has
+;; that number); a prompt opened by hand with a file-ops handler as its
+;; accept function gets nothing (its number is its own); and an operand
+;; written into the session changes nothing, because none is read from
+;; there. What an altered session can do at worst is make the answer
+;; REFUSE.
+;;
+;; What this is not: a sandbox against T-Lisp. Code can call
+;; rename-file-run, copy-file-run or a filesystem primitive without any
+;; question, and it can answer an open question by driving the keys.
+;; (An answer handler receives only the answer: a secret token could not
+;; reach it through that argument. The dispatch is the authorization.)
 
-(defvar file-ops-question-seq 0
-  "How many confirms this module has opened (#387). The identity of the
-next one is one more — a number no open question of this module shares.")
+(defvar file-ops-pending nil
+  "The confirm of this module opened last and not yet taken (#387):
+  (number of its opening, name of its answer handler, a hashmap of what
+  it promises, the follow-up or nil). PRIVATE to this module. The
+  follow-up is a function VALUE, not a name: this module does not see
+  dired's functions. Replaced when a confirm of this module is opened,
+  gone once taken.")
 
-(defun file-ops-open-confirm (prompt handler marks)
+(defun file-ops-open-confirm (prompt handler promised after)
   "Open a free-form confirm whose answer handler is HANDLER (a name)
-and give the question its identity (#387). MARKS is a hashmap of what the
-question promises (a path, a kind, a source…): each entry is written into
-the session under its key. The question opens with an EMPTY input: Enter
-on the empty input cancels (HELP2, the user's decision 7). Only the exact
-word \"yes\" is an answer that does anything."
-  (let ((id (number-to-string (+ file-ops-question-seq 1))))
-    (setq file-ops-question-seq (+ file-ops-question-seq 1))
-    (read-from-minibuffer prompt "" "file-ops-history" handler)
-    (minibuffer-set-mark "file-ops-question" id)
-    (minibuffer-set-mark "file-ops-handler" handler)
-    (dolist (name (hashmap-keys marks))
-      (minibuffer-set-mark name (hashmap-get marks name)))
-    id))
+(#387). PROMISED is a hashmap of what the question promises; AFTER, when
+given, is a function to call once the confirmed work is done. Both are
+kept in the private record of this module, bound to the opening just
+made. The question opens with an EMPTY input: Enter on the empty input
+cancels (HELP2, the user's decision 7). Only the exact word \"yes\" is an
+answer that does anything. Answers the number of the opening."
+  (read-from-minibuffer prompt "" "file-ops-history" handler)
+  (setq file-ops-pending (list (minibuffer-opening) handler promised after))
+  (minibuffer-opening))
 
 (defun file-ops-take-question (handler)
-  "The session of the confirm of this module that is being ANSWERED right
-now, when its answer handler is HANDLER (#387); what the question
-promised is read from it. nil when no confirm of this module is being
-answered, or when the one being answered is another handler's. Handed
-out ONCE: the session is taken from the dispatch (minibuffer-take-answer)
-by this call — so it is gone before any of the handler's own work runs,
-and a second call, in the same dispatch or at any later time, finds nil.
-A session that is not this handler's — another prompt's, left by an
-accept function that failed — is not handed out either."
-  (let ((session (minibuffer-take-answer)))
-    (if (and session (file-ops-id-equal (hashmap-get session "file-ops-handler") handler))
-      session
+  "The private record of the confirm of this module that is being
+ANSWERED right now, when its answer handler is HANDLER (#387); what the
+question promised is read from it (file-ops-promised). nil when no
+confirm of this module is being answered, when the opening being answered
+is not the record's, or when the record is another handler's. Taken ONCE:
+a dispatch consumes the record — this module's or not, the record is
+cleared before any of the handler's own work runs — and the dispatch's
+number is handed out once too, so a second call, in the same dispatch or
+at any later time, finds nothing. A call with no dispatch at all (a
+handler called by hand) takes nothing: the record stays for the question
+it belongs to, which is still waiting for its own answer."
+  (let ((number (minibuffer-take-answer))
+        (record file-ops-pending))
+    (if (numberp number)
+      (setq file-ops-pending nil)
+      nil)
+    (if (and record
+             (numberp number)
+             (numberp (car record))
+             (= number (car record))
+             (file-ops-id-equal (car (cdr record)) handler))
+      record
       nil)))
 
+(defun file-ops-promised (record name)
+  "What the confirm RECORD promised under NAME (#387)."
+  (hashmap-get (car (cdr (cdr record))) name))
+
+(defun file-ops-followup (record)
+  "The follow-up the caller gave for the confirm RECORD (#387), or nil."
+  (car (cdr (cdr (cdr record)))))
 (defun delete-file (&optional path)
   "Delete a FILE after an explicit yes/no confirm (#361).
 Prompts for the file (prefilled with the current file's directory),
@@ -183,7 +213,8 @@ Enter on the empty input cancels."
       (file-ops-open-confirm
         (concat "Delete " path "? Type yes to confirm: ")
         "delete-file-do"
-        (hashmap "file-ops-path" path)))))
+        (hashmap "file-ops-path" path)
+        nil))))
 
 (defun delete-file-do (answer)
   "Confirm accept handler (#387): on \"yes\", delete the path the
@@ -194,7 +225,7 @@ cancelled or replaced, it refuses and deletes nothing."
     (if (not question)
       (message "delete-file: refused — no delete confirmation is being answered")
       (if (string= answer "yes")
-        (delete-file-confirmed (hashmap-get question "file-ops-path"))
+        (delete-file-confirmed (file-ops-promised question "file-ops-path"))
         (message "Cancelled")))))
 
 (defun delete-file-confirmed (path)
@@ -248,19 +279,13 @@ delete-directory is the directory command."
 ;; asked first, at once when the command ran at once — never while the
 ;; question is open, and never after a refusal.
 
-(defvar file-ops-followup nil
-  "The follow-up of the warning of #387 that is open: (identity of the
-question, function the caller passed) — dired passes one that refreshes
-its listing. A function VALUE, not a name: this module does not see
-dired's functions. It belongs to that one question: the answer calls it
-only when the question being answered carries the same identity, so a
-question cancelled or replaced leaves nothing a later answer can run.")
-
 (defun file-ops-outcome (result)
   "The outcome in what rename-file-do or copy-file-do answered (#387):
   \"file-ops-asked\", \"file-ops-ran\" or \"file-ops-refused\"; nil for
-  any other value."
+  any other value. An outcome is a list of EXACTLY two strings: the
+  outcome and what was said."
   (if (and (listp result)
+           (= (length result) 2)
            (stringp (car result))
            (member (car result) (list "file-ops-asked" "file-ops-ran" "file-ops-refused"))
            (stringp (car (cdr result))))
@@ -280,13 +305,13 @@ question cancelled or replaced leaves nothing a later answer can run.")
   (list outcome said))
 
 (defun file-ops-open-question ()
-  "The identity of the confirm of this module that is open RIGHT NOW
-  (#387), or nil when none is. Cancelled, replaced or abandoned, the
-  question's record is gone with its session: what it promised is not
-  kept anywhere else."
-  (let ((session (minibuffer-state-get)))
-    (if session
-      (hashmap-get session "file-ops-question")
+  "The number of the opening of the confirm of this module that is open
+  RIGHT NOW (#387), or nil when none is: the last confirm of this module
+  is asked for the number of the question that is open, and answers only
+  when it is its own."
+  (let ((number (minibuffer-opening)))
+    (if (and number file-ops-pending (numberp (car file-ops-pending)) (= number (car file-ops-pending)))
+      number
       nil)))
 
 (defun file-ops-protected-name (path)
@@ -334,52 +359,46 @@ and what will happen — moved or copied, and where — and only the exact
 word \"yes\" carries it out; anything else, and Enter on the empty
 input, cancels (the rule of #372: the question opens EMPTY). Answers the
 outcome \"file-ops-asked\" with what the status line is told meanwhile.
-What \"yes\" may do is written into the session of the question, with
-its identity: the entry named, the folder that entry denotes (the system
-goes through links to find it), and the destination."
-  (let ((id (file-ops-open-confirm
-              (concat "Warning: " source " is " (file-ops-protected-name source)
-                      ". " (if (string= verb "rename") "Rename" "Copy")
-                      " it to " dest "? Type yes to confirm: ")
-              "file-ops-protected-answer"
-              (hashmap "file-ops-verb" verb
-                       "file-ops-source" source
-                       "file-ops-entry" (file-entry-id source)
-                       "file-ops-denoted" (file-ops-denoted-id source)
-                       "file-ops-dest" dest))))
-    (setq file-ops-followup (list id after))
-    (file-ops-answer "file-ops-asked"
-      (concat (file-ops-command-name verb) ": waiting for a confirmation"))))
+What \"yes\" may do is kept in the private record of the question: the
+entry named, the folder that entry denotes (the system goes through
+links to find it), and the destination."
+  (file-ops-open-confirm
+    (concat "Warning: " source " is " (file-ops-protected-name source)
+            ". " (if (string= verb "rename") "Rename" "Copy")
+            " it to " dest "? Type yes to confirm: ")
+    "file-ops-protected-answer"
+    (hashmap "file-ops-verb" verb
+             "file-ops-source" source
+             "file-ops-entry" (file-entry-id source)
+             "file-ops-denoted" (file-ops-denoted-id source)
+             "file-ops-dest" dest)
+    after)
+  (file-ops-answer "file-ops-asked"
+      (concat (file-ops-command-name verb) ": waiting for a confirmation")))
 
 (defun file-ops-protected-answer (answer)
   "The answer to the warning of #387 — and only when THAT warning is
 being answered (Enter on it: file-ops-take-question); called by hand, or
 after its question was cancelled or replaced, it refuses. \"yes\"
 carries out what the warning said and only that, checked against the
-session of the question: the source must still be the entry it was when
+private record of the question: the source must still be the entry it was when
 the warning opened, it must still denote the folder it denoted (a link
 left in place while what it leads to was replaced is a change), and the
 destination must still be free — anything else is refused and said.
 These are identities, not bytes: a file edited in place inside the
 folder is not seen, and the check and the move are two steps, not one."
-  ;; A refusal leaves the follow-up where it is: that question may still
-  ;; be open, waiting for its own answer.
-  (let ((question (file-ops-take-question "file-ops-protected-answer")))
-    (if (not question)
+  ;; A refusal takes nothing: if the warning is still open, it waits for
+  ;; its own answer.
+  (let ((record (file-ops-take-question "file-ops-protected-answer")))
+    (if (not record)
       (message "rename-file, copy-file: refused — no warning is being answered")
-    (let ((verb (hashmap-get question "file-ops-verb"))
-          (source (hashmap-get question "file-ops-source"))
-          (entry (hashmap-get question "file-ops-entry"))
-          (denoted (hashmap-get question "file-ops-denoted"))
-          (dest (hashmap-get question "file-ops-dest"))
-          ;; The follow-up belongs to this question alone: it was written
-          ;; with the question's identity, and the question being answered
-          ;; is the one that carries it.
-          (after (if (and (listp file-ops-followup)
-                          (string= (car file-ops-followup) (hashmap-get question "file-ops-question")))
-                   (car (cdr file-ops-followup))
-                   nil)))
-      (setq file-ops-followup nil)
+    (let ((verb (file-ops-promised record "file-ops-verb"))
+          (source (file-ops-promised record "file-ops-source"))
+          (entry (file-ops-promised record "file-ops-entry"))
+          (denoted (file-ops-promised record "file-ops-denoted"))
+          (dest (file-ops-promised record "file-ops-dest"))
+          ;; The follow-up came with this record: it is this question's.
+          (after (file-ops-followup record)))
       (if (not (string= answer "yes"))
         (message "Cancelled")
         (let ((name (file-ops-command-name verb))
@@ -731,23 +750,25 @@ must not turn \"y\" into \"yes\"). KIND is what the confirm promises to
 remove — \"symlink\", \"empty\" or \"tree\" — and the removal primitive is
 chosen from the CONFIRMED kind, never re-derived (codex r2 finding 2).
 The question opens with an EMPTY input, as in Emacs yes-or-no-p (HELP2,
-the user's decision 7): Enter on the empty input cancels. What the
-question promises is kept in its session (#387: file-ops-open-confirm)."
+the user's decision 7): Enter on the empty input cancels. What the question
+promises is kept in the private record of this module (#387:
+file-ops-open-confirm)."
   (file-ops-open-confirm
     (concat prompt "Type yes to confirm: ")
     "delete-directory-confirm-accept"
-    (hashmap "file-ops-path" path "file-ops-kind" kind)))
+    (hashmap "file-ops-path" path "file-ops-kind" kind)
+    nil))
 
 (defun delete-directory-confirm-accept (answer)
   "Confirm accept handler (#387): on \"yes\", remove the path and the
 kind the QUESTION named — and only when that question is being answered
 (Enter on it: file-ops-take-question). Called by hand, or after its question
 was cancelled or replaced, it refuses and removes nothing."
-  (let ((question (file-ops-take-question "delete-directory-confirm-accept")))
-    (if (not question)
+  (let ((record (file-ops-take-question "delete-directory-confirm-accept")))
+    (if (not record)
       (message "delete-directory: refused — no delete confirmation is being answered")
       (if (string= answer "yes")
-        (delete-directory-do (hashmap-get question "file-ops-path") (hashmap-get question "file-ops-kind"))
+        (delete-directory-do (file-ops-promised record "file-ops-path") (file-ops-promised record "file-ops-kind"))
         (message "Cancelled")))))
 
 (defun delete-directory-do (path kind)

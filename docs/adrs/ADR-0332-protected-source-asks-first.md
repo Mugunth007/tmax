@@ -67,26 +67,38 @@ never after a refusal. Dired refreshes its listing that way
 the `file-ops` module does not see dired's functions.
 
 **The question's identity.** A confirm of `file-ops` — this warning,
-`delete-file`, `delete-directory` — is opened by `file-ops-open-confirm`:
-it gives the question an identity no other question of the module has,
-and writes what the question promises (the path, the kind, the source,
-the entry's identity, the folder it denotes, the destination) into the
-session of the question (`minibuffer-set-mark`), not into a variable of
-the module. Nothing outlives the question: cancelled, replaced or
-abandoned, its record is gone with its session. `minibuffer-accept`
-keeps the session it is dispatching known for the length of that one
-call, and a handler TAKES it once, first thing
-(`file-ops-take-question` → `minibuffer-take-answer`): it acts only
-when the session handed out is one whose handler it is. The session is
-gone from the dispatch before any of the handler's own work runs, so a
-failure cannot leave it there. Nothing is caught around an accept
-function to achieve this: a `condition-case` there caught the editor's
-quit signal and re-raised it as another error, and `M-x editor-quit`
-no longer quit (found by the neighbouring tests before the grade). An answer handler
-receives only the answer, so no secret token could reach it through its
-argument: the dispatch itself is the authorization. Before this, Escape
-left the pending path of `delete-file` in a module variable, and
-`delete-file-do` called with `yes` deleted it.
+`delete-file`, `delete-directory` — is opened by `file-ops-open-confirm`.
+What the question promises (the path, the kind, the source, the entry's
+identity, the folder it denotes, the destination, the follow-up) and
+which handler answers it are kept in ONE record that is private to the
+module (`file-ops-pending`): it is not exported, no function returns it,
+and nothing in the session of the question carries an operand — a
+session can be read and rewritten by any code while the question is
+open. The record is bound to the OPENING of its question by a number the
+minibuffer gives each opening and keeps to itself
+(`minibuffer-opening`). A handler acts only when its question is being
+answered: the dispatch hands that number out once
+(`minibuffer-take-answer`), and `file-ops-take-question` gives the
+record out only when the number is the record's and the handler is the
+record's. So a handler called by hand gets nothing (and takes nothing:
+its question may still be open); a handler called after its question was
+cancelled or replaced gets nothing (no later opening has that number);
+a prompt opened by hand with a file-ops handler as its accept function
+gets nothing (its number is its own); and an operand written into the
+session changes nothing, because none is read from there. An altered
+session can do no more than make the answer refuse. Before this, the
+operands lived in the session (round 2) and code could rewrite the
+destination while the warning was open; before that, in module
+variables with no binding to the question (round 1), and Escape left
+the pending path of `delete-file` behind for a later `yes`.
+
+This is a confirmation-integrity rule, not a sandbox against T-Lisp:
+code can call `rename-file-run`, `copy-file-run` or a filesystem
+primitive without any question, and it can answer an open question by
+driving the keys.
+
+**What an outcome is.** A list of exactly two strings: one of the three
+names and what was said. Any other value is not an outcome.
 
 ## Consequences
 
@@ -113,11 +125,11 @@ left the pending path of `delete-file` in a module variable, and
 - A prompt cancelled with Escape says nothing: the status line keeps
   its last note (`… waiting for a confirmation`) until the next
   message, as after any cancelled prompt.
-- `minibuffer.tlisp` gains two functions, `minibuffer-set-mark` and
-  `minibuffer-take-answer`, and `minibuffer-accept` keeps the session
-  being answered for the length of its accept function's call. No other
-  prompt's behaviour changes; an accept function's error goes on as it
-  did.
+- `minibuffer.tlisp` gains two functions, `minibuffer-opening` and
+  `minibuffer-take-answer`: each opening of a question has a number that
+  the minibuffer keeps to itself, and an accept function can compare the
+  number of the opening being answered with its own. No other prompt's
+  behaviour changes; an accept function's error goes on as it did.
 - The tests prove the work by the call: the filesystem primitive of
   the test's editor is replaced by a spy that records every call with
   its operands.

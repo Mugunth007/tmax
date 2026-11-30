@@ -4,7 +4,8 @@
           dired-copy-entry dired-create-directory dired-next-entry dired-prev-entry
           dired-render dired-format-entry dired-execute-accept
           dired-mkdir-accept dired-rename-accept dired-copy-accept
-          dired-execute-ask dired-plan-cancel dired-destructive-p)
+          dired-execute-ask dired-plan-cancel dired-destructive-p
+          dired-after-file-op)
 
 ;; The guard of the protected trees is the file-ops family's (dired-destructive-p).
 (require-module editor/commands/file-ops)
@@ -683,11 +684,18 @@ command when it asked first (the answer calls it), here and now when
 the command ran at once. Nothing is refreshed while the question is
 open, nor after a refusal — the listing cannot have changed. The status
 line says what the command said."
-  (if (and (string= (funcall "file-ops-outcome" res) "file-ops-ran")
-           (string= (buffer-current) "*Dired*"))
+  (let ((outcome (funcall "file-ops-outcome" res)))
+    ;; What is not an outcome (nil) refreshes nothing.
+    (if (and (stringp outcome)
+             (string= outcome "file-ops-ran")
+             (string= (buffer-current) "*Dired*"))
     (dired-refresh)
     t)
-  (message (funcall "file-ops-said" res)))
+  ;; What is not an outcome is given back as it is: only a string is said.
+  (let ((said (funcall "file-ops-said" res)))
+    (if (stringp said)
+      (message said)
+      t))))
 
 (defun dired-refresh ()
   "Re-read the listed directory and keep the cursor on the same entry
