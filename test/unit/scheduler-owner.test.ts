@@ -3,7 +3,9 @@ import { createStartedEditor } from "../helpers/editor-fixture.ts";
 import { createEditingHandlers } from "../../src/server/rpc/handlers/editing.ts";
 import { createFramesHandlers } from "../../src/server/rpc/handlers/frames.ts";
 import { captureFrame } from "../../src/render/capture-frame.ts";
-import { editorStateToJson } from "../../src/server/serialize.ts";
+import { editorStateToJson, renderHeightForTerminalSize, withTransientRevision } from "../../src/server/serialize.ts";
+import type { SerializedEditorState } from "../../src/server/rpc/types.ts";
+import type { EditorState } from "../../src/core/contracts/editor.ts";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -334,24 +336,52 @@ describe("T1: the handlers of today and the workspace a request names (until ste
     expect(linesOfFrame.join("\n")).toContain(MARKER);
     expect(linesOfEditor.join("\n")).not.toContain(MARKER);
 
-    // The handlers of today: with the workspace named and without it, each answer is the view of the named
-    // frame (its marker is in it) and not the view of the editor (no marker of the editor in it).
+    // The whole answer of render-state, built as the handler builds it (src/server/rpc/handlers/frames.ts):
+    // the view of the frame, with the transient revision, serialized with the height of its terminal.
+    const observability = ctx.frameObservability.get(frameId)?.terminalSize;
+    const wireOf = (view: EditorState): SerializedEditorState =>
+      editorStateToJson(withTransientRevision(view, ctx.editor.tlispInterpreter), renderHeightForTerminalSize(observability), observability?.width);
+    const expectedOfFrame = wireOf(viewOfFrame);
+    const expectedOfEditor = wireOf(viewOfEditor);
+    expect(expectedOfFrame).not.toEqual(expectedOfEditor);
+    // Two fields of the answer are counts of the moment of the answer, not of the view: `bufferRevision` is a
+    // count of the time (it differs between two answers of one frame), and `transientRevision` a count of the
+    // display layer. The comparison is of every other field, and of the list of the fields themselves.
+    const withoutCounters = (answer: SerializedEditorState): Record<string, unknown> => {
+      const counters = ["bufferRevision", "transientRevision"] as const;
+      const rest: Record<string, unknown> = {};
+      for (const [name, value] of Object.entries(answer)) if (!counters.includes(name as never)) rest[name] = value;
+      return rest;
+    };
+    const keysOf = (answer: SerializedEditorState): string[] => Object.keys(answer).sort();
+    for (const answer of [expectedOfFrame, expectedOfEditor]) {
+      expect(typeof answer.bufferRevision).toBe("number");
+      expect(typeof answer.transientRevision).toBe("number");
+    }
+
+    // The handlers of today: with the workspace named and without it, each answer is the whole view of the
+    // named frame (it equals the answer built from the frame, and carries its marker), and not the view of
+    // the editor. For capture, the lines and the two dimensions.
     activated.length = 0;
     for (const params of [withWorkspace, { frameId }]) {
-      const state = asState(await framesHandlers["render-state"](params));
+      const answer = await framesHandlers["render-state"](params);
+      expect(keysOf(answer)).toEqual(keysOf(expectedOfFrame));
+      expect(withoutCounters(answer)).toEqual(withoutCounters(expectedOfFrame));
+      expect(withoutCounters(answer)).not.toEqual(withoutCounters(expectedOfEditor));
+      const state = asState(answer);
       expect([state.statusMessage, state.cursorPosition]).toEqual([MARKER, { line: 1, column: 2 }]);
-      const captured = await framesHandlers.capture({ ...params, ...size }) as { lines: string[] };
-      expect(captured.lines).toEqual(linesOfFrame);
-      expect(captured.lines.join("\n")).toContain(MARKER);
-      expect(captured.lines).not.toEqual(linesOfEditor);
+      expect(await framesHandlers.capture({ ...params, ...size })).toEqual({ lines: linesOfFrame, width: size.width, height: size.height });
     }
     expect(activated).toEqual([]);
-    // The check has teeth: an answer built from the view of the editor fails the same assertions. (A request
-    // that names no frame is not such an answer: the resolver goes to the frame that is active, which is the
-    // named frame here.)
-    expect(asState(editorStateToJson(viewOfEditor)).statusMessage).not.toBe(MARKER);
+    // The check has teeth. (a) An answer built from the view of the editor fails the same assertions: it has
+    // no marker. (b) An answer that keeps the marker and the cursor and changes one other field fails too:
+    // the comparison is of the whole answer.
+    expect(withoutCounters(expectedOfEditor)).not.toEqual(withoutCounters(expectedOfFrame));
+    expect(expectedOfEditor.statusMessage).not.toBe(MARKER);
+    expect(withoutCounters({ ...expectedOfFrame, currentFilename: "changed-by-the-test" })).not.toEqual(withoutCounters(expectedOfFrame));
+    expect(withoutCounters({ ...expectedOfFrame, cursorPosition: { line: 1, column: 2 }, statusMessage: MARKER, mode: "insert" })).not.toEqual(withoutCounters(expectedOfFrame));
+    expect(keysOf({ ...expectedOfFrame, currentFilename: "changed-by-the-test" })).toEqual(keysOf(expectedOfFrame));
     expect(captureFrame(viewOfEditor, size.width, size.height)).toEqual(linesOfEditor);
-    expect(linesOfEditor.join("\n")).not.toContain(MARKER);
     expect(linesOfEditor).not.toEqual(linesOfFrame);
   });
 });
