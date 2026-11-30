@@ -125,7 +125,10 @@ export interface EntryFacts {
   /** The frame that is active, when there is one. */
   readonly activeFrameId: string | null;
   readonly activeWorkspaceId: string;
-  /** The frame the connection that sent the request made. Nothing, for a connection without a frame. */
+  /**
+   * The frame the connection that sent the request made with `connect-frame`:
+   * the last one it made. Nothing, for a connection that made no frame.
+   */
   readonly connectionFrameId?: string | null;
 }
 
@@ -149,13 +152,24 @@ const classOf = (method: string): EntryClass | undefined =>
   Object.prototype.hasOwnProperty.call(REQUEST_CLASS, method) ? REQUEST_CLASS[method] : undefined;
 
 /**
- * The frame a request is for: the one it names, when the daemon knows it; else
- * the one that is active, when there is one. It is the rule of
- * `resolveFrameOptional` of the daemon (`src/server/server.ts`), and a test
- * holds the two together.
+ * The frame a request is for, in the order of the design (part 3.4, step 1).
+ * 1. The frame it names, when the daemon knows it. A frame that is named and
+ *    not known is no frame, and nothing else is tried: so does
+ *    `resolveFrameOptional` of the daemon (`src/server/server.ts`), and a test
+ *    holds the two together.
+ * 2. Else the frame of its connection, when the daemon knows it. The daemon
+ *    gives that frame as a named frame to three methods (`keypress`,
+ *    `render-state`, `client-event`); the design gives it to every request.
+ * 3. Else the frame that is active, when there is one.
+ * A frame of a connection that is no longer known counts as none: the request
+ * goes to the frame that is active.
  */
 const frameOf = (params: EntryParams | undefined, facts: EntryFacts): FrameFact | undefined => {
   if (params?.frameId) return facts.frames.get(params.frameId as string);
+  if (facts.connectionFrameId) {
+    const ofConnection = facts.frames.get(facts.connectionFrameId);
+    if (ofConnection !== undefined) return ofConnection;
+  }
   if (facts.activeFrameId) return facts.frames.get(facts.activeFrameId);
   return undefined;
 };

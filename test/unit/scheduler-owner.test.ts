@@ -116,9 +116,28 @@ describe("T1: the owner of a request", () => {
     expect(shape(entry("ping", {})).owner).toBe("frame B in ws-b");
   });
 
-  test("CC3: a request that names no frame goes to the frame that is active", () => {
+  test("CC3: a request that names no frame and whose connection made none goes to the frame that is active", () => {
     expect(shape(entry("eval", { code: "1" })).owner).toBe("frame B in ws-b");
     expect(shape(entry("capture", undefined)).owner).toBe("frame B in ws-b");
+    expect(shape(entry("eval", { code: "1" }, { connectionFrameId: null })).owner).toBe("frame B in ws-b");
+  });
+
+  test("CC3: a request that names no frame goes to the frame of its connection before the frame that is active", () => {
+    // The active frame is B; the connection made A.
+    expect(shape(entry("eval", { code: "1" }, { connectionFrameId: "A" })).owner).toBe("frame A in ws-a");
+    for (const method of ALL_METHODS) {
+      expect(shape(entryOfRequest(method, {}, { frames: new Map<string, Frame>(FRAMES), activeFrameId: "B", activeWorkspaceId: "ws-b", connectionFrameId: "A" })).owner).toBe("frame A in ws-a");
+    }
+    // The frame the request names comes before the frame of its connection.
+    expect(shape(entry("eval", { code: "1", frameId: "B" }, { connectionFrameId: "A" })).owner).toBe("frame B in ws-b");
+    // A workspace it names comes before both, unless it is the one of that frame.
+    expect(shape(entry("eval", { code: "1", workspaceId: "ws-b" }, { connectionFrameId: "A" })).owner).toBe("workspace ws-b");
+    expect(shape(entry("eval", { code: "1", workspaceId: "ws-a" }, { connectionFrameId: "A" })).owner).toBe("frame A in ws-a");
+    // A frame that is named and not known is no frame: the frame of the connection is not tried.
+    expect(shape(entry("eval", { code: "1", frameId: "not-known" }, { connectionFrameId: "A" })).owner).toBe("workspace ws-b");
+    // A frame of a connection that is no longer known counts as none: the frame that is active, when there is one.
+    expect(shape(entry("eval", { code: "1" }, { connectionFrameId: "gone" })).owner).toBe("frame B in ws-b");
+    expect(shape(entry("eval", { code: "1" }, { connectionFrameId: "gone", activeFrameId: null })).owner).toBe("workspace ws-b");
   });
 
   test("CC3: a request that names another workspace than the one of its frame is owned by that workspace, with no frame", () => {
@@ -165,14 +184,16 @@ describe("T1: the owner of a request", () => {
 
 // ── T1: one owner for each of the 25 methods, over five shapes of request ──
 
-describe("T1: each of the 25 methods has one owner, for five shapes of request", () => {
-  // The five shapes of a request, and the owner each one has, whatever the method.
+describe("T1: each of the 25 methods has one owner, for seven shapes of request", () => {
+  // The seven shapes of a request, and the owner each one has, whatever the method.
   const shapes: [string, Record<string, unknown>, Partial<Facts>, string][] = [
     ["a frame it names", { frameId: "A" }, {}, "frame A in ws-a"],
     ["no frame: the active one", {}, {}, "frame B in ws-b"],
     ["another workspace than the one of its frame", { frameId: "A", workspaceId: "ws-b" }, {}, "workspace ws-b"],
     ["a frame that is not known: the active workspace", { frameId: "not-known" }, {}, "workspace ws-b"],
     ["no frame and none active: the active workspace", {}, { activeFrameId: null }, "workspace ws-b"],
+    ["no frame, the frame of its connection before the active one", {}, { connectionFrameId: "A" }, "frame A in ws-a"],
+    ["a frame named and not known, though the connection made one", { frameId: "not-known" }, { connectionFrameId: "A" }, "workspace ws-b"],
   ];
 
   for (const [label, params, facts, owner] of shapes) {
@@ -241,24 +262,22 @@ describe("T1: the handlers of today and the workspace a request names (until ste
     const target = { frameId, workspaceId: named };
 
     try {
-      await editing.open({ filepath: file, ...target });
-      await editing.eval({ code: "(+ 1 2)", ...target });
-      await editing.insert({ text: "a", ...target });
-      await editing.command({ command: "list-buffers", ...target });
-      await editing.keypress({ key: "Escape", ...target });
-      // One activation for each of the five.
-      expect(activated.filter((id) => id === named)).toEqual([named, named, named, named, named]);
-
+    // Each handler by itself: what it activates with the request, and whether
+    // the workspace that was active is back after it. One count for all seven
+    // would let one handler activate twice and another never.
+    const each = async (method: string, run: () => Promise<unknown>, activations: number): Promise<void> => {
       activated.length = 0;
-      await editing["save-file"]({ filename: file, ...target });
-      await editing.query({ query: "buffers", ...target });
-      // TODAY: neither of the two activates the workspace the request names. The
-      // owner the function gives such a request is that workspace (part 3.4 of
-      // the design), so the two disagree until the load of the scheduler (step 2)
-      // makes the workspace of the owner active for every method of its class.
-      expect(activated).toEqual([]);
-      // After each of the five the workspace that was active is back.
-      expect((server as unknown as { activeWorkspaceId: string }).activeWorkspaceId).toBe("default");
+      await run();
+      expect([method, activated.filter((id) => id === named)]).toEqual([method, Array.from({ length: activations }, () => named)]);
+      expect([method, (server as unknown as { activeWorkspaceId: string }).activeWorkspaceId]).toEqual([method, "default"]);
+    };
+    await each("open", () => editing.open({ filepath: file, ...target }), 1);
+    await each("eval", () => editing.eval({ code: "(+ 1 2)", ...target }), 1);
+    await each("insert", () => editing.insert({ text: "a", ...target }), 1);
+    await each("command", () => editing.command({ command: "list-buffers", ...target }), 1);
+    await each("keypress", () => editing.keypress({ key: "Escape", ...target }), 1);
+    await each("save-file", () => editing["save-file"]({ filename: file, ...target }), 0);
+    await each("query", () => editing.query({ query: "buffers", ...target }), 0);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
@@ -352,7 +371,7 @@ describe("T1: the handshake and the cleanup", () => {
 // ── CC6: the scope ────────────────────────────────────────────────────────
 
 describe("T1: the evaluation scope", () => {
-  test("CC6: the scope carries the origin rpc and the name of the method, also after an await", async () => {
+  test("CC6 (a pin: its run passes before the change; the type check below is the proof): the scope keeps the origin and the method it is given, also after an await", async () => {
     const scope = { origin: "rpc" as const, method: "open", owner: "A" };
     const seen: unknown[] = [];
     await runInScope(scope, async () => {
