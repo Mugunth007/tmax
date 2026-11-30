@@ -27,7 +27,7 @@ import { runHeavyBench } from "./micro-heavy.ts";
 import { runKeymodesBench } from "./micro-keymodes.ts";
 import { runDeepRecursionBench, runTailLoopBench } from "./micro-memory.ts";
 import { runSyncAsyncBench } from "./micro-syncasync.ts";
-import { runSuiteOnce, sampleSuite } from "./suite-time.ts";
+import { runSuiteOnce, sampleSuite, suiteIdentity } from "./suite-time.ts";
 import {
   DEFAULT_MEASURED_RUNS,
   DEFAULT_WARMUP_RUNS,
@@ -44,7 +44,7 @@ import {
   type BenchRow,
   type SampleOptions,
 } from "./results.ts";
-import { compareRecords, countVerdicts, formatCheck, isFailure, isUnjudged, type CheckRow } from "./check.ts";
+import { checkSuiteBaseline, compareRecords, countVerdicts, formatCheck, isFailure, isUnjudged, type CheckRow } from "./check.ts";
 
 /** What one benchmark returns to `record`. */
 export interface Recorded {
@@ -358,3 +358,28 @@ export function checkAll(dir: string = RESULTS_DIR): CheckOutcome {
 function baselineName(path: string | undefined): string {
   return path ? path.split("/").pop() ?? path : "none";
 }
+
+/**
+ * #408 — the suite-time baseline under `dir`, held against the suite whose identity is
+ * `tests` (`bench check` asks this on demand; the unit suite does not). The suite's
+ * identity is a digest of the test files, so a branch that added or changed one test
+ * file is another suite: there the baseline is said to be not the same work, and a
+ * new suite-time baseline is to be recorded.
+ * @returns The lines to print, and how many of them are failures (exit code 1)
+ */
+export function checkSuiteBaselineOf(dir: string = RESULTS_DIR, tests: string = suiteIdentity()): { lines: string[]; failed: number } {
+  const entry = listResultFiles(dir).find((e) => e.benchmark === "suite-time");
+  const baselineFile = entry && resolveRecords(entry).baseline;
+  if (!baselineFile) {
+    return { lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."], failed: 0 };
+  }
+  const { problems, verdict } = checkSuiteBaseline(readRecord(baselineFile), tests);
+  return {
+    lines: [
+      ...problems.map((problem) => `suite-time baseline: FAIL — ${problem}`),
+      `suite-time baseline: a later record of the same suite, with the sampling rule followed, is ${verdict}`,
+    ],
+    failed: problems.length,
+  };
+}
+

@@ -59,7 +59,7 @@ import { checkFrame } from "../../bench/micro-render.ts";
 import { checkStartedEditor } from "../../bench/micro-startup.ts";
 import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "../../bench/completion-helpers.ts";
 import { liveSocketFolders, requirePrivateSocket, resolvedPath, socketProblem } from "../../bench/private-env.ts";
-import { checkAll, debuggerStateOf, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
+import { checkAll, checkSuiteBaselineOf, debuggerStateOf, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
 import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
@@ -68,6 +68,7 @@ import {
   isFailure,
   isUnjudged,
   LIMITS,
+  checkSuiteBaseline,
   sampleProblems,
   TAIL_LOOP_GROWTH_LIMIT_BYTES,
   type CheckRow,
@@ -783,27 +784,81 @@ describe("RFC-044 M6 — two suite records are the same work only with the same 
     expect(compareRecords({ ...newest, rows: [noCount] }, base)[0]!.reason).toContain("no operation count in the newest");
   });
 
-  test("the baseline of the order (one run, 4,665 tests) is TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
-    const entry = listResultFiles(RESULTS_DIR).find((e) => e.benchmark === "suite-time");
-    const baselineFile = entry && resolveRecords(entry).baseline;
-    if (!baselineFile) return; // no suite-time baseline in this checkout
-    const baseline = readRecord(baselineFile);
-    const row = baseline.rows[0]!;
-    expect(baseline.warmupRuns).toBe(0);
-    expect(baseline.measuredRuns).toBe(1);
-    expect(row.metrics[0]!.samples).toHaveLength(1);
-    expect(row.ops).toBe(Number(row.notes?.tests));
-    expect(row.workload).toBe(workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests: suiteIdentity() }));
-    // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
-    const newest = {
-      ...suiteRecord(750_000, NEW),
-      machine: baseline.machine,
-      bunVersion: baseline.bunVersion,
-      rows: [{ ...suiteRecord(750_000, NEW).rows[0]!, workload: row.workload, notes: { ...row.notes } }],
-    };
-    const rows = compareRecords(newest, baseline);
-    expect(rows[0]!.verdict).toBe("TOO FEW SAMPLES");
-    expect(rows[0]!.reason).toBe("RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1");
+  // #408 (the user's decision of 2026-11-30): the row that held the suite-time baseline of this
+  // checkout against the suite's identity — a digest of the test files — moved out of the unit
+  // suite into `bench check`, where the benchmarks run on demand: a branch that adds or changes
+  // one test file could not land green. What stays here is the question itself, asked of a
+  // record and an identity given as ARGUMENTS: nothing below reads this checkout's test files.
+  describe("#408 — the suite-time baseline is held against a suite on demand (bench check), not in the unit suite", () => {
+    const SUITE = "abc123def456";
+    const workloadOf = (tests: string): string => workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
+
+    /** A suite-time baseline as the order took it: no warm-up run, one measured run, one sample. */
+    function takenOnce(tests: string): BenchRecord {
+      const rec = suiteRecord(750_000, BASE);
+      const row = rec.rows[0]!;
+      return {
+        ...rec,
+        warmupRuns: 0,
+        measuredRuns: 1,
+        rows: [{ ...row, workload: workloadOf(tests), metrics: [{ ...row.metrics[0]!, samples: [750_000] }] }],
+      };
+    }
+
+    test("taken once, for the suite it was recorded for: in order — and TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
+      const { problems, verdict } = checkSuiteBaseline(takenOnce(SUITE), SUITE);
+      expect(problems).toEqual([]);
+      expect(verdict).toBe("TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1");
+    });
+
+    test("taken once, held against ANOTHER suite (a test file added or changed): one problem, and it says the work differs and what to do", () => {
+      const { problems } = checkSuiteBaseline(takenOnce(SUITE), "zzz999zzz999");
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("the baseline is not the same work as this suite");
+      expect(problems[0]).toContain(workloadOf("zzz999zzz999"));
+      expect(problems[0]).toContain("record a new suite-time baseline");
+    });
+
+    test("a baseline the order did not take: two warm-up runs, three measured runs, three samples, an operation count that is not the tests run", () => {
+      const rec = takenOnce(SUITE);
+      const row = rec.rows[0]!;
+      const other: BenchRecord = {
+        ...rec,
+        warmupRuns: 2,
+        measuredRuns: 3,
+        rows: [{ ...row, ops: (row.ops ?? 0) + 1, metrics: [{ ...row.metrics[0]!, samples: [1, 2, 3] }] }],
+      };
+      const { problems } = checkSuiteBaseline(other, SUITE);
+      expect(problems).toHaveLength(4);
+      expect(problems[0]).toContain("no warm-up run; this record has 2");
+      expect(problems[1]).toContain("one measured run; this record has 3");
+      expect(problems[2]).toContain("one sample; its first row has 3");
+      expect(problems[3]).toContain("operation count is not the number of tests");
+    });
+
+    test("`bench check` asks it over a results folder, against the identity it is GIVEN: in order for the recorded suite, one failure for another suite", () => {
+      const dir = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-"));
+      try {
+        const rec = takenOnce(SUITE);
+        writeFileSync(join(dir, resultFileName("suite-time", rec.commit, true)), JSON.stringify(rec));
+        const same = checkSuiteBaselineOf(dir, SUITE);
+        expect(same.failed).toBe(0);
+        expect(same.lines).toEqual([
+          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1",
+        ]);
+        const other = checkSuiteBaselineOf(dir, "zzz999zzz999");
+        expect(other.failed).toBe(1);
+        expect(other.lines[0]).toMatch(/^suite-time baseline: FAIL — the baseline is not the same work as this suite: /);
+        expect(other.lines[1]).toBe(same.lines[0]);
+        // No baseline file: nothing to hold the suite against, and no failure.
+        expect(checkSuiteBaselineOf(mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-")), SUITE)).toEqual({
+          lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."],
+          failed: 0,
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });
 

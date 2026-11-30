@@ -201,6 +201,15 @@ exit code of `bench check` says which kind it was:
 Exit code 0 means every limited row passed and nothing was left unjudged.
 The baseline suite-time file has one sample, by the order, so `bench check`
 reports `TOO FEW SAMPLES` for it: one observation cannot carry a 10% limit.
+
+`bench check` also holds that baseline against the suite of the checkout it
+runs in (#408, the user's decision of 2026-11-30): the suite's identity is a
+digest of the test files, so on a branch that added or changed one test file
+the baseline is another suite's. There `bench check` says so under
+`suite-time baseline: FAIL — …` and exits 1: record a new suite-time
+baseline (`bun run bench record --baseline suite-time`) on that branch. This
+question is asked here, where the benchmarks run on demand, and not in the
+unit suite — no branch that adds a test could land green otherwise.
 Rows that the baseline has and the newest result lacks are printed too.
 
 **Load is recorded, and it is not nothing.** When either record of a

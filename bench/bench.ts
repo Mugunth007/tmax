@@ -23,11 +23,16 @@
  *                             NOT written: for checking a result by hand
  *   bench check            → RFC-044 §7: compare the newest result of each
  *                             benchmark with its baseline; print the table
- *                             with the limit and PASS or FAIL per row
+ *                             with the limit and PASS or FAIL per row. Also
+ *                             holds the suite-time baseline against the suite
+ *                             of this checkout (#408): a branch that added or
+ *                             changed a test file is another suite, and needs
+ *                             a new suite-time baseline.
  *   bench --help           → usage to stdout, exit 0
  *
  * Exits non-zero if any row fails its floor assertion (the microbenchmarks),
- * if any row breaks a limit of RFC-044 §7 (`check`), or if usage is invalid.
+ * if any row breaks a limit of RFC-044 §7 (`check`), if the suite-time baseline
+ * is not in order for the suite of this checkout (`check`, #408), or if usage is invalid.
  */
 
 import { runBufferBench } from "./micro-buffer.ts";
@@ -40,6 +45,7 @@ import { runKeynormBench } from "./micro-keynorm.ts";
 import { formatResults, summarize, type BenchResult, type BenchSize } from "./output.ts";
 import {
   checkAll,
+  checkSuiteBaselineOf,
   isRecordable,
   measureOne,
   parseRunArgs,
@@ -78,7 +84,9 @@ function usage(): string {
     "                               one result file per benchmark under bench/results/",
     "                               (--baseline: the files later runs compare to)",
     "  bench measure [name ...]     the same run as record, printed and NOT written",
-    "  bench check                  RFC-044 §7: newest result vs baseline, limit per row",
+    "  bench check                  RFC-044 §7: newest result vs baseline, limit per row;",
+    "                               also holds the suite-time baseline against the suite of this",
+    "                               checkout (#408): other test files = another suite = a new baseline",
     "  names for record: " + RECORDABLE.map((r) => r.name).join(" | "),
     "  bench --help                 print this message and exit 0",
   ].join("\n");
@@ -135,12 +143,22 @@ async function run(argv: readonly string[], command: RecordCommand): Promise<num
   return 0;
 }
 
-/** `bench check`. 0: every limited row passes. 1: a limit is broken or a limited workload does not run. 2: something cannot be judged. */
+/**
+ * `bench check`. 0: every limited row passes. 1: a limit is broken, a limited workload does
+ * not run, or the suite-time baseline is not in order for the suite of this checkout (#408).
+ * 2: something cannot be judged.
+ */
 function check(): number {
   const { lines, failed, unjudged } = checkAll();
   for (const line of lines) process.stdout.write(line + "\n");
-  if (failed > 0) {
-    process.stdout.write(`\nbench check: ${failed} row(s) fail a limit of RFC-044 §7 or did not run.\n`);
+  // #408: the suite-time baseline against the suite of THIS checkout. Asked here, where the
+  // benchmarks run on demand, and not in the unit suite: a branch that adds or changes a test
+  // file is another suite, and no such branch could land green if the unit suite asked this.
+  const suiteBaseline = checkSuiteBaselineOf();
+  for (const line of suiteBaseline.lines) process.stdout.write(`\n${line}\n`);
+  const allFailed = failed + suiteBaseline.failed;
+  if (allFailed > 0) {
+    process.stdout.write(`\nbench check: ${allFailed} row(s) fail a limit of RFC-044 §7, did not run, or the suite-time baseline is not in order for this checkout (#408).\n`);
     return 1;
   }
   if (unjudged > 0) {

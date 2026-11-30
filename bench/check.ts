@@ -10,7 +10,7 @@
  * NOT RUN) instead of passing. Nothing is judged on no evidence.
  */
 
-import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
+import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, workloadId, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
 
 /**
  * A limit of RFC-044 §7.
@@ -407,3 +407,57 @@ export function isFailure(v: Verdict): boolean {
 export function isUnjudged(v: Verdict): boolean {
   return v === "NO BASELINE" || v === "TOO FEW SAMPLES" || v === "NOT COMPARABLE";
 }
+
+/** What {@link checkSuiteBaseline} says about the suite-time baseline of a checkout (#408). */
+export interface SuiteBaselineCheck {
+  /** Why the record is not in order for the suite it is held against; empty when it is. */
+  readonly problems: string[];
+  /** What a later record of the same suite, with the sampling rule followed, is against it. */
+  readonly verdict: string;
+}
+
+/**
+ * #408 — the suite-time baseline record against the suite it is held against.
+ *
+ * RFC-044's order took that baseline once (no warm-up run, one measured run), and §6
+ * asks for at least 3 warm-up runs and 5 measured runs in a later record: so the
+ * baseline can only ever be judged TOO FEW SAMPLES — it cannot show a regression.
+ * Two records are the same work only when the suite has the same identity, a digest
+ * of the test files (`suiteIdentity`). So on a branch that adds or changes one test
+ * file the baseline is another suite's: right for a benchmark, wrong for a unit
+ * test — no such branch could land green. The question is asked here, where the
+ * benchmarks run on demand (`bench check`), and not in the unit suite.
+ *
+ * @param baseline - The suite-time baseline record
+ * @param tests - The identity of the suite to hold it against
+ * @returns The problems of the record, and the verdict of a matching record with enough samples
+ */
+export function checkSuiteBaseline(baseline: BenchRecord, tests: string): SuiteBaselineCheck {
+  const problems: string[] = [];
+  const row = baseline.rows[0];
+  if (baseline.warmupRuns !== 0) problems.push(`the order took the baseline with no warm-up run; this record has ${baseline.warmupRuns}`);
+  if (baseline.measuredRuns !== 1) problems.push(`the order took the baseline with one measured run; this record has ${baseline.measuredRuns}`);
+  const samples = row?.metrics[0]?.samples.length ?? 0;
+  if (samples !== 1) problems.push(`the order took the baseline with one sample; its first row has ${samples}`);
+  if (!row || row.ops !== Number(row.notes?.tests)) problems.push("the row's operation count is not the number of tests the suite ran (its notes)");
+  const expected = workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
+  if (!row || row.workload !== expected) {
+    problems.push(
+      `the baseline is not the same work as this suite: its workload is ${row?.workload ?? "none"} and this suite's is ${expected} `
+      + "— the test files changed since the record; record a new suite-time baseline (bun run bench record --baseline suite-time)",
+    );
+  }
+  if (!row || row.metrics.length === 0) return { problems, verdict: "no row to compare" };
+  // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
+  const metric = row.metrics[0]!;
+  const newest: BenchRecord = {
+    ...baseline,
+    commit: `${baseline.commit}-later`,
+    warmupRuns: DEFAULT_WARMUP_RUNS,
+    measuredRuns: DEFAULT_MEASURED_RUNS,
+    rows: [{ ...row, metrics: [{ ...metric, samples: [metric.median, metric.median, metric.median, metric.median, metric.median] }] }],
+  };
+  const compared = compareRecords(newest, baseline)[0];
+  return { problems, verdict: compared ? `${compared.verdict}: ${compared.reason}` : "no row to compare" };
+}
+
