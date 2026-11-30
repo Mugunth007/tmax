@@ -410,54 +410,76 @@ export function isUnjudged(v: Verdict): boolean {
 
 /** What {@link checkSuiteBaseline} says about the suite-time baseline of a checkout (#408). */
 export interface SuiteBaselineCheck {
-  /** Why the record is not in order for the suite it is held against; empty when it is. */
+  /** Why the record is not a baseline the recorder could have written for this suite; empty when it is. */
   readonly problems: string[];
-  /** What a later record of the same suite, with the sampling rule followed, is against it. */
-  readonly verdict: string;
+  /** Whether the record is the same work as the suite it was held against. */
+  readonly sameWork: boolean;
+  /** What a later record of the same suite, with the sampling rule followed, is against a record in order; null otherwise. */
+  readonly verdict: string | null;
 }
 
 /**
  * #408 — the suite-time baseline record against the suite it is held against.
  *
- * RFC-044's order took that baseline once (no warm-up run, one measured run), and §6
- * asks for at least 3 warm-up runs and 5 measured runs in a later record: so the
- * baseline can only ever be judged TOO FEW SAMPLES — it cannot show a regression.
+ * The check accepts every record the recorder can write for the suite and refuses
+ * every other: the recorder takes the suite once (no warm-up run, one measured run
+ * — the order's baseline) or under the sampling rule of RFC-044 §6 (at least 3
+ * warm-up runs and at least 5 measured runs), each count given alone or both; a
+ * row's samples are its measured runs, and its operation count is the number of
+ * tests the suite ran. The order's baseline can only ever be judged TOO FEW
+ * SAMPLES; a baseline recorded under §6 is judged.
+ *
  * Two records are the same work only when the suite has the same identity, a digest
  * of the test files (`suiteIdentity`). So on a branch that adds or changes one test
  * file the baseline is another suite's: right for a benchmark, wrong for a unit
  * test — no such branch could land green. The question is asked here, where the
- * benchmarks run on demand (`bench check`), and not in the unit suite.
+ * benchmarks run on demand (`bench check`), and not in the unit suite. A record
+ * that is not in order, or another suite's, is not compared: nothing is said about
+ * what a later record would be against it.
  *
  * @param baseline - The suite-time baseline record
  * @param tests - The identity of the suite to hold it against
- * @returns The problems of the record, and the verdict of a matching record with enough samples
+ * @returns The problems of the record, whether it is this suite's work, and the verdict of a matching record with enough samples when it is in order
  */
 export function checkSuiteBaseline(baseline: BenchRecord, tests: string): SuiteBaselineCheck {
   const problems: string[] = [];
+  const countProblem = (what: "warm-up" | "measured", count: number, single: number, least: number): void => {
+    if (!Number.isInteger(count) || (count !== single && count < least)) {
+      problems.push(`the recorder takes ${single} or at least ${least} ${what} runs for the suite; this record has ${count}`);
+    }
+  };
+  countProblem("warm-up", baseline.warmupRuns, 0, DEFAULT_WARMUP_RUNS);
+  countProblem("measured", baseline.measuredRuns, 1, DEFAULT_MEASURED_RUNS);
   const row = baseline.rows[0];
-  if (baseline.warmupRuns !== 0) problems.push(`the order took the baseline with no warm-up run; this record has ${baseline.warmupRuns}`);
-  if (baseline.measuredRuns !== 1) problems.push(`the order took the baseline with one measured run; this record has ${baseline.measuredRuns}`);
-  const samples = row?.metrics[0]?.samples.length ?? 0;
-  if (samples !== 1) problems.push(`the order took the baseline with one sample; its first row has ${samples}`);
-  if (!row || row.ops !== Number(row.notes?.tests)) problems.push("the row's operation count is not the number of tests the suite ran (its notes)");
+  if (!row) {
+    problems.push("the record has no row");
+  } else {
+    if (!row.ran) problems.push(`the row did not run${row.error ? `: ${row.error}` : ""}`);
+    for (const problem of sampleProblems(baseline, row)) problems.push(problem);
+    if (row.ops !== Number(row.notes?.tests)) {
+      problems.push("the row's operation count is not the number of tests the suite ran (its notes)");
+    }
+  }
   const expected = workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
-  if (!row || row.workload !== expected) {
+  const sameWork = row !== undefined && row.workload === expected;
+  if (!sameWork) {
     problems.push(
-      `the baseline is not the same work as this suite: its workload is ${row?.workload ?? "none"} and this suite's is ${expected} `
-      + "— the test files changed since the record; record a new suite-time baseline (bun run bench record --baseline suite-time)",
+      "the baseline is not the same work as this suite: its workload is " + (row?.workload ?? "none") + " and this suite's is " + expected
+      + " — the test files changed since the record; record a new suite-time baseline (bun run bench record --baseline suite-time, "
+      + "which takes the suite once: no warm-up run and one measured run, as the order did)",
     );
   }
-  if (!row || row.metrics.length === 0) return { problems, verdict: "no row to compare" };
+  if (problems.length > 0 || !row || row.metrics.length === 0) return { problems, sameWork, verdict: null };
   // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
   const metric = row.metrics[0]!;
+  const measured = Math.max(baseline.measuredRuns, DEFAULT_MEASURED_RUNS);
   const newest: BenchRecord = {
     ...baseline,
-    commit: `${baseline.commit}-later`,
-    warmupRuns: DEFAULT_WARMUP_RUNS,
-    measuredRuns: DEFAULT_MEASURED_RUNS,
-    rows: [{ ...row, metrics: [{ ...metric, samples: [metric.median, metric.median, metric.median, metric.median, metric.median] }] }],
+    commit: baseline.commit + "-later",
+    warmupRuns: Math.max(baseline.warmupRuns, DEFAULT_WARMUP_RUNS),
+    measuredRuns: measured,
+    rows: [{ ...row, metrics: [{ ...metric, samples: Array.from({ length: measured }, () => metric.median) }] }],
   };
   const compared = compareRecords(newest, baseline)[0];
-  return { problems, verdict: compared ? `${compared.verdict}: ${compared.reason}` : "no row to compare" };
+  return { problems: [], sameWork: true, verdict: compared ? compared.verdict + ": " + compared.reason : "no row to compare" };
 }
-

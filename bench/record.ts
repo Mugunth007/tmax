@@ -364,7 +364,8 @@ function baselineName(path: string | undefined): string {
  * `tests` (`bench check` asks this on demand; the unit suite does not). The suite's
  * identity is a digest of the test files, so a branch that added or changed one test
  * file is another suite: there the baseline is said to be not the same work, and a
- * new suite-time baseline is to be recorded.
+ * new suite-time baseline is to be recorded. A record that is not in order, or
+ * another suite's, is not compared.
  * @returns The lines to print, and how many of them are failures (exit code 1)
  */
 export function checkSuiteBaselineOf(dir: string = RESULTS_DIR, tests: string = suiteIdentity()): { lines: string[]; failed: number } {
@@ -373,13 +374,11 @@ export function checkSuiteBaselineOf(dir: string = RESULTS_DIR, tests: string = 
   if (!baselineFile) {
     return { lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."], failed: 0 };
   }
-  const { problems, verdict } = checkSuiteBaseline(readRecord(baselineFile), tests);
-  return {
-    lines: [
-      ...problems.map((problem) => `suite-time baseline: FAIL — ${problem}`),
-      `suite-time baseline: a later record of the same suite, with the sampling rule followed, is ${verdict}`,
-    ],
-    failed: problems.length,
-  };
+  const { problems, sameWork, verdict } = checkSuiteBaseline(readRecord(baselineFile), tests);
+  const said = verdict
+    ? "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + verdict
+    : sameWork
+      ? "suite-time baseline: not compared — the record is not in order."
+      : "suite-time baseline: not compared with this suite — the baseline is another suite's.";
+  return { lines: [...problems.map((problem) => "suite-time baseline: FAIL — " + problem), said], failed: problems.length };
 }
-

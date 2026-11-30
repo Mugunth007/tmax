@@ -206,10 +206,15 @@ reports `TOO FEW SAMPLES` for it: one observation cannot carry a 10% limit.
 runs in (#408, the user's decision of 2026-11-30): the suite's identity is a
 digest of the test files, so on a branch that added or changed one test file
 the baseline is another suite's. There `bench check` says so under
-`suite-time baseline: FAIL — …` and exits 1: record a new suite-time
-baseline (`bun run bench record --baseline suite-time`) on that branch. This
-question is asked here, where the benchmarks run on demand, and not in the
-unit suite — no branch that adds a test could land green otherwise.
+`suite-time baseline: FAIL — …`, does not compare it, and exits 1: record a
+new suite-time baseline (`bun run bench record --baseline suite-time`, which
+takes the suite once) on that branch. A baseline is in order when the
+recorder could have written it: the suite taken once (the order's baseline),
+or recorded under the sampling rule of §6 — three warm-up runs and five
+measured runs, or more, each count given alone. The order's baseline can only
+be `TOO FEW SAMPLES` against a later record; one recorded under §6 is judged.
+This question is asked here, where the benchmarks run on demand, and not in
+the unit suite — no branch that adds a test could land green otherwise.
 Rows that the baseline has and the newest result lacks are printed too.
 
 **Load is recorded, and it is not nothing.** When either record of a

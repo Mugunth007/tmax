@@ -791,70 +791,133 @@ describe("RFC-044 M6 — two suite records are the same work only with the same 
   // record and an identity given as ARGUMENTS: nothing below reads this checkout's test files.
   describe("#408 — the suite-time baseline is held against a suite on demand (bench check), not in the unit suite", () => {
     const SUITE = "abc123def456";
+    const OTHER = "zzz999zzz999";
+    const FEW = "TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1";
     const workloadOf = (tests: string): string => workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
 
-    /** A suite-time baseline as the order took it: no warm-up run, one measured run, one sample. */
-    function takenOnce(tests: string): BenchRecord {
+    /** A suite-time baseline the recorder could have written for a suite: the given counts and as many samples. */
+    function suiteBaseline(warmup: number, measured: number, tests: string = SUITE, samples = measured): BenchRecord {
       const rec = suiteRecord(750_000, BASE);
       const row = rec.rows[0]!;
       return {
         ...rec,
-        warmupRuns: 0,
-        measuredRuns: 1,
-        rows: [{ ...row, workload: workloadOf(tests), metrics: [{ ...row.metrics[0]!, samples: [750_000] }] }],
+        warmupRuns: warmup,
+        measuredRuns: measured,
+        rows: [{ ...row, workload: workloadOf(tests), metrics: [{ ...row.metrics[0]!, samples: Array.from({ length: samples }, () => 750_000) }] }],
       };
     }
+    /** The order's baseline: the suite taken once. */
+    const takenOnce = (): BenchRecord => suiteBaseline(0, 1);
 
-    test("taken once, for the suite it was recorded for: in order — and TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
-      const { problems, verdict } = checkSuiteBaseline(takenOnce(SUITE), SUITE);
+    test("the order's baseline (taken once) is in order — and TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
+      const { problems, sameWork, verdict } = checkSuiteBaseline(takenOnce(), SUITE);
       expect(problems).toEqual([]);
-      expect(verdict).toBe("TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1");
+      expect(sameWork).toBe(true);
+      expect(verdict).toBe(FEW);
     });
 
-    test("taken once, held against ANOTHER suite (a test file added or changed): one problem, and it says the work differs and what to do", () => {
-      const { problems } = checkSuiteBaseline(takenOnce(SUITE), "zzz999zzz999");
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toContain("the baseline is not the same work as this suite");
-      expect(problems[0]).toContain(workloadOf("zzz999zzz999"));
-      expect(problems[0]).toContain("record a new suite-time baseline");
+    test("a baseline recorded under the sampling rule of RFC-044 §6 is in order — and a matching later record is judged: PASS for the same time", () => {
+      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(3, 5), SUITE);
+      expect(problems).toEqual([]);
+      expect(verdict).toMatch(/^PASS/);
     });
 
-    test("a baseline the order did not take: two warm-up runs, three measured runs, three samples, an operation count that is not the tests run", () => {
-      const rec = takenOnce(SUITE);
+    test("raised counts (4 and 6) are in order — and judged: PASS", () => {
+      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(4, 6), SUITE);
+      expect(problems).toEqual([]);
+      expect(verdict).toMatch(/^PASS/);
+    });
+
+    test("either count may be given alone, as the recorder writes it: 3 and 1, 0 and 5 — in order, and TOO FEW SAMPLES", () => {
+      for (const counts of [[3, 1], [0, 5]] as const) {
+        const { problems, verdict } = checkSuiteBaseline(suiteBaseline(counts[0], counts[1]), SUITE);
+        expect(problems, counts.join(" and ")).toEqual([]);
+        expect(verdict, counts.join(" and ")).toMatch(/^TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs/);
+      }
+    });
+
+    test("counts between the order's and the rule's (2 and 4) are named, both — and nothing is compared", () => {
+      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(2, 4), SUITE);
+      expect(problems).toEqual([
+        "the recorder takes 0 or at least 3 warm-up runs for the suite; this record has 2",
+        "the recorder takes 1 or at least 5 measured runs for the suite; this record has 4",
+      ]);
+      expect(verdict).toBeNull();
+    });
+
+    test("samples that are not the measured runs (4 for 5) are named — and nothing is compared", () => {
+      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(3, 5, SUITE, 4), SUITE);
+      expect(problems).toEqual(['row "unit-suite", wall_ms: 4 samples, the record says 5 measured runs']);
+      expect(verdict).toBeNull();
+    });
+
+    test("an operation count that is not the tests run is named — also when the note is missing — and nothing is compared", () => {
+      const rec = takenOnce();
       const row = rec.rows[0]!;
-      const other: BenchRecord = {
-        ...rec,
-        warmupRuns: 2,
-        measuredRuns: 3,
-        rows: [{ ...row, ops: (row.ops ?? 0) + 1, metrics: [{ ...row.metrics[0]!, samples: [1, 2, 3] }] }],
-      };
-      const { problems } = checkSuiteBaseline(other, SUITE);
-      expect(problems).toHaveLength(4);
-      expect(problems[0]).toContain("no warm-up run; this record has 2");
-      expect(problems[1]).toContain("one measured run; this record has 3");
-      expect(problems[2]).toContain("one sample; its first row has 3");
-      expect(problems[3]).toContain("operation count is not the number of tests");
+      const otherOps: BenchRecord = { ...rec, rows: [{ ...row, ops: (row.ops ?? 0) + 1 }] };
+      expect(checkSuiteBaseline(otherOps, SUITE).problems).toEqual([
+        "the row's operation count is not the number of tests the suite ran (its notes)",
+      ]);
+      expect(checkSuiteBaseline(otherOps, SUITE).verdict).toBeNull();
+      const { tests: _tests, ...notes } = row.notes ?? {};
+      const noTestCount: BenchRecord = { ...rec, rows: [{ ...row, notes }] };
+      expect(checkSuiteBaseline(noTestCount, SUITE).problems).toEqual([
+        "the row's operation count is not the number of tests the suite ran (its notes)",
+      ]);
     });
 
-    test("`bench check` asks it over a results folder, against the identity it is GIVEN: in order for the recorded suite, one failure for another suite", () => {
+    test("a row that did not run is named — and nothing is compared", () => {
+      const rec = takenOnce();
+      const notRun: BenchRecord = { ...rec, rows: [{ ...rec.rows[0]!, ran: false, error: "the suite did not start" }] };
+      const { problems, verdict } = checkSuiteBaseline(notRun, SUITE);
+      expect(problems).toEqual(["the row did not run: the suite did not start"]);
+      expect(verdict).toBeNull();
+    });
+
+    test("another suite (a test file added or changed): one problem, it names the recorder's command, and nothing is compared", () => {
+      const { problems, sameWork, verdict } = checkSuiteBaseline(takenOnce(), OTHER);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^the baseline is not the same work as this suite: its workload is suite-time:v1:[0-9a-f]{12} and this suite's is suite-time:v1:[0-9a-f]{12} — the test files changed since the record; record a new suite-time baseline \(bun run bench record --baseline suite-time, which takes the suite once: no warm-up run and one measured run, as the order did\)$/);
+      expect(sameWork).toBe(false);
+      expect(verdict).toBeNull();
+    });
+
+    test("`bench check` asks it over a results folder, against the identity it is GIVEN", () => {
       const dir = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-"));
-      try {
-        const rec = takenOnce(SUITE);
+      const say = (rec: BenchRecord, tests: string = SUITE): string[] => {
         writeFileSync(join(dir, resultFileName("suite-time", rec.commit, true)), JSON.stringify(rec));
-        const same = checkSuiteBaselineOf(dir, SUITE);
-        expect(same.failed).toBe(0);
-        expect(same.lines).toEqual([
-          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1",
+        const said = checkSuiteBaselineOf(dir, tests);
+        rmSync(join(dir, resultFileName("suite-time", rec.commit, true)));
+        return [...(said.failed > 0 ? ["failed: " + said.failed] : []), ...said.lines];
+      };
+      try {
+        // The order's baseline for the recorded suite: in order, and TOO FEW SAMPLES.
+        expect(say(takenOnce())).toEqual([
+          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + FEW,
         ]);
-        const other = checkSuiteBaselineOf(dir, "zzz999zzz999");
-        expect(other.failed).toBe(1);
-        expect(other.lines[0]).toMatch(/^suite-time baseline: FAIL — the baseline is not the same work as this suite: /);
-        expect(other.lines[1]).toBe(same.lines[0]);
+        // A baseline under the sampling rule: in order, and judged.
+        expect(say(suiteBaseline(3, 5))).toEqual([
+          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + checkSuiteBaseline(suiteBaseline(3, 5), SUITE).verdict,
+        ]);
+        // The same record against another suite: one failure, and not compared.
+        const other = say(takenOnce(), OTHER);
+        expect(other[0]).toBe("failed: 1");
+        expect(other[1]).toMatch(/^suite-time baseline: FAIL — the baseline is not the same work as this suite: /);
+        expect(other[2]).toBe("suite-time baseline: not compared with this suite — the baseline is another suite's.");
+        // A record the recorder could not have written: not compared.
+        const between = say(suiteBaseline(2, 4));
+        expect(between[0]).toBe("failed: 2");
+        expect(between.at(-1)).toBe("suite-time baseline: not compared — the record is not in order.");
         // No baseline file: nothing to hold the suite against, and no failure.
-        expect(checkSuiteBaselineOf(mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-")), SUITE)).toEqual({
-          lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."],
-          failed: 0,
-        });
+        const empty = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-"));
+        try {
+          expect(checkSuiteBaselineOf(empty, SUITE)).toEqual({
+            lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."],
+            failed: 0,
+          });
+        } finally {
+          rmSync(empty, { recursive: true, force: true });
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

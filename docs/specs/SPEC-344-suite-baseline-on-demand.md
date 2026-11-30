@@ -41,10 +41,26 @@ THE UNIT SUITE and lives with the benchmarks, which run on demand.
 - [ ] With the recorded suite's identity the baseline is in order, and
       a matching record with enough samples is `TOO FEW SAMPLES` against
       it — as the old row held.
-- [ ] A baseline the order did not take (other counts, another
-      operation count) is named, one problem each.
+- [ ] The check accepts every record the recorder can write for the suite
+      — the order's (no warm-up run, one measured run), one under the
+      sampling rule of RFC-044 §6, one with raised counts, each count
+      given alone — and names every other (a count between, samples that
+      are not the measured runs, an operation count that is not the tests
+      run, a row that did not run). A record that is not in order, or
+      another suite's, is not compared.
 - [ ] Seen to fail first: on main with one test file changed, the unit
       file is red on the old row.
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).
+
+## How the criteria changed (round 2)
+
+The fifth criterion first said "a baseline the order did not take (other
+counts, another operation count) is named", carrying the exact counts of
+the old row. The coach of round 1 showed that this would refuse a baseline
+the recorder writes under RFC-044 §6 (three warm-up runs, five measured
+runs): the recorder, not the old row, says which records are valid. The
+criterion was rewritten to that in round 2. The user's decision (that row
+out of the unit suite, into the benchmarks on demand) is not touched by
+it.

@@ -158,7 +158,7 @@ function check(): number {
   for (const line of suiteBaseline.lines) process.stdout.write(`\n${line}\n`);
   const allFailed = failed + suiteBaseline.failed;
   if (allFailed > 0) {
-    process.stdout.write(`\nbench check: ${allFailed} row(s) fail a limit of RFC-044 §7, did not run, or the suite-time baseline is not in order for this checkout (#408).\n`);
+    process.stdout.write(`\nbench check: ${failed} row(s) fail a limit of RFC-044 §7 or did not run; ${suiteBaseline.failed} problem(s) with the suite-time baseline against the suite of this checkout (#408).\n`);
     return 1;
   }
   if (unjudged > 0) {
