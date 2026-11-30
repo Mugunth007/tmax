@@ -34,7 +34,10 @@ does not run at once.**
    still denote the folder it denoted (a link left in place while what
    it leads to was replaced is a change), and the destination must
    still be free. Otherwise the command refuses and says why. The
-   source is not asked about again.
+   source is not asked about again. The destination is bound to the
+   place it names when the warning opens: a relative one counts from
+   the working folder of that moment and keeps that meaning while the
+   question is open (round 9).
 5. An answer handler works only for the question that is being
    answered — Enter pressed on the live question. Called by hand, or
    after its question was cancelled or replaced, it refuses and does

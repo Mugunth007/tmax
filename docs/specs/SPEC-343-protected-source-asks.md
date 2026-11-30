@@ -30,7 +30,10 @@ not run at once:
    still denote the folder it denoted (a link left in place while what
    it leads to was replaced is a change), and the destination must
    still be free. Otherwise the command refuses and says why. These
-   are identities, not bytes.
+   are identities, not bytes. The destination is bound to the place it
+   names when the warning opens: a relative one counts from the working
+   folder of that moment and keeps that meaning, whatever the working
+   folder becomes while the question is open (round 9).
 5. An answer handler works only for the question that is being
    answered — Enter pressed on the live question. Called by hand, or
    after its question was cancelled or replaced, it refuses. What the
@@ -97,6 +100,11 @@ The rule holds wherever the two commands are called from: the prompts
       completed to the first entry under it) and none from dired (`/`
       cannot be an entry of a listing). Every cell runs with both
       primitives stubbed and proven, and is red on main.
+- [ ] (Round 9) A relative destination named in one working folder,
+      with the working folder changed while the warning is open: `yes`
+      calls the primitive with the destination of the FIRST folder, for
+      rename and for copy — seen to fail first on the code of round 8.
+
 - [ ] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).

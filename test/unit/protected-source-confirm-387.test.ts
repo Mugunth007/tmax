@@ -1566,3 +1566,44 @@ describe("#387 round 8 — the matrix: each protected folder, each command, each
     });
   }
 });
+
+// ══ ROUND 9 — a relative destination keeps its meaning for the whole confirmation ══
+//
+// The coach of round 8 read the change as a whole and named one class: the destination
+// was kept as given, and a RELATIVE one was checked and used against the working folder
+// at answer time — so a change of working folder while the question was open could turn
+// `yes` into a move to another place than the one named when the warning opened.
+
+describe("#387 round 9 — a relative destination is bound to the working folder of the moment the warning opens", () => {
+  for (const verb of ["rename", "copy"] as const) {
+    const primitive = verb === "rename" ? "file-rename" : "file-copy";
+
+    test(`red first (round 9): ${verb} — the destination "target" named in folder A, the working folder changed to folder B while the warning is open; yes calls ${primitive} with A's target, never B's`, async () => {
+      const was = process.cwd();
+      const folderA = `${root}/folder-a`;
+      const folderB = `${root}/folder-b`;
+      // Both folders are under the private root of this file, and so is the working folder at every moment.
+      expect(folderA.startsWith(`${root}/`) && folderB.startsWith(`${root}/`)).toBe(true);
+      mkdirSync(folderA, { recursive: true });
+      mkdirSync(folderB, { recursive: true });
+      try {
+        process.chdir(folderA);
+        const ed = await createStartedEditor("");
+        executeTlisp(ed, "(require-module editor/commands/file-ops)");
+        const log: Log = [];
+        spyPrimitive(ed, primitive, log);
+        spyPrimitive(ed, verb === "rename" ? "file-copy" : "file-rename", log);
+        executeTlisp(ed, `(funcall "${verb}-file-do" ${JSON.stringify(home)} "target")`);
+        expect(mode(ed)).toBe("mx");
+        expect(prompt(ed)).toContain("target");
+        expect(log).toEqual([]);
+        process.chdir(folderB);
+        feed(ed, "yes");
+        expect(log).toEqual([`${primitive}[${home}, ${folderA}/target]`]);
+      } finally {
+        process.chdir(was);
+      }
+    });
+  }
+});
+

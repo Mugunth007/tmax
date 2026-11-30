@@ -352,6 +352,15 @@ nothing is there or ID was never read."
   (let ((now (file-entry-id path)))
     (and (stringp now) (stringp id) (string= now id))))
 
+(defun file-ops-dest-at-opening (dest)
+  "The destination DEST bound to the place it names NOW (#387, the
+coach of round 8). A relative DEST counts from the process working
+folder of the moment the warning opens — the folder the refusals read it
+in — and stays that place whatever the working folder becomes while the
+question is open: `yes` cannot come to mean another place than the one
+the warning named. The warning shows DEST as given."
+  (funcall "file-expand-path" dest (process-cwd)))
+
 (defun file-ops-ask-protected-source (verb source dest after)
   "Open the warning for a protected SOURCE (#387). AFTER, when given,
 is a function to call once \"yes\" has done its work. It names the folder
@@ -361,7 +370,8 @@ input, cancels (the rule of #372: the question opens EMPTY). Answers the
 outcome \"file-ops-asked\" with what the status line is told meanwhile.
 What \"yes\" may do is kept in the private record of the question: the
 entry named, the folder that entry denotes (the system goes through
-links to find it), and the destination."
+links to find it), and the destination — bound, by
+file-ops-dest-at-opening, to the place it names when the warning opens."
   (file-ops-open-confirm
     (concat "Warning: " source " is " (file-ops-protected-name source)
             ". " (if (string= verb "rename") "Rename" "Copy")
@@ -371,7 +381,7 @@ links to find it), and the destination."
              "file-ops-source" source
              "file-ops-entry" (file-entry-id source)
              "file-ops-denoted" (file-ops-denoted-id source)
-             "file-ops-dest" dest)
+             "file-ops-dest" (file-ops-dest-at-opening dest))
     after)
   (file-ops-answer "file-ops-asked"
       (concat (file-ops-command-name verb) ": waiting for a confirmation")))
