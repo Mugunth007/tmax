@@ -1349,6 +1349,25 @@ describe("#387 round 4 — the authority of an answer ends with its accept call 
     });
   }
 
+  test("guard: the number of a dispatch is handed out once — a second take in the same dispatch gets nothing", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, `(delete-file "${vault}/plain/f.txt")`);
+    const taken: unknown[] = [];
+    // An accept function that takes the number of the dispatch twice, while the dispatch lasts.
+    ed.getInterpreter().defineBuiltin("zz-take-twice", () => {
+      taken.push(
+        (executeTlisp(ed, "(minibuffer-take-answer)") as { value: unknown }).value,
+        (executeTlisp(ed, "(minibuffer-take-answer)") as { value: unknown }).value,
+      );
+      return Either.right({ type: "nil", value: null });
+    });
+    acceptBecomes(ed, "zz-take-twice");
+    executeTlisp(ed, '(minibuffer-dispatch-key "Enter")');
+    expect(taken[0]).toEqual(expect.any(Number));
+    expect(taken[1]).toBeNull();
+    expect(mode(ed)).not.toBe("mx");
+  });
+
   test("guard: rename-file — the question answered with no during the dispatch, then the handler called by hand with yes: nothing, either time", async () => {
     const ed = await createStartedEditor("");
     executeTlisp(ed, "(require-module editor/commands/file-ops)");
