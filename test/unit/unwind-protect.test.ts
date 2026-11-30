@@ -1,17 +1,18 @@
 /**
  * @file unwind-protect.test.ts
  * @description `unwind-protect` — the cleanup form of T-Lisp (RFC-016, tier 3;
- *   ADR-0333; asked for by #387). `(unwind-protect body cleanup...)`: after any
- *   exit of the body the cleanup forms run in order, until all have run or one
- *   throws. ONE precedence rule when more than one thing fails: the body's
- *   throw goes on; else the body's error object is the answer; else the first
- *   failure of a cleanup; else the body's value.
+ *   ADR-0333; asked for by #387).
  *
- *   The nine combinations of a body that returns, answers an error or throws
- *   with a cleanup that returns, answers an error or throws are the matrix
- *   below; each runs through both entry points, `execute()` and
- *   `executeAsync()`. The form is registered `sync-only`: the second entry
- *   point reaches the same evaluation; these rows do not claim that an
+ *   Every row here is a table row: its cells are the setup (the body and the
+ *   cleanups, by their source), the expected answer and the expected trace of
+ *   what ran. ONE runner (`row`) evaluates the form from the setup cells and
+ *   asserts the expectation cells; the title is RENDERED from those same
+ *   cells, so a title cannot claim anything its row does not assert. An error
+ *   is asserted as the same object (`identity`) or by its message (`messageIs`,
+ *   `messageMatches`) — the title says which.
+ *
+ *   The form is registered `sync-only`: the `executeAsync` rows show that the
+ *   second entry point reaches the same evaluation; no row claims that an
  *   asynchronous subform would be awaited.
  */
 import { describe, test, expect } from "bun:test";
@@ -22,7 +23,7 @@ import type { TLispValue, EvalError } from "../../src/tlisp/types.ts";
 type Interpreter = InstanceType<typeof TLispInterpreterImpl>;
 type Result = Either<EvalError, TLispValue>;
 
-/** Three known error objects, told apart by message, details and diagnostic. */
+/** Known error objects, told apart by message, details and diagnostic. */
 const error = (message: string, which: string): EvalError =>
   ({
     type: "EvalError",
@@ -32,152 +33,153 @@ const error = (message: string, which: string): EvalError =>
     diagnostic: { severity: "error", code: `E-${which}`, message },
   }) as unknown as EvalError;
 const BODY = error("the body failed", "body");
-const CLEANUP = error("the cleanup failed", "cleanup");
+const CLEANUP1 = error("the first cleanup failed", "cleanup1");
+const CLEANUP2 = error("the second cleanup failed", "cleanup2");
 /** What `editor-quit` answers: recognised by its exact message (`src/editor/editor.ts`). */
 const QUIT: EvalError = { type: "EvalError", variant: "RuntimeError", message: "EDITOR_QUIT_SIGNAL" } as EvalError;
 
-/** An interpreter with four test primitives and the list the rows record into. */
+/** An interpreter with the test primitives and the list the rows record into. */
 function interpreter(): Interpreter {
   const i = new TLispInterpreterImpl();
   i.defineBuiltin("zz-body-error", () => Either.left(BODY));
-  i.defineBuiltin("zz-cleanup-error", () => Either.left(CLEANUP));
+  i.defineBuiltin("zz-cleanup1-error", () => Either.left(CLEANUP1));
+  i.defineBuiltin("zz-cleanup2-error", () => Either.left(CLEANUP2));
   i.defineBuiltin("zz-quit", () => Either.left(QUIT));
   i.defineBuiltin("zz-throw", () => {
     throw new Error("host failure");
   });
-  i.execute("(defvar zz-order (list)) (defun zz-note (x) (setq zz-order (append zz-order (list x))) nil)");
+  i.execute('(defvar zz-order (list)) (defun zz-note (x) (setq zz-order (append zz-order (list x))) nil) (defun zz-count-down (n) (if (= n 0) 0 (zz-count-down (- n 1))))');
   return i;
 }
 
-/** What the rows recorded, in order. */
-const order = (i: Interpreter): (string | number)[] =>
-  ((i.execute("zz-order") as unknown as { right: { value: { value: string | number }[] } }).right.value).map((v) => v.value);
+/** What the row recorded, in order. */
+const order = (i: Interpreter): unknown[] =>
+  ((i.execute("zz-order") as unknown as { right: { value: { value: unknown }[] } }).right.value).map((v) => v.value);
 
-/** Extract the `.value` from a successful eval; throw the Left message if failed. */
 function val(r: Result): unknown {
   if (Either.isLeft(r)) throw new Error(`eval failed: ${r.left.message}`);
   return (r.right as { value: unknown }).value;
 }
-
-/** The error of a failed eval; throws when the eval succeeded. */
 function leftOf(r: Result): EvalError {
   if (Either.isRight(r)) throw new Error(`expected an error, got ${JSON.stringify(r.right.value)}`);
   return r.left;
 }
 
-/** A T-Lisp form that records X. */
-const note = (x: string | number): string => `(zz-note ${typeof x === "number" ? x : JSON.stringify(x)})`;
+// ── the cells ─────────────────────────────────────────────────────────────
 
-type Body = "returns" | "error" | "throws";
-type Cleanup = "returns" | "error" | "throws";
+/** One form of the setup, with the label the title is rendered from. */
+type Piece = { label: string; form: string };
+const piece = (label: string, form: string): Piece => ({ label, form });
+const notes = (text: string): Piece => piece(`note "${text}"`, `(zz-note "${text}")`);
+/** A piece that records TEXT, then is FORM. */
+const notesThen = (text: string, p: Piece): Piece => piece(`note "${text}", ${p.label}`, `(progn (zz-note "${text}") ${p.form})`);
+const answers = (name: "BODY" | "CLEANUP1" | "CLEANUP2" | "QUIT"): Piece =>
+  ({ BODY: piece("error BODY", "(zz-body-error)"), CLEANUP1: piece("error CLEANUP1", "(zz-cleanup1-error)"), CLEANUP2: piece("error CLEANUP2", "(zz-cleanup2-error)"), QUIT: piece("error QUIT", "(zz-quit)") })[name];
+const returns = (value: number): Piece => piece(`value ${value}`, String(value));
+/** A body that records NOTE, then throws a return-from of VALUE out of the function around the form. */
+const throwsFrom = (value: number): Piece => piece(`return-from zz-f ${value}`, `(return-from zz-f ${value})`);
 
-/** The body of the matrix: each records `body`, then returns 7, answers BODY, or throws a return-from of 9. */
-const bodyForm = (body: Body): string =>
-  body === "returns" ? `(progn ${note("body")} 7)` : body === "error" ? `(progn ${note("body")} (zz-body-error))` : `(progn ${note("body")} (return-from zz-f 9))`;
+/** The expected answer: the label the title is rendered from, and the assertion. */
+type Answer = { label: string; check: (r: Result) => void };
+const value = (n: number): Answer => ({ label: `value ${n}`, check: (r) => expect(val(r)).toBe(n) });
+const identity = (name: string, object: EvalError): Answer => ({ label: `error identity ${name}`, check: (r) => expect(leftOf(r)).toBe(object) });
+const messageIs = (message: string): Answer => ({ label: `error message "${message}"`, check: (r) => expect(leftOf(r).message).toBe(message) });
+const messageMatches = (pattern: RegExp): Answer => ({ label: `error message matches "${pattern.source}"`, check: (r) => expect(leftOf(r).message).toMatch(pattern) });
 
-/** The decisive cleanup of the matrix: each records `cleanup`, then returns, answers CLEANUP, or throws a return-from of 42. */
-const cleanupForm = (cleanup: Cleanup): string =>
-  cleanup === "returns"
-    ? `(progn ${note("cleanup")} nil)`
-    : cleanup === "error"
-      ? `(progn ${note("cleanup")} (zz-cleanup-error))`
-      : `(progn ${note("cleanup")} (return-from zz-f 42))`;
+type Entry = "execute" | "executeAsync";
+const ENTRIES: readonly Entry[] = ["execute", "executeAsync"];
 
-/** What one matrix cell answers: the function's value, or the error object (by identity). */
-type Answer = { value: number } | { error: EvalError };
-
-/** Define `zz-f` around the form and call it, through one entry point. */
-async function callForm(i: Interpreter, src: string, entry: "execute" | "executeAsync"): Promise<Result> {
-  i.execute(`(defun zz-f () ${src})`);
-  return entry === "execute" ? i.execute("(zz-f)") : i.executeAsync("(zz-f)");
-}
-
-function expectAnswer(r: Result, answer: Answer): void {
-  if ("error" in answer) expect(leftOf(r)).toBe(answer.error);
-  else expect(val(r)).toBe(answer.value);
+/**
+ * One row: the form `(unwind-protect BODY CLEANUPS...)` inside the function `zz-f`,
+ * called through ENTRY; the answer and the trace are asserted as the cells say.
+ * The title is these cells, rendered.
+ */
+function row(entry: Entry, body: Piece, cleanups: readonly Piece[], answer: Answer, trace: readonly unknown[]): void {
+  test(`${entry}; body=${body.label}; cleanups=[${cleanups.map((c) => c.label).join(",")}]; answer=${answer.label}; trace=${JSON.stringify(trace)}`, async () => {
+    const i = interpreter();
+    i.execute(`(defun zz-f () (unwind-protect ${body.form} ${cleanups.map((c) => c.form).join(" ")}))`);
+    const r = entry === "execute" ? i.execute("(zz-f)") : await i.executeAsync("(zz-f)");
+    answer.check(r);
+    expect(order(i)).toEqual([...trace]);
+  });
 }
 
 describe("unwind-protect — the matrix: three exits of the body by three exits of the decisive cleanup", () => {
-  const cells: readonly (readonly [Body, Cleanup, Answer, (string | number)[], boolean])[] = [
-    // body, cleanup, the answer, what ran in order, red on 081e7d68 (the code of round 4)
-    ["returns", "returns", { value: 7 }, ["body", "before", "cleanup", "after"], false],
-    ["returns", "error", { error: CLEANUP }, ["body", "before", "cleanup", "after"], false],
-    ["returns", "throws", { value: 42 }, ["body", "before", "cleanup"], false],
-    ["error", "returns", { error: BODY }, ["body", "before", "cleanup", "after"], false],
-    ["error", "error", { error: BODY }, ["body", "before", "cleanup", "after"], false],
-    ["error", "throws", { error: BODY }, ["body", "before", "cleanup"], true],
-    ["throws", "returns", { value: 9 }, ["body", "before", "cleanup", "after"], false],
-    ["throws", "error", { value: 9 }, ["body", "before", "cleanup", "after"], false],
-    ["throws", "throws", { value: 9 }, ["body", "before", "cleanup"], false],
+  const bodies = { returns: returns(7), error: answers("BODY"), throws: throwsFrom(9) };
+  // Each decisive cleanup records "cleanup" first, so the trace shows that it ran.
+  const cleanups = {
+    returns: notes("cleanup"),
+    error: notesThen("cleanup", answers("CLEANUP1")),
+    throws: notesThen("cleanup", throwsFrom(42)),
+  };
+  const cells: readonly (readonly [keyof typeof bodies, keyof typeof cleanups, Answer, readonly unknown[]])[] = [
+    ["returns", "returns", value(7), ["before", "cleanup", "after"]],
+    ["returns", "error", identity("CLEANUP1", CLEANUP1), ["before", "cleanup", "after"]],
+    ["returns", "throws", value(42), ["before", "cleanup"]],
+    ["error", "returns", identity("BODY", BODY), ["before", "cleanup", "after"]],
+    ["error", "error", identity("BODY", BODY), ["before", "cleanup", "after"]],
+    ["error", "throws", identity("BODY", BODY), ["before", "cleanup"]],
+    ["throws", "returns", value(9), ["before", "cleanup", "after"]],
+    ["throws", "error", value(9), ["before", "cleanup", "after"]],
+    ["throws", "throws", value(9), ["before", "cleanup"]],
   ];
-
-  for (const entry of ["execute", "executeAsync"] as const) {
-    for (const [body, cleanup, answer, ran] of cells) {
-      test(`${entry}: the body ${body}, the cleanup ${cleanup} → ${"error" in answer ? "the body's error object" : answer.value}`, async () => {
-        const i = interpreter();
-        const r = await callForm(i, `(unwind-protect ${bodyForm(body)} ${note("before")} ${cleanupForm(cleanup)} ${note("after")})`, entry);
-        expectAnswer(r, answer);
-        // A cleanup that throws stops the cleanups after it: `after` did not run.
-        expect(order(i)).toEqual(ran);
-      });
+  for (const entry of ENTRIES) {
+    for (const [body, cleanup, answer, trace] of cells) {
+      row(entry, bodies[body], [notes("before"), cleanups[cleanup], notes("after")], answer, trace);
     }
   }
 });
 
-describe("unwind-protect — which failure wins when several compete", () => {
-  test("the body succeeded: an earlier cleanup's error wins over a later cleanup's throw", async () => {
-    for (const entry of ["execute", "executeAsync"] as const) {
-      const i = interpreter();
-      const r = await callForm(
-        i,
-        `(unwind-protect 7 (progn ${note("first")} (zz-cleanup-error)) (progn ${note("second")} (return-from zz-f 42)) ${note("after")})`,
-        entry,
-      );
-      expect(leftOf(r)).toBe(CLEANUP);
-      expect(order(i)).toEqual(["first", "second"]);
-    }
-  });
-
-  test("two exceptions, told apart by their value: the body's is the one that goes on", () => {
-    // `return-from` makes a new exception each time. The body's carries 9, the cleanup's 42:
-    // which one leaves the function says which object went on. (The name a return-from carries
-    // is not what decides here: a return-from exits the function whose body holds the form.)
-    const i = interpreter();
-    i.execute("(defun zz-f () (unwind-protect (return-from zz-f 9) (return-from zz-f 42)))");
-    expect(val(i.execute("(zz-f)"))).toBe(9);
-  });
-
-  test("a primitive that fails on the host in the body: the cleanups run and the failure goes on", () => {
-    const i = interpreter();
-    const r = i.execute(`(unwind-protect (zz-throw) ${note("before")} ${note("after")})`);
-    expect(leftOf(r).message).toBe("host failure");
-    expect(order(i)).toEqual(["before", "after"]);
-  });
-
-  test("a primitive that fails on the host in the body, then a cleanup that throws: that same failure is the answer, and the cleanups after the throw did not run", async () => {
-    for (const entry of ["execute", "executeAsync"] as const) {
-      const i = interpreter();
-      const r = await callForm(i, `(unwind-protect (zz-throw) ${note("before")} (progn ${note("cleanup")} (return-from zz-f 42)) ${note("after")})`, entry);
-      expect(leftOf(r).message).toBe("host failure");
-      expect(order(i)).toEqual(["before", "cleanup"]);
-    }
-  });
-
-  test("the editor's quit signal as the body, then a cleanup that throws: the quit signal is the answer — the same object", async () => {
-    for (const entry of ["execute", "executeAsync"] as const) {
-      const i = interpreter();
-      const r = await callForm(i, `(unwind-protect (zz-quit) ${note("before")} (progn ${note("cleanup")} (return-from zz-f 42)))`, entry);
-      expect(leftOf(r)).toBe(QUIT);
-      expect(leftOf(r).message).toBe("EDITOR_QUIT_SIGNAL");
-      expect(order(i)).toEqual(["before", "cleanup"]);
-    }
-  });
+describe("unwind-protect — rows beyond the matrix", () => {
+  for (const entry of ENTRIES) {
+    // Two cleanups answer two different errors: the first one wins, by identity.
+    row(entry, returns(7), [notes("first"), answers("CLEANUP1"), notes("second"), answers("CLEANUP2"), notes("after")], identity("CLEANUP1", CLEANUP1), ["first", "second", "after"]);
+    // The body answers an error and two cleanups answer two others: the body's wins, and both cleanups ran.
+    row(entry, answers("BODY"), [notes("first"), answers("CLEANUP1"), notes("second"), answers("CLEANUP2"), notes("after")], identity("BODY", BODY), ["first", "second", "after"]);
+    // The first cleanup answers an error and a later one throws: the error is the answer; the throw stops what follows it.
+    row(entry, returns(7), [notes("first"), answers("CLEANUP1"), notes("second"), throwsFrom(42), notes("after")], identity("CLEANUP1", CLEANUP1), ["first", "second"]);
+    // The editor's quit signal as the body, a cleanup that throws: the quit signal is the answer, the same object.
+    row(entry, answers("QUIT"), [notes("before"), notes("cleanup"), throwsFrom(42), notes("after")], identity("QUIT", QUIT), ["before", "cleanup"]);
+  }
+  for (const entry of ENTRIES.slice(0, 1)) {
+    // A primitive that fails on the host: its error object is built at the function-call boundary — the message is what a row can assert.
+    row(entry, piece("host throw", "(zz-throw)"), [notes("before"), notes("after")], messageIs("host failure"), ["before", "after"]);
+  }
+  for (const entry of ENTRIES) {
+    row(entry, piece("host throw", "(zz-throw)"), [notes("before"), notes("cleanup"), throwsFrom(42), notes("after")], messageIs("host failure"), ["before", "cleanup"]);
+  }
+  // Nested: the inner body answers an error; each level's cleanup ran, innermost first.
+  row("execute", piece("unwind-protect (error BODY) (note inner)", `(unwind-protect (zz-body-error) (zz-note "inner"))`), [notes("outer")], identity("BODY", BODY), ["inner", "outer"]);
+  // A body alone.
+  row("execute", returns(5), [], value(5), []);
+  // A recursion 300 000 calls deep inside the body.
+  row("execute", piece("count-down(300000)", "(zz-count-down 300000)"), [notes("done")], value(0), ["done"]);
 });
 
-describe("unwind-protect — the error object is not rebuilt", () => {
-  test("the body's error is the answer as the same object: message, variant, details, diagnostic", () => {
-    const r = interpreter().execute("(unwind-protect (zz-body-error) nil)");
-    const e = leftOf(r);
+describe("unwind-protect — what a row outside the runner can assert", () => {
+  test("form=(unwind-protect); error.variant=SyntaxError; error.message starts \"unwind-protect requires a body\"", () => {
+    const e = leftOf(interpreter().execute("(unwind-protect)"));
+    expect(e.variant).toBe("SyntaxError");
+    expect(e.message.startsWith("unwind-protect requires a body")).toBe(true);
+  });
+
+  test("top level; form=(unwind-protect (return-from zz-nowhere 1) (zz-note \"cleanup\")); answer=error message matches \"has no enclosing function\"; trace=[\"cleanup\"]", () => {
+    // No function around the form: a return-from has nothing to return from.
+    const i = interpreter();
+    expect(leftOf(i.execute('(unwind-protect (return-from zz-nowhere 1) (zz-note "cleanup"))')).message).toMatch(/has no enclosing function/);
+    expect(order(i)).toEqual(["cleanup"]);
+  });
+
+  test("functionp(\"unwind-protect\")=false; variable unwind-protect=37; recorded by the body and the cleanup=[37,37]; the binding after the form=37", () => {
+    const i = interpreter();
+    expect(val(i.execute('(functionp "unwind-protect")'))).toBe(false);
+    const after = i.execute(`(let ((unwind-protect 37)) (progn (unwind-protect (zz-note unwind-protect) (zz-note unwind-protect) nil) unwind-protect))`);
+    expect(order(i)).toEqual([37, 37]);
+    expect(val(after)).toBe(37);
+  });
+
+  test("body=(zz-body-error); answer identity=BODY; message=\"the body failed\"; variant=RuntimeError; details.which=body; diagnostic.code=E-body", () => {
+    const e = leftOf(interpreter().execute("(unwind-protect (zz-body-error) nil)"));
     expect(e).toBe(BODY);
     expect(e.message).toBe("the body failed");
     expect(e.variant).toBe("RuntimeError");
@@ -185,53 +187,9 @@ describe("unwind-protect — the error object is not rebuilt", () => {
     expect(e.diagnostic?.code).toBe("E-body");
   });
 
-  test("what a condition-case handler is given: the message alone", () => {
-    expect(val(interpreter().execute("(condition-case e (zz-body-error) (error (m) m))"))).toBe("the body failed");
-    expect(val(interpreter().execute("(condition-case e (zz-body-error) (error (m) (if (stringp m) \"a string\" \"something else\")))"))).toBe("a string");
-  });
-});
-
-describe("unwind-protect — the shape of the form", () => {
-  test("a body alone is allowed", () => {
-    expect(val(interpreter().execute("(unwind-protect 5)"))).toBe(5);
-  });
-
-  test("no body is a syntax error, and the cleanups are not run", () => {
+  test("condition-case over (zz-body-error): what the handler binds=\"the body failed\"; stringp of it=\"a string\"", () => {
     const i = interpreter();
-    const r = i.execute("(unwind-protect)");
-    expect(leftOf(r).message).toMatch(/^unwind-protect requires a body/);
-    expect(order(i)).toEqual([]);
-  });
-
-  test("nested, the inner body answering an error: each level's cleanup ran, innermost first, and the answer is that error object", () => {
-    const i = interpreter();
-    const r = i.execute(`(unwind-protect (unwind-protect (zz-body-error) ${note("inner")}) ${note("outer")})`);
-    expect(leftOf(r)).toBe(BODY);
-    expect(order(i)).toEqual(["inner", "outer"]);
-  });
-
-  test("a recursion 300 000 calls deep inside the body completes, and the cleanup runs after it", () => {
-    const i = interpreter();
-    i.execute("(defun zz-count-down (n) (if (= n 0) 0 (zz-count-down (- n 1))))");
-    expect(val(i.execute(`(unwind-protect (zz-count-down 300000) ${note("done")})`))).toBe(0);
-    expect(order(i)).toEqual(["done"]);
-  });
-
-  test("a return-from with no function to return from, in the body: the cleanup runs and the error goes on", () => {
-    const i = interpreter();
-    const r = i.execute(`(unwind-protect (return-from zz-nowhere 1) ${note("cleanup")})`);
-    expect(leftOf(r).message).toMatch(/has no enclosing function/);
-    expect(order(i)).toEqual(["cleanup"]);
-  });
-
-  test("it is not a function; a variable may carry its name, and the body and the cleanup read that variable", () => {
-    const i = interpreter();
-    expect(val(i.execute('(functionp "unwind-protect")'))).toBe(false);
-    const after = i.execute(`(let ((unwind-protect 37)) (progn (unwind-protect (zz-note unwind-protect) (zz-note unwind-protect) nil) unwind-protect))`);
-    // Inside the form the name still names the variable; after the form the binding is the same.
-    expect(order(i)).toEqual([37, 37]);
-    expect(val(after)).toBe(37);
-    // The form itself is still the form where no variable shadows it.
-    expect(val(interpreter().execute("(unwind-protect 1 2)"))).toBe(1);
+    expect(val(i.execute("(condition-case e (zz-body-error) (error (m) m))"))).toBe("the body failed");
+    expect(val(i.execute('(condition-case e (zz-body-error) (error (m) (if (stringp m) "a string" "something else")))'))).toBe("a string");
   });
 });
