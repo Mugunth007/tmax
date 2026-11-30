@@ -33,8 +33,10 @@
  *   which it is: "red first (round 2)" fails on 6e0a71b4 (the code of round
  *   1 — GRADE/387/evidence/6-red-first-round-2-on-6e0a71b4.log); "red
  *   first (round 3)" fails on bafa0b89 (the code of round 2 —
- *   GRADE/387/evidence/12-red-first-round-3-on-bafa0b89.log); "guard"
- *   passes on both and holds a protection that already worked.
+ *   GRADE/387/evidence/12-red-first-round-3-on-bafa0b89.log); "red
+ *   first (round 4)" fails on dd4debc1 (the code of round 3 —
+ *   GRADE/387/evidence/15-red-first-round-4-on-dd4debc1.log); "guard"
+ *   passes on all three and holds a protection that already worked.
  */
 
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
@@ -1228,5 +1230,131 @@ describe("#387 round 3 — an outcome is a list of exactly two strings", () => {
     executeTlisp(ed, '(funcall "dired-after-file-op" (list "file-ops-ran" "it ran"))');
     expect(log).toEqual(["refresh"]);
     expect(status(ed)).toBe("it ran");
+  });
+});
+
+// ══ ROUND 4 — the class of the third coach (GRADE/387/COACH-3.md) ═════════
+//
+// The authority of an answer exists for the length of its accept call and
+// no longer, on EVERY exit. The rows below end that call abnormally — the
+// accept function replaced by one that signals an error or the editor's quit
+// signal before the handler takes its number, a failure while the question is
+// being closed — and then call the handler by hand. The interpreter form that
+// makes it so, `unwind-protect`, has its own tests (test/unit/unwind-protect.test.ts).
+
+/** Make the primitive NAME of this editor signal an error (FAIL), as a failing one does. */
+function failPrimitive(ed: Editor, name: string, fail: string): void {
+  ed.getInterpreter().defineBuiltin(name, () => Either.left(createValidationError("FormatError", fail)));
+}
+
+/** Replace the accept function of the open question by NAME (a function the minibuffer can call). */
+const acceptBecomes = (ed: Editor, name: string): void => {
+  executeTlisp(ed, `(minibuffer-state-set (hashmap-set (minibuffer-state-get) "accept-function" ${JSON.stringify(name)}))`);
+};
+
+/** The four confirms of the file-ops module, each opened the way a user reaches it. */
+const FOUR: readonly {
+  command: string;
+  handler: string;
+  primitive: "file-rename" | "file-copy" | "file-remove";
+  verb?: "rename" | "copy";
+  open: (ed: Editor) => void;
+  whole: () => boolean;
+}[] = [
+  {
+    command: "rename-file", handler: "file-ops-protected-answer", primitive: "file-rename", verb: "rename",
+    open: (ed) => warn(ed, "rename", home, AFTER),
+    whole: homeIsWhole,
+  },
+  {
+    command: "copy-file", handler: "file-ops-protected-answer", primitive: "file-copy", verb: "copy",
+    open: (ed) => warn(ed, "copy", home, AFTER),
+    whole: homeIsWhole,
+  },
+  {
+    command: "delete-file", handler: "delete-file-do", primitive: "file-remove",
+    open: (ed) => executeTlisp(ed, `(delete-file "${vault}/plain/f.txt")`),
+    whole: () => readFileSync(`${vault}/plain/f.txt`, "utf8") === "f\n",
+  },
+  {
+    command: "delete-directory", handler: "delete-directory-confirm-accept", primitive: "file-remove",
+    open: (ed) => executeTlisp(ed, `(delete-directory "${vault}/plain")`),
+    whole: () => existsSync(`${vault}/plain/f.txt`),
+  },
+];
+
+describe("#387 round 4 — the authority of an answer ends with its accept call, on every exit", () => {
+  for (const { command, handler, primitive, open, whole } of FOUR) {
+    test(`red first (round 4): ${command} — the accept function replaced by one that signals an error BEFORE the handler takes its number; Enter; the handler called by hand with yes does nothing`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      executeTlisp(ed, "(defvar zz-after 0)");
+      const log: Log = [];
+      spyPrimitive(ed, primitive, log);
+      open(ed);
+      expect(mode(ed)).toBe("mx");
+      // `error` is a primitive of the interpreter: called with what was typed, it signals that.
+      acceptBecomes(ed, "error");
+      executeTlisp(ed, '(minibuffer-set-input "the accept function failed")');
+      // The error is observable, as it was signalled.
+      expect(() => executeTlisp(ed, '(minibuffer-dispatch-key "Enter")')).toThrow(/the accept function failed/);
+      executeTlisp(ed, `(funcall "${handler}" "yes")`);
+      expect(log).toEqual([]);
+      expect(followUps(ed)).toBe(0);
+      expect(whole()).toBe(true);
+      expect(isNil(ed, "(file-ops-open-question)")).toBe(true);
+    });
+
+    test(`red first (round 4): ${command} — a failure while the question is being CLOSED, after the number of the dispatch was set; the handler called by hand with yes does nothing`, async () => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, "(require-module editor/commands/file-ops)");
+      executeTlisp(ed, "(defvar zz-after 0)");
+      const log: Log = [];
+      spyPrimitive(ed, primitive, log);
+      open(ed);
+      expect(mode(ed)).toBe("mx");
+      // The last thing closing a question does: put the cursor back.
+      failPrimitive(ed, "editor-set-cursor-focus", "could not put the cursor back");
+      expect(() => feed(ed, "")).toThrow(/could not put the cursor back/);
+      executeTlisp(ed, `(funcall "${handler}" "yes")`);
+      expect(log).toEqual([]);
+      expect(followUps(ed)).toBe(0);
+      expect(whole()).toBe(true);
+    });
+  }
+
+  test("guard: rename-file — the question answered with no during the dispatch, then the handler called by hand with yes: nothing, either time", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    executeTlisp(ed, "(defvar zz-after 0)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-rename", log);
+    warn(ed, "rename", home, AFTER);
+    feed(ed, "no");
+    expect(status(ed)).toBe("Cancelled");
+    executeTlisp(ed, '(funcall "file-ops-protected-answer" "yes")');
+    expect(log).toEqual([]);
+    expect(followUps(ed)).toBe(0);
+    expect(homeIsWhole()).toBe(true);
+  });
+
+  test("guard: delete-file — the accept function replaced by a function that OPENS another prompt and returns; the handler called by hand does nothing, and the new prompt is alive", async () => {
+    const ed = await createStartedEditor("");
+    executeTlisp(ed, "(require-module editor/commands/file-ops)");
+    const log: Log = [];
+    spyPrimitive(ed, "file-remove", log);
+    spyPrimitive(ed, "file-rename", log);
+    executeTlisp(ed, `(delete-file "${vault}/plain/f.txt")`);
+    // rename-file, given a source, opens its destination prompt for it: another prompt, inside the first's dispatch.
+    acceptBecomes(ed, "rename-file");
+    feed(ed, "home");
+    expect(mode(ed)).toBe("mx");
+    expect(prompt(ed)).toBe("Rename home to: ");
+    executeTlisp(ed, '(funcall "delete-file-do" "yes")');
+    expect(log).toEqual([]);
+    expect(readFileSync(`${vault}/plain/f.txt`, "utf8")).toBe("f\n");
+    // Left behind, the new prompt is cancelled: nothing asks anything any more.
+    escapePrompt(ed);
+    expect(mode(ed)).not.toBe("mx");
   });
 });

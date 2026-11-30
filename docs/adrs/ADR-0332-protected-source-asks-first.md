@@ -128,7 +128,11 @@ names and what was said. Any other value is not an outcome.
 - `minibuffer.tlisp` gains two functions, `minibuffer-opening` and
   `minibuffer-take-answer`: each opening of a question has a number that
   the minibuffer keeps to itself, and an accept function can compare the
-  number of the opening being answered with its own. No other prompt's
+  number of the opening being answered with its own. That number exists
+  for the length of the accept call only: the call is under an
+  `unwind-protect` whose cleanup clears it, so a dispatch that fails —
+  before or after a handler took its number — leaves nothing a later
+  call can use (round 4; ADR-0333 adds the form). No other prompt's
   behaviour changes; an accept function's error goes on as it did.
 - The tests prove the work by the call: the filesystem primitive of
   the test's editor is replaced by a spy that records every call with

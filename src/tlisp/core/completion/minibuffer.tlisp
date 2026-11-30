@@ -152,13 +152,15 @@ nil before the first one.")
 
 (defvar minibuffer-answered nil
   "The number of the opening whose answer is being dispatched RIGHT NOW
-(#387). Set for that one call and nil after it — except when the accept
-function fails: the number then stays here until the next dispatch. That
-is harmless: the number is that failed prompt's own, and a confirm has
-already taken it before any of its own work can fail. (No condition-case
-around an accept function to clear it: that would catch the editor's
-quit signal and re-raise it as another error, and the signal would be
-lost.)")
+(#387). It exists for that one call only: `minibuffer-accept` sets it
+inside an unwind-protect whose cleanup clears it, so it is nil after the
+call on EVERY exit — when the accept function returns, when it signals an
+error, when it throws (a return-from), when it is the editor's quit
+signal. (Not a condition-case: a handler is given the message of the error
+alone, and re-raising it makes another error of it — the quit signal
+would be lost. The cleanup of unwind-protect runs and the error goes on
+as it is.) A dispatch that failed before a confirm's handler took its
+number leaves nothing a later call can use.")
 
 (defun minibuffer-opening ()
   "The number of the opening whose question is open RIGHT NOW (#387), or
@@ -269,17 +271,19 @@ its own opening; a handler called by hand gets nil."
                      (hashmap-get candidate "value")
                      (hashmap-get session "input"))))
         (if (or candidate (hashmap-get session "allow-input"))
-          (progn
             ;; #387: the opening whose answer is being dispatched is known to
-            ;; its accept function for the length of that one call. No
-            ;; condition-case here: an error of the accept function — the
-            ;; editor's quit signal among them — must go on as it is.
-            (setq minibuffer-answered minibuffer-opened)
-            (minibuffer-history-add-to (hashmap-get session "history") value)
-            (minibuffer-close)
-            (funcall (hashmap-get session "accept-function") value)
-            (setq minibuffer-answered nil)
-            t)
+            ;; its accept function for that one call and no longer. The whole
+            ;; region that carries it is under an unwind-protect: the cleanup
+            ;; runs on every exit, and an error of the accept function — the
+            ;; editor's quit signal among them — goes on as it is.
+            (unwind-protect
+              (progn
+                (setq minibuffer-answered minibuffer-opened)
+                (minibuffer-history-add-to (hashmap-get session "history") value)
+                (minibuffer-close)
+                (funcall (hashmap-get session "accept-function") value)
+                t)
+              (setq minibuffer-answered nil))
           (vertico-publish))))))
 
 (defun minibuffer-dispatch-key (key)

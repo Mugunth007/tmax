@@ -38,7 +38,12 @@ not run at once:
    to that opening; nothing in the session of the question can change
    it while it is open. (Round 2 and round 3: the same holds for the
    two confirms that already existed, `delete-file` and
-   `delete-directory`, whose deletion policy does not change.)
+   `delete-directory`, whose deletion policy does not change.) The
+   authority of an answer lasts for its accept call only: when that
+   call fails — the accept function replaced by one that signals an
+   error, a failure while the question is closed — before or after the
+   handler took it, no later call can act. (Round 4; the cleanup form
+   `unwind-protect`, ADR-0333.)
 6. What a command answers is an OUTCOME — a list of exactly two
    strings: asked, ran, or refused, and what was said — never a value a
    caller must guess from; any other value is not an outcome. A caller with a follow-up
@@ -105,6 +110,17 @@ The rule holds wherever the two commands are called from: the prompts
 - [ ] (Round 3) A prompt opened by hand for a file-ops handler — with no
       question of the editor, or in place of a cancelled one with its
       session copied onto it — authorizes no work and no follow-up.
+- [ ] (Round 4) The accept function of a confirm replaced by one that
+      signals an error before the handler takes its number; Enter; the
+      handler called by hand with `yes` does nothing — and the same after
+      a failure while the question is being closed — for the rename
+      warning, the copy warning, `delete-file` and `delete-directory`.
+      The error is still observable.
+- [ ] (Round 4) `unwind-protect` in the evaluator: the cleanups run on a
+      return, an error, a `return-from`, a host exception; the body's
+      error is the same object; a cleanup's failure when the body
+      succeeded is the answer; tail calls inside the body still are
+      tail calls — on both evaluation paths.
 - [ ] (Round 3) An outcome is a list of exactly two strings: a list with
       a third element is not one; dired refreshes for a valid
       `file-ops-ran` only and says nothing for a value that is not a

@@ -922,6 +922,8 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
           return this.evalUnless(elements, env);
         case "RETURN_FROM":
           return this.evalReturnFrom(elements, env);
+        case "UNWIND_PROTECT":
+          return this.evalUnwindProtect(elements, env);
         case "ASYNC_LET":
           return this.evalFunctionCall(elements, env, inTailPosition);
       }
@@ -2315,6 +2317,73 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
       value = valueResult.right;
     }
     throw new FunctionReturn(blockName, value);
+  }
+
+  /**
+   * Evaluate unwind-protect (RFC-016 tier 3, asked for by #387).
+   *
+   * Syntax: (unwind-protect body-form cleanup-form...)
+   *
+   * Evaluates body-form, then every cleanup-form — whether the body returned,
+   * signalled an error (Either.left) or threw (a `return-from`, a host
+   * exception). Answers the body's result or the body's error UNTOUCHED: the
+   * same object, with its variant, details and diagnostic. (A condition-case
+   * handler cannot: it is given the message alone.) When the body succeeded
+   * and a cleanup-form fails, the first such failure is the answer — and the
+   * cleanup forms after it still run: each is a cleanup. A cleanup-form that
+   * throws stops the ones after it, as a throw does. The body is not in tail position here — a cleanup must
+   * run after it — so its tail calls are run before the cleanups; tail-call
+   * optimization still holds inside the body.
+   *
+   * The one try/catch of the evaluator's special forms: it is what makes the
+   * cleanups run on a throw. Nothing is caught for good — the exception that
+   * left the body is thrown on as the same object.
+   *
+   * @param elements - List elements: ['unwind-protect', body-form, cleanup...]
+   * @param env - Environment
+   * @returns Either with the body's error or the body's value
+   */
+  private evalUnwindProtect(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {
+    if (elements.length < 2) {
+      return Either.left({
+        type: 'EvalError',
+        variant: 'SyntaxError',
+        message: "unwind-protect requires a body: (unwind-protect body cleanup...)",
+        details: { actual: elements.length - 1 }
+      });
+    }
+
+    let result: Either<EvalError, TLispValue> = Either.right(createNil());
+    let escaped: unknown = undefined;
+    let threw = false;
+    try {
+      result = this.eval(elements[1]!, env);
+    } catch (error) {
+      threw = true;
+      escaped = error;
+    }
+
+    let cleanupError: EvalError | undefined = undefined;
+    for (const form of elements.slice(2)) {
+      try {
+        const cleaned = this.eval(form, env);
+        if (Either.isLeft(cleaned) && cleanupError === undefined) {
+          cleanupError = cleaned.left;
+        }
+      } catch (error) {
+        // The body's exception wins; a cleanup's is thrown on only when none did.
+        if (!threw) {
+          threw = true;
+          escaped = error;
+        }
+        break;
+      }
+    }
+
+    if (threw) throw escaped;
+    if (Either.isLeft(result)) return result;
+    if (cleanupError !== undefined) return Either.left(cleanupError);
+    return result;
   }
 
   private evalSetBang(elements: TLispValue[], env: TLispEnvironment): Either<EvalError, TLispValue> {

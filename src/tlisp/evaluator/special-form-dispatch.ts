@@ -42,7 +42,7 @@ export type SpecialFormExecutor =
   | "PROVIDE" | "FEATUREP" | "REQUIRE" | "SET" | "ASSERT_TYPE"
   | "ASSERT_ERROR" | "CONDITION_CASE" | "PROGN" | "WHILE"
   | "DOLIST" | "AND" | "OR" | "ASYNC_LET"
-  | "WHEN" | "UNLESS" | "RETURN_FROM";
+  | "WHEN" | "UNLESS" | "RETURN_FROM" | "UNWIND_PROTECT";
 
 /** Shared error metadata for misuse of a special form (currently informational). */
 export interface SpecialFormMeta {
@@ -99,6 +99,7 @@ export const SPECIAL_FORMS: Readonly<Record<string, SpecialFormMeta>> = {
   "assert-type": { category: "sync-only", executor: "ASSERT_TYPE", minArity: 4, description: "(assert-type value type message)" },
   "assert-error": { category: "sync-only", executor: "ASSERT_ERROR", minArity: 2, description: "(assert-error body...)" },
   "condition-case": { category: "sync-only", executor: "CONDITION_CASE", minArity: 3, description: "(condition-case handler body...)" },
+  "unwind-protect": { category: "sync-only", executor: "UNWIND_PROTECT", minArity: 2, description: "(unwind-protect body cleanup...)" },
   dolist: { category: "sync-only", executor: "DOLIST", minArity: 2, description: "(dolist (var list) body...)" },
   and: { category: "sync-only", executor: "AND", minArity: 1, description: "(and expr...)" },
   or: { category: "sync-only", executor: "OR", minArity: 1, description: "(or expr...)" },
