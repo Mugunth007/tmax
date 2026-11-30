@@ -12,7 +12,7 @@ Five statements are marked *measured*: the four probes of §4.2 and one statemen
 
 ## Decisions of the user
 
-The user answered eight questions of this exploration on 2026-11-30, each through a question with options, and took a ninth decision later the same day. Each is final. D1 to D8 are quoted as the order of the lead gives them; D9 is quoted as the lead wrote it to this tab. The paragraph after D9 holds what the same order records as decided before the questions. No other part of this document may call something a decision of the user.
+The user answered eight questions of this exploration on 2026-11-30, each through a question with options, and took a ninth decision later the same day. Each is final. D1 to D8 are quoted as the order of the lead gives them; D9 is quoted as the lead wrote it to this tab. The paragraph after D9 holds what the same order records as decided before the questions. No other part of this document may record a decision of the user that this section does not hold. It may refer to one of them.
 
 **D1. Testing and production = "Private first, then yours":** An agent tries a change live in a private tmax of its own. When it works, the same change is applied live to the editor the user works in, with the permission of the user. No rebuild, no restart, in either.
 
@@ -666,3 +666,17 @@ The hosting layer (RFC-042). The phases of the debugger (RFC-043). The code of t
 - I did not check the permissions of the socket file.
 - I did not read RFC-046 and RFC-027 whole. I read their status lines and what RFC-042 §1 says of them.
 - I ran none of the steps of the trial. The results of §5.3 are those of the report, and each line of the code the report names was opened again.
+
+## 10. Review record
+
+The review was by codex, read only, on 2026-11-30, against the code, the report of the trial and the document itself. A coach (codex, read only) ran between the grader and the fix of each round below the bar.
+
+| Round | Commit graded | Grade | What the round found |
+|---|---|---|---|
+| 1 | `940bb0b1` | 7/10, provisional: 11 of the 48 claims of the plan were not checked, because outputs were cut | five findings. The coach found nineteen more members of their classes |
+| 2 | `670b3009` | 8/10. The 21 claims of the plan were confirmed | three findings. The coach found seven more members |
+| 3 | `f0369621` | 9/10. The 14 claims of the plan were confirmed | one finding, of low severity |
+
+The first round at 9 is the last. The grade is on commit `f0369621`. Two changes were made after it and are not graded: the fix of that one finding (the last sentence of the second section), and this record. The prompt of each round, its verdict, the coach documents and the answers of the author are in `CODEX/`, which is not committed.
+
+The classes that the three rounds closed: a claim on a call or a flag that forgets an earlier branch; a named thing (a measure, a fault, a need) that no step covers and that was not named open; a promise wider than its evidence; a count that disagrees with its list; a decision recorded outside the section of the decisions; a step whose needs leave out what it uses; and a number that its source does not give.
