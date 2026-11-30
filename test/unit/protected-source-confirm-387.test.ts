@@ -15,10 +15,13 @@
  *     process.env.HOME in beforeAll and the real value is restored in
  *     afterAll. A test that moves something can only move the private
  *     HOME, or what lies inside the temp root.
- *   - Nothing here ever asks the editor to rename or copy `/` or the
+ *   - Nothing here ever asks the editor to rename or copy `/` or the real
  *     working folder — not even to see a test fail: a red run would move
- *     them. For those two trees the PREDICATE is asked (it moves
- *     nothing); the commands are driven on the private HOME only.
+ *     them. For `/` the PREDICATE is asked (it moves nothing). For the
+ *     working folder, round 7 drives the commands on a PRIVATE folder the
+ *     file makes and makes the process's working folder for the length of
+ *     one row, with both primitives of that editor replaced by stubs. The
+ *     commands are otherwise driven on the private HOME only.
  *   - Paths with `..` are built by joining strings, never with path.join
  *     (path.join folds `..` by hand — the mistake of #376).
  *
@@ -36,7 +39,9 @@
  *   GRADE/387/evidence/12-red-first-round-3-on-bafa0b89.log); "red
  *   first (round 4)" fails on dd4debc1 (the code of round 3 —
  *   GRADE/387/evidence/15-red-first-round-4-on-dd4debc1.log); "guard"
- *   passes on all three and holds a protection that already worked.
+ *   passes on all three and holds a protection that already worked. The
+ *   two rows of round 7 ("red first", no round) are red on main
+ *   (61263b09 — GRADE/387/evidence/27-the-file-on-main-61263b09.log).
  */
 
 import { describe, test, expect, beforeAll, beforeEach, afterAll } from "bun:test";
@@ -141,7 +146,7 @@ async function askedFor(ed: Editor, command: "rename-file" | "copy-file", source
   feed(ed, onto());
 }
 
-describe("#387 — the predicate names the three protected trees (the commands are not driven on two of them)", () => {
+describe("#387 — the predicate names the three protected trees (`/` is never driven)", () => {
   test("guard: / and the working folder are protected; a plain folder is not", async () => {
     const ed = await createStartedEditor("");
     executeTlisp(ed, `(require-module editor/commands/file-ops)`);
@@ -190,7 +195,7 @@ describe("#387 — rename-file: the home folder as the source asks first", () =>
   });
 
   for (const answer of ["no", "y", "YES", "Yes", " yes", "yes please"]) {
-    test(`red first: "${answer}" cancels — only the exact word yes carries it out`, async () => {
+    test(`red first: "${answer}" cancels; the home folder remains and the destination is absent`, async () => {
       const ed = await createStartedEditor("");
       await askedFor(ed, "rename-file", home);
       feed(ed, answer);
@@ -637,7 +642,7 @@ const ABANDONMENTS: readonly (readonly [string, (ed: Editor) => void, ends: bool
   ["the buffer being killed", (ed) => executeTlisp(ed, "(buffer-kill (buffer-current))"), false],
 ];
 
-describe("#387 round 2 — an answer handler works only for the question being answered", () => {
+describe("#387 round 2 — an answer handler works only for its own question: three handlers, five ways a question ends or is left, a call by hand while it is open", () => {
   for (const { handler, primitive, open, whole } of CONFIRMS) {
     for (const [how, abandon, ends] of ABANDONMENTS) {
       test(`red first (round 2): ${handler} — after ${how}: the handler called by hand with yes makes no primitive call, calls no follow-up, and the file or folder is whole`, async () => {
@@ -865,7 +870,7 @@ async function diredOn(ed: Editor, dir: string, entry: string): Promise<void> {
   executeTlisp(ed, `(cursor-move ${row} 0)`);
 }
 
-describe("#387 round 2 — in dired, the listing is refreshed once the work is done, and only then", () => {
+describe("#387 round 2 — in dired: a refresh after a confirmed and an immediate rename or copy; none while a question is open, after a cancel or after a refusal", () => {
   test("red first (round 2): R on a protected folder — no refresh while the question is open, none after a cancel", async () => {
     const ed = await createStartedEditor("");
     const log: Log = [];
@@ -1125,7 +1130,7 @@ describe("#387 round 3 — yes does what the warning said when entries of the se
   });
 });
 
-describe("#387 round 3 — a question opened by hand authorizes nothing; a rewritten session changes nothing", () => {
+describe("#387 round 3 — a question opened by hand authorizes nothing; the six rewrites of a session the rows make change nothing", () => {
   test("red first (round 3): delete-file — the path rewritten in the session; yes calls file-remove with the file the QUESTION named", async () => {
     const ed = await createStartedEditor("");
     executeTlisp(ed, "(require-module editor/commands/file-ops)");
@@ -1217,7 +1222,7 @@ describe("#387 round 3 — a question opened by hand authorizes nothing; a rewri
 });
 
 describe("#387 round 3 — an outcome is a list of exactly two strings", () => {
-  test("red first (round 3): a list with a third element is not an outcome, whatever the first two say", async () => {
+  test("red first (round 3): a list with a third element is not an outcome — for the three outcome names and the four malformed lists below each", async () => {
     const ed = await createStartedEditor("");
     executeTlisp(ed, "(require-module editor/commands/file-ops)");
     for (const tag of ["file-ops-asked", "file-ops-ran", "file-ops-refused"]) {
@@ -1228,7 +1233,7 @@ describe("#387 round 3 — an outcome is a list of exactly two strings", () => {
     }
   });
 
-  test("red first (round 3): dired refreshes for a ran outcome only — each of the eleven values listed that is not an outcome: no refresh, no error, the status line unchanged (a bare string is said as it is)", async () => {
+  test("red first (round 3): dired-after-file-op — no refresh for each of the eleven values listed that are not outcomes, nor for asked or refused; one refresh for ran; the status line unchanged except that a bare string is said as it is", async () => {
     const ed = await createStartedEditor("");
     const log: Log = [];
     await diredOn(ed, root, "home");
@@ -1379,4 +1384,58 @@ describe("#387 round 4 — the authority of an answer ends with its accept call 
     escapePrompt(ed);
     expect(mode(ed)).not.toBe("mx");
   });
+});
+
+// ══ ROUND 7 — the working folder as the source (GRADE/387/COACH-6.md) ═══════
+//
+// The commands are driven on a PRIVATE folder that the file makes and that is
+// the process's working folder for the length of the row. Both primitives of
+// that editor are recording stubs that never call the real ones, and the row
+// proves the stubs are in place before the command runs. `/` is never a
+// source: it has no private stand-in (the question is the owner's — the
+// report, section 6).
+
+describe("#387 round 7 — the working folder as the source, on a private folder that is the working folder for the row", () => {
+  for (const verb of ["rename", "copy"] as const) {
+    const primitive = verb === "rename" ? "file-rename" : "file-copy";
+    const other = verb === "rename" ? "file-copy" : "file-rename";
+
+    test(`red first: ${verb}: the private working folder asks; yes calls ${primitive} with the warned paths and nothing else`, async () => {
+      const working = `${root}/the-private-working-folder`;
+      rmSync(working, { recursive: true, force: true });
+      mkdirSync(working, { recursive: true });
+      writeFileSync(`${working}/marker.txt`, "w\n");
+      const was = process.cwd();
+      process.chdir(working);
+      try {
+        expect(process.cwd()).toBe(working);
+        const ed = await createStartedEditor("");
+        executeTlisp(ed, "(require-module editor/commands/file-ops)");
+        expect(str(ed, "(process-cwd)")).toBe(working);
+        const log: Log = [];
+        spyPrimitive(ed, primitive, log);
+        spyPrimitive(ed, other, log);
+        // Both stubs answer a probe before the command is driven: neither real primitive can run.
+        executeTlisp(ed, '(file-rename "probe" "probe")');
+        executeTlisp(ed, '(file-copy "probe" "probe")');
+        expect(log).toEqual(["file-rename[probe, probe]", "file-copy[probe, probe]"]);
+        expect(existsSync("probe")).toBe(false);
+        log.length = 0;
+        executeTlisp(ed, `(funcall "${verb}-file-do" ${JSON.stringify(working)} ${JSON.stringify(onto())})`);
+        // The warning names the working folder, the source, the verb and the destination; nothing was called.
+        expect(mode(ed)).toBe("mx");
+        expect(prompt(ed)).toContain("the working folder");
+        expect(prompt(ed)).toContain(working);
+        expect(prompt(ed)).toMatch(new RegExp(verb === "rename" ? "Rename" : "Copy"));
+        expect(prompt(ed)).toContain(onto());
+        expect(log).toEqual([]);
+        feed(ed, "yes");
+        expect(log).toEqual([`${primitive}[${working}, ${onto()}]`]);
+        expect(readFileSync(`${working}/marker.txt`, "utf8")).toBe("w\n");
+        expect(existsSync(onto())).toBe(false);
+      } finally {
+        process.chdir(was);
+      }
+    });
+  }
 });

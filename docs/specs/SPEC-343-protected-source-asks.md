@@ -76,9 +76,24 @@ The rule holds wherever the two commands are called from: the prompts
 - [ ] A path that names the home folder through a link asks too.
 - [ ] In dired, `R` and `C` on a protected folder ask, and the listing
       does not say "done" before the answer.
-- [ ] For `/` and the working folder the PREDICATE is tested (it
-      names them); the commands are not driven on them — a failing run
-      would move them (the safety rule of the test of #376).
+- [ ] For the WORKING folder the commands are driven (round 7) on a
+      private folder the test file makes and makes the process's working
+      folder for the length of one row, with both primitives of that
+      editor replaced by stubs: seen to fail first on main (the command
+      reached the stub at once, with no question).
+- [ ] For `/` the PREDICATE is tested (it names it); the commands are
+      NOT driven on `/` — a failing run would move it (the safety rule of
+      the test of #376, kept by the owner's order for this issue: never,
+      not even to see a test fail). `rename-file` and `copy-file` on `/`
+      as the source are therefore not tested at the command; the
+      criterion above ("a test for each of the three folders and each
+      command") is met for four of the six combinations and NOT for
+      these two.
+- [ ] OPEN — FOR THE USER: may the two rows for `/` be run with `/` as
+      the source when both primitives of the test's editor are stubs
+      that never call the real ones, verified installed before the
+      command runs (also on the earlier code)? Until the user answers,
+      the two rows are not written.
 - [ ] Whether `/System/Volumes/Data` joins the protected trees on macOS
       is put to the user in the report (measured: what the predicate
       says of it today).
