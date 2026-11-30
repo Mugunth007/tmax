@@ -172,6 +172,22 @@ export interface WorkspaceData {
 export const CURRENT_WORKSPACE_FORMAT_VERSION = 1;
 
 /**
+ * Who is behind a connection: a human at a terminal, or an agent. A request
+ * says it in its `clientKind` field (decision 17 of
+ * SPEC-DBG-SCHEDULER-DESIGN).
+ */
+export type ClientKind = "human" | "agent";
+
+/**
+ * The kind a value names, or undefined when it declares nothing: a value that
+ * is neither of the two words is no declaration.
+ * @param value - A value from the wire
+ * @returns The kind, or undefined
+ */
+export const readClientKind = (value: unknown): ClientKind | undefined =>
+  value === "human" || value === "agent" ? value : undefined;
+
+/**
  * Frame — per-client viewport state (like an Emacs frame).
  * Each TUI client gets its own `Frame`. Frames share buffers, interpreter, config.
  */

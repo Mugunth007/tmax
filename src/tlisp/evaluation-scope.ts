@@ -13,7 +13,11 @@ export type EvaluationOrigin =
   /** An `eval` request to the daemon. */
   | "eval"
   /** A callback: a process filter, a sentinel, an HTTP callback. */
-  | "callback";
+  | "callback"
+  /** Any other method of the daemon: `insert`, `open`, `save-file`, a command
+   *  that changes state, an operation on a workspace, and the two entries that
+   *  are not methods, the handshake and the cleanup of a connection. */
+  | "rpc";
 
 /**
  * The scope of an evaluation: its origin, and the frame of the client that
@@ -24,6 +28,8 @@ export interface EvaluationScope {
   readonly origin: EvaluationOrigin;
   /** The ID of the frame that owns the evaluation. */
   readonly owner?: string;
+  /** With the origin `rpc`: the name of the method, or of the entry that is not a method. */
+  readonly method?: string;
 }
 
 // The scope is kept per asynchronous chain of calls, so that two key presses
