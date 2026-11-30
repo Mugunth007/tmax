@@ -218,8 +218,7 @@ describe("#399 door 1 — the real TUI client, the bytes of a terminal", () => {
     const open = await waitForFrame((f) => evalPromptIsOpen(f), "eval-expression to open", since);
     expect(commandLineIsOpen(open)).toBe(false);
     // WHAT IS OBSERVED, exactly: every COMPLETE frame (one that has its mode line) that the
-    // client drew from the write of the key until 1.5 seconds after the prompt opened (seven
-    // polls of the client, one every 200 ms); not "every frame from now on".
+    // client drew from the write of the key until 1.5 seconds after the prompt opened; not "every frame from now on".
     // In each of them: the eval prompt is open, and the command line is not.
     await sleep(1500);
     const frames = raw.slice(since).split(CLEAR_SCREEN).slice(1)

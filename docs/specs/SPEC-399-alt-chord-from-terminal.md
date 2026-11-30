@@ -161,10 +161,10 @@ way to M-x is `SPC ;`).
       implementation of the rule, written in the test from this spec, is
       compared with the decoder on
       - every piece of length 1 to 4 over thirteen bytes the rule branches
-        on (30,940 pieces): Escape, `[`, `O`, `A`, `:`, `;`, `a`, `b`, `c`,
-        Enter, Backspace, a control byte, `é`;
-      - each of those cut in two pieces at every place (91,254 cuts), each
-        call compared, with what waits;
+        on — 13 + 13² + 13³ + 13⁴ pieces: Escape, `[`, `O`, `A`, `:`, `;`,
+        `a`, `b`, `c`, Enter, Backspace, a control byte, `é`;
+      - each of those cut in two pieces at every place — 13² + 2 × 13³ +
+        3 × 13⁴ cuts — each call compared, with what waits;
       - every sequence of the table with each of those bytes and with a
         chord before and after it, and every two sequences of the table:
         whole, and cut at every place.
