@@ -490,4 +490,26 @@ describe("#399 door 3 — what the keys do in the editor", () => {
     expect(ed.getEditorState().mode).toBe("mx");
     expect(ed.getEditorState().minibufferView?.prompt).toBe("Eval: ");
   });
+
+  test("a binding on an Alt key, end to end from the bytes: M-p and M-n walk the history of the minibuffer", async () => {
+    const ed = await createStartedEditor("");
+    const input = (): string => ed.getEditorState().minibufferView?.input ?? "";
+    await type(ed, "\x1b:"); // eval-expression
+    for (const ch of "(+ 1 2)") await ed.handleKey(ch);
+    await ed.handleKey("Enter");
+    expect(ed.getEditorState().statusMessage).toBe("=> 3");
+    await type(ed, "\x1b:");
+    expect(input()).toBe("");
+    await type(ed, "\x1bp"); // M-p: the form before
+    expect(input()).toBe("(+ 1 2)");
+    await type(ed, "\x1bn"); // M-n: the form after (none: back to the empty input)
+    expect(input()).toBe("");
+    // Two pieces are two keys: Escape closes the minibuffer, and `p` is a vim key.
+    const other = await createStartedEditor("");
+    for (const ch of "(+ 1 2)") await other.handleKey(ch);
+    await other.handleKey("Enter");
+    await type(other, "\x1b:");
+    await type(other, ESC);
+    expect(other.getEditorState().minibufferView).toBeUndefined();
+  });
 });
