@@ -222,6 +222,10 @@ This question is asked here, where the benchmarks run on demand, and not in
 the unit suite — no branch that adds a test could land green otherwise.
 Rows that the baseline has and the newest result lacks are printed too.
 
+The tests of the benchmarks are not part of the unit suite either (the
+user's decision of 2026-11-30, #408): they are `bench/tests/`, run on
+demand with `bun run test:bench`.
+
 **Load is recorded, and it is not nothing.** When either record of a
 comparison says `loadAbove2: true`, `bench check` prints how many comparisons
 that is. Those timing differences are not a controlled comparison: §6 asks

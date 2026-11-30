@@ -1,6 +1,12 @@
 /**
  * @file bench-rfc044.test.ts
- * @description Unit tests for the RFC-044 benchmarks (BENCH ORDER "TESTS").
+ * @description The tests of the RFC-044 benchmarks (BENCH ORDER "TESTS"), run on
+ * demand: `bun run test:bench`.
+ *
+ * This file is not part of the unit suite. By the decision of the user
+ * (2026-11-30, #408) every row of it left `test/unit/` for the bench side:
+ * the suite-time baseline is held against the suite of the checkout here,
+ * and a recorded baseline can never make a branch that adds a test red.
  *
  * Each benchmark module runs once with its smallest size and the result is
  * checked for its shape: the rows, the raw samples, the median and the 95th
