@@ -41,7 +41,10 @@ editor code asks for it". This is that case.
    throw are both failures):
    1. BODY threw: that exception is thrown on, the same object;
    2. BODY answered an error: that error object is the answer, with its
-      variant, details and diagnostic;
+      variant, details and diagnostic — and, since the debugger
+      (RFC-043), with the failure snapshot the evaluator attaches when
+      an error first leaves the expression that failed: the form
+      rebuilds nothing;
    3. else the FIRST failure of a CLEANUP: its error is the answer, or its
       exception is thrown on, as it is;
    4. else the value of BODY.

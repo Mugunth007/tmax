@@ -8,8 +8,17 @@
  *   what ran. ONE runner (`row`) evaluates the form from the setup cells and
  *   asserts the expectation cells; the title is RENDERED from those same
  *   cells, so a title cannot claim anything its row does not assert. An error
- *   is asserted as the same object (`identity`) or by its message (`messageIs`,
- *   `messageMatches`) — the title says which.
+ *   is asserted as the error OBJECT the test's primitive answered (`identity`)
+ *   or by its message (`messageIs`, `messageMatches`) — the title says which.
+ *
+ *   "The error object" means the failure as it left the body's evaluation.
+ *   Since the debugger (RFC-043) the evaluator attaches a failure snapshot to
+ *   an error when it first leaves the expression that failed — a new object,
+ *   once; an error that has a snapshot is left alone. So the form answers the
+ *   failure WITH its snapshot, and `identity` asserts every field of the error
+ *   the primitive answered and that the snapshot names that same failure. An
+ *   error rebuilt from its message (what a `condition-case` handler must do)
+ *   has neither the fields nor that snapshot.
  *
  *   The form is registered `sync-only`: the `executeAsync` rows show that the
  *   second entry point reaches the same evaluation; no row claims that an
@@ -82,7 +91,14 @@ const throwsFrom = (value: number): Piece => piece(`return-from zz-f ${value}`, 
 /** The expected answer: the label the title is rendered from, and the assertion. */
 type Answer = { label: string; check: (r: Result) => void };
 const value = (n: number): Answer => ({ label: `value ${n}`, check: (r) => expect(val(r)).toBe(n) });
-const identity = (name: string, object: EvalError): Answer => ({ label: `error identity ${name}`, check: (r) => expect(leftOf(r)).toBe(object) });
+const identity = (name: string, object: EvalError): Answer => ({
+  label: `error identity ${name}`,
+  check: (r) => {
+    const e = leftOf(r) as EvalError & { snapshot?: { message?: string } };
+    expect(e).toMatchObject(object);
+    expect(e.snapshot?.message).toBe(object.message);
+  },
+});
 const messageIs = (message: string): Answer => ({ label: `error message "${message}"`, check: (r) => expect(leftOf(r).message).toBe(message) });
 const messageMatches = (pattern: RegExp): Answer => ({ label: `error message matches "${pattern.source}"`, check: (r) => expect(leftOf(r).message).toMatch(pattern) });
 
@@ -179,8 +195,9 @@ describe("unwind-protect — what a row outside the runner can assert", () => {
   });
 
   test("body=(zz-body-error); answer identity=BODY; message=\"the body failed\"; variant=RuntimeError; details.which=body; diagnostic.code=E-body", () => {
-    const e = leftOf(interpreter().execute("(unwind-protect (zz-body-error) nil)"));
-    expect(e).toBe(BODY);
+    const e = leftOf(interpreter().execute("(unwind-protect (zz-body-error) nil)")) as EvalError & { snapshot?: { message?: string } };
+    expect(e).toMatchObject(BODY);
+    expect(e.snapshot?.message).toBe("the body failed");
     expect(e.message).toBe("the body failed");
     expect(e.variant).toBe("RuntimeError");
     expect(e.details).toEqual({ which: "body" });
