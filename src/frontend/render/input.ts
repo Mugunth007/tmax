@@ -42,6 +42,21 @@ const escapeSequenceMap: Readonly<Record<string, string>> = {
   "\x1b[24~": "F12",
 };
 
+/** The byte of Escape: the first byte of every sequence, and of an Alt chord. */
+const ESCAPE = "\x1b";
+
+/**
+ * Is BYTE, when it follows an Escape in the same piece of input, the second half of an
+ * Alt chord? Every printable byte of ASCII is, but `[`: it opens every sequence of the
+ * table (ESC [ A is Up), so Escape and `[` is never a chord. (`O` opens F1 to F4 only:
+ * those four are whole sequences, and a sequence the table knows is taken first.)
+ *
+ * Every other byte is a key of its own after the Escape: a control byte, another
+ * Escape, and the first byte of a longer code.
+ */
+const isAltChordByte = (byte: string | undefined): boolean =>
+  byte !== undefined && byte >= "\x20" && byte <= "\x7e" && byte !== "[";
+
 export interface TerminalInputTokens {
   readonly keys: string[];
   readonly pending: string;
@@ -67,6 +82,19 @@ export const tokenizeTerminalInput = (
     if (sequence) {
       keys.push(escapeSequenceMap[sequence]!);
       index += sequence.length;
+      continue;
+    }
+
+    // #399: an Escape and a printable byte of ASCII in the SAME piece of input are ONE
+    // key — the Alt chord, which is how a terminal sends it (Escape, then the byte,
+    // together). The editor names it: Escape and ":" is `M-:`. Three rules, in this order:
+    // a sequence the table knows is that key (so ESC O P is F1, not M-O and P); then the
+    // chord; then the start of a sequence that is no key by itself (ESC [), which waits
+    // for the rest of its bytes. An Escape that is alone in its piece is the Escape key
+    // at once (K6: no window), and a byte sent in another piece is a key of its own.
+    if (remaining.startsWith(ESCAPE) && isAltChordByte(remaining[1])) {
+      keys.push(remaining.slice(0, 2));
+      index += 2;
       continue;
     }
 
