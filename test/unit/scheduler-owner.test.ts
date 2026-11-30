@@ -89,8 +89,10 @@ describe("T1: the table of the 25 methods", () => {
     expect(shape(entryOfRequest("ping", {}, facts)).owner).toBe("workspace ws");
   });
 
-  test("CC1: the four classes hold 7, 8, 6 and 4 methods, the ones the design names", () => {
-    const ofClass = (cls: string): string[] => sorted(ALL_METHODS.filter((method) => REQUEST_CLASS[method] === cls));
+  test("CC1: the four classes hold 7, 8, 6 and 4 methods, the ones the design names, as the function gives them", () => {
+    // Asked of the function, not of its table: each method, sent as a request, comes back in its class.
+    const ofClass = (cls: string): string[] =>
+      sorted(ALL_METHODS.filter((method) => entryOfRequest(method, {}, { frames: new Map<string, Frame>(), activeFrameId: null, activeWorkspaceId: "ws" })?.entryClass === cls));
     expect(ofClass("editor")).toEqual(sorted(EDITOR_METHODS));
     expect(ofClass("workspace")).toEqual(sorted(WORKSPACE_METHODS));
     expect(ofClass("published")).toEqual(sorted(PUBLISHED_METHODS));
@@ -354,10 +356,12 @@ describe("T1: the handlers of today and the workspace a request names (until ste
       return rest;
     };
     const keysOf = (answer: SerializedEditorState): string[] => Object.keys(answer).sort();
-    for (const answer of [expectedOfFrame, expectedOfEditor]) {
-      expect(typeof answer.bufferRevision).toBe("number");
-      expect(typeof answer.transientRevision).toBe("number");
-    }
+    // The two counters, on an answer: each must be a number. It is asked of every answer: those built here,
+    // and those the handlers give.
+    const countersAreNumbers = (answer: SerializedEditorState): boolean =>
+      typeof answer.bufferRevision === "number" && typeof answer.transientRevision === "number";
+    expect(countersAreNumbers(expectedOfFrame)).toBe(true);
+    expect(countersAreNumbers(expectedOfEditor)).toBe(true);
 
     // The handlers of today: with the workspace named and without it, each answer is the whole view of the
     // named frame (it equals the answer built from the frame, and carries its marker), and not the view of
@@ -365,6 +369,7 @@ describe("T1: the handlers of today and the workspace a request names (until ste
     activated.length = 0;
     for (const params of [withWorkspace, { frameId }]) {
       const answer = await framesHandlers["render-state"](params);
+      expect(countersAreNumbers(answer)).toBe(true);
       expect(keysOf(answer)).toEqual(keysOf(expectedOfFrame));
       expect(withoutCounters(answer)).toEqual(withoutCounters(expectedOfFrame));
       expect(withoutCounters(answer)).not.toEqual(withoutCounters(expectedOfEditor));
@@ -381,6 +386,10 @@ describe("T1: the handlers of today and the workspace a request names (until ste
     expect(withoutCounters({ ...expectedOfFrame, currentFilename: "changed-by-the-test" })).not.toEqual(withoutCounters(expectedOfFrame));
     expect(withoutCounters({ ...expectedOfFrame, cursorPosition: { line: 1, column: 2 }, statusMessage: MARKER, mode: "insert" })).not.toEqual(withoutCounters(expectedOfFrame));
     expect(keysOf({ ...expectedOfFrame, currentFilename: "changed-by-the-test" })).toEqual(keysOf(expectedOfFrame));
+    // (c) An answer whose counter is not a number fails the check of the counters, while every other field
+    // is right: the check is asked of the answer itself.
+    expect(countersAreNumbers({ ...expectedOfFrame, bufferRevision: "not-a-number" } as unknown as SerializedEditorState)).toBe(false);
+    expect(countersAreNumbers({ ...expectedOfFrame, transientRevision: undefined } as unknown as SerializedEditorState)).toBe(false);
     expect(captureFrame(viewOfEditor, size.width, size.height)).toEqual(linesOfEditor);
     expect(linesOfEditor).not.toEqual(linesOfFrame);
   });
