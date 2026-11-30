@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createStartedEditor } from "../helpers/editor-fixture.ts";
 import { createEditingHandlers } from "../../src/server/rpc/handlers/editing.ts";
 import { createFramesHandlers } from "../../src/server/rpc/handlers/frames.ts";
+import { captureFrame } from "../../src/render/capture-frame.ts";
+import { editorStateToJson } from "../../src/server/serialize.ts";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -312,20 +314,47 @@ describe("T1: the handlers of today and the workspace a request names (until ste
     for (const method of ["render-state", "capture"]) {
       expect(entryOfRequest(method, withWorkspace, facts)?.owner).toEqual({ kind: "workspace", workspaceId: named });
     }
-    // The handlers of today: they read the view of the frame, with or without the workspace named, and
-    // activate no workspace.
-    activated.length = 0;
-    const viewOf = (result: unknown): string => {
-      const state = (typeof result === "string" ? JSON.parse(result) : result) as { currentBufferName?: string; cursorPosition?: unknown; mode?: string };
-      return JSON.stringify([state.currentBufferName, state.cursorPosition, state.mode]);
-    };
-    expect(viewOf(await framesHandlers["render-state"](withWorkspace))).toBe(viewOf(await framesHandlers["render-state"]({ frameId })));
+    // A marker that the named frame carries and the state of the editor does not: a status message, and a cursor.
+    const frame = facts.frames.get(frameId) as unknown as { statusMessage: string; cursorPosition: { line: number; column: number } };
+    const MARKER = "the-marker-of-the-named-frame";
+    frame.statusMessage = MARKER;
+    frame.cursorPosition = { line: 1, column: 2 };
+    expect(ctx.editor.getState().statusMessage).not.toBe(MARKER);
+    expect(ctx.editor.getState().cursorPosition).not.toEqual({ line: 1, column: 2 });
+    // The view of the named frame, built from the frame itself: what each answer must carry.
+    const viewOfFrame = ctx.frameToEditorState(facts.frames.get(frameId)!);
+    const viewOfEditor = ctx.editor.getState();
+    expect(viewOfFrame.statusMessage).toBe(MARKER);
+    expect(viewOfEditor.statusMessage).not.toBe(MARKER);
+    const asState = (result: unknown): { statusMessage?: string; cursorPosition?: unknown } =>
+      (typeof result === "string" ? JSON.parse(result) : result) as { statusMessage?: string; cursorPosition?: unknown };
     const size = { format: "text" as const, width: 40, height: 10 };
-    expect(JSON.stringify(await framesHandlers.capture({ ...withWorkspace, ...size }))).toBe(JSON.stringify(await framesHandlers.capture({ frameId, ...size })));
+    const linesOfFrame = captureFrame(viewOfFrame, size.width, size.height);
+    const linesOfEditor = captureFrame(viewOfEditor, size.width, size.height);
+    expect(linesOfFrame.join("\n")).toContain(MARKER);
+    expect(linesOfEditor.join("\n")).not.toContain(MARKER);
+
+    // The handlers of today: with the workspace named and without it, each answer is the view of the named
+    // frame (its marker is in it) and not the view of the editor (no marker of the editor in it).
+    activated.length = 0;
+    for (const params of [withWorkspace, { frameId }]) {
+      const state = asState(await framesHandlers["render-state"](params));
+      expect([state.statusMessage, state.cursorPosition]).toEqual([MARKER, { line: 1, column: 2 }]);
+      const captured = await framesHandlers.capture({ ...params, ...size }) as { lines: string[] };
+      expect(captured.lines).toEqual(linesOfFrame);
+      expect(captured.lines.join("\n")).toContain(MARKER);
+      expect(captured.lines).not.toEqual(linesOfEditor);
+    }
     expect(activated).toEqual([]);
+    // The check has teeth: an answer built from the view of the editor fails the same assertions. (A request
+    // that names no frame is not such an answer: the resolver goes to the frame that is active, which is the
+    // named frame here.)
+    expect(asState(editorStateToJson(viewOfEditor)).statusMessage).not.toBe(MARKER);
+    expect(captureFrame(viewOfEditor, size.width, size.height)).toEqual(linesOfEditor);
+    expect(linesOfEditor.join("\n")).not.toContain(MARKER);
+    expect(linesOfEditor).not.toEqual(linesOfFrame);
   });
 });
-
 describe("T1: the frame of the function is the frame the handlers resolve today", () => {
   let server: TmaxServer;
 
