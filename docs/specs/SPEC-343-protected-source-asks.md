@@ -52,30 +52,30 @@ The rule holds wherever the two commands are called from: the prompts
 
 ## Completion criteria
 
-- [ ] A test for the home folder and each command, seen to fail first,
+- [x] A test for the home folder and each command, seen to fail first,
       in a private HOME: the warning is shown, names the folder and the
       destination, and nothing has moved or been copied while it is
       shown.
-- [ ] Enter on the empty input cancels; `no`, `y` and `YES` cancel;
+- [x] Enter on the empty input cancels; `no`, `y` and `YES` cancel;
       nothing has moved or been copied.
-- [ ] `yes` carries it out: the folder is moved (renamed) to the
+- [x] `yes` carries it out: the folder is moved (renamed) to the
       destination the warning named.
-- [ ] The source replaced while the question is open: refused, and the
+- [x] The source replaced while the question is open: refused, and the
       replacement is not moved.
-- [ ] The destination taken while the question is open: refused.
-- [ ] A source that is not protected does not ask (a plain file, an
+- [x] The destination taken while the question is open: refused.
+- [x] A source that is not protected does not ask (a plain file, an
       ordinary folder): the command runs at once, as before.
-- [ ] A command that is refused anyway does not ask: a destination that
+- [x] A command that is refused anyway does not ask: a destination that
       is taken, a source that is not there.
-- [ ] A path that names the home folder through a link asks too.
-- [ ] In dired, `R` and `C` on a protected folder ask, and the listing
+- [x] A path that names the home folder through a link asks too.
+- [x] In dired, `R` and `C` on a protected folder ask, and the listing
       does not say "done" before the answer.
-- [ ] For the WORKING folder the commands are driven (round 7) on a
+- [x] For the WORKING folder the commands are driven (round 7) on a
       private folder the test file makes and makes the process's working
       folder for the length of one row, with both primitives of that
       editor replaced by stubs: seen to fail first on main (the command
       reached the stub at once, with no question).
-- [ ] For `/` the PREDICATE is tested (it names it), and (round 8) the
+- [x] For `/` the PREDICATE is tested (it names it), and (round 8) the
       commands are driven on `/` in ONE form only, by the decision of the
       user of 2026-11-30 (a comment on the issue): "Stubbed only" — both
       file primitives of the test's editor are replaced by stubs that
@@ -83,7 +83,7 @@ The rule holds wherever the two commands are called from: the prompts
       stubs are in place. Nothing touches the disk. This is an exception
       to the rule never to drive a destructive operation on `/`, and
       only in this form.
-- [ ] (Round 8) The matrix folder × command × door: the home folder, the
+- [x] (Round 8) The matrix folder × command × door: the home folder, the
       working folder (a private folder that is the process's working
       folder for the row) and `/`, each with rename and copy, by code,
       through the prompts and from dired where that door can deliver the
@@ -91,12 +91,12 @@ The rule holds wherever the two commands are called from: the prompts
       completed to the first entry under it) and none from dired (`/`
       cannot be an entry of a listing). Every cell runs with both
       primitives stubbed and proven, and is red on main.
-- [ ] (Round 9) A relative destination named in one working folder,
+- [x] (Round 9) A relative destination named in one working folder,
       with the working folder changed while the warning is open: `yes`
       calls the primitive with the destination of the FIRST folder, for
       rename and for copy — seen to fail first on the code of round 8.
 
-- [ ] (Round 10) The folder of the destination, for rename and for copy,
+- [x] (Round 10) The folder of the destination, for rename and for copy,
       while the warning is open: a link in the path retargeted (also
       with trailing slashes on the destination), the folder replaced,
       the folder removed, the folder absent at the opening and present
@@ -105,6 +105,13 @@ The rule holds wherever the two commands are called from: the prompts
       `yes` calls the primitive once. Seen to fail first on the code of
       round 9.
 
-- [ ] Typecheck passes for the four projects.
+- [x] Typecheck passes for the four projects.
 - [ ] Full unit suite: the failures are exactly the known set of #345
       (16 tests); `tmax-use`: 60 passed, 2 failed (#343, #344).
+
+The fifteen criteria above are ticked on the code that lands (the rows
+that hold each are in `test/unit/protected-source-confirm-387.test.ts`
+and `test/unit/unwind-protect.test.ts`). The last one is recorded, not
+ticked: the full unit suite and the sweep run once on the code that
+lands, after the grade — their numbers are in the landing comment of
+the issue.
