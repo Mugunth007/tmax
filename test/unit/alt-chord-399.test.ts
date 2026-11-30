@@ -10,6 +10,7 @@ import { tokenizeTerminalInput } from "../../src/frontend/render/input.ts";
 import { tokenizeSteepInput, dispatchSerialized } from "../../src/steep/input.ts";
 import { createStartedEditor } from "../helpers/editor-fixture.ts";
 import type { Editor } from "../../src/editor/editor.ts";
+import { Either } from "../../src/utils/task-either.ts";
 
 /**
  * #399 — an Alt chord can be typed from a terminal.
@@ -200,12 +201,22 @@ describe("#399 door 1 — the real TUI client, the bytes of a terminal", () => {
     await launchAlive();
     let since = raw.length;
     tui!.write("\x1b:");
-    // Every frame from the key on: the eval prompt must come, and the command line never.
+    // The eval prompt must come first, and the command line must not be open then.
     const open = await waitForFrame((f) => evalPromptIsOpen(f), "eval-expression to open", since);
     expect(commandLineIsOpen(open)).toBe(false);
-    // Let later frames land too: none of them may be the command line.
-    await sleep(500);
-    const frames = raw.slice(since).split(CLEAR_SCREEN).slice(1).map((r) => screenOf(r).join("\n")).filter((t) => MODE_LINE.test(t));
+    // WHAT IS OBSERVED, exactly: every COMPLETE frame (one that has its mode line) that the
+    // client drew from the write of the key until 1.5 seconds after the prompt opened (seven
+    // polls of the client, one every 200 ms); not "every frame from now on".
+    // In each of them: the eval prompt is open, and the command line is not.
+    await sleep(1500);
+    const frames = raw.slice(since).split(CLEAR_SCREEN).slice(1)
+      .map((part) => screenOf(part).join("\n"))
+      .filter((text) => MODE_LINE.test(text));
+    expect(frames.length).toBeGreaterThan(0);
+    for (const [i, text] of frames.entries()) {
+      expect([i, evalPromptIsOpen({ text, rows: text.split("\n") })]).toEqual([i, true]);
+      expect([i, commandLineIsOpen({ text, rows: text.split("\n") })]).toEqual([i, false]);
+    }
     expect(frames.length).toBeGreaterThan(0);
     for (const text of frames) {
       expect(text).toContain("Eval:");
@@ -244,272 +255,400 @@ describe("#399 door 1 — the real TUI client, the bytes of a terminal", () => {
 });
 
 describe("#399 door 2 — the decoder: every byte, every shape of the piece", () => {
-  /** How the decoder names a byte that is a key of its own. */
-  const alone = (byte: string): string[] => tokenizeTerminalInput(byte).keys;
+  /**
+   * What a byte is as ONE key, written here by hand — the rule of the decoder that was
+   * there before this change (Enter and Backspace by their bytes). The expected values of
+   * this door come from this function and from the tables below, never from the decoder
+   * that is under test.
+   */
+  const standalone = (char: string): string[] =>
+    char === "\r" || char === "\n" ? ["\n"] : char === "\b" || char === "\x7f" ? ["\x7f"] : [char];
+  const chars = (text: string): string[] => Array.from(text).flatMap(standalone);
+
+  /** The table of the decoder, by hand: every sequence it knows and the key it makes. */
+  const TABLE: readonly (readonly [string, string])[] = [
+    ["\x1b[A", "Up"], ["\x1b[B", "Down"], ["\x1b[C", "Right"], ["\x1b[D", "Left"],
+    ["\x1b[5~", "PageUp"], ["\x1b[6~", "PageDown"], ["\x1b[3~", "\x7f"],
+    ["\x1b[H", "Home"], ["\x1b[F", "End"], ["\x1bOH", "Home"], ["\x1bOF", "End"],
+    ["\x1b[1;5A", "Ctrl-Up"], ["\x1b[1;5B", "Ctrl-Down"], ["\x1b[1;5C", "Ctrl-Right"], ["\x1b[1;5D", "Ctrl-Left"],
+    ["\x1b[1;2A", "Shift-Up"], ["\x1b[1;2B", "Shift-Down"], ["\x1b[1;2C", "Shift-Right"], ["\x1b[1;2D", "Shift-Left"],
+    ["\x1bOP", "F1"], ["\x1bOQ", "F2"], ["\x1bOR", "F3"], ["\x1bOS", "F4"],
+    ["\x1b[15~", "F5"], ["\x1b[17~", "F6"], ["\x1b[18~", "F7"], ["\x1b[19~", "F8"], ["\x1b[20~", "F9"],
+    ["\x1b[21~", "F10"], ["\x1b[23~", "F11"], ["\x1b[24~", "F12"],
+  ];
+  /** Sequences a terminal sends that BEGIN with an Escape by design and are NOT in the
+   *  table (Alt and an arrow, Shift-Tab, a mouse, a paste): what each is today, by hand. */
+  const NOT_IN_TABLE: readonly (readonly [string, string[]])[] = [
+    ["\x1b[1;3A", [ESC, "[", "1", ";", "3", "A"]],
+    ["\x1b[1;4D", [ESC, "[", "1", ";", "4", "D"]],
+    ["\x1b[Z", [ESC, "[", "Z"]],
+    ["\x1b[200~", [ESC, "[", "2", "0", "0", "~"]],
+    ["\x1b[M", [ESC, "[", "M"]],
+    ["\x1b[<0;1;1M", [ESC, "[", "<", "0", ";", "1", ";", "1", "M"]],
+  ];
+  /** Is a piece the start of a sequence of the table (so the decoder keeps it)? */
+  const isTablePrefix = (piece: string): boolean => piece.length > 1 && TABLE.some(([sequence]) => sequence.startsWith(piece));
+
+  type Tokens = { keys: string[]; pending: string };
+  const whole = (piece: string, pending = ""): Tokens => {
+    const tokens = tokenizeTerminalInput(piece, pending);
+    return { keys: tokens.keys, pending: tokens.pending };
+  };
+  /** Two pieces, as the client reads them: the second after the first, with what the first
+   *  left waiting. */
+  const apart = (first: string, second: string): Tokens[] => {
+    const one = whole(first);
+    return [one, whole(second, one.pending)];
+  };
+
+  const ALL_BYTES = Array.from({ length: 256 }, (_, code) => String.fromCharCode(code));
+  const CHORD = ALL_BYTES.filter((b) => b >= "\x20" && b <= "\x7e" && b !== "[");
+  const NOT_CHORD = ALL_BYTES.filter((b) => !(b >= "\x20" && b <= "\x7e") && b !== "[");
 
   test("red first: Escape and a printable byte in one piece are ONE key, the Alt chord", () => {
-    for (const byte of CHORD_BYTES) {
-      expect(tokenizeTerminalInput(`${ESC}${byte}`).keys).toEqual([`${ESC}${byte}`]);
+    expect(CHORD).toHaveLength(94);
+    for (const byte of CHORD) {
+      expect([JSON.stringify(byte), whole(`${ESC}${byte}`)]).toEqual([JSON.stringify(byte), { keys: [`${ESC}${byte}`], pending: "" }]);
     }
   });
 
   test("red first: text, chords and sequences in one piece keep their order", () => {
-    expect(tokenizeTerminalInput("a\x1b:1\x1b;").keys).toEqual(["a", "\x1b:", "1", "\x1b;"]);
-    expect(tokenizeTerminalInput("\x1b[A\x1b:x").keys).toEqual(["Up", "\x1b:", "x"]);
-    expect(tokenizeTerminalInput("\x1b\x1b:").keys).toEqual([ESC, "\x1b:"]);
-    expect(tokenizeTerminalInput("\x1b:\x1b").keys).toEqual(["\x1b:", ESC]);
-    // Several chords in a row, each with its own byte — the Shift-ed ones too.
-    expect(tokenizeTerminalInput("\x1bp\x1bn\x1bA").keys).toEqual(["\x1bp", "\x1bn", "\x1bA"]);
+    expect(whole("a\x1b:1\x1b;").keys).toEqual(["a", "\x1b:", "1", "\x1b;"]);
+    expect(whole("\x1b[A\x1b:x").keys).toEqual(["Up", "\x1b:", "x"]);
+    expect(whole("\x1b\x1b:").keys).toEqual([ESC, "\x1b:"]);
+    expect(whole("\x1b:\x1b").keys).toEqual(["\x1b:", ESC]);
+    expect(whole("\x1bp\x1bn\x1bA").keys).toEqual(["\x1bp", "\x1bn", "\x1bA"]);
+    expect(whole("\x1b[A\x1b:\x1bOPz").keys).toEqual(["Up", "\x1b:", "F1", "z"]);
+    expect(whole("\x1b[Z\x1b:").keys).toEqual([ESC, "[", "Z", "\x1b:"]);
   });
 
-  test("every printable byte of ASCII makes a chord; nothing else does", () => {
-    for (const byte of CHORD_BYTES) {
-      expect(tokenizeTerminalInput(`${ESC}${byte}`).keys).toEqual([`${ESC}${byte}`]);
+  test("every one of the 256 byte values after an Escape, in one piece and in two pieces", () => {
+    // A chord byte: one key in one piece; in two pieces the Escape, then the byte.
+    for (const byte of CHORD) {
+      expect([JSON.stringify(byte), whole(`${ESC}${byte}`)]).toEqual([JSON.stringify(byte), { keys: [`${ESC}${byte}`], pending: "" }]);
+      expect([JSON.stringify(byte), apart(ESC, byte)]).toEqual([JSON.stringify(byte), [{ keys: [ESC], pending: "" }, { keys: [byte], pending: "" }]]);
     }
+    // Every other byte value (the control bytes, DEL, 0x80 to 0xFF): the Escape, then the
+    // byte as the key it is alone; the same in two pieces.
+    expect(NOT_CHORD).toHaveLength(161);
     for (const byte of NOT_CHORD) {
-      expect(tokenizeTerminalInput(`${ESC}${byte}`).keys).toEqual([ESC, ...alone(byte)]);
+      const expected = { keys: [ESC, ...standalone(byte)], pending: "" };
+      expect([JSON.stringify(byte), whole(`${ESC}${byte}`)]).toEqual([JSON.stringify(byte), expected]);
+      expect([JSON.stringify(byte), apart(ESC, byte)]).toEqual([JSON.stringify(byte), [{ keys: [ESC], pending: "" }, { keys: standalone(byte), pending: "" }]]);
     }
   });
 
-  test("Escape and `[`: never a chord — the start of a sequence, held until its bytes come", () => {
-    // The one state the decoder keeps between two pieces, as before this change.
-    const held = tokenizeTerminalInput(`${ESC}[`);
-    expect(held.keys).toEqual([]);
-    expect(held.pending).toBe(`${ESC}[`);
-    expect(tokenizeTerminalInput("A", held.pending).keys).toEqual(["Up"]);
-    // …with a byte that completes no sequence of the table: the Escape, then the bytes.
-    expect(tokenizeTerminalInput(`${ESC}[Z`).keys).toEqual([ESC, "[", "Z"]);
-    expect(tokenizeTerminalInput(`${ESC}[1;3A`).keys).toEqual([ESC, "[", "1", ";", "3", "A"]);
-  });
-
-  test("Escape at the end of a piece is the Escape key at once: nothing waits", () => {
-    const last = tokenizeTerminalInput("abc\x1b");
-    expect(last.keys).toEqual(["a", "b", "c", ESC]);
-    expect(last.pending).toBe("");
-    const only = tokenizeTerminalInput(ESC);
-    expect(only.keys).toEqual([ESC]);
-    expect(only.pending).toBe("");
-  });
-
-  test("two pieces are two keys: Escape in one, the byte in the next", () => {
-    for (const byte of [...CHORD_BYTES, ...NOT_CHORD]) {
-      const first = tokenizeTerminalInput(ESC);
-      const second = tokenizeTerminalInput(byte, first.pending);
-      expect(first.keys).toEqual([ESC]);
-      expect(second.keys).toEqual(alone(byte));
-      expect(second.pending).toBe("");
+  test("code points past one byte, at the lengths of the UTF-8 forms: the Escape, then the character", () => {
+    for (const char of ["\u0080", "\u07ff", "\u0800", "\uffff", "\u{10000}", "\u{1f600}", "\u{10ffff}"]) {
+      expect([JSON.stringify(char), whole(`${ESC}${char}`)]).toEqual([JSON.stringify(char), { keys: [ESC, char], pending: "" }]);
+      expect([JSON.stringify(char), apart(ESC, char)]).toEqual([JSON.stringify(char), [{ keys: [ESC], pending: "" }, { keys: [char], pending: "" }]]);
     }
   });
 
-  test("the keys that begin with an Escape by design never become Alt keys", () => {
-    for (const sequence of OWN_ESCAPE_SEQUENCES) {
-      const { keys } = tokenizeTerminalInput(sequence);
-      // Either the key by its name, or the Escape first and its bytes after: never a key
-      // that is an Escape and one more byte.
-      const named = keys.length === 1 && keys[0] !== ESC;
-      const split = keys[0] === ESC;
-      expect(named || split).toBe(true);
-      for (const key of keys) expect(key === ESC || key.length > 2 || !key.startsWith(ESC)).toBe(true);
+  test("Escape alone in a piece is the Escape key at once: nothing waits", () => {
+    expect(whole("abc\x1b")).toEqual({ keys: ["a", "b", "c", ESC], pending: "" });
+    expect(whole(ESC)).toEqual({ keys: [ESC], pending: "" });
+  });
+
+  test("every sequence of the table, whole: that key, and nothing waits", () => {
+    expect(TABLE).toHaveLength(31);
+    for (const [sequence, name] of TABLE) {
+      expect([JSON.stringify(sequence), whole(sequence)]).toEqual([JSON.stringify(sequence), { keys: [name], pending: "" }]);
+      // With text after it: the key, then the text.
+      expect([JSON.stringify(sequence), whole(`${sequence}q`).keys]).toEqual([JSON.stringify(sequence), [name, "q"]]);
     }
   });
 
-  test("a sequence cut after its first byte is still that key (the state the decoder keeps)", () => {
-    // Not F1 to F4: their `O` is a printable byte, so Escape and O are the chord M-O (below).
-    const CSI = OWN_ESCAPE_SEQUENCES.slice(0, 35).filter((s) => !s.startsWith("\x1bO"));
-    for (const sequence of CSI) {
+  test("every sequence of the table, cut at every byte: still that key, and what waits at each cut", () => {
+    for (const [sequence, name] of TABLE) {
+      const ss3 = sequence.startsWith("\x1bO");
+      // Cut right after the Escape (K6): two pieces are two keys — the Escape, then the
+      // bytes as the keys each is alone.
+      const afterEscape: Tokens[] = [{ keys: [ESC], pending: "" }, { keys: chars(sequence.slice(1)), pending: "" }];
+      expect([JSON.stringify(sequence), "after the Escape", apart(ESC, sequence.slice(1))]).toEqual([JSON.stringify(sequence), "after the Escape", afterEscape]);
+      if (ss3) {
+        // The `O` kind (Home, End, F1 to F4) has one later cut: after the `O`, which is the
+        // chord M-O; the letter is a key of its own.
+        expect([JSON.stringify(sequence), "after the O", apart("\x1bO", sequence.slice(2))]).toEqual([JSON.stringify(sequence), "after the O", [{ keys: ["\x1bO"], pending: "" }, { keys: [sequence[2]!], pending: "" }]]);
+        continue;
+      }
+      // Every later cut of a CSI key: the start waits (it is the start of a sequence of the
+      // table), and the end makes the key.
       for (let cut = 2; cut < sequence.length; cut++) {
-        const first = tokenizeTerminalInput(sequence.slice(0, cut));
-        const second = tokenizeTerminalInput(sequence.slice(cut), first.pending);
-        expect([...first.keys, ...second.keys]).toEqual(tokenizeTerminalInput(sequence).keys);
-        expect(second.pending).toBe("");
+        const start = sequence.slice(0, cut);
+        expect([JSON.stringify(sequence), cut, apart(start, sequence.slice(cut))]).toEqual([JSON.stringify(sequence), cut, [{ keys: [], pending: start }, { keys: [name], pending: "" }]]);
       }
     }
   });
 
   test("Escape and O: F1 to F4 in one piece stay the function keys; alone, or with another byte, it is M-O", () => {
-    for (const [sequence, name] of [["\x1bOP", "F1"], ["\x1bOQ", "F2"], ["\x1bOR", "F3"], ["\x1bOS", "F4"]] as const) {
-      expect(tokenizeTerminalInput(sequence).keys).toEqual([name]);
-      expect(tokenizeTerminalInput(`${sequence}x`).keys).toEqual([name, "x"]);
-      // Their bytes in two pieces are two keys (K6): the chord, then the letter.
-      const first = tokenizeTerminalInput("\x1bO");
-      expect(first.keys).toEqual(["\x1bO"]);
-      expect(first.pending).toBe("");
-      expect(tokenizeTerminalInput(sequence.slice(2), first.pending).keys).toEqual([sequence[2]!]);
-    }
-    expect(tokenizeTerminalInput("\x1bO").keys).toEqual(["\x1bO"]); // alone: M-O, at once
-    expect(tokenizeTerminalInput("\x1bOa\x1bOA").keys).toEqual(["\x1bO", "a", "\x1bO", "A"]);
-  });
-
-  test("K6, the other side: a sequence cut right after its Escape is Escape, then its bytes", () => {
-    // The Escape was alone in a piece, so it was the Escape key at once; nothing waited
-    // for the `[`. (What main does today as well.)
-    for (const sequence of OWN_ESCAPE_SEQUENCES) {
-      const first = tokenizeTerminalInput(ESC);
-      const second = tokenizeTerminalInput(sequence.slice(1), first.pending);
-      expect([JSON.stringify(sequence), first.keys, second.keys]).toEqual([JSON.stringify(sequence), [ESC], alone(sequence.slice(1))]);
+    expect(whole("\x1bO")).toEqual({ keys: ["\x1bO"], pending: "" });
+    expect(whole("\x1bOa\x1bOA").keys).toEqual(["\x1bO", "a", "\x1bO", "A"]);
+    for (const [sequence, name] of TABLE.filter(([s]) => s.startsWith("\x1bO"))) {
+      expect(whole(sequence).keys).toEqual([name]);
+      expect(whole(`${sequence}x`).keys).toEqual([name, "x"]);
+      // In two pieces: the chord, then the letter (K6).
+      expect(apart("\x1bO", sequence.slice(2))).toEqual([{ keys: ["\x1bO"], pending: "" }, { keys: [sequence[2]!], pending: "" }]);
     }
   });
 
-  test("a sequence, a chord and text after one another in one piece", () => {
-    expect(tokenizeTerminalInput("\x1b[A\x1b:\x1bOPz").keys).toEqual(["Up", "\x1b:", "F1", "z"]);
-    // A chord after the bytes of an unknown sequence: the Escape is alone, the rest is text.
-    expect(tokenizeTerminalInput("\x1b[Z\x1b:").keys).toEqual([ESC, "[", "Z", "\x1b:"]);
+  test("the sequences that are not in the table: the Escape, then their bytes — whole, and at every cut", () => {
+    for (const [sequence, keys] of NOT_IN_TABLE) {
+      expect([JSON.stringify(sequence), whole(sequence)]).toEqual([JSON.stringify(sequence), { keys, pending: "" }]);
+      // After the Escape: two keys (K6).
+      expect([JSON.stringify(sequence), "after the Escape", apart(ESC, sequence.slice(1))]).toEqual([JSON.stringify(sequence), "after the Escape", [{ keys: [ESC], pending: "" }, { keys: chars(sequence.slice(1)), pending: "" }]]);
+      // Every later cut: what has come is kept while it is the start of a sequence of the
+      // table, and comes out as its bytes when it is not; the keys are the same in the end.
+      for (let cut = 2; cut < sequence.length; cut++) {
+        const start = sequence.slice(0, cut);
+        const kept = isTablePrefix(start);
+        expect([JSON.stringify(sequence), cut, apart(start, sequence.slice(cut))]).toEqual([JSON.stringify(sequence), cut, [
+          { keys: kept ? [] : [ESC, ...chars(start.slice(1))], pending: kept ? start : "" },
+          { keys: kept ? [ESC, ...chars(sequence.slice(1))] : chars(sequence.slice(cut)), pending: "" },
+        ]]);
+      }
+    }
+  });
+
+  test("Escape and `[`: never a chord — the start of a sequence, kept until its bytes come", () => {
+    expect(whole(`${ESC}[`)).toEqual({ keys: [], pending: `${ESC}[` });
+    expect(whole("A", `${ESC}[`)).toEqual({ keys: ["Up"], pending: "" });
+    expect(whole(`${ESC}[Z`).keys).toEqual([ESC, "[", "Z"]);
   });
 });
 
 describe("#399 door 3 — what the keys do in the editor", () => {
   type Mode = "normal" | "insert" | "visual";
   const MODES: Mode[] = ["normal", "insert", "visual"];
+  /** The whole state a cell is compared with: nothing of it is left out. */
+  interface State {
+    mode: string;
+    status: string | null;
+    text: string;
+    cursor: { line: number; column: number };
+    minibuffer: { prompt: string; input: string } | null;
+    commandLine: string;
+  }
+  const TEXT = "one\ntwo\nthree\n";
+  const TEXT_IN_INSERT = "one\nztwo\nthree\n";
+  /** An expected state, written cell by cell. */
+  const st = (mode: string, status: string, text: string, line: number, column: number, extra: Partial<State> = {}): State => ({
+    mode, status, text, cursor: { line, column }, minibuffer: null, commandLine: "", ...extra,
+  });
+  const stateOf = (ed: Editor): State => {
+    const s = ed.getEditorState();
+    const content = s.currentBuffer?.getContent();
+    if (!content || Either.isLeft(content)) throw new Error("the editor has no buffer text");
+    return {
+      mode: s.mode,
+      status: s.statusMessage ?? null,
+      text: content.right,
+      cursor: { line: s.cursorPosition.line, column: s.cursorPosition.column },
+      minibuffer: s.minibufferView ? { prompt: s.minibufferView.prompt, input: s.minibufferView.input } : null,
+      commandLine: s.commandLine,
+    };
+  };
   const ENTER: Record<Mode, (ed: Editor) => Promise<void>> = {
     normal: async () => undefined,
     insert: async (ed) => { await ed.handleKey("i"); await ed.handleKey("z"); },
     visual: async (ed) => { await ed.handleKey("v"); },
   };
-  /** What the editor shows: its mode, its status line, its text, its cursor, its minibuffer. */
-  const stateOf = (ed: Editor): Record<string, unknown> => {
-    const s = ed.getEditorState();
-    return {
-      mode: s.mode,
-      status: s.statusMessage ?? null,
-      text: textOf(ed),
-      cursor: s.cursorPosition,
-      minibuffer: s.minibufferView?.prompt ?? null,
-    };
-  };
-  const textOf = (ed: Editor): string => {
-    const content = ed.getEditorState().currentBuffer?.getContent() as unknown as { right?: string } | undefined;
-    return content?.right ?? "";
-  };
-  const opened = async (mode: Mode, content = "one\ntwo\nthree\n"): Promise<{ ed: Editor; state: () => Record<string, unknown> }> => {
-    const ed = await createStartedEditor(content);
-    await ed.handleKey("j"); // cursor on line 1
+  /** A started editor in MODE, cursor on line 1. */
+  const opened = async (mode: Mode): Promise<Editor> => {
+    const ed = await createStartedEditor(TEXT);
+    await ed.handleKey("j");
     await ENTER[mode](ed);
-    return { ed, state: () => stateOf(ed) };
+    return ed;
   };
   /** The keys of ONE piece of input, as the decoder makes them, typed into the editor. */
   const type = async (ed: Editor, piece: string): Promise<void> => {
     for (const key of tokenizeTerminalInput(piece).keys) await ed.handleKey(key);
   };
+  const EVAL_PROMPT = { prompt: "Eval: ", input: "" };
 
-  test("the key is the one the keymaps know: the editor names Escape and `:` M-:", async () => {
-    const { ed, state } = await opened("normal");
-    await type(ed, "\x1b:");
-    expect(state()).toMatchObject({ mode: "mx", minibuffer: "Eval: " });
-    // …and it is what the socket sends for the key by its name.
-    const other = await opened("normal");
-    await other.ed.handleKey("\x1b:");
-    expect(other.state()).toEqual(state());
-  });
-
-  const MATRIX: Record<Mode, Record<string, Record<string, unknown>>> = {
-    normal: {
-      "\x1b:": { mode: "mx", minibuffer: "Eval: ", status: "" },
-      "\x1b;": { mode: "normal", status: "No comment syntax for major mode 'fundamental'" },
-      "\x1b": { mode: "normal", text: "one\ntwo\nthree\n" },
-      "\x1b\x1b[A": { mode: "normal", cursor: expect.objectContaining({ line: 0 }), text: "one\ntwo\nthree\n" },
-      "\x1b\x01": { mode: "normal", status: "No number on line", text: "one\ntwo\nthree\n" },
-      "\x1b\x1b": { mode: "normal", text: "one\ntwo\nthree\n" },
-    },
-    insert: {
-      "\x1b:": { mode: "insert", status: "Unbound key in insert mode: M-:" },
-      "\x1b;": { mode: "insert", status: "Unbound key in insert mode: M-;" },
-      "\x1b": { mode: "normal", status: "", text: "one\nztwo\nthree\n" },
-      "\x1b\x1b[A": { mode: "normal", cursor: expect.objectContaining({ line: 0 }), text: "one\nztwo\nthree\n" },
-      "\x1b\x01": { mode: "normal", status: "No number on line", text: "one\nztwo\nthree\n" },
-      "\x1b\x1b": { mode: "normal", text: "one\nztwo\nthree\n" },
-    },
-    visual: {
-      "\x1b:": { mode: "visual", status: "Unbound key in visual mode: M-:" },
-      "\x1b;": { mode: "visual", status: "No comment syntax for major mode 'fundamental'" },
-      "\x1b": { mode: "normal", status: "", text: "one\ntwo\nthree\n" },
-      "\x1b\x1b[A": { mode: "normal", cursor: expect.objectContaining({ line: 0 }), text: "one\ntwo\nthree\n" },
-      "\x1b\x01": { mode: "normal", status: "No number on line", text: "one\ntwo\nthree\n" },
-      "\x1b\x1b": { mode: "normal", text: "one\ntwo\nthree\n" },
-    },
+  /** The matrix of the spec, each cell its WHOLE state. In one piece of input. */
+  const MATRIX: Record<Mode, [string, State][]> = {
+    normal: [
+      [`${ESC}:`, st("mx", "", TEXT, 1, 0, { minibuffer: EVAL_PROMPT })],
+      [`${ESC}u`, st("normal", "", "one\nTWO\nthree\n", 1, 3)],
+      [`${ESC};`, st("normal", "No comment syntax for major mode 'fundamental'", TEXT, 1, 0)],
+      [`${ESC}x`, st("normal", "Unbound key: M-x", TEXT, 1, 0)],
+      [`${ESC}A`, st("normal", "Unbound key: M-A", TEXT, 1, 0)],
+      [`${ESC}0`, st("normal", "Unbound key: M-0", TEXT, 1, 0)],
+      [`${ESC} `, st("normal", "Unbound key: M- ", TEXT, 1, 0)],
+      [ESC, st("normal", "", TEXT, 1, 0)],
+      [`${ESC}${ESC}[A`, st("normal", "", TEXT, 0, 0)],
+      [`${ESC}\x01`, st("normal", "No number on line", TEXT, 1, 0)],
+      [`${ESC}${ESC}`, st("normal", "", TEXT, 1, 0)],
+    ],
+    insert: [
+      [`${ESC}:`, st("insert", "Unbound key in insert mode: M-:", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}u`, st("insert", "", "one\nzTWO\nthree\n", 1, 4)],
+      [`${ESC};`, st("insert", "Unbound key in insert mode: M-;", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}x`, st("insert", "Unbound key: M-x", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}A`, st("insert", "Unbound key: M-A", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}0`, st("insert", "Unbound key: M-0", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC} `, st("insert", "Unbound key: M- ", TEXT_IN_INSERT, 1, 1)],
+      [ESC, st("normal", "", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}${ESC}[A`, st("normal", "", TEXT_IN_INSERT, 0, 1)],
+      [`${ESC}\x01`, st("normal", "No number on line", TEXT_IN_INSERT, 1, 1)],
+      [`${ESC}${ESC}`, st("normal", "", TEXT_IN_INSERT, 1, 1)],
+    ],
+    visual: [
+      [`${ESC}:`, st("visual", "Unbound key in visual mode: M-:", TEXT, 1, 0)],
+      [`${ESC}u`, st("visual", "Unbound key in visual mode: M-u", TEXT, 1, 0)],
+      [`${ESC};`, st("visual", "No comment syntax for major mode 'fundamental'", TEXT, 1, 0)],
+      [`${ESC}x`, st("visual", "Unbound key: M-x", TEXT, 1, 0)],
+      [`${ESC}A`, st("visual", "Unbound key: M-A", TEXT, 1, 0)],
+      [`${ESC}0`, st("visual", "Unbound key: M-0", TEXT, 1, 0)],
+      [`${ESC} `, st("visual", "Unbound key: M- ", TEXT, 1, 0)],
+      [ESC, st("normal", "", TEXT, 1, 0)],
+      [`${ESC}${ESC}[A`, st("normal", "", TEXT, 0, 0)],
+      [`${ESC}\x01`, st("normal", "No number on line", TEXT, 1, 0)],
+      [`${ESC}${ESC}`, st("normal", "", TEXT, 1, 0)],
+    ],
   };
 
-  test("the matrix of the spec: Escape with a printable key, alone, with an arrow key, with a Ctrl key", async () => {
-    // Every cell runs: one report names each cell that is not what the spec says.
-    const cells: [Mode, string, Record<string, unknown>, Record<string, unknown>][] = [];
-    for (const mode of MODES) {
-      for (const [piece, expected] of Object.entries(MATRIX[mode])) {
-        const { ed, state } = await opened(mode);
-        await type(ed, piece);
-        cells.push([mode, JSON.stringify(piece), state(), expected]);
-      }
+  /** Run every cell of a table and compare each WHOLE state. */
+  const runCells = async (mode: Mode, cells: [string, State][], typeIt: (ed: Editor, piece: string) => Promise<void>): Promise<void> => {
+    const got: [string, State][] = [];
+    for (const [piece] of cells) {
+      const ed = await opened(mode);
+      await typeIt(ed, piece);
+      got.push([JSON.stringify(piece), stateOf(ed)]);
     }
-    for (const [mode, piece, state, expected] of cells) {
-      expect([mode, piece, state]).toEqual([mode, piece, expect.objectContaining(expected)]);
-    }
-  }, 120_000);
-
-  /** In each mode: the chords that are bound there and chords that are not. */
-  const CHORDS: Record<Mode, string[]> = {
-    normal: [":", ";", "u", "x", "A", "0"],
-    insert: ["u", ":", "x"],
-    visual: [";", ":", "x"],
+    expect(got).toEqual(cells.map(([piece, state]) => [JSON.stringify(piece), state]));
   };
 
-  test("a chord is ONE key to the editor — M-<byte>, the key the keymaps know — bound or not", async () => {
-    for (const mode of MODES) {
-      for (const byte of CHORDS[mode]) {
-        const stream = await opened(mode);
-        await type(stream.ed, `${ESC}${byte}`);
-        const named = await opened(mode);
-        // By its NAME, the way the socket sends it (`<M-:>`).
-        await named.ed.handleKey(`M-${byte}`);
-        expect([mode, JSON.stringify(byte), stream.state()]).toEqual([mode, JSON.stringify(byte), named.state()]);
-      }
+  for (const mode of MODES) {
+    test(`the matrix of the spec in ${mode} mode: every row, the whole state of each cell`, async () => {
+      expect(MATRIX[mode]).toHaveLength(11);
+      await runCells(mode, MATRIX[mode], type);
+    }, 300_000);
+  }
+
+  /** Two pieces: the Escape, then the key — which is then a vim key of normal mode. */
+  const APART: Record<Mode, [string, State][]> = {
+    normal: [
+      [":", st("command", "", TEXT, 1, 0)],
+      [";", st("normal", "No previous find", TEXT, 1, 0)],
+      ["u", st("normal", "Already at oldest change", TEXT, 1, 0)],
+      ["x", st("normal", "", "one\nwo\nthree\n", 1, 0)],
+    ],
+    insert: [
+      [":", st("command", "", TEXT_IN_INSERT, 1, 1)],
+      [";", st("normal", "No previous find", TEXT_IN_INSERT, 1, 1)],
+      ["u", st("normal", "Already at oldest change", TEXT_IN_INSERT, 1, 1)],
+      ["x", st("normal", "", "one\nzwo\nthree\n", 1, 1)],
+    ],
+    visual: [
+      [":", st("command", "", TEXT, 1, 0)],
+      [";", st("normal", "No previous find", TEXT, 1, 0)],
+      ["u", st("normal", "Already at oldest change", TEXT, 1, 0)],
+      ["x", st("normal", "", "one\nwo\nthree\n", 1, 0)],
+    ],
+  };
+
+  for (const mode of MODES) {
+    test(`K6 in ${mode} mode: two keys sent apart are Escape, then the key — the whole state`, async () => {
+      await runCells(mode, APART[mode], async (ed, key) => { await type(ed, ESC); await type(ed, key); });
+    }, 300_000);
+  }
+
+  test("the command line and M-x: a chord does nothing there (the state does not change); a lone Escape leaves", async () => {
+    const LINE = st("command", "", TEXT, 1, 0, { commandLine: "wq" });
+    const MX = st("mx", "", TEXT, 1, 0, { minibuffer: { prompt: "M-x ", input: "" } });
+    const cells: [string, string, State][] = [
+      ["command line", `${ESC}:`, { ...LINE, status: "Unbound key in command mode: M-:" }],
+      ["command line", `${ESC}u`, { ...LINE, status: "Unbound key in command mode: M-u" }],
+      ["command line", ESC, st("normal", "", TEXT, 1, 0)],
+      ["M-x line", `${ESC}:`, MX],
+      ["M-x line", `${ESC}u`, MX],
+      ["M-x line", ESC, st("normal", "", TEXT, 1, 0)],
+    ];
+    // `prompt` is where the piece is typed: the command line (`:` then `wq` typed), or the
+    // M-x line (SPC ;).
+    const prompts: Record<string, (ed: Editor) => Promise<void>> = {
+      "command line": async (ed) => { await ed.handleKey(":"); for (const ch of "wq") await ed.handleKey(ch); },
+      "M-x line": async (ed) => { await ed.handleKey(" "); await ed.handleKey(";"); },
+    };
+    const got: unknown[] = [];
+    for (const [prompt, piece] of cells) {
+      const ed = await opened("normal");
+      await prompts[prompt]!(ed);
+      await type(ed, piece);
+      got.push([prompt, JSON.stringify(piece), stateOf(ed)]);
     }
-  }, 120_000);
+    expect(got).toEqual(cells.map(([prompt, piece, state]) => [prompt, JSON.stringify(piece), state]));
+  }, 300_000);
 
-  test("the space: the editor names Escape and a space `M- `; no keymap has it", async () => {
-    const { ed, state } = await opened("normal");
-    await type(ed, `${ESC} `);
-    expect(state()).toMatchObject({ mode: "normal", status: "Unbound key: M- " });
-  });
-
-  test("two keys sent apart are Escape, then the key — in every mode (K6)", async () => {
-    for (const mode of MODES) {
-      for (const byte of [":", ";", "u", "x"]) {
-        const apart = await opened(mode);
-        await apart.ed.handleKey(ESC);
-        await apart.ed.handleKey(byte);
-        // From normal mode the key is a vim key; from insert and visual the Escape left
-        // the mode first, so the key is the same vim key.
-        expect([mode, byte, apart.state()]).toEqual([mode, byte, expect.objectContaining({ mode: byte === ":" ? "command" : "normal", minibuffer: null })]);
-      }
+  test("a chord is the same key to the editor as its name `M-<byte>`, the way the socket sends it", async () => {
+    const cases: [Mode, string, State][] = [
+      ["normal", ":", MATRIX.normal[0]![1]],
+      ["insert", "u", MATRIX.insert[1]![1]],
+      ["visual", ";", MATRIX.visual[2]![1]],
+    ];
+    for (const [mode, byte, expected] of cases) {
+      const named = await opened(mode);
+      await named.handleKey(`M-${byte}`);
+      expect([mode, byte, stateOf(named)]).toEqual([mode, byte, expected]);
     }
-  }, 120_000);
+  }, 300_000);
 
-  test("the Steep path too: one piece, one key, eval-expression", async () => {
+  /** The minibuffer, which must be open. */
+  const minibufferOf = (ed: Editor): { prompt: string; input: string } => {
+    const view = ed.getEditorState().minibufferView;
+    if (!view) throw new Error("the minibuffer is not open");
+    return { prompt: view.prompt, input: view.input };
+  };
+
+  test("a binding on an Alt key, from the bytes: M-p and M-n walk the history, and the minibuffer stays open", async () => {
+    // A started editor says "Welcome to tmax" on its status line until a key replaces it;
+    // the value of the eval ("=> 3") stays there the same way.
+    const ed = await createStartedEditor("");
+    await type(ed, `${ESC}:`);
+    expect(minibufferOf(ed)).toEqual(EVAL_PROMPT);
+    expect(stateOf(ed)).toEqual(st("mx", "Welcome to tmax", "", 0, 0, { minibuffer: EVAL_PROMPT }));
+    for (const ch of "(+ 1 2)") await ed.handleKey(ch);
+    expect(minibufferOf(ed)).toEqual({ prompt: "Eval: ", input: "(+ 1 2)" });
+    await ed.handleKey("Enter");
+    expect(stateOf(ed)).toEqual(st("normal", "=> 3", "", 0, 0));
+    // Opened again: the prompt, an empty input.
+    await type(ed, `${ESC}:`);
+    expect(minibufferOf(ed)).toEqual(EVAL_PROMPT);
+    await type(ed, `${ESC}p`); // M-p: the form before
+    expect(minibufferOf(ed)).toEqual({ prompt: "Eval: ", input: "(+ 1 2)" });
+    await type(ed, `${ESC}n`); // M-n: the form after — none: the input is empty, and the prompt is still open
+    expect(minibufferOf(ed)).toEqual(EVAL_PROMPT);
+    expect(stateOf(ed)).toEqual(st("mx", "=> 3", "", 0, 0, { minibuffer: EVAL_PROMPT }));
+  }, 300_000);
+
+  test("the same two keys in two pieces: the Escape closes the minibuffer, and `:` after it is the command line", async () => {
+    const ed = await createStartedEditor("");
+    await type(ed, `${ESC}:`);
+    for (const ch of "(+ 1 2)") await ed.handleKey(ch);
+    await ed.handleKey("Enter");
+    await type(ed, `${ESC}:`);
+    expect(stateOf(ed)).toEqual(st("mx", "=> 3", "", 0, 0, { minibuffer: EVAL_PROMPT }));
+    await type(ed, ESC); // one piece: the Escape alone
+    expect(stateOf(ed)).toEqual(st("normal", "=> 3", "", 0, 0));
+    await type(ed, ":"); // the next piece
+    expect(stateOf(ed)).toEqual(st("command", "=> 3", "", 0, 0));
+    // And `p` in its own piece after an Escape is the vim key `p` of normal mode, not M-p:
+    // the form is not brought back, no minibuffer opens, and nothing is typed.
+    const other = await createStartedEditor("");
+    await type(other, ESC);
+    expect(stateOf(other)).toEqual(st("normal", "", "", 0, 0)); // the Escape replaced the welcome
+    await type(other, "p");
+    expect(stateOf(other)).toEqual(st("normal", "", "", 0, 0));
+  }, 300_000);
+
+  test("the Steep path too: one piece, one key, eval-expression — the whole state", async () => {
     const ed = await createStartedEditor("");
     const messages = tokenizeSteepInput("\x1b:", "").messages;
     expect(messages.map((m) => m.key)).toEqual(["\x1b:"]);
+    expect(messages).toEqual([{ key: "\x1b:", raw: "\x1b:" }]);
     await dispatchSerialized(messages, async (msg) => { await ed.handleKey(msg.key); }, Promise.resolve());
-    expect(ed.getEditorState().mode).toBe("mx");
-    expect(ed.getEditorState().minibufferView?.prompt).toBe("Eval: ");
-  });
-
-  test("a binding on an Alt key, end to end from the bytes: M-p and M-n walk the history of the minibuffer", async () => {
-    const ed = await createStartedEditor("");
-    const input = (): string => ed.getEditorState().minibufferView?.input ?? "";
-    await type(ed, "\x1b:"); // eval-expression
-    for (const ch of "(+ 1 2)") await ed.handleKey(ch);
-    await ed.handleKey("Enter");
-    expect(ed.getEditorState().statusMessage).toBe("=> 3");
-    await type(ed, "\x1b:");
-    expect(input()).toBe("");
-    await type(ed, "\x1bp"); // M-p: the form before
-    expect(input()).toBe("(+ 1 2)");
-    await type(ed, "\x1bn"); // M-n: the form after (none: back to the empty input)
-    expect(input()).toBe("");
-    // Two pieces are two keys: Escape closes the minibuffer, and `p` is a vim key.
-    const other = await createStartedEditor("");
-    for (const ch of "(+ 1 2)") await other.handleKey(ch);
-    await other.handleKey("Enter");
-    await type(other, "\x1b:");
-    await type(other, ESC);
-    expect(other.getEditorState().minibufferView).toBeUndefined();
+    expect(stateOf(ed)).toEqual(st("mx", "Welcome to tmax", "", 0, 0, { minibuffer: EVAL_PROMPT }));
   });
 });

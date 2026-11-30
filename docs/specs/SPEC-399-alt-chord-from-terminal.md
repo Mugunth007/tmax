@@ -89,6 +89,10 @@ and the key after it is a key of normal mode. The row with F1 is checked at
 the decoder only (F1 opens the help reader, which has its own tests); every
 other row is checked in the editor too.
 
+In the command line and in M-x a chord that has no binding there does
+nothing at all: the state does not change and the status line keeps its
+text. A lone Escape leaves them, as it leaves insert and visual mode.
+
 **What a real Escape followed quickly by a key does.** If the two land in
 one piece, it is the Alt key (the rows with a printable key): in insert and
 visual mode the mode is not left and the key is not typed. If they land in
