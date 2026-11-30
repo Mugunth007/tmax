@@ -76,6 +76,15 @@ describe("T1: the table of the 25 methods", () => {
     expect(sorted(Object.keys(REQUEST_CLASS))).toEqual(sorted(ALL_METHODS));
     expect(sorted(Object.keys(SYNC_POLICY))).toEqual(sorted(ALL_METHODS));
     for (const method of ALL_METHODS) expect(isRpcMethod(method)).toBe(true);
+    // Asked of the function too, not only of its table: the function gives an entry for exactly these 25
+    // names, and each comes back in the class the table gives it.
+    const noFrames = { frames: new Map<string, Frame>(), activeFrameId: null, activeWorkspaceId: "ws" };
+    const placed = sorted(ALL_METHODS.filter((method) => entryOfRequest(method, {}, noFrames) !== undefined));
+    expect(placed).toEqual(sorted(ALL_METHODS));
+    for (const method of ALL_METHODS) {
+      const placedClass = entryOfRequest(method, {}, noFrames)?.entryClass;
+      expect(placedClass).toBe(REQUEST_CLASS[method]);
+    }
   });
 
   test("CC1: a method the router does not know gets no entry, and a name from the prototype of an object is not a method", () => {
@@ -468,8 +477,12 @@ describe("T1: the handshake and the cleanup", () => {
   });
 
   test("CC5: neither is a method the router knows, so there are 27 entries and 25 methods", () => {
+    const noFrames = { frames: new Map<string, Frame>(), activeFrameId: null, activeWorkspaceId: "ws" };
     expect(isRpcMethod("connect-frame")).toBe(false);
     expect(isRpcMethod("disconnect")).toBe(false);
+    // Asked of the function: a request of either name gets no entry, as a method the router does not know.
+    expect(entryOfRequest("connect-frame", {}, noFrames)).toBeUndefined();
+    expect(entryOfRequest("disconnect", {}, noFrames)).toBeUndefined();
     expect(REQUEST_CLASS["connect-frame"]).toBeUndefined();
     expect(REQUEST_CLASS["disconnect"]).toBeUndefined();
     expect(Object.keys(REQUEST_CLASS)).toHaveLength(25);
