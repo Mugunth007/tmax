@@ -4,7 +4,7 @@
 
 **Related:** [RFC-042](RFC-042-agent-aware-workspaces.md) (hosting the agents: the terminal, layout tabs, the control verbs; decided, no code on main), [RFC-043](RFC-043-tlisp-debugger.md) (the T-Lisp debugger: phase 1 partly built), [RFC-047](RFC-047-daemon-as-agent-control-surface.md) (the daemon as a control surface; §4.9 the window policy, decided), [RFC-048](RFC-048-the-pipeline-as-a-program.md) (the pipeline as a program: what is graded), [RFC-049](RFC-049-adw-mode-in-tmax.md) and [RFC-050](RFC-050-adw-mode-open-parts.md) (the adw mode), [RFC-014A](RFC-014A-shell-mode.md) (the shell), [RFC-045](RFC-045-fikra-ollama-backend-tabled.md) and [RFC-046](RFC-046-fikra-shared-machinery-modules.md) (fikra), #367 (the debugger), #351 (the exit status of a terminal), `src/tlisp/core/commands/eval.tlisp`, `src/tlisp/core/commands/describe.tlisp`, `src/tlisp/core/commands/debugger.tlisp`
 
-Every line number is from this worktree, at `d8924215`. Paths are relative to its root, with these short forms. Under `src/editor/`: `editor.ts`, `error-report.ts`, `api/`, `handlers/`, `runtime/` and `functional/`. Under `src/tlisp/core/`: `commands/` and `fikra/`. `tlisp/` is `src/tlisp/`; `cli/`, `client/`, `server/` and `core/` are under `src/`. "RFC-043 §6.4" is a section of another document; "§4.2" is a section of this one.
+Every line number is from this worktree, at `d8924215`. Paths are relative to its root, with these short forms. Under `src/editor/`: `editor.ts`, `error-report.ts`, `tlisp-api.ts`, `api/`, `handlers/`, `runtime/` and `functional/`; `syntax/` and `frontend/` are under `src/`. Under `src/tlisp/core/`: `commands/` and `fikra/`. `tlisp/` is `src/tlisp/`; `cli/`, `client/`, `server/` and `core/` are under `src/`. "RFC-043 §6.4" is a section of another document; "§4.2" is a section of this one.
 
 **The name of the REPL.** The buffer is `*tlisp-repl*`, the command that opens it is `tlisp-repl`, and its mode is `tlisp-repl-mode` (D9). Where this document says "the `*tlisp-repl*` buffer" it means that buffer. "REPL" alone is the name of the kind of tool, as in the words of the user.
 
@@ -61,11 +61,11 @@ Six things, all of 2026-11-30, as the order gives them. They are goals, not a de
 
 An agent sits in a terminal of tmax. It changes the tmax it sits in while that tmax runs. The user wants three things: that, a REPL and a debugger that are part of the work, and help tools an agent can use.
 
-Today the evaluation exists and the `*tlisp-repl*` buffer does not. A form reaches the running instance by `M-:`, by `SPC e e`, by `SPC e b` and by `tmax -e` (§4.1). No buffer shows a prompt and prints a value under a form (§4.4). A search of `src/`, `test/`, `package.json` and `docs/tmax/` for `tlisp-repl` prints nothing: the name is free. A redefinition made at the top level is seen by a key and by a caller of the global environment, and not by a function of the same module (§4.2, measured). A module is loaded once and never again into the same instance (§4.3, measured). The debugger reports an error after it happened and cannot stop the program (§4.5). Each help tool has a primitive that returns a value, and the commands a human uses change the buffer that is current (§4.6).
+Today the evaluation exists and the `*tlisp-repl*` buffer does not. The code has three keys that bring a form to the running instance, and the trial found that none of the three can be used from a keyboard (§4.1, §5.3). `tmax -e` works: an agent in a terminal defined a function, redefined a command and bound a key through it, and the editor used all three at once (§5.3). No buffer shows a prompt and prints a value under a form (§4.4). A search of `src/`, `test/`, `package.json` and `docs/tmax/` for `tlisp-repl` prints nothing: the name is free. A redefinition made at the top level is seen by a key and by a caller of the global environment, and not by a function of the same module (§4.2, measured). A module is loaded once and never again into the same instance (§4.3, measured). The debugger reports an error after it happened and cannot stop the program (§4.5). Each help tool has a primitive that returns a value, and the commands a human uses change the buffer that is current (§4.6).
 
 | # | The goal | Today | Decided |
 |---|---|---|---|
-| 1 | The instance the agent sits in is changed live | evaluation by keys and by `-e`; one terminal; no permission | D1, D2, D3, D5, D6 |
+| 1 | The instance the agent sits in is changed live | evaluation by `-e`; the three eval keys cannot be typed; one terminal; no permission | D1, D2, D3, D5, D6 |
 | 2 | `*tlisp-repl*` and the debugger in the work | a script REPL on the bare interpreter; a report after an error | D7, D8, D9 |
 | 3 | The help tools for an agent | a value from each `*-data` primitive; no text a program can read as a human reads it | — |
 
@@ -128,8 +128,9 @@ The measures are **proposed**. A measure is a number or an observation that show
 Three facts on the table.
 
 1. **Rows 1 to 3 run on the sync evaluator.** `editor-eval-tlisp` calls `ctx.evalTlisp`, and that calls `interpreter.execute` (`editor.ts:583-585`). A builtin that works on the async evaluator only fails there.
-2. **Row 5 changes the editor when none runs.** `-e` calls `ensureDaemon` before it evaluates (`cli/launcher.ts:329`). An expression meant for the editor of the user can start an empty editor instead, when that editor does not answer.
+2. **Row 5 changes the editor when none runs.** `-e` calls `ensureDaemon` before it evaluates (`cli/launcher.ts:329`). An expression meant for the editor of the user can start an empty editor instead, when that editor does not answer. The trial timed a call: 0.142 s from inside a terminal of the editor, 0.098 s from outside (§5.3, step i).
 3. **Row 9 has no sender.** A search of `src/` for `EvalTlisp` finds its two messages, its cases in the reducer and in the command runner, and the two lines of `command-runtime.ts`. No file under `src/` sends the message.
+4. **The keys of rows 1 to 3 cannot be used from a keyboard.** This is the trial, not the code (§5.3, F6 and F7). `M-:` arrives as Escape and `:`, which opens the command line of vim. `SPC e` is bound to `markdown-edit-src` (`commands/markdown/src-blocks.tlisp:462`), so `SPC e e` and `SPC e b` run nothing. `M-:` works when its name is sent through the socket.
 
 A program outside the editor can also read `*Messages*` (`tmax --messages`, `client/cli.ts:418-428`) and the last errors (`--diagnostics`, `client/cli.ts:552-573`; the server keeps the last 50, `server/server.ts:172`, `:712-722`).
 
@@ -210,7 +211,7 @@ So a definition made live is in no file and in no revision. It lives in the memo
 | `*tlisp-repl*` would need | Exists today |
 |---|---|
 | A buffer with a prompt | **No.** The two searches above found nothing |
-| A key that evaluates the form at the prompt | **Partly.** `SPC e e` evaluates the form before the cursor, on one line (`commands/eval.tlisp:58-70`) |
+| A key that evaluates the form at the prompt | **Partly.** `SPC e e` evaluates the form before the cursor, on one line (`commands/eval.tlisp:58-70`). From a keyboard it runs nothing today (§5.3, F7) |
 | The value printed in the buffer, under the form | **No.** The value goes to the status line and to `*Messages*` (`commands/eval.tlisp:24-25`) |
 | The forms kept in the buffer as a history | **No.** The history of `M-:` is that of the minibuffer (`commands/eval.tlisp:47-51`) |
 | An error shown in the buffer, with its source | **Partly.** `editor-eval-tlisp` returns the message alone (`api/eval-ops.ts:121-134`). The rendered diagnostic is had by a second call, `(tlisp-last-error)` (`tlisp/interpreter.ts:91-95`). RFC-043 says that a failing `editor-eval-tlisp` updates the latest diagnostic (its check 41, `docs/rfcs/RFC-043-tlisp-debugger.md:984`). I did not run it |
@@ -262,19 +263,20 @@ Each tool writes for a human, and each has a primitive that returns a value. The
 | describe-mode | `*Help*` | `describe-mode-data` | `commands/describe.tlisp:167-188`; `api/describe-ops.ts:202` |
 | describe-key | `*Help*` | `describe-key-data` | `commands/describe.tlisp:243-259`; `api/describe-ops.ts:306` |
 | apropos | `*Help*` | `apropos-command "regex"` gives a list of `(name bindings docstring)` | `commands/describe.tlisp:285-304`, `:324-328`; `editor.ts:1062-1136` |
-| apropos-documentation | `*Help*` | `apropos-documentation "regex"` gives `(name type docstring)` | `commands/describe.tlisp:306-322`, `:330-334`; `editor.ts:1157-1217` |
+| apropos-documentation | `*Help*` | `apropos-documentation "regex"` gives `(name type docstring)`. The command `apropos-documentation-run` with one argument failed in the trial (§5.3, F13) | `commands/describe.tlisp:306-322`, `:330-334`; `editor.ts:1157-1217` |
 | helpgrep | `*Help*`, in the mode `helpgrep` | `helpgrep-search "regex"` gives `(file line text)` | `commands/describe.tlisp:456-477`; `editor.ts:1221-1250` |
 | The info reader | `*Info*` | `info-manual-nodes "tmax"` gives a hashmap of nodes, each with its `text` | `commands/describe.tlisp:792-816`, `:787-790`; `editor.ts:1333` |
 | man | `*Man*` | `man-format "topic"` gives `{text …}` or nil | `commands/man.tlisp:64-111`; `editor.ts:1721-1734` |
-| The primitive documentation | a block inside the page of describe-function | `documentation-get`, `-list`, `-search`, `-categories`, `-by-category` give strings and lists. The source is a table written by hand: the file holds 49 lines of the form `name: '…'` | `api/describe-ops.ts:128-131`; `api/documentation.ts:37`, `:660-760` |
+| The primitive documentation | a block inside the page of describe-function | `documentation-get`, `-list`, `-search`, `-categories`, `-by-category` give strings and lists. There is no function named `documentation`: that is the name of the group (`tlisp-api.ts:665-670`). The source is a table written by hand: the file holds 49 lines of the form `name: '…'`. The trial: `(documentation "name")` is "Undefined symbol" (§5.3, F12) | `api/describe-ops.ts:128-131`; `api/documentation.ts:37`, `:660-760` |
 | help-source-location | the "Source" block of a page | `{file line excerpt}` or nil. It reads the file **on disk as it is now**, and skips a module whose path it cannot read | `editor.ts:1668-1696` |
 | help-symbol-references | the "References" block | the modules whose source has the name as a word | `editor.ts:1698-1719` |
 
-Three limits for a program.
+Four limits for a program.
 
 1. **The commands switch the buffer.** Each command makes `*Help*` or `*Info*` the current buffer (`commands/describe.tlisp:53`, `:529`). A call from `tmax -e` changes what the user's window shows (`docs/learnings.md:268-270`).
 2. **No call gives the text a human reads.** A program can compose it from the values of the third column, or read the buffer after the command. The second way changes the buffer (limit 1).
 3. **A definition made live has no source for these tools.** `help-source-location` searches the files of the loaded modules (`editor.ts:1680-1683`). A module of the embedded text has the path `<embedded:name>`, which is not a file (`tlisp/module-loader.ts:142`). A definition from a string has no module.
+4. **Apropos finds no key, by reading the code.** `apropos-command` finds the keys of a name only when the stored command string equals the bare name (`editor.ts:1102-1109`). A text search finds 335 `key-bind` forms under `src/tlisp/core` whose command is written `(name)`, and none whose command is a bare name. `describe-key-data` takes the name out of the parentheses before it resolves it (`api/describe-ops.ts:79-82`). `apropos-command` does not. I did not run it.
 
 A program outside the editor can take the frame as text with `tmax --capture` (`client/cli.ts:604-608`). That is the third way to read: a capture of what is on the screen. Unlike the four diagnostic flags of §4.5, `--capture` starts an editor when none answers (`cli/launcher.ts:350-355`).
 
@@ -289,6 +291,8 @@ A program outside the editor can take the frame as text with `tmax --capture` (`
 | Let a program outside send text with `shell-send` and read the visible rows with `shell-get-lines` | read the scrollback; know the exit status of the child (#351) | `api/shell-ops.ts:46-60`, `:106-116`; RFC-042 §2 |
 | Let the agent run any command a shell can run, `tmax -e` among them. On which socket, §5 says | come back to a terminal left with `C-\`: nothing sets `*active-terminal*` again | `core/socket-path.ts:35-37`; `commands/shell.tlisp:22-27` |
 | | be one tab among several, show its state, be waited for | RFC-042 §4 to §6: #351 and #362 to #366, none built |
+
+What the trial saw of this terminal is in §5.3: eight faults (F1 to F6, F8, F9), and a session of an agent hosted for 58 minutes.
 
 **Fikra.** The other way an agent is inside tmax today.
 
@@ -359,7 +363,181 @@ The steps, as TRIAL-ORDER.md numbers them:
 
 ### 5.3 The results
 
-RESULTS PENDING: this part is written from TRIAL-REPORT.md when it exists.
+**The source.** `TRIAL-REPORT.md` of 2026-11-30, 07:35 to 08:52, written by the trial tab in `tmax.wt-trial`, on the branch `trial-inner-agent` at `51be0464`. The report stays in that worktree, untracked. Every result below is copied from it. Where this document adds a line of the code that the report does not name, it says so.
+
+**How it ran.** The binary was built once in the worktree of the trial (`bun run build`, 2 s) and run as a user runs it: `dist/tmax --daemon`, then `dist/tmax trial-scratch.txt`, under a pseudo-terminal of 160 columns by 50 rows. The socket, the temp folder and the HOME were private, and the private variables were printed in the terminal before anything was typed there (twice). The default socket `/tmp/tmax-501` did not exist before and does not exist now.
+
+**The two answers**, in the words of the report.
+
+- **Q-HOSTING: partly.** "An agent session ran inside a terminal of tmax for about 59 minutes over three sessions (the longest 29 minutes), took every prompt I typed, drew clean screens after its first frame, and was read from outside with `tmax --capture` (about 98 ms a call). It is not yet a place to leave an agent alone: its first frame was drawn over old text (F1), it worked in a terminal of 80 by 23 inside a 160 by 50 window that never resizes (F2), text past the last column was lost (F4), and a help call from inside took the screen away from the terminal three times (F9)."
+- **Q-LIVE: the core works today, the loop from the keyboard does not.** "From the terminal, the agent defined a function, redefined an editor command, bound a key and called all three through `tmax -e`, and the editor used them at once with no restart: `SPC T` typed in the editor printed `TRIAL-HELLO-LIVE`, M-x `project-status` printed the redefined message, and a variable, a buffer and the redefinitions survived each other and an error. What does not work: no eval key can be reached from a keyboard (F6, F7), there is no REPL buffer, a changed module file cannot be loaded again, and a change in TypeScript needs a rebuild and a restart (1.4 s and 6.3 s here)."
+
+#### Part 0: the start
+
+| Step | Time | What happened |
+|---|---|---|
+| a. Build | 07:35:18 → 07:35:20 | `bun run build`, 2 s, three binaries. Load about 9. |
+| b. Editor | daemon 07:39:58, listening 07:40:06 | 8 s to the socket. The window showed the file, `--NORMAL--`, message `Opened trial-scratch.txt`. |
+| c. `SPC !` | 07:43:13 | Open in under 3 s. Row 1: `mekael@Mekaels-MacBook-Pro tmax.wt-trial %`. Status line: `--TERMINAL--  trial-scratch.txt  L1 C1 [text] (Indent Wiki WikiC Ln)`. `*Messages*`: `-- TERMINAL -- (C- to return to editor)`; the backslash is lost (F10). |
+| d. Variables | 07:44:02 | `SOCK=/tmp/tmax-trial.*/s TMP=/tmp/tmax-trial.*/tmp HOME=/tmp/tmax-trial.*/home`: the private ones. `stty size` → `23 80`. |
+| e. Agent | typed 07:44:50, first screen 07:44:56, ready 07:50:24 | Six questions before it took input. The second start in the same private HOME: typed 08:01:26, ready 08:01:34, no question. |
+
+The login of the user comes from the shell environment (six `ANTHROPIC` names in the inner shell). No file was copied. The six questions of the first start were answered by keys: theme; the use of the API key found in the environment (Yes); the security notes; the trust of the folder (`Yes, I trust this folder`); the imports of external `CLAUDE.md` files (Yes); the warning about the mode without permissions (`Yes, I accept`). The question about the key prints the head and the tail of the key on the screen.
+
+#### Part 1: HOSTING
+
+The inner agent did about 27 minutes of turns: one drawing task (2 min 34 s), one file task (stopped by the tab after 4 min: it had gone off to debug a shell problem of its own), one batch of 19 commands (3 min 00 s), one self-knowledge task (15 min 42 s, ended by an Escape), one edit task (2 min).
+
+| # | Step | What happened | Time | Verdict |
+|---|---|---|---|---|
+| 1 | Runs, draws right | Runs. After the first frame: tables, code blocks, lists and colours clean in about 60 screen reads; no escape code shown as text, no doubled line seen. Faults: F1 (first frame), F2 (size), F4 (long lines). The same agent in a plain pseudo-terminal of 80 by 23 drew clean from the first frame. | 58 min hosted | partly |
+| 2 | Keys | Enter: works (every prompt). Backspace: works (`C-\` erased letter by letter). Escape: works (`Interrupted · What should Claude do instead?`). Shift+Tab: works (`bypass permissions on` → `auto mode on` → `manual mode on` → `accept edits on` → `plan mode on` → bypass). Up: works (recalled the last input). Paste with brackets: works, 3 lines stayed in the box. Paste without brackets: every line became a message (F8). Fast keys: F5. Alt chord: F6. | — | partly |
+| 3 | Leave and come back | `C-\` typed as the key byte left the terminal (mode `terminal` → `normal`, last check 08:51). The agent kept working while the editor showed other buffers; nothing of its work was lost. `SPC !` after that started a NEW terminal (`shell-list` → two ids, a second zsh), the frame kept the old one on screen and the keys went to the new one (F3). `M-x shell` is the same call (`shell-start`). No key or command returns to the first terminal. From outside, `(editor-set-mode "terminal")` showed the same terminal again. | — | partly |
+| 4 | Resize | Window 160x50 → 120x40: the status line moved to row 40 and became shorter. The inner terminal stayed 23 rows of 80 (F2). Back to 160x50: same. | 08:13:11 | does not work |
+| 5 | Reading | Two ways. The output of the outer pseudo-terminal: whole frames, about 50 KB a second when idle. `dist/tmax --capture`: the rows of the terminal with colours, 3905 bytes for 24 rows, about 98 ms a call; good for a lead that waits for a line, after the escape codes are stripped. `--frames`: one line, mode and a render count only. | — | works |
+| 6 | Load, size | Load (1 minute) 5.0 to 6.3 on 8 cores while the agent thought, with three other tabs running single test files. Daemon 65 to 135 MB and about 3 % CPU; TUI client 16 to 40 MB; launcher 8 to 17 MB; agent 170 to 520 MB. The client redraws the whole frame 5 to 9 times a second when nothing changes (11306 renders in 20.5 minutes). | 08:02, 08:22 | works (cost noted) |
+| 7 | State of the agent from outside | Nothing. `--frames` says `tui ready renders=… mode=terminal`; `--status` says mode, buffer, errors. No sign of working or waiting for a permission. | — | as expected: none |
+
+#### Part 2: LIVE DEVELOPMENT
+
+Steps a, b, d, e, c, k and j were done by the inner agent from its terminal with `./dist/tmax -e`, then checked by the tab from outside. The tab gave the steps in batches, not one by one: a turn of the agent takes 20 s to 3 minutes. Steps f and g were timed by the tab, with the two edits made by the agent.
+
+| # | Step | What happened | Time | Verdict |
+|---|---|---|---|---|
+| a | Define | `(defun trial-double (n) (* n 2))` through `-e`, then `(trial-double 21)` → `42`; checked from outside a minute later: `42`. | 08:17 → 08:20 | works |
+| b | Redefine | `(project-status)` → `No project`. Redefined through `-e` with the message `TRIAL: project-status redefined live`. Then `-e` → the new message; M-x `project-status` typed in the editor → row 49 `TRIAL: project-status redefined live`. No restart. | 08:17 → 08:27 | works |
+| c | A key | The agent ran `(key-bind "SPC T" "(trial-hello)" "normal")`. The tab typed `SPC T` in the editor → row 49 `TRIAL-HELLO-LIVE`. `(describe-key "SPC T")` → `["(trial-hello)","SPC T","normal","No documentation available"]`. | 08:33 | works |
+| d | State kept | `(defvar *trial-count* 7)`, `(buffer-create "trial-state")`, `(visual-line-mode)`, then redefinitions, an error, `(require-module …)` again and `(eval-init-file)`: `*trial-count*` → `7` each time; `trial-state` in `(buffer-list)` each time. The mode was not read again (not tried). | — | works (mode not checked) |
+| e | An error | `(defun trial-broken () (interactive) (message (concat "x" (undefined-trial-fn))))`, then the call: `-e` → `Undefined symbol: undefined-trial-fn`; no report buffer, the editor alive. By key (`SPC Y` bound to it): the editor opened `*Backtrace:frame-1795996863718-gosjnisjb*`, row 49 `[TL1001] Undefined symbol: undefined-trial-fn (seen 1 time)`, text `1  trial-broken  <string>:1  ()`. The editor survived. The broken definition stayed in place (and for `project-status` the new one stayed: the old behaviour is gone until it is defined again). | 08:20, 08:40 | partly |
+| f | Files | Init file `$HOME/.config/tmax/init.tlisp` (looked for at `runtime/binding-runtime.ts:217`): loaded at start. After the restart `(trial-from-init)` → `99`, the variable → `"from-init-file"`, `SPC I` typed in the editor → `TRIAL-INIT-FILE`. It can also be loaded into the running instance: `(eval-init-file)` (`editor.ts:2235`) → same three results, `*trial-count*` still 7. Module file: the agent added `trial-module-fn` to `shell.tlisp`; in the running instance the function stayed undefined; `(require-module "editor/commands/shell")` again returned `null` and loaded nothing new (state kept). After rebuild and restart: `(trial-module-fn)` → `7`. After the restart the live definitions were gone (`*trial-count*`, `trial-double`, `trial-hello` undefined); the list of buffers came back from the workspace, with the text of `*scratch*`. | 08:43 → 08:44 | init: works; module: partly |
+| g | The border | One TypeScript message (`Buffer is read-only` → `Buffer is read-only (trial)`, `api/buffer-ops.ts:376`): not in the running instance; after `bun run build` (1.4 s) and a restart (6.3 s from the kill to the first answer) it is there. The binary holds the T-Lisp files too, so a module file takes the same road. | 08:44 | needs rebuild + restart |
+| h | From the editor itself | Three commands are written (`commands/eval.tlisp:100-104` in the report; the three `key-bind` forms are at `:102-104`): `M-:` eval-expression, `SPC e e` eval-last-sexp, `SPC e b` eval-buffer. From a keyboard none can be used: ESC and `:` arrive as Escape then `:` and open the vim command line (F6); `SPC e` runs `markdown-edit-src` (F7), so `SPC e e` and `SPC e b` do nothing (tried by terminal keys at 500 ms and by names through the socket). `M-:` sent by name through the socket works (`Eval:` in the minibuffer). A value never goes into a buffer: the command writes `=> value` to the status line and `*Messages*`. The vim command line does not evaluate a form (`Unknown command: (trial-cl)`). | 08:38 → 08:48 | does not work by key |
+
+#### Step i: the REPL
+
+Recorded in the running editor.
+
+1. `SPC e e` after a form typed in `*scratch*`: nothing. The value was not shown anywhere; the function was not defined (`Undefined symbol: trial-from-buffer`), with the cursor on the closing paren and with it after the form. Cause F7.
+2. `M-:`: cannot be typed from a terminal (F6). By name through the socket: the minibuffer shows `Eval:`. A form `(+ 1 2)` typed as single keys came through without its spaces (`Undefined symbol: +12`), so the report has no clean value from it.
+3. State kept between calls: through `-e` yes (`*trial-count*` → 7 in call after call; `trial-hello` defined in one call and bound in the next). Through `SPC e e`: no call happens.
+4. One `-e` call from inside the terminal: ten calls took 1.419 s, so **0.142 s a call**. From outside: 0.098 s a call.
+5. The table of the report:
+
+| Feature of an ielm-like buffer | Today | Where, in the report |
+|---|---|---|
+| A prompt in a buffer | missing | no REPL buffer in `src` (search for ielm, lisp-interaction, repl-mode, `*repl*`: nothing) |
+| A key that evaluates in the running editor | written, not reachable from a keyboard | `commands/eval.tlisp:100-104` in the report; the `key-bind` forms are at `:102-104`; F6, F7 |
+| The value printed in the buffer | missing | the value goes to the status line and `*Messages*` (`commands/eval.tlisp:19-29` in the report) |
+| The history in the buffer | missing | only a minibuffer history for `M-:` (`eval-expression-history`, `commands/eval.tlisp:47-51`) |
+| An error shown with its source | partly | by key: a `*Backtrace:<frame>*` buffer with `name module:line:col`; by `-e`: no buffer |
+| The state live | works | same interpreter as `tmax -e` (`commands/eval.tlisp:39-41` in the report; the docstring runs from `:40`); steps a, b, c |
+
+6. The loop by hand, with what works today. From the keyboard alone there is no round: no eval key works. The shortest round that works: type the form in `*scratch*` (`A`, the form, Escape); `SPC !` (2 keys) to open a terminal; type `./dist/tmax -e '` the same form a second time `'`, Enter (about 30 keys and the form twice); read the value in the terminal; `C-\` (1 key) to come back. **One round is the form typed twice and about 35 keys, and the value is never in the buffer.** If `SPC e e` were free, a round would be: type the form, Escape, `SPC e e` (3 keys), then open `*Messages*` to see the value again. What is unpleasant: the value is not under the form, the form must be typed again or copied, and the screen leaves the buffer.
+
+The two older questions of the report: `scripts/repl.ts` runs the bare interpreter (`tlisp/repl.ts` holds a `TLispInterpreterImpl`; no editor is created there), so it cannot read `(cursor-line)` of the open editor; the tab did not run it. A REPL in a terminal of tmax against the editor it sits in is not built; the nearest thing is a shell there and one `-e` a call.
+
+#### Step j: the debugger
+
+With the error of step e, from the terminal, the agent read:
+
+| Call | What it gave |
+|---|---|
+| `--last-error` | `error[TL1001]: Undefined symbol: undefined-trial-fn` and `--> 1:60` (the place in the `-e` text) |
+| `--backtrace` | `1: trial-broken at <string>:1:2` |
+| `--diagnostics` | the last 30 errors, one line each |
+| `--messages` | the log |
+
+For a function that lives in a module file the backtrace names every frame with module, line and column:
+
+```
+1: string-trim at editor/commands/man:36:13
+2: man--parse-topic at editor/commands/man:99:18
+3: man-run at editor/commands/man:107:6
+4: editor/commands/man/man at <string>:1:2
+```
+
+The file is not spelled out. `help-source-location` gives it: `{"file":"/$bunfs/root/core/commands/project.tlisp","line":93,…}`, a path inside the binary; the file on disk is `src/tlisp/core/commands/project.tlisp`. The agent can open that place with its own editor. The report buffer is readable by a program: `(buffer-text)` after the call gives its two lines. A pause was not seen: the call returned the error at once; the tab did not search the code for one (this document did: §4.5). So the loop "error, look at the stack, read a variable, redefine, run again" has: the stack (text, by module:line:col), the redefinition and the new run. It lacks: a pause, a way to read a variable at the error, a report for an error made by `-e`, and a place for a function that was defined through `-e` (`<string>:1`).
+
+#### Step k: the help tools
+
+| Tool | Can an agent reach it today | How | What is missing |
+|---|---|---|---|
+| describe-function | yes, as a buffer | `(describe-function "name")` by `-e` → `*Help*`; text by `(buffer-text)` | the frame jumps to `*Help*` and leaves the terminal (F9); shows the module's first text, not the live definition; `No documentation available` for a redefined function; `defun is not defined.` for the special form |
+| describe-variable | not called by the tab | same file, exported | — |
+| describe-mode | yes, as a buffer | `(describe-mode)` or `(describe-mode "normal")`; 457 lines for normal | F9 |
+| describe-key | yes, as a value and a buffer | `(describe-key "SPC !")` → `["(shell-start)","SPC !","normal","No documentation available"]` | F9; no docstring for `shell-start` |
+| apropos | yes, as a buffer | `(editor/commands/describe/apropos-run "regex")`; `apropos` itself opens a prompt | F9; the agent had to drive the minibuffer from `-e` |
+| apropos-documentation | one error | `(editor/commands/describe/apropos-documentation-run "terminal")` → `lambda expects 0-0 arguments, got 1` | the call is not clear; F9 |
+| helpgrep | yes, as a buffer | `(editor/commands/describe/helpgrep-run "shell-start")` → `helpgrep`; the agent used `helpgrep-search` | F9 |
+| the info reader | yes, as a buffer | `(editor/commands/describe/info-tlisp)` → `*Info*`, `Node: Top` | F9 |
+| man | yes, as a buffer | `(man "ls")` → `*Man*` | F9 |
+| `documentation` | no | `(documentation "project-status")` and with `quote` → `Undefined symbol: documentation`, although the contribution is defined (`tlisp-api.ts:666`) | reachable under that name |
+| help-source-location | yes, as a value | `(help-source-location "project-status")` → file, line, excerpt (`editor.ts:1668`) | the file is the path inside the binary |
+| help-symbol-references | yes, as a value | → `["editor/commands/project"]` (`editor.ts:1698`) | — |
+| `--capture`, `--messages` | yes, as text | the launcher | — |
+
+**The test from the goal.** The agent may solve a task by asking the instance only: "find, from what this editor tells you, how a command is defined and bound to a key, then define one and bind it". It found how a command is defined and how a key is bound. From `describe-function` on two existing commands it saw `(defun name () "doc" (interactive) …)`, and from `describe-function "key-bind"` and the manual node `Key Bindings` it got the signature and the examples of `key-bind`. It defined `trial-hello` and bound `SPC T`, and the editor confirmed both by lookup. What it could not find: the manual does not say that a command needs `(interactive)`; `helpgrep-search "interactive"` finds four lines and none is about declaring a command; `describe-function` cannot describe `defun` or `interactive`. Where it had to guess: the name `buffer-text` (taken from the instructions of the project, not from the editor), `hashmap-get` (from an error message), and the ordinary Lisp names. It could not press the key from its terminal: "I found no function that delivers a key press to the editor" (TRIAL-K.md:61, the report of the agent), although `tmaxclient --key` exists (`client/cli.ts:35`). The task took 15 min 42 s and 111k tokens. Most of that went into two things: driving the prompts of apropos and info from `-e`, and finding how to get the screen back to its terminal after its first describe call.
+
+#### The faults, with their evidence
+
+"The report" is the place of each fault. "Code" is the line the report names; each was opened again for this document.
+
+| F | The fault | The evidence | Code |
+|---|---|---|---|
+| F1 | The first frame of the agent is drawn over the old text | Screen at 07:44:56, row 1: `WelcomeMtoaClaudecCode-v2.1.329.wt-trial % echo "SOCK=$TMAX_SOCKET TMP=$TMPDIR H`; row 3: `SLet'stgettstarted.l.wDllTJ/s TMP=/tmp/tmax-trial.wDllTJ/tmp HOME=/tmp/tmax-tria`. The plain pseudo-terminal at the same moment, row 5: `Welcome to Claude Code v2.1.329`. The agent begins with `ESC 7`, `ESC [ r`, `ESC 8`. Reproduced apart from the editor: the bytes of the plain terminal, given to the parser and the screen buffer of tmax, give `Welcome\x1b[0mM\x1b[4;…mto` | `syntax/ansi-parser.ts:128-129`: "ESC 7 / ESC 8 — save/restore cursor (no-op for now, acknowledge)" |
+| F2 | The inner terminal is 80 by 23 and does not follow the window | `stty size` → `23 80` in a window of 160 by 50; after the window went to 120 by 40, the rows were still 23 lines of 80 | `api/shell-ops.ts:31-37` takes the size the daemon knows and takes one row off; `shell-resize` has no caller in `src` |
+| F3 | After `C-\`, `SPC !` starts a new terminal and the frame keeps the old one | `(shell-list)` → `["term-9c7099bb","term-ae19addb"]`, a second zsh (pid 76637). The tab typed `echo TYPED-INTO-SECOND`: the rows of the new terminal hold `TYPED-INTO-SECOND`; the frame still showed the text of the agent and its input box. The module variable cannot be set from `-e` (`set!: variable … is not defined`) | `editor.ts:186-200`: the cached id is cleared only when the function runs while the mode is not terminal, and on leaving the terminal it does not run |
+| F4 | Text past the last column is lost | In the plain terminal zsh wrapped: `…01234567` then `89 rg -c defun src/x`. In the terminal of tmax the next row stayed empty (at 8, 20 and 60 ms a key) | the report did not look for the place |
+| F5 | Keys that come fast are not safe | At 8 ms a key one prompt arrived changed: `rg -c defun` → `r -gc defun`. Two keys 60 ms apart (`l`, `x`) changed another character than the one meant. At 8 ms nine short messages (12 to 92 characters) arrived whole; single keys 150 ms or more apart always arrived | `client/tui-client.ts:407-441`: each piece of input runs in a loop of its own; the report did not find the place |
+| F6 | An Alt chord cannot be typed | ESC then `:` (60 ms apart, or both bytes in one write) → `49| :` and `--COMMAND--` | `frontend/render/input.ts:54-96` makes no `M-` key |
+| F7 | `SPC e e` and `SPC e b` do nothing | `(describe-key "SPC e")` → `["(markdown-edit-src)","SPC e","normal","No documentation available"]`. The same defect as #343. No entry in `*Messages*` after the keys | not named by the report. For this document: `(key-bind "SPC e" "(markdown-edit-src)" "normal")` at `commands/markdown/src-blocks.tlisp:462`, beside the two bindings at `commands/eval.tlisp:103-104` |
+| F8 | A paste is not bracketed | The agent asks for bracketed paste inside; the outer terminal never gets it. Sent bare, three lines became two messages and one line in the box | no `2004` in `client/tui-client.ts` or `frontend/render/input.ts` |
+| F9 | A help call from the terminal takes the screen away | Three times (08:23, 08:25, 08:27) after a describe call by `-e`. Row 49: `TRIAL: project-status redefined live`; row 50: `--NORMAL--    *Help*    L1 C1 [help] (Indent …`. Keys typed then went into `*Help*` (`Buffer is read-only`). `(editor-set-mode "terminal")` from outside brought the terminal back | the report names no line. For this document: §4.6, limit 1 |
+| F10 | The backslash is lost in a message | `*Messages*`: `-- TERMINAL -- (C- to return to editor)` | `commands/shell.tlisp:19` |
+| F11 | An error made by `-e` makes no report buffer, and its frame has no place | `*Backtrace:<frame>*` is made for the keys of a frame only. `--backtrace` → `1: trial-broken at <string>:1:2` | the report names `server.ts:829`; this document counts `server/server.ts:820-830`; §4.5 |
+| F12 | `documentation` is not found by `-e` | `Undefined symbol: documentation` | the report names `tlisp-api.ts:666` and did not look further. For this document: `:665-670` is the contribution; §4.6 says what it registers |
+| F13 | `apropos-documentation-run` with one argument fails | `lambda expects 0-0 arguments, got 1` | `commands/describe.tlisp:306-322`; the report gives no cause |
+
+Two notes of the report that are not faults of the terminal: T-Lisp has no `map` (`Undefined symbol: map`); the agent in the file task wrote and removed its own temp files under `/tmp/.trial-b-err-$$`, outside the worktree, against the rule it was given.
+
+#### What the trial says is missing
+
+The order of the report is "the order that reaches it soonest". The numbers are those of the report.
+
+| The goal | What is missing |
+|---|---|
+| Hosting an agent in a terminal | 1. Save and restore the cursor in the ANSI parser (F1). 2. The inner terminal takes the size of the window and follows its resize (F2). 3. Text past the last column goes to the next row (F4). 4. `SPC !` returns to the terminal that runs, or a command lists and switches terminals; the frame shows the terminal that gets the keys (F3). 5. Fast keys keep their order; an Alt chord arrives as one key (F5, F6). 6. The outer terminal gets bracketed paste when the program inside asks for it (F8). 7. A call from the terminal that opens a buffer does not take the screen away, or one key brings the terminal back (F9). |
+| The instance changed live | 8. An eval key that works from a keyboard (F7, F6). 9. The buffer `*tlisp-repl*` in the mode `tlisp-repl-mode` (the report names issue 393 for it): prompt in the buffer, a key that evaluates in the running editor, the value under the form, the history in the buffer, an error with its source, the live state. 10. A way to load a changed module again into the running instance, and, in the binary, a module that is read from disk. 11. `describe-function` shows the definition that runs now. 12. A report for an error made by `-e`, with the place of a function defined through `-e`. |
+| The debugger in the work | 13. The pause (phase 2): stop at the error, read the stack, read a variable, redefine, run again. 14. The backtrace names the file as well as the module, and the path is one on disk. |
+| The help tools for an agent | 15. `documentation` by name; `apropos-documentation-run` that takes its argument. 16. The help says that a command needs `(interactive)`, and how to define and bind one (the manual does not). 17. One place where the editor tells an agent what it can do from a terminal: `-e` to change the instance, `--key` to press a key, `--capture` to read the screen, `(buffer-text)` to read a help buffer. |
+
+#### What the trial did not try
+
+- The single-process editor (`tmax file` with no daemon) and the source mode (`bun src/main.ts`).
+- A module read from disk in the running instance, and the load of a changed module in the source mode.
+- The mode of step d after the redefinitions (the lighters were not read again).
+- A frame of the report buffer for a function that lives in a module file (the backtrace of `-e` does name it).
+- `scripts/repl.ts`.
+- Ctrl keys one by one (C-c, C-l, C-a, C-u gave results the tab could not read), Down, Left, Right, Home, End, PageUp, function keys, the mouse, emoji and wide characters typed in the terminal.
+- A paste from a real terminal program: the tab sent the bytes itself, with and without the markers.
+- A comparison frame by frame with the plain terminal: about 60 screens were read by eye. The run of the agent in the plain terminal stopped at its question about the folder (a wrong key of the tab).
+- A resize while the frame shows a buffer.
+- Thirty minutes of one turn of the agent without an interrupt of the tab: the longest turn was 15 min 42 s, the longest session 29 minutes.
+- Whether the agent left files in the system temp folder: the tab does not scan that folder (the rule).
+
+#### What the trial changes in §4
+
+| Where | §4 says, from the code | The trial saw |
+|---|---|---|
+| §4.1, rows 1 to 3 | three keys evaluate a form | none of the three can be used from a keyboard (F6, F7). `M-:` works when its name is sent through the socket |
+| §4.1, row 5 | `-e` starts an editor when none answers | a call takes 0.142 s from inside the terminal and 0.098 s from outside |
+| §4.2 | a function of the same module keeps the old definition | not exercised. The trial redefined `project-status` at the top level and called it by `M-x`. It did not look at a function of the same module that calls it |
+| §4.3 | a module is loaded once | met: `require-module` again loaded nothing |
+| §4.5 | an `eval` request makes no report | met (F11) |
+| §4.6 | the commands switch the buffer | met, with a cost the code does not show: the screen left the terminal (F9) |
+| §4.7 | one terminal; nothing returns to a terminal left before | met, and more: the frame keeps the old terminal while the keys go to the new one (F3) |
+
+One disagreement between the report and another document. RFC-042 §2 says "The PTY follows the size of the editor (`src/editor/editor.ts:3771-3774`)" (`docs/rfcs/RFC-042-agent-aware-workspaces.md:29`). The code it names resizes the PTY of the terminal inside a resize of the editor (`editor.ts:3769-3775`). The trial saw the inner terminal stay at 23 rows of 80 in a window of 160 by 50, and stay so after the window was resized (F2). This document records the two; it changes neither.
 
 ## 6. The gap, from the goals to today
 
@@ -367,7 +545,7 @@ One list of parts. "Exists" points at §4. "Missing" is what no file under `src/
 
 | # | The part | Exists | Missing | Depends on |
 |---|---|---|---|---|
-| 1 | The `*tlisp-repl*` buffer | the evaluation (§4.1) | the buffer, a prompt, the value under the form, a history in the buffer, a mode with keys, a form on several lines (§4.4) | nothing. No runtime change |
+| 1 | The `*tlisp-repl*` buffer | the evaluation (§4.1). No eval key that works from a keyboard (§5.3, F6, F7) | the buffer, a prompt, a key that can be typed, the value under the form, a history in the buffer, a mode with keys, a form on several lines (§4.4) | nothing. No runtime change |
 | 2 | A redefinition is seen at once by **every** caller | a key and a caller of the global environment (§4.2) | a redefine that reaches a function of the same module and the cache of the exports; a module loaded again into its environment (§4.3) | an interpreter change. Not the runtime change of RFC-043 |
 | 3 | A redefinition can be taken back | `key-unbind` for a key | the definition a name had before, kept per name; a command that puts it back | nothing |
 | 4 | The instance shows what changed live and is not in a file (D5) | nothing | the list; a way to write an item of the list into a file | nothing |
@@ -386,7 +564,7 @@ Each step is usable alone. Step 1 is first **by decision** (D8). Steps 2 to 8 ar
 
 | Step | What is built | What it needs | How it is checked | The runtime change of RFC-043? |
 |---|---|---|---|---|
-| 1. The `*tlisp-repl*` buffer (DECIDED first, D8; its name is D9; its design is §9, Q1 and Q7) | The buffer `*tlisp-repl*`, with a prompt, for the user, in the mode `tlisp-repl-mode`, opened by the command `tlisp-repl`. A key evaluates the form before the cursor through `editor-eval-tlisp`. The value is printed under the form. An error is printed with the rendered diagnostic of `(tlisp-last-error)`. The forms stay in the buffer | the evaluation of §4.1 | M4. A test: a form typed, the key, the value in the buffer. An error: the message and the position in the buffer. A `defun` made in the buffer runs from a key at once | **No** |
+| 1. The `*tlisp-repl*` buffer (DECIDED first, D8; its name is D9; its design is §9, Q1 and Q7) | The buffer `*tlisp-repl*`, with a prompt, for the user, in the mode `tlisp-repl-mode`, opened by the command `tlisp-repl`. A key that can be typed evaluates the form before the cursor through `editor-eval-tlisp`: not an Alt chord and not under the prefix `SPC e` (§5.3, F6, F7). The value is printed under the form. An error is printed with the rendered diagnostic of `(tlisp-last-error)`. The forms stay in the buffer | the evaluation of §4.1 | M4. A test: a form typed, the key, the value in the buffer. An error: the message and the position in the buffer. A `defun` made in the buffer runs from a key at once | **No** |
 | 2. The help tools as values (PROPOSAL) | One function per tool that returns the text a human reads and changes no buffer | the primitives of §4.6 | M6, M7. A test per tool: the text comes back as a value, and the current buffer and the cursor are as before | **No** |
 | 3. The instance says what changed live (PROPOSAL; D5) | A list of the definitions and the bindings made after the start, each with its text or its command string, and a way to write one into a file | nothing | M2. A test: three live changes, the list names three; after they are written to a file and loaded, the list is empty | **No**. It is a change of the interpreter and of the registry |
 | 4. A redefinition reaches every caller (PROPOSAL) | A redefine that names its target: a module or the top level. It replaces the binding there and drops the cache of the exports. And a module is loaded again into its own environment | RFC-043 §5.13 names the same command for the debugger | M1. The four callers give the new value: probe P3 then gives `(2 2 2 2)`. A module loaded again gives its new text: probe P1 then gives `(2 2)` | **No**. Not the runtime change of design A |
@@ -419,7 +597,7 @@ Step 2 is placed before step 3 because it needs nothing and has no order in it. 
 | 2 | A change that is not in a file is lost when the instance ends | D5. The list is not built | M2 |
 | 3 | A half-changed instance: one caller has the new definition, another the old | nothing. Measured: probe P3 | M1 |
 | 4 | A lost socket. `-e` starts an editor when none answers (§4.1). In the one-process mode that editor is another instance: "the embedded editor cannot share the daemon's state" (`cli/launcher.ts:396-404`). The sweep removed the socket of the user's editor twice (#380; `docs/learnings.md:307-315`) | every command of a test carries a private socket, a private temp folder and a private HOME (`docs/learnings.md:312`). The wrapper of the tests refuses the default socket | a change sent to an editor that is not there changes nothing and says so |
-| 5 | The agent in a terminal of the editor of the user can reach that editor: when its shell has no `TMAX_SOCKET` of its own, `tmax -e` names the socket of the user (`core/socket-path.ts:35-37`) | D1: the agent works in a private instance. How that instance is made is §9, Q4 | the trial, §5 |
+| 5 | The agent in a terminal of the editor of the user can reach that editor: when its shell has no `TMAX_SOCKET` of its own, `tmax -e` names the socket of the user (`core/socket-path.ts:35-37`) | D1: the agent works in a private instance. How that instance is made is §9, Q4 | the trial found that the shell of the terminal has the three private variables of its editor (§5.3, step d) |
 | 6 | The machine rules: one heavy run at a time; never the default socket; never the two folders of the demo editor | `docs/learnings.md:307-321`; the order of every tab | — |
 | 7 | A definition made live has no file: the debugger opens the text as loaded, and the help tools search files (§4.2, §4.6) | nothing | M6 |
 
@@ -470,7 +648,7 @@ The decisions D1 to D9 are under "Decisions of the user". These questions are op
 **Q7. The keys of the `*tlisp-repl*` buffer.**
 - (a) In the normal mode of `*tlisp-repl*`, `Enter` evaluates the form before the cursor and prints the value under it. In the insert mode of `*tlisp-repl*`, `Enter` makes a new line, as in any buffer.
 - (b) `Enter` evaluates in both modes. Another key makes a new line.
-- (c) The form is evaluated by `SPC e e` only, as in any buffer today.
+- (c) The form is evaluated by `SPC e e` only, as in any buffer today. That key runs nothing from a keyboard until #343 is fixed (§5.3, F7).
 - *Recommendation:* (a).
 
 ### 9.4 Out of scope
@@ -481,8 +659,8 @@ The hosting layer (RFC-042). The phases of the debugger (RFC-043). The code of t
 
 - I started no editor. The four probes ran on the bare interpreter, which has no primitive of the editor.
 - I ran no compiled binary. That a module of the embedded text has the path `<embedded:name>` is read from the loader.
-- I did not time a call of `tmax -e`. The trial does (§5).
 - I did not check whether `M-x` lists a function defined at the top level before the next module is loaded.
+- I did not run apropos in an editor (§4.6, limit 4), nor `help-source-location` in a compiled binary (§4.6, limit 3).
 - I did not check the permissions of the socket file.
 - I did not read RFC-046 and RFC-027 whole. I read their status lines and what RFC-042 §1 says of them.
-- Whether the shell of a terminal inherits the socket of its editor: the trial checks it (§5).
+- I ran none of the steps of the trial. The results of §5.3 are those of the report, and each line of the code the report names was opened again.
