@@ -60,7 +60,7 @@ import { checkStartedEditor } from "../../bench/micro-startup.ts";
 import { completionCacheGeneration, completionCandidates, defineCompletionHelpers } from "../../bench/completion-helpers.ts";
 import { liveSocketFolders, requirePrivateSocket, resolvedPath, socketProblem } from "../../bench/private-env.ts";
 import { checkAll, checkSuiteBaselineOf, debuggerStateOf, isRecordable, measureOne, parseRunArgs, RECORDABLE } from "../../bench/record.ts";
-import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, type SuiteRun } from "../../bench/suite-time.ts";
+import { parseSuiteResult, runSuiteOnce, sampleSuite, suiteIdentity, SUITE_RECORD, suiteNote, suiteWorkload, type SuiteRun } from "../../bench/suite-time.ts";
 import {
   compareRecords,
   countVerdicts,
@@ -91,6 +91,7 @@ import {
   workloadId,
   type BenchRecord,
   type BenchRow,
+  type NoteValue,
   type MachineInfo,
   type Metric,
 } from "../../bench/results.ts";
@@ -791,53 +792,78 @@ describe("RFC-044 M6 — two suite records are the same work only with the same 
   // record and an identity given as ARGUMENTS: nothing below reads this checkout's test files.
   describe("#408 — the suite-time baseline is held against a suite on demand (bench check), not in the unit suite", () => {
     const SUITE = "abc123def456";
-    const OTHER = "zzz999zzz999";
+    const OTHER = "fedcba987654";
     const FEW = "TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs: the newest has 3 and 5, the baseline 0 and 1";
-    const workloadOf = (tests: string): string => workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
+    const NOTES = ["command", "tests", "files", "pass", "fail", "exitCode", "suite", "note"];
+    const note = "the suite row's notes are not the notes the recorder writes";
+    const other = "the baseline is not the same work as this suite: ";
+    const advice = " — the test files changed since the record; record a new suite-time baseline (bun run bench record --baseline suite-time, which takes the suite once: no warm-up run and one measured run, as the order did)";
+    /** The digest half of a workload id. */
+    const workloadDigest = (suite: string): string => suiteWorkload(suite).slice(suiteWorkload(suite).lastIndexOf(":") + 1);
 
-    /** A suite-time baseline the recorder could have written for a suite: the given counts and as many samples. */
-    function suiteBaseline(warmup: number, measured: number, tests: string = SUITE, samples = measured): BenchRecord {
-      const rec = suiteRecord(750_000, BASE);
-      const row = rec.rows[0]!;
+    /** The notes the recorder writes for a record of WARMUP and MEASURED runs that ran a suite. */
+    const written = (suite: string, warmup: number, measured: number): Record<string, NoteValue> =>
+      ({ command: SUITE_RECORD.command, tests: 6350, files: 387, pass: 6330, fail: 19, exitCode: 1, suite, note: suiteNote(warmup, measured) });
+
+    /** A suite-time record as its ONE writer writes it: a suite run under the given counts. */
+    function suiteBaseline(warmup: number, measured: number, suite: string = SUITE): BenchRecord {
+      const times = Array.from({ length: measured }, () => 750_000);
       return {
-        ...rec,
+        ...suiteRecord(750_000, BASE),
+        benchmark: SUITE_RECORD.benchmark,
         warmupRuns: warmup,
         measuredRuns: measured,
-        rows: [{ ...row, workload: workloadOf(tests), metrics: [{ ...row.metrics[0]!, samples: Array.from({ length: samples }, () => 750_000) }] }],
+        rows: [{
+          name: SUITE_RECORD.row,
+          workload: suiteWorkload(suite),
+          ops: 6350,
+          ran: true,
+          metrics: [{ metric: SUITE_RECORD.metric, unit: SUITE_RECORD.unit, samples: times, median: 750_000, p95: 750_000 }],
+          notes: written(suite, warmup, measured),
+        }],
       };
     }
     /** The order's baseline: the suite taken once. */
     const takenOnce = (): BenchRecord => suiteBaseline(0, 1);
+    /** The baseline with its one row changed. */
+    const withRow = (rec: BenchRecord, change: Partial<BenchRow>): BenchRecord => ({ ...rec, rows: [{ ...rec.rows[0]!, ...change }] });
+    /** What the check says of a record; it must not throw. */
+    const said = (rec: BenchRecord, suite: string = SUITE) => checkSuiteBaseline(rec, suite);
+    /** A row of this block: the record is named with PROBLEM and compared with nothing. */
+    const named = (rec: BenchRecord, problem: string, suite: string = SUITE): void => {
+      const { problems, verdict } = said(rec, suite);
+      expect(problems.some((p: string) => p.startsWith(problem)), `${problem} in ${JSON.stringify(problems)}`).toBe(true);
+      expect(verdict).toBeNull();
+    };
 
     test("the order's baseline (taken once) is in order — and TOO FEW SAMPLES against a matching record with enough samples, and nothing else", () => {
-      const { problems, sameWork, verdict } = checkSuiteBaseline(takenOnce(), SUITE);
+      const { problems, sameWork, verdict } = said(takenOnce());
       expect(problems).toEqual([]);
       expect(sameWork).toBe(true);
       expect(verdict).toBe(FEW);
     });
 
     test("a baseline recorded under the sampling rule of RFC-044 §6 is in order — and a matching later record is judged: PASS for the same time", () => {
-      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(3, 5), SUITE);
+      const { problems, verdict } = said(suiteBaseline(3, 5));
       expect(problems).toEqual([]);
       expect(verdict).toMatch(/^PASS/);
     });
 
-    test("raised counts (4 and 6) are in order — and judged: PASS", () => {
-      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(4, 6), SUITE);
-      expect(problems).toEqual([]);
-      expect(verdict).toMatch(/^PASS/);
-    });
-
-    test("either count may be given alone, as the recorder writes it: 3 and 1, 0 and 5 — in order, and TOO FEW SAMPLES", () => {
-      for (const counts of [[3, 1], [0, 5]] as const) {
-        const { problems, verdict } = checkSuiteBaseline(suiteBaseline(counts[0], counts[1]), SUITE);
-        expect(problems, counts.join(" and ")).toEqual([]);
-        expect(verdict, counts.join(" and ")).toMatch(/^TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs/);
+    test("writer-shaped records remain valid: raised counts, each count alone, a run whose pass, fail and exit count are null", () => {
+      for (const [warmup, measured] of [[0, 1], [3, 5], [4, 6], [3, 1], [0, 5]] as const) {
+        const { problems, verdict } = said(suiteBaseline(warmup, measured));
+        expect(problems, `${warmup} and ${measured}`).toEqual([]);
+        if (warmup >= 3 && measured >= 5) expect(verdict).toMatch(/^PASS/);
+        else expect(verdict).toMatch(/^TOO FEW SAMPLES: RFC-044 §6 asks for at least 3 warm-up runs and 5 measured runs/);
       }
+      const unknown = suiteBaseline(3, 5);
+      const { problems, verdict } = said(withRow(unknown, { notes: { ...unknown.rows[0]!.notes!, pass: null, fail: null, exitCode: null } }));
+      expect(problems).toEqual([]);
+      expect(verdict).toMatch(/^PASS/);
     });
 
     test("counts between the order's and the rule's (2 and 4) are named, both — and nothing is compared", () => {
-      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(2, 4), SUITE);
+      const { problems, verdict } = said(suiteBaseline(2, 4));
       expect(problems).toEqual([
         "the recorder takes 0 or at least 3 warm-up runs for the suite; this record has 2",
         "the recorder takes 1 or at least 5 measured runs for the suite; this record has 4",
@@ -845,76 +871,146 @@ describe("RFC-044 M6 — two suite records are the same work only with the same 
       expect(verdict).toBeNull();
     });
 
-    test("samples that are not the measured runs (4 for 5) are named — and nothing is compared", () => {
-      const { problems, verdict } = checkSuiteBaseline(suiteBaseline(3, 5, SUITE, 4), SUITE);
-      expect(problems).toEqual(['row "unit-suite", wall_ms: 4 samples, the record says 5 measured runs']);
-      expect(verdict).toBeNull();
+    test("samples that are not the measured runs (4 for 5), or a sample that is not finite, are named — and nothing is compared", () => {
+      const rec = suiteBaseline(3, 5);
+      const metric = rec.rows[0]!.metrics[0]!;
+      named(withRow(rec, { metrics: [{ ...metric, samples: [1, 2, 3, 4] }] }), 'row "unit-suite", wall_ms: 4 samples, the record says 5 measured runs');
+      named(withRow(rec, { metrics: [{ ...metric, samples: [1, 2, 3, 4, Number.NaN] }] }), 'row "unit-suite", wall_ms: a sample is not a finite number');
     });
 
-    test("an operation count that is not the tests run is named — also when the note is missing — and nothing is compared", () => {
+    test("the suite recorder writes exactly one suite row: none, or two, is named — and nothing is compared", () => {
       const rec = takenOnce();
-      const row = rec.rows[0]!;
-      const otherOps: BenchRecord = { ...rec, rows: [{ ...row, ops: (row.ops ?? 0) + 1 }] };
-      expect(checkSuiteBaseline(otherOps, SUITE).problems).toEqual([
-        "the row's operation count is not the number of tests the suite ran (its notes)",
-      ]);
-      expect(checkSuiteBaseline(otherOps, SUITE).verdict).toBeNull();
-      const { tests: _tests, ...notes } = row.notes ?? {};
-      const noTestCount: BenchRecord = { ...rec, rows: [{ ...row, notes }] };
-      expect(checkSuiteBaseline(noTestCount, SUITE).problems).toEqual([
-        "the row's operation count is not the number of tests the suite ran (its notes)",
-      ]);
+      named({ ...rec, rows: [] }, "the recorder writes exactly one suite row; this record has 0 row(s)");
+      named({ ...rec, rows: [...rec.rows, ...rec.rows] }, "the recorder writes exactly one suite row; this record has 2 row(s)");
     });
 
-    test("a row that did not run is named — and nothing is compared", () => {
+    test("the suite recorder writes the suite benchmark and the suite row's name: another is named — and nothing is compared", () => {
       const rec = takenOnce();
-      const notRun: BenchRecord = { ...rec, rows: [{ ...rec.rows[0]!, ran: false, error: "the suite did not start" }] };
-      const { problems, verdict } = checkSuiteBaseline(notRun, SUITE);
-      expect(problems).toEqual(["the row did not run: the suite did not start"]);
-      expect(verdict).toBeNull();
+      named({ ...rec, benchmark: "startup" }, 'the recorder writes benchmark "suite-time"; this record says startup');
+      named(withRow(rec, { name: "start-editor" }), 'the recorder writes row "unit-suite"; this row is start-editor');
     });
 
-    test("another suite (a test file added or changed): one problem, it names the recorder's command, and nothing is compared", () => {
-      const { problems, sameWork, verdict } = checkSuiteBaseline(takenOnce(), OTHER);
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toMatch(/^the baseline is not the same work as this suite: its workload is suite-time:v1:[0-9a-f]{12} and this suite's is suite-time:v1:[0-9a-f]{12} — the test files changed since the record; record a new suite-time baseline \(bun run bench record --baseline suite-time, which takes the suite once: no warm-up run and one measured run, as the order did\)$/);
+    test("the suite recorder writes one wall-time metric in ms: none, two, another metric, another unit — each is named, and nothing is compared", () => {
+      const rec = takenOnce();
+      const metric = rec.rows[0]!.metrics[0]!;
+      const problem = "the recorder writes exactly one metric, wall_ms in ms; this row has ";
+      named(withRow(rec, { metrics: [] }), problem + "none");
+      named(withRow(rec, { metrics: [metric, metric] }), problem + "wall_ms in ms, wall_ms in ms");
+      named(withRow(rec, { metrics: [{ ...metric, metric: "other" }] }), problem + "other in ms");
+      named(withRow(rec, { metrics: [{ ...metric, unit: "s" }] }), problem + "wall_ms in s");
+    });
+
+    test("a row that did not run is named; a row that ran carries no error — and nothing is compared", () => {
+      const rec = takenOnce();
+      named(withRow(rec, { ran: false, error: "the suite did not start", metrics: [], notes: { ...written(SUITE, 0, 1), tests: null, files: null, pass: null, fail: null, exitCode: null } }), "the row did not run: the suite did not start");
+      named(withRow(rec, { error: "left over" }), "a row that ran carries no error; this one says left over");
+    });
+
+    test("the suite row's notes are the eight the recorder writes, each of its type: a key missing, a key added, a wrong type — each is named, and nothing is compared", () => {
+      const rec = takenOnce();
+      const good = rec.rows[0]!.notes!;
+      for (const key of NOTES) {
+        const { [key]: _gone, ...rest } = good;
+        named(withRow(rec, { notes: rest as Record<string, NoteValue> }), `${note} (keys: `);
+      }
+      named(withRow(rec, { notes: { ...good, extra: 1 } }), `${note} (keys: `);
+      const wrong: [string, unknown][] = [
+        ["command", "make test"], ["tests", "6350"], ["files", "387"], ["pass", 6330.5], ["fail", "19"], ["exitCode", 0.5], ["suite", "not an identity"], ["note", 1],
+      ];
+      for (const [key, value] of wrong) {
+        const what = key === "command" ? "the command is make test"
+          : key === "suite" ? "the suite identity is not an identity"
+          : key === "note" ? "the note is not the one the recorder writes for 0 warm-up run(s) and 1 measured run(s)"
+          : `the fact "${key}" is ${String(value)}, not a number or null`;
+        named(withRow(rec, { notes: { ...good, [key]: value } as Record<string, NoteValue> }), `${note}: ${what}`);
+      }
+      named(withRow(rec, { notes: null as unknown as Record<string, NoteValue> }), `${note} (not a map of notes)`);
+    });
+
+    test("the notes describe the recorded run: another command, or a note that does not fit the record's counts — each is named, and nothing is compared", () => {
+      const rec = takenOnce();
+      const good = rec.rows[0]!.notes!;
+      named(withRow(rec, { notes: { ...good, command: "make test" } }), `${note}: the command is make test`);
+      named(withRow(rec, { notes: { ...good, note: suiteNote(3, 5) } }), `${note}: the note is not the one the recorder writes for 0 warm-up run(s) and 1 measured run(s)`);
+    });
+
+    test("the operation count is the numeric tests count of the notes: another count, or a tests note that is a string — each is named, and nothing is compared", () => {
+      const rec = takenOnce();
+      const good = rec.rows[0]!.notes!;
+      named(withRow(rec, { ops: 6351 }), "the row's operation count is not the numeric tests count in its notes");
+      named(withRow(rec, { notes: { ...good, tests: "6350" } }), "the row's operation count is not the numeric tests count in its notes");
+      named(withRow(rec, { ops: undefined as unknown as number }), "the row's operation count is not the numeric tests count in its notes");
+    });
+
+    test("the row's workload agrees with the suite its notes say it ran: a workload of another suite is named — and nothing is compared", () => {
+      const rec = takenOnce();
+      named(withRow(rec, { workload: suiteWorkload(OTHER) }), "the row's workload does not match its recorded suite identity");
+    });
+
+    test("another suite (a test file added or changed): one problem, it names the recorder's command — and nothing is compared", () => {
+      const { problems, sameWork, verdict } = said(takenOnce(), OTHER);
+      expect(problems).toEqual([other + "its workload is suite-time:v1:" + workloadDigest(SUITE) + " and this suite's is suite-time:v1:" + workloadDigest(OTHER) + advice]);
       expect(sameWork).toBe(false);
       expect(verdict).toBeNull();
     });
 
     test("`bench check` asks it over a results folder, against the identity it is GIVEN", () => {
       const dir = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-"));
-      const say = (rec: BenchRecord, tests: string = SUITE): string[] => {
-        writeFileSync(join(dir, resultFileName("suite-time", rec.commit, true)), JSON.stringify(rec));
-        const said = checkSuiteBaselineOf(dir, tests);
-        rmSync(join(dir, resultFileName("suite-time", rec.commit, true)));
-        return [...(said.failed > 0 ? ["failed: " + said.failed] : []), ...said.lines];
+      /** Write REC as the suite-time baseline of DIR (alone), ask, and remove the file. */
+      const ask = (rec: BenchRecord, tests: string = SUITE, folder: string = dir): string[] => {
+        const file = join(folder, resultFileName("suite-time", rec.commit, true));
+        writeFileSync(file, JSON.stringify(rec));
+        try {
+          const outcome = checkSuiteBaselineOf(folder, tests);
+          return [...(outcome.failed > 0 ? ["failed: " + outcome.failed] : []), ...outcome.lines];
+        } finally {
+          rmSync(file);
+        }
       };
+      const line = (text: string): string => "suite-time baseline: " + text;
       try {
         // The order's baseline for the recorded suite: in order, and TOO FEW SAMPLES.
-        expect(say(takenOnce())).toEqual([
-          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + FEW,
-        ]);
+        expect(ask(takenOnce())).toEqual([line("a later record of the same suite, with the sampling rule followed, is " + FEW)]);
         // A baseline under the sampling rule: in order, and judged.
-        expect(say(suiteBaseline(3, 5))).toEqual([
-          "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + checkSuiteBaseline(suiteBaseline(3, 5), SUITE).verdict,
-        ]);
+        expect(ask(suiteBaseline(3, 5))).toEqual([line("a later record of the same suite, with the sampling rule followed, is " + said(suiteBaseline(3, 5)).verdict)]);
         // The same record against another suite: one failure, and not compared.
-        const other = say(takenOnce(), OTHER);
-        expect(other[0]).toBe("failed: 1");
-        expect(other[1]).toMatch(/^suite-time baseline: FAIL — the baseline is not the same work as this suite: /);
-        expect(other[2]).toBe("suite-time baseline: not compared with this suite — the baseline is another suite's.");
+        expect(ask(takenOnce(), OTHER)).toEqual([
+          "failed: 1",
+          line("FAIL — " + other + "its workload is suite-time:v1:" + workloadDigest(SUITE) + " and this suite's is suite-time:v1:" + workloadDigest(OTHER) + advice),
+          line("not compared with this suite — the baseline is another suite's."),
+        ]);
         // A record the recorder could not have written: not compared.
-        const between = say(suiteBaseline(2, 4));
-        expect(between[0]).toBe("failed: 2");
-        expect(between.at(-1)).toBe("suite-time baseline: not compared — the record is not in order.");
+        expect(ask(suiteBaseline(2, 4))).toEqual([
+          "failed: 2",
+          line("FAIL — the recorder takes 0 or at least 3 warm-up runs for the suite; this record has 2"),
+          line("FAIL — the recorder takes 1 or at least 5 measured runs for the suite; this record has 4"),
+          line("not compared — the record is not in order."),
+        ]);
+        // Malformed AND another suite's: both reasons.
+        const both = ask(suiteBaseline(2, 4, OTHER), SUITE);
+        expect(both[0]).toBe("failed: 3");
+        expect(both[1]).toMatch(new RegExp("^suite-time baseline: FAIL — the recorder takes 0 or at least 3 warm-up"));
+        expect(both[3]).toMatch(/^suite-time baseline: FAIL — the baseline is not the same work as this suite: /);
+        expect(both[4]).toBe(line("not compared — the record is not in order and is another suite's."));
+        // A baseline file that is not JSON, and one that is not a record: a named failure, no throw.
+        const broken = join(dir, resultFileName("suite-time", "3333333", true));
+        writeFileSync(broken, "{not json");
+        const notJson = checkSuiteBaselineOf(dir, SUITE);
+        rmSync(broken);
+        expect(notJson.failed).toBe(1);
+        expect(notJson.lines[0]).toMatch(/^suite-time baseline: FAIL — the baseline file cannot be read as a record: /);
+        writeFileSync(broken, JSON.stringify({ schema: 1, benchmark: "suite-time" }));
+        try {
+          const notRecord = checkSuiteBaselineOf(dir, SUITE);
+          expect(notRecord.failed).toBeGreaterThan(0);
+          expect(notRecord.lines.some((l) => l.includes("no list of rows"))).toBe(true);
+        } finally {
+          rmSync(broken);
+        }
         // No baseline file: nothing to hold the suite against, and no failure.
         const empty = mkdtempSync(join(tmpdir(), "tmax-bench-rfc044-408-"));
         try {
-          expect(checkSuiteBaselineOf(empty, SUITE)).toEqual({
-            lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."],
-            failed: 0,
-          });
+          expect(checkSuiteBaselineOf(empty, SUITE)).toEqual({ lines: [line("no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record.")], failed: 0 });
         } finally {
           rmSync(empty, { recursive: true, force: true });
         }

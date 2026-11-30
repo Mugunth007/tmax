@@ -208,10 +208,15 @@ digest of the test files, so on a branch that added or changed one test file
 the baseline is another suite's. There `bench check` says so under
 `suite-time baseline: FAIL — …`, does not compare it, and exits 1: record a
 new suite-time baseline (`bun run bench record --baseline suite-time`, which
-takes the suite once) on that branch. A baseline is in order when the
-recorder could have written it: the suite taken once (the order's baseline),
-or recorded under the sampling rule of §6 — three warm-up runs and five
-measured runs, or more, each count given alone. The order's baseline can only
+takes the suite once) on that branch. A baseline is in order when it is
+what the recorder writes, field by field (the recorder builds its row from
+one description, `SUITE_RECORD` in `bench/suite-time.ts`, and the check holds
+a record to it): the suite benchmark, one row, one wall-time metric in ms
+with as many samples as measured runs, the eight notes of the run, an
+operation count that is the number of tests — and the counts the recorder
+takes: the suite once (the order's baseline), or recorded under the sampling
+rule of §6 — three warm-up runs and five measured runs, or more, each count
+given alone. The order's baseline can only
 be `TOO FEW SAMPLES` against a later record; one recorded under §6 is judged.
 This question is asked here, where the benchmarks run on demand, and not in
 the unit suite — no branch that adds a test could land green otherwise.

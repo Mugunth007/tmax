@@ -56,7 +56,7 @@ THE UNIT SUITE and lives with the benchmarks, which run on demand.
 
 ## How the criteria changed (round 2)
 
-The fifth criterion first said "a baseline the order did not take (other
+The fourth criterion first said "a baseline the order did not take (other
 counts, another operation count) is named", carrying the exact counts of
 the old row. The coach of round 1 showed that this would refuse a baseline
 the recorder writes under RFC-044 §6 (three warm-up runs, five measured
@@ -64,3 +64,9 @@ runs): the recorder, not the old row, says which records are valid. The
 criterion was rewritten to that in round 2. The user's decision (that row
 out of the unit suite, into the benchmarks on demand) is not touched by
 it.
+
+In round 3 the fourth criterion was read whole, after the grader showed a
+record with a renamed metric or a second row compared as in order: the check
+takes the shape it accepts from the recorder itself, field by field — the
+recorder builds its row from one description (`SUITE_RECORD` in
+`bench/suite-time.ts`) and the check holds a record to it.

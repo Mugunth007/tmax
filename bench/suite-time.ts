@@ -60,6 +60,52 @@ export function suiteIdentity(): string {
   return hasher.digest("hex").slice(0, 12);
 }
 
+/** The suite-time record as its ONE writer writes it (#408). `sampleSuite` builds its row with these; `checkSuiteBaseline` (bench/check.ts) holds a record to them, so the validator and the writer cannot drift. */
+export const SUITE_RECORD = {
+  benchmark: "suite-time",
+  row: "unit-suite",
+  metric: "wall_ms",
+  unit: "ms",
+  command: "bun scripts/run-unit-tests.ts",
+} as const;
+
+/** The workload of the suite-time row of the suite whose identity is TESTS. */
+export function suiteWorkload(tests: string): string {
+  return workloadId(SUITE_RECORD.benchmark, 1, { command: SUITE_RECORD.command, tests });
+}
+
+/** The note of the suite-time row: what a record's counts make it under RFC-044 §6. */
+export function suiteNote(warmup: number, measured: number): string {
+  return warmup >= DEFAULT_WARMUP_RUNS && measured >= DEFAULT_MEASURED_RUNS
+    ? `${warmup} warm-up run(s) and ${measured} measured run(s), as RFC-044 §6 asks.`
+    : `Fewer runs than RFC-044 §6 asks (3 warm-ups, 5 measured): this file has ${warmup} warm-up run(s) `
+      + `and ${measured} measured run(s). It is an observation, not a sample set, and bench check does not judge the 10% limit on it.`;
+}
+
+/**
+ * Why NOTES are not the notes the suite-time row carries in a record of WARMUP and
+ * MEASURED runs (#408); empty when they are. The recorder writes eight keys: the
+ * command, the suite it ran, the note of the record's counts, and five facts of the
+ * run — `tests` and `files` as numbers, `pass`, `fail` and `exitCode` as numbers or
+ * null (a row that did not run carries null for every fact).
+ */
+export function suiteNoteProblems(notes: unknown, warmup: number, measured: number): string[] {
+  const notTheNotes = "the suite row's notes are not the notes the recorder writes";
+  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) return [`${notTheNotes} (not a map of notes)`];
+  const n = notes as Record<string, unknown>;
+  const keys = Object.keys(n).sort();
+  const written = ["command", "exitCode", "fail", "files", "note", "pass", "suite", "tests"];
+  if (keys.join() !== written.join()) return [`${notTheNotes} (keys: ${keys.length > 0 ? keys.join(", ") : "none"})`];
+  const problems: string[] = [];
+  if (n.command !== SUITE_RECORD.command) problems.push(`${notTheNotes}: the command is ${String(n.command)}`);
+  for (const key of ["tests", "files", "pass", "fail", "exitCode"]) {
+    if (n[key] !== null && !Number.isInteger(n[key])) problems.push(`${notTheNotes}: the fact "${key}" is ${String(n[key])}, not a number or null`);
+  }
+  if (typeof n.suite !== "string" || !/^[0-9a-f]{12}$/.test(n.suite)) problems.push(`${notTheNotes}: the suite identity is ${String(n.suite)}`);
+  if (n.note !== suiteNote(warmup, measured)) problems.push(`${notTheNotes}: the note is not the one the recorder writes for ${warmup} warm-up run(s) and ${measured} measured run(s)`);
+  return problems;
+}
+
 /** What one run of the suite says about itself, read from the wrapper's output. */
 export interface SuiteResult {
   /** True when the suite ran to its summary line. A suite with failing tests has run. */
@@ -187,29 +233,26 @@ export async function sampleSuite(
 
   const first = measured.find((run) => run.result.ran)?.result;
   const notes: Record<string, NoteValue> = {
-    command: "bun scripts/run-unit-tests.ts",
+    command: SUITE_RECORD.command,
     tests: first?.notes.tests ?? null,
     files: first?.notes.files ?? null,
     pass: first?.notes.pass ?? null,
     fail: first?.notes.fail ?? null,
     exitCode: first?.notes.exitCode ?? null,
     suite: suiteIdentity(),
-    note: opts.warmup >= DEFAULT_WARMUP_RUNS && opts.runs >= DEFAULT_MEASURED_RUNS
-      ? `${opts.warmup} warm-up run(s) and ${opts.runs} measured run(s), as RFC-044 §6 asks.`
-      : `Fewer runs than RFC-044 §6 asks (3 warm-ups, 5 measured): this file has ${opts.warmup} warm-up run(s) `
-        + `and ${opts.runs} measured run(s). It is an observation, not a sample set, and bench check does not judge the 10% limit on it.`,
+    note: suiteNote(opts.warmup, opts.runs),
   };
   return {
     output,
     warmupRuns: opts.warmup,
     measuredRuns: opts.runs,
     rows: [{
-      name: "unit-suite",
-      workload: workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests: suiteIdentity() }),
+      name: SUITE_RECORD.row,
+      workload: suiteWorkload(suiteIdentity()),
       ops: typeof first?.notes.tests === "number" ? first.notes.tests : 1,
       ran: failure === undefined,
       error: failure,
-      metrics: failure === undefined ? [summarize("wall_ms", "ms", samples)] : [],
+      metrics: failure === undefined ? [summarize(SUITE_RECORD.metric, SUITE_RECORD.unit, samples)] : [],
       notes,
     }],
   };

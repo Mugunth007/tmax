@@ -298,11 +298,12 @@ export function listResultFiles(dir: string = RESULTS_DIR): ResultFiles[] {
   return [...byBenchmark].map(([benchmark, e]) => ({ benchmark, files: e.files, baselineFiles: e.baselineFiles }));
 }
 
+/** The content of one result file, as written — NOT validated: the file is parsed and cast. A reader that judges a record validates it first (`checkSuiteBaseline`, #408). */
 export function readRecord(path: string): BenchRecord {
   return JSON.parse(readFileSync(path, "utf8")) as BenchRecord;
 }
 
-function newestByDate(paths: readonly string[]): string | undefined {
+export function newestByDate(paths: readonly string[]): string | undefined {
   let best: { path: string; date: number } | undefined;
   for (const path of paths) {
     const date = Date.parse(readRecord(path).date);

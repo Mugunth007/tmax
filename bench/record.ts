@@ -35,6 +35,7 @@ import {
   beginRecord,
   type BenchRecord,
   listResultFiles,
+  newestByDate,
   readRecord,
   resolveRecords,
   sample,
@@ -365,20 +366,29 @@ function baselineName(path: string | undefined): string {
  * identity is a digest of the test files, so a branch that added or changed one test
  * file is another suite: there the baseline is said to be not the same work, and a
  * new suite-time baseline is to be recorded. A record that is not in order, or
- * another suite's, is not compared.
+ * another suite's, is not compared; a baseline file that cannot be read as a record
+ * is named, not treated as absent.
  * @returns The lines to print, and how many of them are failures (exit code 1)
  */
 export function checkSuiteBaselineOf(dir: string = RESULTS_DIR, tests: string = suiteIdentity()): { lines: string[]; failed: number } {
   const entry = listResultFiles(dir).find((e) => e.benchmark === "suite-time");
-  const baselineFile = entry && resolveRecords(entry).baseline;
-  if (!baselineFile) {
+  if (!entry || entry.baselineFiles.length === 0) {
     return { lines: ["suite-time baseline: no baseline record under bench/results/ — nothing holds this checkout's suite to the order's record."], failed: 0 };
   }
-  const { problems, sameWork, verdict } = checkSuiteBaseline(readRecord(baselineFile), tests);
+  let baseline: BenchRecord;
+  try {
+    baseline = readRecord(newestByDate(entry.baselineFiles) ?? entry.baselineFiles[0]!);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { lines: [`suite-time baseline: FAIL — the baseline file cannot be read as a record: ${why}`], failed: 1 };
+  }
+  const { problems, sameWork, inOrder, verdict } = checkSuiteBaseline(baseline, tests);
   const said = verdict
     ? "suite-time baseline: a later record of the same suite, with the sampling rule followed, is " + verdict
-    : sameWork
-      ? "suite-time baseline: not compared — the record is not in order."
-      : "suite-time baseline: not compared with this suite — the baseline is another suite's.";
+    : inOrder
+      ? "suite-time baseline: not compared with this suite — the baseline is another suite's."
+      : sameWork
+        ? "suite-time baseline: not compared — the record is not in order."
+        : "suite-time baseline: not compared — the record is not in order and is another suite's.";
   return { lines: [...problems.map((problem) => "suite-time baseline: FAIL — " + problem), said], failed: problems.length };
 }

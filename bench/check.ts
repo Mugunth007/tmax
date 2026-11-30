@@ -10,7 +10,8 @@
  * NOT RUN) instead of passing. Nothing is judged on no evidence.
  */
 
-import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, workloadId, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
+import { DEFAULT_MEASURED_RUNS, DEFAULT_WARMUP_RUNS, metricOf, type BenchRecord, type BenchRow, type Metric } from "./results.ts";
+import { SUITE_RECORD, suiteNoteProblems, suiteWorkload } from "./suite-time.ts";
 
 /**
  * A limit of RFC-044 §7.
@@ -414,6 +415,8 @@ export interface SuiteBaselineCheck {
   readonly problems: string[];
   /** Whether the record is the same work as the suite it was held against. */
   readonly sameWork: boolean;
+  /** Whether the record has the shape the recorder writes (its problems are only about the suite, if any). */
+  readonly inOrder: boolean;
   /** What a later record of the same suite, with the sampling rule followed, is against a record in order; null otherwise. */
   readonly verdict: string | null;
 }
@@ -421,13 +424,18 @@ export interface SuiteBaselineCheck {
 /**
  * #408 — the suite-time baseline record against the suite it is held against.
  *
- * The check accepts every record the recorder can write for the suite and refuses
- * every other: the recorder takes the suite once (no warm-up run, one measured run
- * — the order's baseline) or under the sampling rule of RFC-044 §6 (at least 3
- * warm-up runs and at least 5 measured runs), each count given alone or both; a
- * row's samples are its measured runs, and its operation count is the number of
- * tests the suite ran. The order's baseline can only ever be judged TOO FEW
- * SAMPLES; a baseline recorded under §6 is judged.
+ * The check takes the shape it accepts from the ONE writer of that record, field by
+ * field (`SUITE_RECORD`, `suiteNoteProblems` in bench/suite-time.ts, which the
+ * recorder builds its row with): the benchmark, one row of the recorder's name, a row
+ * that ran and carries no error, one metric — wall time in ms — with as many finite
+ * samples as measured runs, the eight notes the recorder writes (the command, the
+ * suite it ran, the note of its counts, five facts of the run), an operation count
+ * that is the number of tests, and a workload that agrees with the recorded suite.
+ * The counts are the recorder's: the suite taken once (no warm-up run, one measured
+ * run — the order's baseline) or under the sampling rule of RFC-044 §6 (at least 3
+ * warm-up runs and at least 5 measured runs), each given alone or both. Every other
+ * shape is named as not the recorder's. The order's baseline can only ever be judged
+ * TOO FEW SAMPLES; a baseline recorded under §6 is judged.
  *
  * Two records are the same work only when the suite has the same identity, a digest
  * of the test files (`suiteIdentity`). So on a branch that adds or changes one test
@@ -437,49 +445,70 @@ export interface SuiteBaselineCheck {
  * that is not in order, or another suite's, is not compared: nothing is said about
  * what a later record would be against it.
  *
- * @param baseline - The suite-time baseline record
+ * @param baseline - The suite-time baseline record, as read from its file (unvalidated)
  * @param tests - The identity of the suite to hold it against
  * @returns The problems of the record, whether it is this suite's work, and the verdict of a matching record with enough samples when it is in order
  */
 export function checkSuiteBaseline(baseline: BenchRecord, tests: string): SuiteBaselineCheck {
   const problems: string[] = [];
-  const countProblem = (what: "warm-up" | "measured", count: number, single: number, least: number): void => {
-    if (!Number.isInteger(count) || (count !== single && count < least)) {
-      problems.push(`the recorder takes ${single} or at least ${least} ${what} runs for the suite; this record has ${count}`);
+  const countProblem = (what: "warm-up" | "measured", count: unknown, single: number, least: number): void => {
+    if (typeof count !== "number" || !Number.isInteger(count) || (count !== single && count < least)) {
+      problems.push(`the recorder takes ${single} or at least ${least} ${what} runs for the suite; this record has ${String(count)}`);
     }
   };
-  countProblem("warm-up", baseline.warmupRuns, 0, DEFAULT_WARMUP_RUNS);
-  countProblem("measured", baseline.measuredRuns, 1, DEFAULT_MEASURED_RUNS);
-  const row = baseline.rows[0];
-  if (!row) {
-    problems.push("the record has no row");
-  } else {
-    if (!row.ran) problems.push(`the row did not run${row.error ? `: ${row.error}` : ""}`);
-    for (const problem of sampleProblems(baseline, row)) problems.push(problem);
-    if (row.ops !== Number(row.notes?.tests)) {
-      problems.push("the row's operation count is not the number of tests the suite ran (its notes)");
-    }
+  const record = (typeof baseline === "object" && baseline !== null ? baseline : {}) as Partial<BenchRecord>;
+  countProblem("warm-up", record.warmupRuns, 0, DEFAULT_WARMUP_RUNS);
+  countProblem("measured", record.measuredRuns, 1, DEFAULT_MEASURED_RUNS);
+  if (record.benchmark !== SUITE_RECORD.benchmark) problems.push(`the recorder writes benchmark "${SUITE_RECORD.benchmark}"; this record says ${String(record.benchmark)}`);
+  const rows: unknown = record.rows;
+  if (!Array.isArray(rows) || rows.length !== 1) {
+    problems.push(`the recorder writes exactly one suite row; this record has ${Array.isArray(rows) ? rows.length + " row(s)" : "no list of rows"}`);
   }
-  const expected = workloadId("suite-time", 1, { command: "bun scripts/run-unit-tests.ts", tests });
-  const sameWork = row !== undefined && row.workload === expected;
+  const row = Array.isArray(rows) && rows.length === 1 ? (rows[0] as BenchRow) : undefined;
+  let sameWork = false;
+  if (row) {
+    if (row.name !== SUITE_RECORD.row) problems.push(`the recorder writes row "${SUITE_RECORD.row}"; this row is ${String(row.name)}`);
+    if (row.ran !== true) {
+      problems.push(`the row did not run${typeof row.error === "string" && row.error.length > 0 ? `: ${row.error}` : ""}`);
+    } else {
+      if (row.error !== undefined) problems.push(`a row that ran carries no error; this one says ${String(row.error)}`);
+      const metrics = Array.isArray(row.metrics) ? row.metrics : [];
+      const oneWallTime = metrics.length === 1 && metrics[0]?.metric === SUITE_RECORD.metric && metrics[0]?.unit === SUITE_RECORD.unit;
+      if (!oneWallTime) {
+        problems.push(`the recorder writes exactly one metric, ${SUITE_RECORD.metric} in ${SUITE_RECORD.unit}; this row has ${metrics.map((m) => `${m.metric} in ${m.unit}`).join(", ") || "none"}`);
+      } else {
+        for (const problem of sampleProblems(record as BenchRecord, row)) problems.push(problem);
+      }
+    }
+    for (const problem of suiteNoteProblems(row.notes, Number(record.warmupRuns), Number(record.measuredRuns))) problems.push(problem);
+    if (typeof row.notes?.tests !== "number" || row.ops !== row.notes.tests) {
+      problems.push("the row's operation count is not the numeric tests count in its notes");
+    }
+    const recorded = typeof row.notes?.suite === "string" ? row.notes.suite : undefined;
+    if (recorded === undefined || row.workload !== suiteWorkload(recorded)) problems.push("the row's workload does not match its recorded suite identity");
+    sameWork = recorded === tests && row.workload === suiteWorkload(tests);
+  }
+  const inOrder = problems.length === 0;
   if (!sameWork) {
+    const shown = row?.workload ?? "none";
+    const own = typeof row?.notes?.suite === "string" ? suiteWorkload(row.notes.suite) : undefined;
     problems.push(
-      "the baseline is not the same work as this suite: its workload is " + (row?.workload ?? "none") + " and this suite's is " + expected
+      "the baseline is not the same work as this suite: its workload is " + (own ?? shown) + " and this suite's is " + suiteWorkload(tests)
       + " — the test files changed since the record; record a new suite-time baseline (bun run bench record --baseline suite-time, "
       + "which takes the suite once: no warm-up run and one measured run, as the order did)",
     );
   }
-  if (problems.length > 0 || !row || row.metrics.length === 0) return { problems, sameWork, verdict: null };
+  if (!inOrder || !sameWork || !row || row.ran !== true || row.metrics.length !== 1) return { problems, sameWork, inOrder, verdict: null };
   // A later record of the same suite, on the same machine and Bun, with the sampling rule followed.
   const metric = row.metrics[0]!;
-  const measured = Math.max(baseline.measuredRuns, DEFAULT_MEASURED_RUNS);
+  const measured = Math.max(Number(record.measuredRuns), DEFAULT_MEASURED_RUNS);
   const newest: BenchRecord = {
-    ...baseline,
-    commit: baseline.commit + "-later",
-    warmupRuns: Math.max(baseline.warmupRuns, DEFAULT_WARMUP_RUNS),
+    ...(record as BenchRecord),
+    commit: String(record.commit) + "-later",
+    warmupRuns: Math.max(Number(record.warmupRuns), DEFAULT_WARMUP_RUNS),
     measuredRuns: measured,
     rows: [{ ...row, metrics: [{ ...metric, samples: Array.from({ length: measured }, () => metric.median) }] }],
   };
-  const compared = compareRecords(newest, baseline)[0];
-  return { problems: [], sameWork: true, verdict: compared ? compared.verdict + ": " + compared.reason : "no row to compare" };
+  const compared = compareRecords(newest, record as BenchRecord)[0];
+  return { problems: [], sameWork: true, inOrder: true, verdict: compared ? compared.verdict + ": " + compared.reason : "no row to compare" };
 }
