@@ -183,7 +183,7 @@ So a caller finds a new definition at its next call **when the definition is in 
 | It is read and evaluated at the start, on the sync evaluator, in the global environment | `runtime/binding-runtime.ts:239-252`; `editor.ts:418`, `:3795-3797` |
 | Nothing asks who wrote it. The function reads the file and evaluates it. No signature, no owner and no question about the caller is in the code of the function | `runtime/binding-runtime.ts:212-262` |
 | `eval-init-file` reads it again. A `defvar` in it evaluates its value form again: `defvar` has no test for a name that is bound | `editor.ts:2362-2370`; `tlisp/evaluator.ts:2217-2254` |
-| The module loader looks in this order: the embedded text, a core path, then the working folder, `TLISP_PATH`, the package roots and the user roots | `tlisp/module-loader.ts:93-105`, `:135-196` |
+| The module loader looks in this order: the embedded map of the loader, a core path, then the working folder, `TLISP_PATH`, the package roots and the user roots | `tlisp/module-loader.ts:93-105`, `:135-196` |
 | A module is loaded **once**. `require-module` loads from disk only when the registry has no record, or a record that is not `loaded`. `defmodule` returns at once for a name the registry knows, whatever its state | `tlisp/evaluator/module-forms.ts:344-349`, `:206-209`; probe P1 |
 | Nothing removes a record: a search of `tlisp/module-registry.ts` for `modules.delete` and `unregister` prints nothing. By reading the code, a module that failed is not loaded again in the same instance: `require-module` loads the file, `defmodule` returns at once for the failed record, and the request ends with "did not finish loading" | `tlisp/module-registry.ts` (the search); `tlisp/evaluator/module-forms.ts:344-349`, `:206-209`, `:351-356` |
 | `load FILE` evaluates a file in the global environment, sync. A file of plain `defun` forms puts them there, beside the modules | `api/load-ops.ts:46-74` |
@@ -203,7 +203,7 @@ So a definition evaluated from a string is in no revision of the loader. The ins
 | It keeps `*1`, `*2`, `*3` and `*e` | `tlisp/repl.ts:120-136` |
 | `bun run repl` is the CLI of the interpreter | `package.json:13`; `tlisp/cli.ts:73-77` |
 | `run-node` and `run-python` start a Node or a Python REPL in an ordinary buffer with a subprocess. It is not a T-Lisp REPL | `commands/comint.tlisp:6-21`, `:23-30` |
-| `*scratch*` is an ordinary buffer. It is made when no file is opened: empty, or with the splash text. It has no mode of its own | `main.ts:177-182`; `editor.ts:3804-3806` |
+| `*scratch*` is an ordinary buffer. It is made when no file is opened: empty, or with the splash text. A comment names its major mode `fundamental`; no mode is made for it | `main.ts:177-182`; `editor.ts:3804-3806`, `:3276` |
 | The language has no function `eval` in the bare interpreter: `(eval …)` is "Undefined symbol". The editor has `editor-eval-tlisp`, a string in and a hashmap out | measured; `api/eval-ops.ts:77-146` |
 
 **What the `*tlisp-repl*` buffer needs and what is missing.** A search of the whole of `src/` for `ielm`, `lisp-interaction`, `inferior-lisp`, `slime` and `cider` prints nothing. A search for the word `repl` finds the two files above, `tlisp/cli.ts`, `comint.tlisp`, and two comments of `api/eval-ops.ts`.
@@ -245,10 +245,10 @@ So a definition evaluated from a string is in no revision of the loader. The ins
 
 | Step of the loop | Today | After phase 2 |
 |---|---|---|
-| Look at the stack | the report buffer or `--backtrace`, after the error | the buffer opens with the frames alive (§5.3) |
-| Look at a variable | the value at the failure, from the snapshot, with `Tab` | the live local variables of the selected frame, and an expression evaluated in the frame (§6.5) |
-| Redefine | by hand, with `M-:`, `SPC e e` or `-e`. The run is over | on the eval line, or by the redefine command that names its target (§5.13) |
-| Run again | the key is pressed again | `1` continues; `2` returns a value from a frame; `3` goes back to the top level (§6.5) |
+| Look at the stack | the report buffer or `--backtrace`, after the error | the buffer opens with the frames alive (RFC-043 §5.3) |
+| Look at a variable | the value at the failure, from the snapshot, with `Tab` | the live local variables of the selected frame, and an expression evaluated in the frame (RFC-043 §6.5) |
+| Redefine | by hand, with `tmax -e`. The keys `M-:` and `SPC e e` did not work from a keyboard in the trial (§5.3). The run is over | on the eval line, or by the redefine command that names its target (RFC-043 §5.13) |
+| Run again | the key is pressed again | `1` continues; `2` returns a value from a frame; `3` goes back to the top level (RFC-043 §6.5) |
 
 Phase 2 begins with the change of the runtime: every start of T-Lisp on a key press goes to the async evaluator, under design A (RFC-043 §6.5, step 1; `docs/rfcs/RFC-043-tlisp-debugger.md:1005-1016`). The user decided design A on 2026-11-29, and decided that "the performance limits must hold before the runtime change lands" (`:1527`). It is not built. Phase 3 adds breakpoints, conditions, log marks and stepping (§6.6). Phase 4 would run a frame again, and undoes no side effect (§6.7).
 
@@ -258,7 +258,7 @@ Each tool writes for a human, and each has a primitive that returns a value. The
 
 | Tool | A human, in a buffer | A program, through a value | Where |
 |---|---|---|---|
-| describe-function | `*Help*` | `describe-function-data "name"` gives a hashmap or nil. `callable-command-details` lists every callable | `commands/describe.tlisp:84-115`; `api/describe-ops.ts:132`; `editor.ts:1583` |
+| describe-function | `*Help*` | `describe-function-data "name"` gives a hashmap or nil. `callable-command-details` lists the visible callable names | `commands/describe.tlisp:84-115`; `api/describe-ops.ts:132`; `editor.ts:1583` |
 | describe-variable | `*Help*` | `describe-variable-data`, and `describe-variables-list` | `commands/describe.tlisp:191-211`; `api/describe-ops.ts:255`, `:291` |
 | describe-mode | `*Help*` | `describe-mode-data` | `commands/describe.tlisp:167-188`; `api/describe-ops.ts:202` |
 | describe-key | `*Help*` | `describe-key-data` | `commands/describe.tlisp:243-259`; `api/describe-ops.ts:306` |
@@ -286,10 +286,10 @@ A program outside the editor can take the frame as text with `tmax --capture` (`
 
 | It can today | It cannot today | Where |
 |---|---|---|
-| Start a shell in a pseudo-terminal. `SPC !` starts one | hold more than one terminal | `commands/shell.tlisp:12-20`, `:41`, `:8-10` |
+| Start a shell in a pseudo-terminal. `SPC !` starts one | use more than one terminal at a time: one is active | `commands/shell.tlisp:12-20`, `:41`, `:8-10` |
 | Send the keys the handler knows to the child | send a key the handler does not know: that key is dropped | `handlers/terminal-handler.ts:13-57`, `:86-91` |
 | Let a program outside send text with `shell-send` and read the visible rows with `shell-get-lines` | read the scrollback; know the exit status of the child (#351) | `api/shell-ops.ts:46-60`, `:106-116`; RFC-042 §2 |
-| Let the agent run any command a shell can run, `tmax -e` among them. On which socket, §5 says | come back to a terminal left with `C-\`: nothing sets `*active-terminal*` again | `core/socket-path.ts:35-37`; `commands/shell.tlisp:22-27` |
+| Let the agent run any command a shell can run, `tmax -e` among them. On which socket, §5 says | come back to a terminal left with `C-\`: nothing in `src/tlisp` sets `*active-terminal*` again to a terminal left before | `core/socket-path.ts:35-37`; `commands/shell.tlisp:22-27` |
 | | be one tab among several, show its state, be waited for | RFC-042 §4 to §6: #351 and #362 to #366, none built |
 
 What the trial saw of this terminal is in §5.3: eight faults (F1 to F6, F8, F9), and sessions of an agent hosted for about 59 minutes over three sessions, the longest 29 minutes.
@@ -317,7 +317,7 @@ Fikra can run a turn of an agent on a thread, with approvals. It gives the agent
 | Two primitives refuse a headless caller: `confirmation-set-resolve-policy` and `fikra-set-approval-guard`. They protect the approvals of fikra. A search of `src/` for `resolverHint` finds it in three files only | `api/confirmation-ops.ts:59-86`; `fikra/approvals.tlisp:48-62`; the search |
 | #341 is on main: the read-only buffers of one editor, and the question every primitive that changes the **current** buffer asks. "A primitive that writes ANOTHER buffer (by name) is not concerned" | `api/buffer-readonly.ts:1-20`, `:51-59` |
 | The window policy of RFC-047 §4.9 is decided by the user and not built: a frame belongs to its client, and typing into the window of a human needs the permission of that human. `request-frame`, `agent-allow`, `agent-revoke` and `client-drop` are in no file under `src/` | `docs/rfcs/RFC-047-daemon-as-agent-control-surface.md:682-686`, `:713-723`; the search |
-| No primitive records a permission for an agent to change an instance | the same search |
+| I found no primitive that records a permission for an agent to change an instance, among the ways of §4.1 and the facts above. I did not search for every other name | the same search; RFC-042 §4 (`docs/rfcs/RFC-042-agent-aware-workspaces.md:93`) |
 
 **The init file and provenance.** RFC-027 is on main; the memory note on the L2 model of fikra is not a document of the repository. What the code shows is in §4.3: the init file is read from the HOME of the process and evaluated, with no question about who wrote it (§4.3, row 3). The check called *provenance-checked* in the code is on two primitives (the row above), and its comment says why the init file passes: at the start the kind of the caller is "unknown" (`api/confirmation-ops.ts:59-63`).
 
