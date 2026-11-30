@@ -16,12 +16,21 @@
  *     afterAll. A test that moves something can only move the private
  *     HOME, or what lies inside the temp root.
  *   - Nothing here ever asks the editor to rename or copy `/` or the real
- *     working folder — not even to see a test fail: a red run would move
- *     them. For `/` the PREDICATE is asked (it moves nothing). For the
- *     working folder, round 7 drives the commands on a PRIVATE folder the
- *     file makes and makes the process's working folder for the length of
- *     one row, with both primitives of that editor replaced by stubs. The
- *     commands are otherwise driven on the private HOME only.
+ *     working folder with a primitive that can reach the disk — not even
+ *     to see a test fail: a red run would move them. The commands are
+ *     driven on stand-ins: the private HOME, and (round 7) a PRIVATE
+ *     folder the file makes and makes the process's working folder for
+ *     the length of one row.
+ *   - `/` is driven in ONE form only, by the owner's decision of
+ *     2026-11-30 (a comment on #387): "Stubbed only" — BOTH file
+ *     primitives of that editor are replaced by stubs that record the
+ *     call and do nothing, and a probe proves first that the stubs are in
+ *     place. Nothing touches the disk. This is an exception to the rule
+ *     never to drive a destructive operation on `/`, and only in this
+ *     form (round 8; until then the PREDICATE alone was asked for `/`).
+ *     Through the prompts a typed `/` never reaches the command as `/`
+ *     (the completion selects the first entry under it), so `/` is a
+ *     source by code only.
  *   - Paths with `..` are built by joining strings, never with path.join
  *     (path.join folds `..` by hand — the mistake of #376).
  *
@@ -1454,6 +1463,105 @@ describe("#387 round 7 — the working folder as the source, on a private folder
         expect(existsSync(onto())).toBe(false);
       } finally {
         process.chdir(was);
+      }
+    });
+  }
+});
+
+// ══ ROUND 8 — each protected folder, each command, each door ═════════════
+//
+// The issue asks a test for each of the three folders and each command. This
+// block is that matrix: folder × command × door (by code, through the
+// prompts, from dired). Every cell runs with BOTH file primitives of its editor
+// replaced by stubs that record the call and do nothing, and a probe proves the
+// stubs are in place before the command runs — so the real primitive cannot
+// run on any code, the earlier code included. `/` itself is a source in this
+// form only, by the owner's decision (a comment on #387, 2026-11-30). Two
+// doors have no cell for `/`: a dired listing cannot have `/` as an entry,
+// and through the prompts a typed `/` is completed to the first entry under
+// it (the candidate is selected, not the typed text), so `/` never reaches
+// the command by that door. Every cell is red on main, where the command
+// reaches the stub at once.
+//
+// The stand-in of the working folder is computed INSIDE a row: the private
+// root exists only from beforeEach on. A path computed at the load of the
+// file would be "/…" — at the root of the disk.
+
+type ProtectedTree = "the home folder" | "the working folder" | "the root folder";
+type Door = "by code" | "the prompts" | "dired";
+const workingFolder = (): string => `${root}/the-private-working-folder`;
+const TREES: readonly { folder: ProtectedTree; source: () => string; listedAs?: string }[] = [
+  { folder: "the home folder", source: () => home, listedAs: "home" },
+  { folder: "the working folder", source: workingFolder, listedAs: "the-private-working-folder" },
+  { folder: "the root folder", source: () => "/" },
+];
+const CELLS = TREES.flatMap((tree) =>
+  (["by code", "the prompts", "dired"] as const)
+    .filter((door) => (door === "by code" || tree.folder !== "the root folder") && (door !== "dired" || tree.listedAs !== undefined))
+    .flatMap((door) => (["rename", "copy"] as const).map((verb) => ({ tree, door, verb }))),
+);
+
+describe("#387 round 8 — the matrix: each protected folder, each command, each door, both primitives stubbed", () => {
+  for (const { tree, door, verb } of CELLS) {
+    const primitive = verb === "rename" ? "file-rename" : "file-copy";
+
+    test(`red first: ${verb}, ${tree.folder}, ${door}: the warning is open and names the folder, the source and the destination; yes calls ${primitive} with the warned paths and nothing else`, async () => {
+      const source = tree.source();
+      // The source is `/` or a stand-in under the private root of this file — never anything else.
+      expect(source === "/" || (root.length > 1 && source.startsWith(`${root}/`))).toBe(true);
+      const was = process.cwd();
+      let restore = (): void => {};
+      if (tree.folder === "the working folder") {
+        expect(source.startsWith(`${root}/`)).toBe(true);
+        rmSync(source, { recursive: true, force: true });
+        mkdirSync(source, { recursive: true });
+        writeFileSync(`${source}/marker.txt`, "w\n");
+        process.chdir(source);
+        restore = () => process.chdir(was);
+      }
+      try {
+        const ed = await createStartedEditor("");
+        executeTlisp(ed, "(require-module editor/commands/file-ops)");
+        executeTlisp(ed, "(require-module editor/commands/dired)");
+        const log: Log = [];
+        spyPrimitive(ed, "file-rename", log);
+        spyPrimitive(ed, "file-copy", log);
+        // The probe: both stubs answer, and no file is made — neither real primitive can run.
+        executeTlisp(ed, '(file-rename "probe" "probe")');
+        executeTlisp(ed, '(file-copy "probe" "probe")');
+        expect(log).toEqual(["file-rename[probe, probe]", "file-copy[probe, probe]"]);
+        expect(existsSync("probe")).toBe(false);
+        log.length = 0;
+        if (door === "by code") {
+          executeTlisp(ed, `(funcall "${verb}-file-do" ${JSON.stringify(source)} ${JSON.stringify(onto())})`);
+        } else if (door === "the prompts") {
+          executeTlisp(ed, `(funcall "${verb}-file")`);
+          expect(prompt(ed)).toMatch(new RegExp(`^${verb === "rename" ? "Rename" : "Copy"} file: `));
+          feed(ed, source);
+          expect(prompt(ed)).toMatch(new RegExp(`^${verb === "rename" ? "Rename" : "Copy"} `));
+          feed(ed, onto());
+        } else {
+          await diredOn(ed, root, tree.listedAs ?? "");
+          await ed.handleKey(verb === "rename" ? "R" : "C");
+          expect(prompt(ed)).toMatch(new RegExp(`^${verb === "rename" ? "Rename" : "Copy"} `));
+          feed(ed, onto());
+        }
+        // What each door delivers as the source: the path itself, except through the prompts,
+        // where the completion hands a folder over with a trailing slash.
+        const delivered = door === "the prompts" ? `${source}/` : source;
+        // The warning names the folder, the source, the verb and the destination; nothing was called.
+        expect(mode(ed)).toBe("mx");
+        expect(prompt(ed)).toContain(tree.folder);
+        expect(prompt(ed)).toContain(delivered);
+        expect(prompt(ed)).toMatch(new RegExp(verb === "rename" ? "Rename" : "Copy"));
+        expect(prompt(ed)).toContain(onto());
+        expect(log).toEqual([]);
+        feed(ed, "yes");
+        expect(log).toEqual([`${primitive}[${delivered}, ${onto()}]`]);
+        expect(existsSync(onto())).toBe(false);
+        if (tree.folder === "the home folder") expect(homeIsWhole()).toBe(true);
+      } finally {
+        restore();
       }
     });
   }
