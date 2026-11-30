@@ -9,8 +9,8 @@
 import type { EditorDispatchPort } from "./editor-dispatch-port.ts";
 import { isTextKey } from "./text-key.ts";
 
-/** Map normalized key names to the bytes a PTY expects. */
-function keyToPtyBytes(normalizedKey: string, rawKey: string): string | null {
+/** Map normalized key names to the bytes a PTY expects. Exported for its own test. */
+export function keyToPtyBytes(normalizedKey: string, rawKey: string): string | null {
   // C-\ is the escape hatch — handled by the caller, not here
   switch (normalizedKey) {
     case "Enter": return "\r";
@@ -52,6 +52,11 @@ function keyToPtyBytes(normalizedKey: string, rawKey: string): string | null {
         const ch = normalizedKey[2]!.toLowerCase();
         if (ch >= "a" && ch <= "z") return String.fromCharCode(ch.charCodeAt(0) - 96);
       }
+      // #399: an Alt key — `M-<byte>`, the editor's name for Escape and a printable byte
+      // — goes to the shell as those two bytes, the way a terminal sends an Alt chord.
+      // Bound in a keymap or not: the shell decides what the key means there.
+      const alt = /^M-(.)$/.exec(normalizedKey);
+      if (alt) return "\x1b" + alt[1];
       return null;
   }
 }

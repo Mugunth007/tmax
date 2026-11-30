@@ -11,6 +11,9 @@ import { tokenizeSteepInput, dispatchSerialized } from "../../src/steep/input.ts
 import { createStartedEditor } from "../helpers/editor-fixture.ts";
 import type { Editor } from "../../src/editor/editor.ts";
 import { Either } from "../../src/utils/task-either.ts";
+import { keyToPtyBytes } from "../../src/editor/handlers/terminal-handler.ts";
+import { isTextKey } from "../../src/editor/handlers/text-key.ts";
+import { executeTlisp } from "../helpers/editor-fixture.ts";
 
 /**
  * #399 — an Alt chord can be typed from a terminal.
@@ -345,6 +348,27 @@ describe("#399 door 2 — the decoder: every byte, every shape of the piece", ()
     }
   });
 
+  test("a chord with text and sequences around it, in one piece: the order and every key", () => {
+    // The shape a wrong decoder could lose: a chord followed by several characters.
+    const shapes: readonly (readonly [string, string[]])[] = [
+      ["\x1b:ab", ["\x1b:", "a", "b"]],
+      ["ab\x1b:", ["a", "b", "\x1b:"]],
+      ["\x1b:ab\x1b;cd", ["\x1b:", "a", "b", "\x1b;", "c", "d"]],
+      ["\x1b:\x1b[Aab", ["\x1b:", "Up", "a", "b"]],
+      ["\x1b[A\x1b:ab", ["Up", "\x1b:", "a", "b"]],
+      ["\x1b:\x1b\x1b[A", ["\x1b:", ESC, "Up"]],
+      ["a\x1bb\x1b[Ac", ["a", "\x1bb", "Up", "c"]],
+      ["\x1b:é€🙂z", ["\x1b:", "é", "€", "🙂", "z"]],
+      ["\x1bOab", ["\x1bO", "a", "b"]],
+      ["\x1b[15~ab", ["F5", "a", "b"]],
+      ["a\x1b", ["a", ESC]],
+      ["\x1b\x1b:z", [ESC, "\x1b:", "z"]],
+    ];
+    for (const [piece, keys] of shapes) {
+      expect([JSON.stringify(piece), whole(piece)]).toEqual([JSON.stringify(piece), { keys, pending: "" }]);
+    }
+  });
+
   test("Escape alone in a piece is the Escape key at once: nothing waits", () => {
     expect(whole("abc\x1b")).toEqual({ keys: ["a", "b", "c", ESC], pending: "" });
     expect(whole(ESC)).toEqual({ keys: [ESC], pending: "" });
@@ -417,18 +441,36 @@ describe("#399 door 2 — the decoder: every byte, every shape of the piece", ()
   });
 });
 
+/** The whole state of the editor a cell is compared with: nothing of it is left out. */
+interface State {
+  mode: string;
+  status: string | null;
+  text: string;
+  cursor: { line: number; column: number };
+  minibuffer: { prompt: string; input: string } | null;
+  commandLine: string;
+}
+/** An expected state, written cell by cell. */
+const st = (mode: string, status: string, text: string, line: number, column: number, extra: Partial<State> = {}): State => ({
+  mode, status, text, cursor: { line, column }, minibuffer: null, commandLine: "", ...extra,
+});
+const stateOf = (ed: Editor): State => {
+  const s = ed.getEditorState();
+  const content = s.currentBuffer?.getContent();
+  if (!content || Either.isLeft(content)) throw new Error("the editor has no buffer text");
+  return {
+    mode: s.mode,
+    status: s.statusMessage ?? null,
+    text: content.right,
+    cursor: { line: s.cursorPosition.line, column: s.cursorPosition.column },
+    minibuffer: s.minibufferView ? { prompt: s.minibufferView.prompt, input: s.minibufferView.input } : null,
+    commandLine: s.commandLine,
+  };
+};
+
 describe("#399 door 3 — what the keys do in the editor", () => {
   type Mode = "normal" | "insert" | "visual";
   const MODES: Mode[] = ["normal", "insert", "visual"];
-  /** The whole state a cell is compared with: nothing of it is left out. */
-  interface State {
-    mode: string;
-    status: string | null;
-    text: string;
-    cursor: { line: number; column: number };
-    minibuffer: { prompt: string; input: string } | null;
-    commandLine: string;
-  }
   const TEXT = "one\ntwo\nthree\n";
   const TEXT_IN_INSERT = "one\nztwo\nthree\n";
   /** An expected state, written cell by cell. */
@@ -555,7 +597,7 @@ describe("#399 door 3 — what the keys do in the editor", () => {
     }, 300_000);
   }
 
-  test("the command line and M-x: a chord does nothing there (the state does not change); a lone Escape leaves", async () => {
+  test("the command line and M-x: a chord with no binding is not typed (the command line says so, M-x keeps its state); a lone Escape leaves", async () => {
     const LINE = st("command", "", TEXT, 1, 0, { commandLine: "wq" });
     const MX = st("mx", "", TEXT, 1, 0, { minibuffer: { prompt: "M-x ", input: "" } });
     const cells: [string, string, State][] = [
@@ -651,4 +693,164 @@ describe("#399 door 3 — what the keys do in the editor", () => {
     await dispatchSerialized(messages, async (msg) => { await ed.handleKey(msg.key); }, Promise.resolve());
     expect(stateOf(ed)).toEqual(st("mx", "Welcome to tmax", "", 0, 0, { minibuffer: EVAL_PROMPT }));
   });
+
+  test("the command line: a chord with no binding is not typed and says so; the text after it is typed", async () => {
+    const ed = await createStartedEditor("");
+    await ed.handleKey(":");
+    await type(ed, `${ESC}z`);
+    expect(stateOf(ed)).toEqual(st("command", "Unbound key: M-z", "", 0, 0));
+    await type(ed, "x");
+    expect(stateOf(ed)).toEqual(st("command", "Unbound key: M-z", "", 0, 0, { commandLine: "x" }));
+  }, 300_000);
+
+  test("M-x: a chord with no binding leaves the prompt and the input; the text after it is typed once", async () => {
+    const ed = await createStartedEditor("");
+    await ed.handleKey(" ");
+    await ed.handleKey(";");
+    const MX = st("mx", "", "", 0, 0, { minibuffer: { prompt: "M-x ", input: "" } });
+    expect(stateOf(ed)).toEqual(MX);
+    await type(ed, `${ESC}z`);
+    expect(stateOf(ed)).toEqual(MX);
+    await type(ed, "ab");
+    expect(stateOf(ed)).toEqual({ ...MX, minibuffer: { prompt: "M-x ", input: "ab" } });
+  }, 300_000);
+
+  test("a key that waits for the next one takes a chord as ONE key, named M-<byte>", async () => {
+    // `g` then the chord: the two-key sequence g M-b has no binding.
+    const g = await createStartedEditor("hello");
+    await g.handleKey("g");
+    await type(g, `${ESC}b`);
+    expect(stateOf(g)).toEqual(st("normal", "Unbound key: g M-b", "hello", 0, 0));
+    // An operator that waits (d) then the chord: it is M-i that reaches the operator.
+    const d = await createStartedEditor("hello");
+    await d.handleKey("d");
+    await type(d, `${ESC}i`);
+    expect(stateOf(d)).toEqual(st("normal", "Unsupported operator: dM-i", "hello", 0, 0));
+  }, 300_000);
+
+  test("replace mode: a chord replaces no character and does not leave", async () => {
+    const ed = await createStartedEditor("hello");
+    await ed.handleKey("R");
+    expect(stateOf(ed)).toEqual(st("replace", "", "hello", 0, 0));
+    await type(ed, `${ESC}z`);
+    expect(stateOf(ed)).toEqual(st("replace", "Unbound key: M-z", "hello", 0, 0));
+  }, 300_000);
+
+  test("a binding on an Alt key RUNS from the bytes: in a major mode, in the command line, in visual mode, in insert mode", async () => {
+    const bound = async (setup: string, enter: (ed: Editor) => Promise<void>, expected: State): Promise<void> => {
+      const ed = await createStartedEditor("");
+      executeTlisp(ed, setup);
+      await enter(ed);
+      await type(ed, `${ESC}b`);
+      expect(stateOf(ed)).toEqual(expected);
+    };
+    const MODE = `(major-mode-register "probe399" '() nil)`;
+    await bound(
+      `(progn ${MODE} (key-bind "M-b" "(editor-set-status \\"MM-NORMAL\\")" "normal" "probe399") (major-mode-set "probe399") (buffer-insert "xy") t)`,
+      async () => undefined,
+      st("normal", "MM-NORMAL", "xy", 0, 2),
+    );
+    await bound(
+      `(progn ${MODE} (key-bind "M-b" "(editor-set-status \\"MM-INSERT\\")" "insert" "probe399") (major-mode-set "probe399") t)`,
+      async (ed) => { await ed.handleKey("i"); },
+      st("insert", "MM-INSERT", "", 0, 0),
+    );
+    await bound(
+      `(key-bind "M-b" "(editor-set-status \\"MM-COMMAND\\")" "command")`,
+      async (ed) => { await ed.handleKey(":"); },
+      st("command", "MM-COMMAND", "", 0, 0),
+    );
+    await bound(
+      `(key-bind "M-b" "(editor-set-status \\"MM-VISUAL\\")" "visual")`,
+      async (ed) => { await ed.handleKey("v"); },
+      st("visual", "MM-VISUAL", "", 0, 0),
+    );
+  }, 300_000);
 });
+
+
+describe("#399 door 4 — terminal mode (M-x shell): an Alt key reaches the shell", () => {
+  const PRINTABLE_NAMES = Array.from({ length: 95 }, (_, i) => String.fromCharCode(0x20 + i));
+
+  test("red first: the bytes a key sends to the shell — every Alt key, by name and by its bytes", () => {
+    expect(PRINTABLE_NAMES).toHaveLength(95);
+    for (const byte of PRINTABLE_NAMES) {
+      expect([JSON.stringify(byte), keyToPtyBytes(`M-${byte}`, `M-${byte}`)]).toEqual([JSON.stringify(byte), `${ESC}${byte}`]);
+      expect([JSON.stringify(byte), keyToPtyBytes(`M-${byte}`, `${ESC}${byte}`)]).toEqual([JSON.stringify(byte), `${ESC}${byte}`]);
+    }
+  });
+
+  test("the keys that were there before are sent as they were", () => {
+    expect(keyToPtyBytes("Escape", ESC)).toBe(ESC);
+    expect(keyToPtyBytes("a", "a")).toBe("a");
+    expect(keyToPtyBytes("Enter", "\r")).toBe("\r");
+    expect(keyToPtyBytes("Up", "Up")).toBe("\x1b[A");
+    expect(keyToPtyBytes("C-a", "\x01")).toBe("\x01");
+    expect(keyToPtyBytes("Backspace", "\x7f")).toBe("\x7f");
+  });
+
+  test("red first: through the editor, in terminal mode — Escape and `b` in one piece is sent to the shell once, as those bytes", async () => {
+    const previousShell = process.env.SHELL;
+    process.env.SHELL = "/bin/sh"; // as the other tests of the shell do
+    const ed = await createStartedEditor("");
+    // What the shell is sent, read at the one place the handler sends it.
+    const sent: string[] = [];
+    const interp = ed.getInterpreter() as unknown as { execute: (code: string, ...rest: unknown[]) => unknown };
+    const execute = interp.execute.bind(interp);
+    interp.execute = (code: string, ...rest: unknown[]) => {
+      if (!code.startsWith("(shell-send ")) return execute(code, ...rest);
+      // The code is (shell-send "<id>" "<data>"): the data is the last argument. The
+      // handler escapes a backslash and a quote, and nothing else; undo exactly that.
+      // The rest is the data between its quotes, then the closing paren.
+      const escaped = code.replace(/^\(shell-send "[^"]*" /, "").slice(1, -2);
+      sent.push(escaped.replace(/\\\"/g, '"').replace(/\\\\/g, "\\"));
+      return { _tag: "Right", right: { type: "nil", value: null } };
+    };
+    try {
+      execute("(shell-start)");
+      // (The message of the shell mode has lost its backslash on the way: `C-\` shows as `C-`.
+      // Not of this change; the cell freezes what the status line holds.)
+      const IN_TERMINAL = st("terminal", "-- TERMINAL -- (C- to return to editor)", "", 0, 0);
+      expect(stateOf(ed)).toEqual(IN_TERMINAL);
+      for (const [key, bytes] of [
+        [`${ESC}b`, `${ESC}b`],
+        ["M-b", `${ESC}b`],
+        [`${ESC}"`, `${ESC}"`],
+        [`${ESC}\\`, `${ESC}\\`],
+        [`${ESC}[`, `${ESC}[`],
+        [`${ESC} `, `${ESC} `],
+        [ESC, ESC],
+        ["a", "a"],
+      ] as const) {
+        await ed.handleKey(key);
+        expect([JSON.stringify(key), sent.at(-1)]).toEqual([JSON.stringify(key), bytes]);
+        expect(stateOf(ed)).toEqual(IN_TERMINAL);
+      }
+      // Eight keys, eight sends: no key was dropped and none was sent twice.
+      expect(sent).toHaveLength(8);
+    } finally {
+      execute("(shell-exit)");
+      if (previousShell === undefined) delete process.env.SHELL; else process.env.SHELL = previousShell;
+    }
+  }, 300_000);
+});
+
+describe("#399 door 5 — what a key is to the layers between the terminal and the editor", () => {
+  test("the Steep frontend: a chord is one message, and is not the Escape", () => {
+    expect(tokenizeSteepInput("\x1bb", "").messages).toEqual([{ key: "\x1bb", raw: "\x1bb" }]);
+    expect(tokenizeSteepInput("\x1b", "").messages).toEqual([{ key: "\x1b", raw: "\x1b", escape: true }]);
+    // A chord, then a lone Escape: two messages, and the second is the Escape.
+    expect(tokenizeSteepInput("\x1bb\x1b", "").messages).toEqual([
+      { key: "\x1bb", raw: "\x1bb" },
+      { key: "\x1b", raw: "\x1b", escape: true },
+    ]);
+    expect(tokenizeSteepInput("\x1b[A", "").messages).toEqual([{ key: "Up", raw: "Up" }]);
+  });
+
+  test("is this key text? A chord is not, by its bytes and by its name; a letter is", () => {
+    expect([isTextKey(`${ESC}b`, "M-b"), isTextKey("M-b", "M-b"), isTextKey(ESC, "Escape"), isTextKey("b", "b"), isTextKey(`${ESC}[`, "M-[")])
+      .toEqual([false, false, false, true, false]);
+  });
+});
+
+

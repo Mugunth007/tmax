@@ -17,7 +17,10 @@ minibuffer `M-p`, `M-n` and `M-A`.
 > at once, with no delay and no window. Two keys sent apart are Escape, then
 > the key.
 
-A **piece** is what the client reads from the terminal in one read.
+A **piece** is what the client reads from the terminal in one read. One
+write to the terminal is usually one read, but it is not always one: a
+terminal, tmux, or a client that was busy can join two writes into one
+read, or cut one into two. The rule is about the read.
 
 ## What was there
 
@@ -76,7 +79,7 @@ buffer, and the status line says the key is unbound.
 | Escape and `:` | one key, `M-:` | eval-expression opens: the minibuffer `Eval: ` | **stays in insert**; `:` is not typed; nothing | stays in visual; nothing |
 | Escape and `u` | one key, `M-u` | `upcase-word` | `upcase-word`; insert mode is NOT left, this is NOT undo | nothing |
 | Escape and `;` | one key, `M-;` | `comment-dwim` | nothing; insert mode is not left | `comment-dwim` |
-| Escape and another printable key (`x`, `A`, `0`, the space…) | one key, `M-x`… | nothing | nothing; the key is not typed | nothing |
+| Escape and another printable key (`x`, `A`, `0`, the space…; not `[`) | one key, `M-x`… | nothing | nothing; the key is not typed | nothing |
 | Escape alone | the Escape key | stays in normal | leaves insert mode | leaves visual mode |
 | Escape, then an arrow key (`ESC ESC [ A`) | the Escape key, then `Up` | the cursor moves up | leaves insert mode, then the cursor moves up | leaves visual mode, then the cursor moves up |
 | Escape, then a Ctrl key (`ESC 0x01`) | the Escape key, then `C-a` | `C-a` of normal mode | leaves insert mode, then `C-a` of normal mode | leaves visual mode, then `C-a` of normal mode |
@@ -89,9 +92,23 @@ and the key after it is a key of normal mode. The row with F1 is checked at
 the decoder only (F1 opens the help reader, which has its own tests); every
 other row is checked in the editor too.
 
-In the command line and in M-x a chord that has no binding there does
-nothing at all: the state does not change and the status line keeps its
-text. A lone Escape leaves them, as it leaves insert and visual mode.
+**The modes the matrix does not show.**
+
+- In the command line, a chord that has no binding there is not typed: the
+  line keeps its text, and the status line says the key is unbound
+  (`Unbound key in command mode: M-:`). A chord that has one runs it.
+- In M-x, a chord that has no binding there does nothing: the prompt and
+  its text stay, and the status line keeps its text. `M-p` and `M-n` are
+  bound there and walk the history.
+- In replace mode, a chord replaces no character and does not leave; the
+  status line says the key is unbound.
+- In terminal mode (`M-x shell`) every Alt key goes to the shell as its two
+  bytes, Escape and the byte — bound in a keymap or not: the shell decides
+  what the key means there. Before this change that mode received nothing.
+- A lone Escape leaves each of them.
+
+A binding on an Alt key runs from the bytes in every mode that has one: in
+a major mode, in the command line, in visual mode, in insert mode.
 
 **What a real Escape followed quickly by a key does.** If the two land in
 one piece, it is the Alt key (the rows with a printable key): in insert and
@@ -100,7 +117,9 @@ two pieces, it is Escape, then the key: the mode is left, and the key is
 the vim key of normal mode (`:` opens the command line). Which one happens
 is decided by the terminal and by how fast the keys come; the editor has
 no time rule. A person who presses Escape, waits for the mode line to
-change and then types the next key always gets two keys.
+change and then types the next key gets two keys: the first has been read before the
+second is written. Which of the two happens is decided by what the client
+reads, never by a clock in the editor.
 
 Seen and not changed: in insert mode an arrow key alone is unbound
 (`Unbound key in insert mode: Up`); `M-x` is not bound in any mode (the
@@ -109,7 +128,8 @@ way to M-x is `SPC ;`).
 ## Completion criteria
 
 - [ ] C1. In one piece of input, an Escape and a printable byte of ASCII
-      are one key, and the editor runs the binding of `M-<byte>`. **The
+      (`[` excepted, and after a sequence of the table) are one key, and
+      the editor runs the binding of `M-<byte>`. **The
       proof on the real path:** the TUI client in a pseudo-terminal reads
       `ESC :` in one write; eval-expression opens (the minibuffer `Eval: `,
       the mode line `--M-X--`) and the command line does not.
@@ -122,14 +142,21 @@ way to M-x is `SPC ;`).
       key; F1 to F4 in one piece are the function keys. The sequences that
       are not in the table (S-TAB, Alt and an arrow, a mouse, a paste) are
       still what they were.
-- [ ] C5. `[` after an Escape never makes a chord, and the start of a
-      sequence still waits for its bytes: a sequence of the table cut in
-      two pieces after its first byte is still that key.
+- [ ] C5. `[` after an Escape never makes a chord. The start of a sequence
+      still waits for its bytes, as before: a sequence of the table that
+      comes in two pieces, where the first holds more than the lone
+      Escape, is that key when the rest comes. Cut right after the Escape
+      it is two keys (K6, as C3 says); for the six keys that begin with
+      `ESC O`, cut after the `O`, it is `M-O` and the letter.
 - [ ] C6. Escape and `O` is `M-O`, at once.
 - [ ] C7. The test runs every byte against every shape before the grader
       does: each printable byte in one piece; every byte that is not one;
-      each in two pieces; every sequence of the table whole and cut at
-      every byte; and every cell of the matrix in the three modes.
+      each in two pieces; every sequence of the table whole and at every
+      cut, with what each cut gives under K6; a chord with text and
+      sequences around it; every cell of the matrix in the three modes;
+      and each mode and each layer a key can reach (the command line,
+      M-x, replace, terminal mode, a major mode, a key that waits for the
+      next one, the Steep frontend).
 - [ ] C8. Typecheck is clean in the four projects; the tests of the input
       layer and of the key handling pass; the full unit suite and the
       tmax-use sweep give the known set.
@@ -137,4 +164,7 @@ way to M-x is `SPC ;`).
 ## Out of scope
 
 The decoder of the single-process editor; keys for Alt and an arrow; the
-bindings that are not on an Alt key.
+bindings that are not on an Alt key. Not run, only read: the two branches
+of the client that compare a key to the lone Escape (the daemon gone, the
+reconnecting banner) — a chord is two bytes and is neither `q` nor that
+Escape, so it is swallowed there, as any other key.
