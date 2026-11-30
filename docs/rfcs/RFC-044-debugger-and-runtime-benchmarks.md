@@ -1,11 +1,18 @@
 # RFC-044: Benchmarks for the debugger and for the interpreter change under it
 
-**Status:** Accepted 2026-11-29, by the decisions of the user below. The benchmarks of groups 1 and 2 and M6 are built in `bench/` (`bench record`, `bench check`), and their baseline is under `bench/results/`. Groups 3 and 4 and B8 are built with the debugger phases that add their features.
+**Status:** Accepted. The limits are approved (2026-11-29). The benchmarks of groups 1 and 2 and M6 are built in `bench/` (`bench record`, `bench check`, `bench measure`), and one record of measurements is under `bench/results/`, taken under load (section 11). Groups 3 and 4 and B8 are built with the debugger phases that add their features. This document lands on main by the decision of the user of 2026-11-30, and not by the grade of its review (section 11).
 
-**Decisions of the user, 2026-11-29:**
+**Decisions of the user:**
+
+2026-11-29:
 
 1. The limits of §7 are approved as proposed.
 2. The base of the debugger is design A of RFC-043: the async evaluator. The benchmarks of this RFC are its before-numbers.
+
+2026-11-30:
+
+3. The numbers recorded so far were taken under load. They are a record and not a gate. The benchmarks are measured again on a quiet machine.
+4. The limits of §7 gate a fix after a later measurement. They do not gate the landing of the runtime change.
 
 **Related:** [RFC-043](RFC-043-tlisp-debugger.md) (the T-Lisp debugger; section 12 compares the designs A and C1), `bench/` (the existing suite: `bench.ts` and seven microbenchmarks), `docs/learnings.md` (the per-key latency history)
 
@@ -119,6 +126,8 @@ Each one runs with phase 2, and checks requirement R9 of RFC-043.
 
 Approved as proposed by the user on 2026-11-29. A limit is fixed before the change is built; `bench check` judges a record against its baseline under these limits and says why it does not judge when the evidence cannot carry a verdict.
 
+By the decision of the user of 2026-11-30, these limits gate a fix after a later measurement, not the landing of the runtime change. The runtime change of design A can land while a measurement under these limits is still open. A limit that is missed in a later measurement (one taken on a quiet machine) is a defect to fix, not a reason to hold the landing.
+
 | Measurement | Limit |
 |---|---|
 | Key latency in any mode (B1) | At most 5% slower than before the change |
@@ -133,14 +142,14 @@ Approved as proposed by the user on 2026-11-29. A limit is fixed before the chan
 | Breakpoint not hit (B15) | At most 5% slower |
 | Timer during a pause (B16) | Fires within its interval plus 50 ms |
 
-The 5% limit for keys is a proposal. The recorded key time is about 22 to 25 ms, and the long-term target in `bench/micro-keynorm.ts` is under 1 ms.
+The 5% limit for keys was the part of the proposal that was most in question when the limits were written. The recorded key time was about 22 to 25 ms then, and the long-term target in `bench/micro-keynorm.ts` is under 1 ms. The user approved it with the others.
 
 ## 8. When each group runs
 
 | Time | What runs |
 |---|---|
-| Now, before any change | Groups 1 and 2, to take the baseline. B3 needs a small addition to the existing `tlisp` benchmark, so that it runs the same programs on both evaluators |
-| Before the interpreter change lands | Groups 1 and 2 again, against the baseline. A missed limit stops the landing and starts the C1 proof |
+| Before any change | Groups 1 and 2, to take the baseline. B3 is its own benchmark now (`sync-vs-async`); it runs the same programs on both evaluators. The first record was taken under load (section 11); the baseline is taken again on a quiet machine |
+| With the interpreter change, and after it lands | Groups 1 and 2 again, against the baseline. By the decision of 2026-11-30 a missed limit does not stop the landing: it gates the fix after that measurement |
 | With each debugger phase | Group 3, for the features of that phase |
 | With phase 2 | Group 4 and B8 |
 
@@ -166,7 +175,42 @@ The 5% limit for keys is a proposal. The recorded key time is about 22 to 25 ms,
 
 Pieces 1 to 6 are the benchmarks that the decision between A and C1 needs. They come first.
 
-## 11. Sources
+## 11. State of the work and of the review
+
+Written on 2026-11-30, when this document landed.
+
+**What is built.** Pieces 1 to 6 of section 10, in `bench/`: `keys-modes` (B1), `heavy-commands` (B2), `sync-vs-async` (B3), `tail-loop` (B6), `deep-recursion` (B7) and `suite-time` (M6), with the seven older benchmarks under the same rule (operation counts, a workload identity per row, a check after the timed part). `bench/README.md` says what each one measures and how to read it. Three things differ from section 5, and the order for the build named them:
+
+- B2 has four commands, not five: Enter with its hook, Tab with a snippet, the completion build and opening a file. Building a Fikra thread list is not built.
+- One row of B2 does not run: Tab with a snippet. `snippet-try-expand` calls `word-before-cursor`, which does not exist in `src/`. The row says so in its record and starts to measure when the expansion works.
+- B7 reads the live memory at the deepest point (after a collection there), not a continuous peak. `process.memoryUsage().heapUsed` is not a live number: on a large heap it can stay the same while a recursion allocates. B6 reads the memory kept at the end, and also the live memory at the last step of the loop.
+
+**The record of the measurements.** `bench/results/` holds one baseline file per benchmark: twelve from the night of 2026-11-30 (02:29 to 02:42), recorded at `d95c665f` of the branch, and the suite time from the same morning (02:54), recorded at `2c24c774`. Those two commits are commits of the branch before its last rebase, so they are not on main. The code under `src/` that was measured is that of main at `2667461b`, and main has not changed `src/` since. Every file says `loadAbove2: true`.
+
+These numbers were taken under load, on a machine with other test runs: the 1-minute load average was between 6 and 17 while the twelve were recorded, and 5.9 when the suite started. They are a record and not a gate: no limit of section 7 is judged on them, and `bench check` does not judge a record against itself. They are measured again on a quiet machine (a 1-minute load under 2 and no other test run), by the decision of the user of 2026-11-30. Until that is done, the absolute times are those of a loaded machine. What the record shows that does not depend on the load:
+
+| Reading | Sync evaluator | Async evaluator |
+|---|---|---|
+| Time for the same program (median of the ratio, async over sync) | arithmetic 2.3, tail loop 3.4, mapcar 1.1, filter 0.8, small calls 7.6 | |
+| Memory kept at the end of a tail-recursive loop | within 40 KiB of nothing at every size | within 40 KiB of nothing at every size |
+| Live memory at the last step of that loop | within 8 KiB of nothing at every size | about 2.5 KB per step: 2.48 GB at a million steps |
+| Live memory at the deepest point of a recursion of depth 5,000 | 4.4 MB | 19.5 MB |
+
+The suite run: 6,350 tests across 387 files, 683.8 s, 19 failures. Sixteen are the known failures of #345. Three are not from this branch: #374 fails between local midnight and 08:00 (the test takes the date in UTC and the command in local time), and #290 and #368 pass on their own.
+
+**The state of the review.** The work was graded by codex, with a coach between the grader and each fix. Five rounds were held:
+
+| Round | Grade | What the coach named |
+|---|---|---|
+| 1 | 4/10 | A limit check that could not say "not judged"; timings not tied to the state they claim |
+| 2 | 6/10 | Warm-ups and sample counts not enforced at the verdict; the suite time outside the sampling rule |
+| 3 | 5/10 | `record` without `--baseline` wrote baseline-named files; the socket guard compared strings; the older benchmarks had no operation counts |
+| 4 | 6/10 | Rows not identified by their work; completion and file-open timed on the sync path; no control for the memory limit |
+| 5 | no grade | The grader waited for a quiet machine under the owner's rule, did not get one, and ran nothing |
+
+No round reached 9. The fixes of the four graded rounds are in the branch, each with its tests. The findings that the fixes of round 4 closed (the workload identity, the editor's command path, the control for the memory readings) have not been graded. This document and the code land by the decision of the user of 2026-11-30, and not by the grade.
+
+## 12. Sources
 
 - `bench/README.md`, `bench/bench.ts` and the seven microbenchmarks in `bench/`.
 - Codex, review of RFC-043 section 8 question 6, part 3 (the measurements it names): `tmax.wt-rfc043/REVIEW/codex-question6-review.md`.

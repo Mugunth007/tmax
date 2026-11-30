@@ -212,6 +212,10 @@ baselines are therefore provisional: the shapes (which mode is slowest, the
 sync-against-async ratios, the memory readings) hold, and the absolute times
 are those of a loaded machine.
 
+By the decision of the user of 2026-11-30 (RFC-044 section 7), the limits
+gate a fix after a later measurement; they do not gate the landing of the
+runtime change.
+
 Before a PASS or FAIL on a timing limit is relied on, do this: take both
 sides (the baseline and the record after the change) on the same quiet
 machine, with the same harness and the debugger off, each with its load
