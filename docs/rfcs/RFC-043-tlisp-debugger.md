@@ -1531,7 +1531,7 @@ Three of these are decided by the user: decision 1, decision 5 and decision 8. T
 3. **Sync module loading.** Keep it as a documented exception, or make loading suspendable too.
    - *Open.* The options: (a) a documented exception: no stop is taken while a module loads, and the status line says so (6.5, check 55). (b) loading is made suspendable too, with a design of its own.
 4. **The order of work.** Codex: the runtime change lands on its own, with the full suite and paired performance measurements, before any pause is built.
-   - *Decided on 2026-11-29:* "The performance limits must hold before the runtime change lands; if they do not hold, a stack-machine proof is built on the same workloads."
+   - *Decided on 2026-11-30:* "Build and land, measure later". The runtime change is built and it lands when its grade is 9 and its checks are clean; the benchmarks come later, and if a later measurement breaks a limit, a fix follows. This replaces the sentence of 2026-11-29, which said that the performance limits must hold before the runtime change lands. The words are in the comment on #367 of 2026-11-30 and in `docs/specs/SPEC-DBG-SCHEDULER-DESIGN.md`, in its section "Decisions of the user".
    - *Open:* when the runtime change lands. The options: (a) on its own, before any pause is built, with the full suite and the paired measurements of performance, as codex recommends; (b) with the first step of phase 2 (6.5), after the rest of phase 1.
 5. **Whether phase 1 waits.** The user decided on 2026-11-27 that phase 1 waits until everything is decided.
    - *Decided on 2026-11-29:* "The phase 1 work that a tab built on the local branch `rfc043-phase1` is reviewed, graded to 9 or more, and phase 1 continues from there."
