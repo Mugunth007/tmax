@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createStartedEditor } from "../helpers/editor-fixture.ts";
 import { createEditingHandlers } from "../../src/server/rpc/handlers/editing.ts";
+import { createFramesHandlers } from "../../src/server/rpc/handlers/frames.ts";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -224,6 +225,9 @@ describe("T1: each of the 25 methods has one owner, for seven shapes of request"
       const got = shape(entry(method, params));
       const expectedClass: string = REQUEST_CLASS[method] ?? "no class";
       expect(`${got.cls} ${got.origin} ${got.method}`).toBe(`${expectedClass} ${method === "keypress" ? "command" : method === "eval" ? "eval" : "rpc"} ${method}`);
+      // And its owner: the frame it names (A), else the one that is active (B). In particular a workspace
+      // operation whose own parameter is a `name` stays on the frame of its request.
+      expect(got.owner).toBe(params.frameId === "A" ? "frame A in ws-a" : "frame B in ws-b");
     }
   });
 });
@@ -282,9 +286,45 @@ describe("T1: the handlers of today and the workspace a request names (until ste
       rmSync(folder, { recursive: true, force: true });
     }
   });
-});
 
 // ── CC4: the frame the handlers resolve today ─────────────────────────────
+
+  test("CC7: render-state and capture read the view of the frame the request names, whatever workspace the request names. A pin", async () => {
+    const frameId = server.createFrame("sched-read");
+    const named = "sched-other-workspace";
+    const ctx = (server as unknown as { serverContext: () => ServerContext }).serverContext();
+    const activated: string[] = [];
+    const framesHandlers = createFramesHandlers({
+      ...ctx,
+      activateWorkspace: async (id) => { activated.push(id); await ctx.activateWorkspace(id); },
+      activateFrameWorkspace: async (frame, id) => {
+        if (id !== undefined) activated.push(id);
+        await ctx.activateFrameWorkspace(frame, id);
+      },
+    });
+    const facts = {
+      frames: (server as unknown as { frames: Map<string, Frame> }).frames,
+      activeFrameId: (server as unknown as { activeFrameId: string | null }).activeFrameId,
+      activeWorkspaceId: "default",
+    };
+    const withWorkspace = { frameId, workspaceId: named };
+    // The function: such a request is owned by the workspace it names.
+    for (const method of ["render-state", "capture"]) {
+      expect(entryOfRequest(method, withWorkspace, facts)?.owner).toEqual({ kind: "workspace", workspaceId: named });
+    }
+    // The handlers of today: they read the view of the frame, with or without the workspace named, and
+    // activate no workspace.
+    activated.length = 0;
+    const viewOf = (result: unknown): string => {
+      const state = (typeof result === "string" ? JSON.parse(result) : result) as { currentBufferName?: string; cursorPosition?: unknown; mode?: string };
+      return JSON.stringify([state.currentBufferName, state.cursorPosition, state.mode]);
+    };
+    expect(viewOf(await framesHandlers["render-state"](withWorkspace))).toBe(viewOf(await framesHandlers["render-state"]({ frameId })));
+    const size = { format: "text" as const, width: 40, height: 10 };
+    expect(JSON.stringify(await framesHandlers.capture({ ...withWorkspace, ...size }))).toBe(JSON.stringify(await framesHandlers.capture({ frameId, ...size })));
+    expect(activated).toEqual([]);
+  });
+});
 
 describe("T1: the frame of the function is the frame the handlers resolve today", () => {
   let server: TmaxServer;
@@ -392,7 +432,7 @@ describe("T1: the evaluation scope", () => {
     expect(runInScope({ origin: "command", owner: "A" }, () => currentScope())).toEqual({ origin: "command", owner: "A" });
   });
 
-  test("CC6: the proof is the type checker. `rpc` with a method compiles; an origin outside the four does not", () => {
+  test("CC6 (a pin as well: its assertions run and pass before the change; the type check is the proof): `rpc` with a method compiles; an origin outside the four does not", () => {
     // These two lines are checked by `bun run typecheck:test`, not by this run.
     // On main, where the origin `rpc` and the field `method` do not exist, the
     // first line is a type error (TS2322 / TS2353): `sh GRADE/s1/before.sh types` shows it.
