@@ -133,10 +133,13 @@ describes the rules that close each kind as a whole.
    read before a later `..`, so `a/link/..` is the parent of the folder
    the link leads to. The source is read that way (`realpathSync.native`
    on the whole, existing source) and the destination as rule 5 says.
-8. **The three protected folders are refused as a source.** `/`,
-   `$HOME` and the working folder, judged by what the path names as
-   `delete-directory` judges it (`file-ops-destructive-p`), are not
-   copied: "a protected folder is not copied".
+8. **A protected folder as a source asks first** (`/`, `$HOME`, the
+   working folder): a warning is shown and only `yes` copies it —
+   ADR-0332 (#387). This ADR first said the three are refused as a
+   source; #387 landed before it, and the later decision of the user
+   governs. The question is `copy-file-do`'s and the copy that `yes`
+   carries out is `copy-file-run`'s, where a failure of the primitive
+   (a destination inside the source) is answered, not thrown.
 
 ## What is left to the name of a path
 
@@ -232,5 +235,5 @@ descriptor and compared with the look.
   way of the primitive, like every other file primitive; the
   asynchronous way awaits each call.
 - The three protected folders could not be copied before (no folder
-  could). Whether a copy of the home folder should be allowed is a rule
-  for the user (the report names it).
+  could). Whether a copy of the home folder should be allowed was a
+  rule for the user: #387 decided it (a warning and a confirmation).

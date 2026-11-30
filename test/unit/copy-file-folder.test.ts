@@ -239,7 +239,7 @@ describe("#369 — what a path names", () => {
     expect(existsSync(join(root, "elsewhere", "plain", "renamed.txt"))).toBe(true);
   });
 
-  test("a protected folder is not copied as a source: the home folder through a link and `..`, and the predicate on / and the working folder", async () => {
+  test("a protected folder as a source asks first and is copied only on \"yes\": the home folder through a link and `..`, and the predicate on / and the working folder", async () => {
     // / and the working folder: the predicate only, nothing is copied (a copy of them would be huge).
     const probe = await createStartedEditor("");
     expect(str(probe, "(require-module editor/commands/file-ops)")).not.toContain("error");
@@ -249,6 +249,8 @@ describe("#369 — what a path names", () => {
     // The command, on a private HOME. `link-home` leads into it, so `link-home/..` IS the
     // home folder (the rule of #376: a link is read before a later `..`). The path is
     // written as a string: path.join would fold the `..` before the editor saw it.
+    // The branch of #369 refused a protected source (a folder could not be copied then);
+    // #387, the later decision of the user, asks: the warning opens, and only "yes" copies.
     const home = realpathSync(mkdtempSync(join(tmpdir(), "tmax-369-home-")));
     const holder = realpathSync(mkdtempSync(join(tmpdir(), "tmax-369-holder-")));
     mkdirSync(join(home, "docs"), { recursive: true });
@@ -260,10 +262,19 @@ describe("#369 — what a path names", () => {
       expect(str(probe, `(file-ops-destructive-p "${holder}/link-home/..")`)).toBe("true");
       expect(str(probe, `(file-ops-destructive-p "${holder}/link-home")`)).toBe("false");
       const root = tree();
-      const message = await copy(`${holder}/link-home/..`, join(root, "copy-of-home"));
-      expect(message).toContain("copy-file: failed to copy");
-      expect(message).toContain("protected folder");
-      expect(existsSync(join(root, "copy-of-home"))).toBe(false);
+      const dest = join(root, "copy-of-home");
+      // The warning opens; while it waits, nothing is copied and the source stays.
+      executeTlisp(probe, `(funcall "copy-file-do" "${holder}/link-home/.." "${dest}")`);
+      expect(String(probe.getState().statusMessage ?? "")).toContain("copy-file: waiting for a confirmation");
+      expect(probe.getState().mode).toBe("mx");
+      expect(existsSync(dest)).toBe(false);
+      expect(existsSync(join(home, "docs", "mine.txt"))).toBe(true);
+      // "yes" carries it out: the folder is copied as a tree (#369), and the source stays.
+      executeTlisp(probe, '(minibuffer-set-input "yes")');
+      executeTlisp(probe, '(minibuffer-dispatch-key "Enter")');
+      expect(String(probe.getState().statusMessage ?? "")).toMatch(/^Copied /);
+      expect(existsSync(join(dest, "docs", "mine.txt"))).toBe(true);
+      expect(existsSync(join(dest, "copy-of-home"))).toBe(false);
       expect(existsSync(join(home, "docs", "mine.txt"))).toBe(true);
     } finally {
       process.env.HOME = saved;
