@@ -870,7 +870,7 @@ async function diredOn(ed: Editor, dir: string, entry: string): Promise<void> {
   executeTlisp(ed, `(cursor-move ${row} 0)`);
 }
 
-describe("#387 round 2 — in dired: a refresh after a confirmed and an immediate rename or copy; none while a question is open, after a cancel or after a refusal", () => {
+describe("#387 round 2 — in dired: a refresh after a confirmed rename or copy and after an immediate rename; none while a question is open, after a cancel or after a refusal", () => {
   test("red first (round 2): R on a protected folder — no refresh while the question is open, none after a cancel", async () => {
     const ed = await createStartedEditor("");
     const log: Log = [];
