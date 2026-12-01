@@ -173,3 +173,89 @@ describe("#411 P3-7: inverse video (SGR 7 and 27) in the page", () => {
     expect(firstDivision).toContain(`<span style="color:${PAGE_BACKGROUND};background:${PAGE_TEXT}"> beta </span>`);
   });
 });
+
+describe("#411 P3-7: every code of a list is read, in order, as a terminal does", () => {
+  const PAGE_TEXT = "#abb2bf";
+  const PAGE_BACKGROUND = "#282c34";
+  const GREEN = "rgb(0,255,0)"; // 38;5;46
+  const BLUE = "rgb(0,0,255)"; // 48;5;21
+  const WHITE = "rgb(255,255,255)"; // 38;5;231
+  const GREY = "rgb(138,138,138)"; // 38;5;245
+
+  /** The style of the span that holds TEXT ("" for a span with no style). */
+  const spanOf = (html: string, text: string): string => {
+    const at = html.indexOf(`>${text}</span>`);
+    expect(at).toBeGreaterThan(-1);
+    const open = html.lastIndexOf("<span", at);
+    return html.slice(open, at).match(/style="([^"]*)"/)?.[1] ?? "";
+  };
+
+  test("(1) the status row of a capture with its real codes: the mode name bold and green on the blue background, and every part of the row on that background", () => {
+    const row = "\x1b[1;38;5;46;48;5;21m--NORMAL--\x1b[38;5;231;48;5;21m  file.tlisp  \x1b[38;5;51;48;5;21m [lisp]\x1b[m";
+    const html = ansiToHtml(row);
+    expect(spanOf(html, "--NORMAL--")).toBe(`color:${GREEN};background:${BLUE};font-weight:bold`);
+    // the rest of the row: its own colours on the blue background (the bold is not reset in the row, and carries, as on a terminal)
+    expect(spanOf(html, "  file.tlisp  ")).toMatch(new RegExp(`^color:${WHITE.replace(/[()]/g, "\\$&")};background:${BLUE.replace(/[()]/g, "\\$&")}`));
+    expect(spanOf(html, " [lisp]")).toMatch(/^color:rgb\(0,255,255\);background:rgb\(0,0,255\)/);
+    // nothing of the row is drawn without its background
+    expect(html.replace(/<span style="[^"]*background:rgb\(0,0,255\)[^"]*">(.*?)<\/span>/g, "")).not.toMatch(/>[^<]+<\/span>/);
+  });
+
+  test("(1b) the same row as the renderer of the status line writes it today (one code at a time): the mode keeps bold, green and the blue background", () => {
+    const row = "\x1b[48;5;21m\x1b[1m\x1b[38;5;46m--NORMAL--\x1b[0m";
+    const html = ansiToHtml(row);
+    expect(spanOf(html, "--NORMAL--")).toBe(`color:${GREEN};background:${BLUE};font-weight:bold`);
+  });
+
+  test("(2) a line number ESC[2;38;5;245m: dim and grey", () => {
+    const html = ansiToHtml("\x1b[2;38;5;245m 12 \x1b[0m│text");
+    expect(spanOf(html, " 12 ")).toBe(`color:${GREY};opacity:0.6`);
+    expect(spanOf(html, "│text")).toBe("");
+  });
+
+  test("(3) ESC[1;7m is bold and inverse; ESC[7;38;5;231m is inverse with the colour swapped; ESC[27m in a list ends the inverse", () => {
+    expect(spanOf(ansiToHtml("\x1b[1;7mx\x1b[0m"), "x")).toBe(`color:${PAGE_BACKGROUND};background:${PAGE_TEXT};font-weight:bold`);
+    expect(spanOf(ansiToHtml("\x1b[7;38;5;231mx\x1b[0m"), "x")).toBe(`color:${PAGE_BACKGROUND};background:${WHITE}`);
+    const html = ansiToHtml("\x1b[1;7mx\x1b[1;27my\x1b[0m");
+    expect(spanOf(html, "x")).toBe(`color:${PAGE_BACKGROUND};background:${PAGE_TEXT};font-weight:bold`);
+    expect(spanOf(html, "y")).toBe("font-weight:bold");
+  });
+
+  test("(4) a code the page does not know, in a list (ESC[99;1m), is skipped and the bold is read; the rest of a list after it is read too", () => {
+    expect(spanOf(ansiToHtml("\x1b[99;1mx\x1b[0m"), "x")).toBe("font-weight:bold");
+    expect(spanOf(ansiToHtml("\x1b[3;99;2;38;5;46mx\x1b[0m"), "x")).toBe(`color:${GREEN};opacity:0.6`);
+  });
+
+  test("38 and 48 take their arguments with them and are skipped as one unit: the code after the arguments is read", () => {
+    expect(spanOf(ansiToHtml("\x1b[38;2;1;2;3;48;5;21;1mx\x1b[0m"), "x")).toBe(`color:rgb(1,2,3);background:${BLUE};font-weight:bold`);
+    // inverse: the two swap
+    expect(spanOf(ansiToHtml("\x1b[48;2;9;8;7;38;2;1;2;3;7mx\x1b[0m"), "x")).toBe(`color:rgb(9,8,7);background:rgb(1,2,3)`);
+  });
+
+  test("39 and 49 put the foreground and the background back to the page's", () => {
+    expect(spanOf(ansiToHtml("\x1b[38;5;46;48;5;21;39;49mx\x1b[0m"), "x")).toBe("");
+    expect(spanOf(ansiToHtml("\x1b[38;5;46;48;5;21;39mx\x1b[0m"), "x")).toBe(`background:${BLUE}`);
+    // inverse on, then 49: the background is the page's again, and inverted that is the colour of the text
+    expect(spanOf(ansiToHtml("\x1b[38;5;46;48;5;21;7;49mx\x1b[0m"), "x")).toBe(`color:${PAGE_BACKGROUND};background:${GREEN}`);
+  });
+
+  test("(5) the style block of the document is as it was: the page's own colours, font, size — nothing added", () => {
+    const doc = ansiLinesToHtmlDocument([]);
+    const style = doc.match(/<style>[\s\S]*<\/style>/)![0];
+    expect(style).toBe(`<style>
+    body {
+      background: #282c34;
+      color: #abb2bf;
+      font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+      font-size: 13px;
+      line-height: 1.4;
+      margin: 0;
+      padding: 4px 8px;
+      overflow: auto;
+    }
+    div {
+      white-space: pre;
+    }
+  </style>`);
+  });
+});

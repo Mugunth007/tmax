@@ -91,42 +91,51 @@ export function ansiToHtml(text: string): string {
       parts.push(escapeHtml(text.slice(lastIndex, match.index)));
     }
 
+    // Every parameter of the list, in order, as a terminal reads it (#411 P3-7): a code
+    // that comes in a list with others is read the same as alone.
     const params = match[1] ? match[1].split(";").map(Number) : [0];
 
     closeSpan();
 
-    if (params.length === 1 && params[0] === 0) {
-      // Reset
-      state.fg = null;
-      state.bg = null;
-      state.bold = false;
-      state.dim = false;
-      state.inverse = false;
-    } else if (params.length === 1 && params[0] === 1) {
-      state.bold = true;
-    } else if (params.length === 1 && params[0] === 2) {
-      state.dim = true;
-    } else if (params.length === 1 && params[0] === 22) {
-      state.bold = false;
-      state.dim = false;
-    } else if (params.length === 1 && params[0] === 7) {
-      state.inverse = true;
-    } else if (params.length === 1 && params[0] === 27) {
-      state.inverse = false;
-    } else if (params.length >= 3 && params[0] === 38 && params[1] === 2) {
-      // 24-bit fg: 38;2;R;G;B
-      state.fg = `rgb(${params[2]},${params[3]},${params[4]})`;
-    } else if (params.length >= 3 && params[0] === 48 && params[1] === 2) {
-      // 24-bit bg: 48;2;R;G;B
-      state.bg = `rgb(${params[2]},${params[3]},${params[4]})`;
-    } else if (params.length >= 3 && params[0] === 38 && params[1] === 5) {
-      // 256-color fg
-      state.fg = resolve256(params[2] ?? 0);
-    } else if (params.length >= 3 && params[0] === 48 && params[1] === 5) {
-      // 256-color bg
-      state.bg = resolve256(params[2] ?? 0);
+    for (let i = 0; i < params.length; i++) {
+      const code = params[i]!;
+      if (code === 0) {
+        // Reset (an empty parameter is 0)
+        state.fg = null;
+        state.bg = null;
+        state.bold = false;
+        state.dim = false;
+        state.inverse = false;
+      } else if (code === 1) {
+        state.bold = true;
+      } else if (code === 2) {
+        state.dim = true;
+      } else if (code === 22) {
+        state.bold = false;
+        state.dim = false;
+      } else if (code === 7) {
+        state.inverse = true;
+      } else if (code === 27) {
+        state.inverse = false;
+      } else if (code === 39) {
+        // the default foreground: the colour of the page's text
+        state.fg = null;
+      } else if (code === 49) {
+        // the default background: the colour of the page
+        state.bg = null;
+      } else if ((code === 38 || code === 48) && params[i + 1] === 2 && params[i + 4] !== undefined) {
+        // 24-bit colour: 38;2;R;G;B / 48;2;R;G;B — five parameters as one unit
+        const rgb = `rgb(${params[i + 2]},${params[i + 3]},${params[i + 4]})`;
+        if (code === 38) state.fg = rgb; else state.bg = rgb;
+        i += 4;
+      } else if ((code === 38 || code === 48) && params[i + 1] === 5 && params[i + 2] !== undefined) {
+        // 256 colours: 38;5;N / 48;5;N — three parameters as one unit
+        const colour = resolve256(params[i + 2]!);
+        if (code === 38) state.fg = colour; else state.bg = colour;
+        i += 2;
+      }
+      // A code the page does not know is skipped; the rest of the list is still read.
     }
-    // Other sequences (39 default fg, 49 default bg) — ignore for now
 
     parts.push(flushOpenSpan());
     lastIndex = ANSI_RE.lastIndex;
