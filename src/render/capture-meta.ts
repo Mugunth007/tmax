@@ -65,9 +65,17 @@ export const isCommit = (value: unknown): value is string =>
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined;
 
-/** Whether a path is a file on disk (the state with no frame keys a file buffer by its path). */
-const isFileOnDisk = (path: string): boolean =>
-  statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+/** Whether a path is a file on disk (the state with no frame keys a file buffer by its path).
+ *  The look can fail, not only find nothing: a buffer's name is any text, and one that is taken
+ *  for a path may go through a file, be too long for the disk, or hold a NUL. A failed look is
+ *  no file: it never stops the capture. */
+const isFileOnDisk = (path: string): boolean => {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+};
 
 /** The time of a clock, in UTC, to the second. */
 export const formatCaptureTime = (now: Date): string =>

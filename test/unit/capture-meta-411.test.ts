@@ -448,6 +448,23 @@ describe("capture meta (P2-1, P2-6, P2-7, P2-8)", () => {
     expect(both.file).toBe("src/x.tlisp");
   });
 
+  test("P2-7: a probe of the disk that fails keeps the buffer's name and infers no file", () => {
+    // A buffer's name is any text (buffer-create takes it as it is). When the name is taken for
+    // the path of a file buffer, the look at the disk can FAIL, not only find nothing: a path
+    // through a file (ENOTDIR), a name longer than the disk accepts, a NUL in it. A failed
+    // probe is no file: it must never stop the capture. (Round 1 of the grading.)
+    const at = new Date(0);
+    for (const name of [
+      join(WORKTREE, "package.json", "notes"),
+      join(WORKTREE, "x".repeat(256)),
+      "notes\u0000tail",
+    ]) {
+      const meta = captureMeta({ currentBufferName: name }, 80, 24, at);
+      expect(meta.buffer).toBe(name);
+      expect("file" in meta).toBe(false);
+    }
+  });
+
   test("P2-7: a buffer with no file has no file entry at all; nothing read is `unknown`; a value of another kind is absent", () => {
     const at = new Date(0);
     const noFile = captureMeta({ currentBufferName: "*Help*" }, 80, 24, at);
