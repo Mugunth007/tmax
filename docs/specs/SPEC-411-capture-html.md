@@ -120,14 +120,19 @@ A flag, `--tab-bar`, used with `--capture` or with `--capture-html`. With it, th
 
 Without the flag the capture is as today.
 
+Measured on a private editor of `e3a2db6f` (`GRADE/411/evidence/p3-measure-bar.log`): with a terminal client attached there is no state where the screen has a bar the capture lacks, or the reverse, or where the two rows differ. So the flag closes no difference in the rows of the text form: it is the explicit ask, carried by the request. The tests of the bar hold on the code of yesterday for that reason; the tests of the flag's doors do not.
+
+**The page.** The page maker ignores inverse video today (`src/render/ansi-to-html.ts:85-113`: the code 7 and 27 are not read). In the page the active tab of the bar is plain text and only an inactive tab is dimmed, where a terminal shows the active tab in inverse video. On the row this piece is about, the picture did not equal the screen. The page learns to draw inverse video with the colours it already has: no new colour, font or size.
+
 ### 6.3 Completion Criteria
 
 - **P3-1.** Without the flag the capture is as today: the same rows for the same state.
-- **P3-2.** On a frame of a terminal client with several tabs, the capture with the flag and the screen read from the client show the same row 0, escape sequences included; the rows of the buffer start on row 1 and the status line is the last row.
-- **P3-3.** With the flag and one tab, the capture draws no bar, as the client draws none.
+- **P3-2.** On a frame of a terminal client with several tabs, the capture with the flag and the screen read from the client show the same row 0, escape sequences included; the rows of the buffer start on row 1 and the status line is the last row. The row is also compared with a literal written from the rule: the inactive tabs dimmed, the active tab in inverse video, the row as wide as the capture.
+- **P3-3.** With the flag and one tab, the capture draws no bar, as the client draws none, and the capture and the screen show the same row 0.
 - **P3-4.** One function draws the bar. The capture with the flag calls it; no second drawing exists.
 - **P3-5.** `--tab-bar` without `--capture` or `--capture-html` is refused as in P1-4, and nothing is started.
 - **P3-6.** The usage text of `tmax` and of `tmaxclient` names the flag.
+- **P3-7.** In the page, the active tab of the bar is drawn in inverse video and an inactive tab dimmed, as the terminal draws that row. The style of the page is as it was.
 
 ## 7. The flags, as they are proposed
 
