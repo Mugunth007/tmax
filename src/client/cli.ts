@@ -11,6 +11,8 @@ import { spawn } from 'child_process';
 import { readFileSync } from 'fs';
 import { TmaxClient, parseKeySequence, parseSingleKey } from './rpc-client.ts';
 import { defaultSocketPath } from '../core/socket-path.ts';
+import { captureSizeLimitsText, parseCaptureSize, type CaptureSize } from '../core/capture-size.ts';
+import { Either } from '../utils/task-either.ts';
 import { tuiSpawnTarget } from '../cli/exec-target.ts';
 
 /**
@@ -43,6 +45,7 @@ Options:
   --backtrace            Show the T-Lisp backtrace from the last error
   --capture              Capture current frame as ANSI (colors preserved)
   --capture-html         Capture current frame as standalone HTML
+  --size WIDTHxHEIGHT    Size of the capture (${captureSizeLimitsText()})
   --list-buffers         List all buffers
   --kill-buffer NAME     Kill specific buffer
   --insert TEXT          Insert text at cursor
@@ -107,6 +110,25 @@ Examples:
   let showBacktrace = args.includes('--backtrace');
   let captureAnsi = args.includes('--capture');
   let captureHtml = args.includes('--capture-html');
+  // --size WIDTHxHEIGHT: the size of a capture (SPEC-411 piece 1). Refused
+  // here, before any connection: a wrong size sends no request.
+  let captureSize: CaptureSize | undefined;
+  const sizeIndex = args.indexOf('--size');
+  if (sizeIndex !== -1 && !captureAnsi && !captureHtml) {
+    console.error('Error: --size is used with --capture or --capture-html');
+    process.exit(1);
+  }
+  if (sizeIndex !== -1) {
+    const sizeText = args[sizeIndex + 1];
+    const parsed: Either<string, CaptureSize> = sizeText === undefined
+      ? Either.left(`a size is required (${captureSizeLimitsText()})`)
+      : parseCaptureSize(sizeText);
+    if (Either.isLeft(parsed)) {
+      console.error(`Error: --size: ${parsed.left}`);
+      process.exit(1);
+    }
+    captureSize = parsed.right;
+  }
   let keyArg: string | undefined;
   let keysArg: string | undefined;
   let commandArg: string | undefined;
@@ -603,7 +625,9 @@ Examples:
     }
   } else if (captureAnsi || captureHtml) {
     const format = captureHtml ? 'html' : 'ansi';
-    const result = await client.sendRequest('capture', { format });
+    // Without --size the request carries the format only: the daemon takes the
+    // size of the frame, or 80 by 24.
+    const result = await client.sendRequest('capture', captureSize ? { format, ...captureSize } : { format });
     if (captureHtml) {
       process.stdout.write(result.html);
     } else {

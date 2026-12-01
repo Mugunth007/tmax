@@ -17,6 +17,7 @@ import { existsSync, openSync, readFileSync, rmSync, unlinkSync, mkdtempSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultSocketPath } from '../core/socket-path.ts';
+import { captureSizeLimitsText } from '../core/capture-size.ts';
 import { TmaxClient } from '../client/rpc-client.ts';
 import { runTmaxClient } from '../client/cli.ts';
 import { daemonSpawnTarget } from './exec-target.ts';
@@ -50,6 +51,7 @@ Options:
   --sweep --force  Also include the canonical daemon (off by default)
   --capture      Capture current frame as ANSI (colors preserved)
   --capture-html Capture current frame as standalone HTML
+  --size WIDTHxHEIGHT  Size of the capture (${captureSizeLimitsText()})
   --test         Run the trt native test suite (exit 0 pass / 1 fail / 2 no-tests)
   --json         With --test: emit JSON results (parseable by jq)
   -t             Open a new terminal frame
@@ -159,6 +161,8 @@ interface ParsedArgs {
   sweepApply: boolean;
   sweepForce: boolean;
   capture: '' | 'ansi' | 'html';
+  /** The word after --size, when the flag is given (read by the client). */
+  size: string | undefined;
   workspace: string;
   workspaces: boolean;
   workspaceKill: string;
@@ -175,9 +179,9 @@ function parseArgs(argv: string[]): ParsedArgs {
     daemonOnly: false, evalExpr: '', stop: false, sweep: false, sweepApply: false,
     sweepForce: false, capture: '', workspace: '', workspaces: false, workspaceKill: '',
     testMode: false, testJson: false, testTarget: '', initFile: '', cleanStart: false,
-    files: [],
+    size: undefined, files: [],
   };
-  let shiftMode: 'workspace' | 'workspace_kill' | 'eval' | 'init_file' | '' = '';
+  let shiftMode: 'workspace' | 'workspace_kill' | 'eval' | 'init_file' | 'size' | '' = '';
   let endOfOpts = false;
 
   for (const arg of argv) {
@@ -199,6 +203,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       case '--force': p.sweepForce = true; break;
       case '--capture': p.capture = 'ansi'; break;
       case '--capture-html': p.capture = 'html'; break;
+      case '--size': shiftMode = 'size'; break;
       case '--test': p.testMode = true; break;
       case '--json': p.testJson = true; break;
       case '-t': break; // -t is default behavior (open terminal frame)
@@ -209,6 +214,7 @@ function parseArgs(argv: string[]): ParsedArgs {
         else if (shiftMode === 'workspace') { p.workspace = arg; shiftMode = ''; }
         else if (shiftMode === 'workspace_kill') { p.workspaceKill = arg; shiftMode = ''; }
         else if (shiftMode === 'init_file') { p.initFile = arg; shiftMode = ''; }
+        else if (shiftMode === 'size') { p.size = arg; shiftMode = ''; }
         else if (p.testMode && p.testTarget === '') { p.testTarget = arg; }
         else if (arg.startsWith('-')) {
           // Unknown flag: error loudly instead of silently dropping it /
@@ -231,6 +237,12 @@ function parseArgs(argv: string[]): ParsedArgs {
   if (shiftMode === 'workspace_kill') { console.error('Error: --workspace-kill requires a workspace name argument'); process.exit(1); }
   if (shiftMode === 'eval') { console.error('Error: -e requires an expression argument'); process.exit(1); }
   if (shiftMode === 'init_file') { console.error('Error: --init-file requires a file path argument'); process.exit(1); }
+  // SPEC-411 piece 1: --size WIDTHxHEIGHT is used with --capture or
+  // --capture-html. With one of them the diagnostic passthrough above hands
+  // the command line to the client, which reads the size; without one the
+  // flag is refused here, before any editor is started.
+  if (shiftMode === 'size') { console.error(`Error: --size requires a size WIDTHxHEIGHT (${captureSizeLimitsText()})`); process.exit(1); }
+  if (p.size !== undefined && !p.capture) { console.error('Error: --size is used with --capture or --capture-html'); process.exit(1); }
   return p;
 }
 
