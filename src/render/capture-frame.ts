@@ -92,7 +92,7 @@ export function captureFrame(state: EditorState, width: number, height: number):
     }
   }
 
-  screen.push(renderStatusLine(state, width));
+  screen.push(renderStatusRow(state, width));
 
   // Which-key popup overlay on bottom of buffer area
   if (state.whichKeyActive && state.whichKeyPopup) {
@@ -148,8 +148,19 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
   }
 
   // Status line
-  screen.push(renderStatusLine(state, width));
+  screen.push(renderStatusRow(state, width));
 
   return screen;
 }
 
+/**
+ * SPEC-411 P1-9: the status row of a capture, cut to the width with the
+ * renderer's own tool for cells (it keeps the escape sequences whole). The
+ * terminal client draws the row itself and is not touched. A cut leaves the
+ * colours of the row open: the reset the row ended with is put back.
+ */
+function renderStatusRow(state: EditorState, width: number): string {
+  const status = renderStatusLine(state, width);
+  const cut = sliceToVisualWidth(status, width);
+  return cut.length === status.length ? status : cut + "\x1b[0m";
+}

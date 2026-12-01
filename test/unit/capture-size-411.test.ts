@@ -9,7 +9,7 @@
 import { test, expect, describe, afterAll, beforeAll } from "bun:test";
 import { spawn, spawnSync, type Subprocess } from "bun";
 import { Socket } from "net";
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { connectWithTimeout, sweepTestSockets, testSocketPath } from "../fixtures/server-test-helpers.ts";
@@ -197,13 +197,15 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     });
   }
 
-  test("P1-3: --size with no size after it is refused the same way", () => {
+  test("P1-3: --size with no size after it is refused the same way, and the line says a size is required", () => {
     const r = tmax(["--capture", "--size"], NO_DAEMON);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
     const said = errorLines(r.stderr);
     expect(said.length).toBe(1);
     expect(said[0]).toContain("--size");
+    expect(said[0]).toMatch(/required/);
+    expect(said[0]).not.toMatch(/undefined/);
   });
 
   test("P1-3: tmaxclient refuses a wrong size the same way, before any request", () => {
@@ -216,12 +218,51 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(said[0]).toContain("1000");
   });
 
-  test("P1-3: a wrong size with a daemon running is refused too, and the daemon still answers", async () => {
+  test("P1-3: tmaxclient --capture --size with no size after it: one line that names the flag and says a size is required", () => {
+    const r = tmaxclient(["-s", NO_DAEMON, "--capture", "--size"]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe("");
+    const said = errorLines(r.stderr);
+    expect(said.length).toBe(1);
+    expect(said[0]).toContain("--size");
+    expect(said[0]).toMatch(/required/);
+    expect(said[0]).not.toMatch(/undefined/);
+  });
+
+  test("P1-3: --size given twice is refused with one line that says so, whatever the words", () => {
+    for (const args of [["--size", "160x50", "--size", "9x24"], ["--size", "9x24", "--size", "160x50"], ["--size", "160x50", "--size=160x50"], ["--size=1x1", "--size", "160x50"]]) {
+      const r = tmax(["--capture", ...args], NO_DAEMON);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe("");
+      const said = errorLines(r.stderr);
+      expect(said.length).toBe(1);
+      expect(said[0]).toContain("--size");
+      expect(said[0]).toMatch(/twice|two times|more than once/);
+      expect(said[0]).not.toMatch(/undefined/);
+    }
+  });
+
+  test("P1-3: an unknown flag on a capture command line is refused with one line, not ignored", () => {
+    // Today such a word is dropped and the capture is 80x24 with exit 0: an agent gets the wrong size silently.
+    for (const args of [["--capture", "--sise", "160x50"], ["--capture", "--size", "160x50", "--witdh"], ["--capture-html", "--size=160x50", "--json2"]]) {
+      const r = tmax(args, NO_DAEMON);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe("");
+      const said = errorLines(r.stderr);
+      expect(said.length).toBe(1);
+      expect(said[0]).toContain(args.find((a) => a.startsWith("--") && a !== "--capture" && a !== "--capture-html" && !a.startsWith("--size"))!);
+      expect(said[0]).not.toContain("connecting");
+    }
+  });
+
+  test("P1-3: a wrong size with a daemon running is refused too, and the daemon still answers the next capture at the asked size", async () => {
     const r = tmax(["--capture", "--size", "9x24"]);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
     expect(errorLines(r.stderr).length).toBe(1);
-    expect(await sendRpc(sock, "ping", {})).toMatchObject({ status: "running" });
+    const rows = lines(tmax(["--capture", "--size", "80x24"]).stdout);
+    expect(rows.length).toBe(24);
+    expect(cells(rows[0]!).length).toBe(80);
   });
 
   // ── P1-4 ────────────────────────────────────────────────────────────────
@@ -251,6 +292,44 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(said[0]).not.toContain("connecting");
   });
 
+  test("P1-4: tmax --size=160x50 without a capture flag is refused the same way", () => {
+    const r = tmax(["--size=160x50"], NO_DAEMON);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe("");
+    const said = errorLines(r.stderr);
+    expect(said.length).toBe(1);
+    expect(said[0]).toContain("--size");
+    expect(said[0]).toContain("--capture");
+    expect(existsSync(NO_DAEMON)).toBe(false);
+    expect(existsSync(`${NO_DAEMON}.lock`)).toBe(false);
+  });
+
+  // The launcher's own door (parseArgs): `--size` with no word never reaches the client,
+  // since no diagnostic flag is on the command line. Without the launcher's line an editor
+  // is started on the socket (seen: the socket and its lock appear, the screen on stdout).
+  test("P1-4: tmax --size with no word is refused by the launcher: exit 1, one line, nothing on stdout, no socket and no lock", () => {
+    const r = tmax(["--size"], NO_DAEMON);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe("");
+    const said = errorLines(r.stderr);
+    expect(said.length).toBe(1);
+    expect(said[0]).toContain("--size");
+    expect(said[0]).toMatch(/requires|required/);
+    expect(existsSync(NO_DAEMON)).toBe(false);
+    expect(existsSync(`${NO_DAEMON}.lock`)).toBe(false);
+  });
+
+  test("P1-4: tmax --size --capture (the word is the flag) is refused: exit 1, one line, nothing on stdout", () => {
+    const r = tmax(["--size", "--capture"], NO_DAEMON);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toBe("");
+    const said = errorLines(r.stderr);
+    expect(said.length).toBe(1);
+    expect(said[0]).toContain("--size");
+    expect(existsSync(NO_DAEMON)).toBe(false);
+    expect(existsSync(`${NO_DAEMON}.lock`)).toBe(false);
+  });
+
   // ── P1-5 ────────────────────────────────────────────────────────────────
 
   test("P1-5: without --size the capture is 80 by 24 with no terminal client", async () => {
@@ -263,6 +342,31 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(divisions(tmax(["--capture-html"]).stdout)).toBe(24);
   });
 
+  // ── HEIGHT 2 with a tab bar: pinned before any frame is connected (a frame's state carries the workspace's tabs, not the editor's)
+
+  test("at 10x2 with several tabs the capture has 3 rows: the bar, one row of text, the status line", async () => {
+    await sendRpc(sock, "eval", { code: '(progn (tab-new) (tab-new) (message ""))' });
+    try {
+      expect(await sendRpc(sock, "eval", { code: "(tab-count)" })).toBe(2);
+      // Through the command line at 10x2: the bar (blank at 10 cells: the labels do not fit), one row of text, the status line.
+      const rows = lines(tmax(["--capture", "--size", "10x2"]).stdout);
+      expect(rows.length).toBe(3);
+      expect(cells(rows[0]!)).not.toContain("NORMAL");
+      expect(cells(rows[1]!)).toContain("│");
+      expect(cells(rows[2]!)).toContain("NORMAL");
+      for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(10);
+      // At 80 the bar carries the labels.
+      const wide = lines(tmax(["--capture", "--size", "80x2"]).stdout);
+      expect(wide.length).toBe(3);
+      expect(cells(wide[0]!).trim().length).toBeGreaterThan(0);
+      expect(cells(wide[0]!)).not.toContain("NORMAL");
+      expect(divisions(tmax(["--capture-html", "--size", "80x2"]).stdout)).toBe(3);
+    } finally {
+      await sendRpc(sock, "eval", { code: '(progn (tab-close) (tab-close))' });
+    }
+    expect(await sendRpc(sock, "eval", { code: "(tab-count)" })).toBe(1);
+  });
+
   test("P1-5: without --size the capture is the size of the frame with one; --size still wins", async () => {
     const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411" });
     await sendRpc(sock, "client-event", { frameId: frame.frameId, event: "resize", terminalSize: { width: 120, height: 40 } });
@@ -272,6 +376,143 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     const sized = lines(tmax(["--capture", "--size", "160x50"]).stdout);
     expect(sized.length).toBe(50);
     expect(cells(sized[0]!).length).toBe(160);
+  });
+
+  test("P1-5: with --frame ID the capture is the frame's size; --frame ID --size 160x50: the size wins over the frame's terminal size", async () => {
+    const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-frame-flag" });
+    await sendRpc(sock, "client-event", { frameId: frame.frameId, event: "resize", terminalSize: { width: 100, height: 30 } });
+    const plain = lines(tmax(["--capture", "--frame", frame.frameId]).stdout);
+    expect(plain.length).toBe(30);
+    expect(cells(plain[0]!).length).toBe(100);
+    const sized = lines(tmax(["--capture", "--frame", frame.frameId, "--size", "160x50"]).stdout);
+    expect(sized.length).toBe(50);
+    for (const row of sized) expect(cells(row).length).toBeLessThanOrEqual(160);
+    expect(cells(sized[0]!).length).toBe(160);
+  });
+
+  // ── the limits through the command line ─────────────────────────────────
+
+  test("the limits through the client: tmax --capture --size 1000x500 gives 500 lines of 1000 cells", async () => {
+    await showFile(sock);
+    const r = tmax(["--capture", "--size", "1000x500"]);
+    expect(r.status).toBe(0);
+    const rows = lines(r.stdout);
+    expect(rows.length).toBe(500);
+    for (const row of rows) expect(cells(row).length).toBe(1000);
+  }, 30000);
+
+  test("the limits through the client: tmax --capture-html --size 1000x500 gives a page of 500 divisions", () => {
+    expect(divisions(tmax(["--capture-html", "--size", "1000x500"]).stdout)).toBe(500);
+  }, 30000);
+
+  test("the limits through the client: --size 1000x2 gives 2 lines of 1000 cells and a page of 2 divisions", () => {
+    const rows = lines(tmax(["--capture", "--size", "1000x2"]).stdout);
+    expect(rows.length).toBe(2);
+    expect(cells(rows[0]!).length).toBe(1000);
+    expect(divisions(tmax(["--capture-html", "--size", "1000x2"]).stdout)).toBe(2);
+  });
+
+  test("the limits through the client: --size 10x500 gives 500 lines of at most 10 cells and a page of 500 divisions", () => {
+    const rows = lines(tmax(["--capture", "--size", "10x500"]).stdout);
+    expect(rows.length).toBe(500);
+    for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(10);
+    expect(divisions(tmax(["--capture-html", "--size", "10x500"]).stdout)).toBe(500);
+  });
+
+  test("the limits through the client: --size 10x2 gives 2 lines of at most 10 cells and a page of 2 divisions", () => {
+    const r = tmax(["--capture", "--size", "10x2"]);
+    expect(r.status).toBe(0);
+    const rows = lines(r.stdout);
+    expect(rows.length).toBe(2);
+    for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(10);
+    expect(divisions(tmax(["--capture-html", "--size", "10x2"]).stdout)).toBe(2);
+  });
+
+  // ── the shapes of the word and of the flag ──────────────────────────────
+
+  test("--size=160x50 (the equal form) is the same capture as --size 160x50", async () => {
+    await showFile(sock);
+    const two = lines(tmax(["--capture", "--size", "160x50"]).stdout);
+    const equal = lines(tmax(["--capture", "--size=160x50"]).stdout);
+    expect(two.length).toBe(50);
+    expect(equal).toEqual(two);
+    expect(divisions(tmax(["--capture-html", "--size=160x50"]).stdout)).toBe(50);
+    expect(divisions(tmax(["--capture-html", "--size=9x24"]).stdout)).toBe(0);
+    expect(tmax(["--capture-html", "--size=9x24"]).status).toBe(1);
+  });
+
+  test("0160x050 (leading zeros) gives 160x50: the same capture as 160x50", () => {
+    const plain = lines(tmax(["--capture", "--size", "160x50"]).stdout);
+    const zeros = lines(tmax(["--capture", "--size", "0160x050"]).stdout);
+    expect(zeros.length).toBe(50);
+    expect(zeros).toEqual(plain);
+  });
+
+  // ── P1-9: every row has at most WIDTH cells ─────────────────────────────
+
+  const NARROW_WIDTHS = [10, 20, 44, 60, 1000] as const;
+
+  test("P1-9: on a file buffer at WIDTH 10, 20, 44, 60 and 1000 every row has at most WIDTH cells", async () => {
+    await showFile(sock);
+    for (const width of NARROW_WIDTHS) {
+      const r = tmax(["--capture", "--size", `${width}x24`]);
+      expect(r.status).toBe(0);
+      const rows = lines(r.stdout);
+      expect(rows.length).toBe(24);
+      for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(width);
+      // The status line is the last row and is cut, not dropped.
+      expect(cells(rows[23]!)).toContain("NORMAL");
+      expect(cells(rows[23]!).length).toBe(width);
+    }
+  });
+
+  test("P1-9: on a frame whose buffer carries the lighters of a mode, every row has at most WIDTH cells; the page follows with a division a row", async () => {
+    // A fundamental buffer: its status row is the longest (the lighters of the mode).
+    const plain = join(homeDir, "plain-411.txt");
+    writeFileSync(plain, "one\ntwo\nthree\n");
+    await sendRpc(sock, "open", { filepath: plain });
+    await sendRpc(sock, "eval", { code: '(message "")' });
+    const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-lighters" });
+    const wide = lines(tmax(["--capture", "--size", "1000x24"]).stdout);
+    const status = cells(wide[23]!).trimEnd();
+    expect(status.length).toBeGreaterThan(44);
+    expect(status).toMatch(/\[\w+\] \([\w ]+\)/);
+    for (const width of NARROW_WIDTHS) {
+      const result = await sendRpc(sock, "capture", { frameId: frame.frameId, format: "ansi", width, height: 24 });
+      expect(result.lines.length).toBe(24);
+      for (const row of result.lines) expect(cells(row).length).toBeLessThanOrEqual(width);
+      expect(cells(result.lines[23]!).length).toBe(width);
+      const html = (await sendRpc(sock, "capture", { frameId: frame.frameId, format: "html", width, height: 24 })).html as string;
+      expect(divisions(html)).toBe(24);
+    }
+  });
+
+  test("P1-9: captureFrame cuts the status row to the width and closes its colours: a state with many lighters at WIDTH 10, 20, 44, 60, 1000", async () => {
+    const { captureFrame } = await import("../../src/render/capture-frame.ts");
+    const { TextBufferImpl } = await import("../../src/core/buffer.ts");
+    const { stringWidth } = await import("../../src/frontend/render/width.ts");
+    const state = {
+      currentBuffer: TextBufferImpl.create("alpha\nbeta\ngamma\n"),
+      cursorPosition: { line: 1, column: 0 },
+      mode: "normal",
+      statusMessage: "",
+      viewportTop: 0,
+      config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false },
+      commandLine: "",
+      mxCommand: "",
+      currentFilename: "plain.txt",
+      currentMajorMode: "fundamental",
+      activeMinorModeLighters: ["Indent", "Wiki", "WikiC", "Ln", "Fill", "Auto", "Fly", "Spell"],
+    } as unknown as Parameters<typeof captureFrame>[0];
+    for (const width of NARROW_WIDTHS) {
+      const rows = captureFrame(state, width, 4);
+      expect(rows.length).toBe(4);
+      for (const row of rows) expect(stringWidth(row.replace(ANSI, ""))).toBeLessThanOrEqual(width);
+      const status = rows[3]!;
+      expect(cells(status)).toContain("NORMAL");
+      // The cut keeps the escape sequences whole and leaves no colour open at the end of the row.
+      expect(status.endsWith("\x1b[0m")).toBe(true);
+    }
   });
 
   // ── P1-6: what a size does to the rows ─────────────────────────────────
@@ -327,7 +568,7 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(at160).not.toContain("info...");
   });
 
-  test("P1-6 (d): on a frame whose viewport top the editor keeps (after zz), a taller capture keeps the first row of the frame and shows more rows below", async () => {
+  test("P1-6 (d): on a frame of a terminal client whose viewport top has been set (after zz), a taller capture keeps the first row of the frame and shows more rows below", async () => {
     await sendRpc(sock, "eval", { code: '(progn (cursor-move 0 0) (message ""))' });
     const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-frame" });
     const frameId: string = frame.frameId;
@@ -354,7 +595,7 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(cells(tall[49]!)).toContain("NORMAL");
   });
 
-  test("P1-6 (d), measured: on a frame scrolled by j presses only, the editor keeps no viewport top and the taller capture starts at line 1", async () => {
+  test("P1-6 (d): when the stored top is 0 (a frame scrolled by j presses only), the renderer places the window where the cursor is visible, as with no client", async () => {
     // The top starts at 0 (the zz of the test before set it to 18): j presses never move it.
     await sendRpc(sock, "eval", { code: '(progn (cursor-move 0 0) (viewport-top-set 0) (message ""))' });
     const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-frame-j" });
@@ -415,11 +656,8 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(r.status).toBe(0);
     const said = lines(r.stdout).filter((l) => l.includes("--size"));
     expect(said.length).toBe(1);
-    expect(said[0]).toContain("--size WIDTHxHEIGHT");
-    expect(said[0]).toMatch(/10/);
-    expect(said[0]).toMatch(/1000/);
-    expect(said[0]).toMatch(/\b2\b/);
-    expect(said[0]).toMatch(/500/);
+    // The four limits as whole numbers, in the order WIDTH then HEIGHT: 10 must not match inside 1000.
+    expect(said[0]).toMatch(/--size WIDTHxHEIGHT\s+\S.*\bWIDTH 10\.\.1000, HEIGHT 2\.\.500\b/);
   });
 
   test("P1-8: the usage text of tmaxclient names the flag and its limits", () => {
@@ -427,11 +665,37 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(r.status).toBe(0);
     const said = lines(r.stdout).filter((l) => l.includes("--size"));
     expect(said.length).toBe(1);
-    expect(said[0]).toContain("--size WIDTHxHEIGHT");
-    expect(said[0]).toMatch(/10/);
-    expect(said[0]).toMatch(/1000/);
-    expect(said[0]).toMatch(/\b2\b/);
-    expect(said[0]).toMatch(/500/);
+    // The four limits as whole numbers, in the order WIDTH then HEIGHT: 10 must not match inside 1000.
+    expect(said[0]).toMatch(/--size WIDTHxHEIGHT\s+\S.*\bWIDTH 10\.\.1000, HEIGHT 2\.\.500\b/);
+  });
+
+  // ── the client reads a response split across chunks of the socket ───────
+
+  test("the one-shot client keeps a multibyte character that the daemon's answer splits across two chunks (a 500-row capture answers more than one chunk)", async () => {
+    const { createServer } = await import("node:net");
+    const { TmaxClient } = await import("../../src/client/rpc-client.ts");
+    const path = join(homeDir, "split.sock");
+    const server = createServer((conn) => {
+      conn.once("data", (data) => {
+        const id = (JSON.parse(data.toString().trim()) as { id: number }).id;
+        const bytes = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result: { lines: ["122 │    \"display\"", "├──"], width: 1000, height: 500 } }) + "\n", "utf8");
+        // The two pieces cut inside the three bytes of the character.
+        const cut = bytes.indexOf(0xe2) + 1;
+        conn.write(bytes.subarray(0, cut));
+        setTimeout(() => { conn.write(bytes.subarray(cut)); conn.end(); }, 20);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    const client = new TmaxClient(path);
+    try {
+      await client.connect();
+      const result = await client.sendRequest("capture", { format: "ansi" });
+      expect(result.lines[0]).toBe("122 │    \"display\"");
+      expect(result.lines[1]).toBe("├──");
+    } finally {
+      client.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   // ── the one function of the limits ──────────────────────────────────────

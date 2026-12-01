@@ -215,6 +215,7 @@ function parseArgs(argv: string[]): ParsedArgs {
         else if (shiftMode === 'workspace_kill') { p.workspaceKill = arg; shiftMode = ''; }
         else if (shiftMode === 'init_file') { p.initFile = arg; shiftMode = ''; }
         else if (shiftMode === 'size') { p.size = arg; shiftMode = ''; }
+        else if (arg.startsWith('--size=')) { p.size = arg.slice('--size='.length); }
         else if (p.testMode && p.testTarget === '') { p.testTarget = arg; }
         else if (arg.startsWith('-')) {
           // Unknown flag: error loudly instead of silently dropping it /
@@ -360,9 +361,14 @@ export async function runLauncher(argv: string[]): Promise<LauncherRoute> {
   }
 
   // --capture / --capture-html.
+  // Not reached today: the diagnostic passthrough at the top of runLauncher
+  // hands every command line with --capture / --capture-html to the client,
+  // --size included. Kept in step with it, so the day the flags leave
+  // DIAGNOSTIC_FLAGS the size travels too.
   if (p.capture) {
     await ensureDaemon(p);
-    await runTmaxClient(['-s', SOCKET, p.capture === 'html' ? '--capture-html' : '--capture']);
+    const sizeArgs = p.size === undefined ? [] : ['--size', p.size];
+    await runTmaxClient(['-s', SOCKET, p.capture === 'html' ? '--capture-html' : '--capture', ...sizeArgs]);
     process.exit(0);
   }
 

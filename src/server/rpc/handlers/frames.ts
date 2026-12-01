@@ -98,8 +98,9 @@ export function createFramesHandlers(ctx: ServerContext): {
     const format = params?.format ?? "ansi";
 
     // Validate explicit dimensions if the caller provided them: the one
-    // function of the limits (SPEC-411 piece 1). The router's guard refuses
-    // them first on the wire; a direct caller of the handler is refused here.
+    // function of the limits (SPEC-411 piece 1). This is the daemon's only
+    // check of the bounds: the router's guard checks only that a width and a
+    // height are numbers.
     const explicitWidth = params?.width;
     const explicitHeight = params?.height;
     const sizeProblem = checkCaptureSize(explicitWidth, explicitHeight);

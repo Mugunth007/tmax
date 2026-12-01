@@ -110,17 +110,24 @@ Examples:
   let showBacktrace = args.includes('--backtrace');
   let captureAnsi = args.includes('--capture');
   let captureHtml = args.includes('--capture-html');
-  // --size WIDTHxHEIGHT: the size of a capture (SPEC-411 piece 1). Refused
-  // here, before any connection: a wrong size sends no request.
+  // --size WIDTHxHEIGHT, or --size=WIDTHxHEIGHT: the size of a capture
+  // (SPEC-411 piece 1). Refused here, before any connection: a wrong size
+  // sends no request. Given twice, it is refused: the first word must not win
+  // in silence over the second.
   let captureSize: CaptureSize | undefined;
-  const sizeIndex = args.indexOf('--size');
-  if (sizeIndex !== -1 && !captureAnsi && !captureHtml) {
+  const sizeWords = args.flatMap((arg, i) =>
+    arg === '--size' ? [args[i + 1]] : arg.startsWith('--size=') ? [arg.slice('--size='.length)] : []);
+  if (sizeWords.length > 1) {
+    console.error(`Error: --size is given twice (${captureSizeLimitsText()})`);
+    process.exit(1);
+  }
+  if (sizeWords.length === 1 && !captureAnsi && !captureHtml) {
     console.error('Error: --size is used with --capture or --capture-html');
     process.exit(1);
   }
-  if (sizeIndex !== -1) {
-    const sizeText = args[sizeIndex + 1];
-    const parsed: Either<string, CaptureSize> = sizeText === undefined
+  if (sizeWords.length === 1) {
+    const sizeText = sizeWords[0];
+    const parsed: Either<string, CaptureSize> = (sizeText === undefined || sizeText === '')
       ? Either.left(`a size is required (${captureSizeLimitsText()})`)
       : parseCaptureSize(sizeText);
     if (Either.isLeft(parsed)) {
@@ -128,6 +135,16 @@ Examples:
       process.exit(1);
     }
     captureSize = parsed.right;
+  }
+  // A flag nobody reads on a capture command line is refused, not ignored: a
+  // mistyped --size would give the default 80x24 picture with no notice.
+  if (captureAnsi || captureHtml) {
+    const read = new Set(['-s', '--socket', '--capture', '--capture-html', '--size', '--frame', '--json']);
+    const unknown = args.find((arg) => arg.startsWith('-') && arg !== '-' && !arg.startsWith('--size=') && !read.has(arg));
+    if (unknown !== undefined) {
+      console.error(`Error: unknown flag '${unknown}' on a capture command line. Use --help for usage.`);
+      process.exit(1);
+    }
   }
   let keyArg: string | undefined;
   let keysArg: string | undefined;
