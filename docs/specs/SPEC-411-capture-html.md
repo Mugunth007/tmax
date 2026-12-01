@@ -53,10 +53,13 @@ The limits: WIDTH from 10 to 1000, HEIGHT from 2 to 500, both whole numbers. Why
 A capture is a rendering of the state at the size asked. It moves no cursor and changes no buffer.
 
 - **With no terminal client attached**, the state is the editor's. Its viewport top is not kept between two captures, so the renderer places the window where the cursor is visible. With the cursor on line 1, every size starts at line 1 and a taller capture shows more rows below: 80x24 shows lines 1 to 23, 80x50 lines 1 to 49. With the cursor on line 600 of `describe.tlisp`, the row of the cursor is the last row of text at every size: 80x24 shows lines 578 to 600, 80x50 lines 552 to 600.
-- **With a frame**, the state is the frame's, with its viewport top. A taller capture keeps that top and shows more rows below. This is proven in P1-6.
-- **Width**: a wider capture shows more of each line. At 160 columns line 5 of `describe.tlisp` shows 18 more characters than at 80.
+- **With a frame**, the state is the frame's, with its viewport top as the frame keeps it. After `zz`, `zt` or `zb` that top is not 0, and a taller capture keeps the first row of the frame and shows more rows below. After `j` presses alone the top stays 0, and the renderer places the window where the cursor is visible, as with no client: the first row of the frame is not kept. This is proven in P1-6.
+- **Width**: a wider capture shows more of each line. At 160 columns line 5 of `describe.tlisp` (108 characters) is shown whole: 36 more characters than at 80.
 - **The message row**: when the editor has a message, it is drawn on the last row of text, over the text of that row. A taller capture shows more text rows above it.
-- **The status line** is the last row at every size.
+- **The rows of a capture**: a capture has HEIGHT rows when the frame has no tab bar and no prompt. A tab bar takes a row and a prompt takes its rows; one row of text at least stays. So a frame with a tab bar, captured at HEIGHT 2, gives 3 rows.
+- **Every row has at most WIDTH cells.** The status line is cut to the width. Today, at a width under about 45, the status line is longer than the width.
+- **The size at the limits** is accepted at the two doors: `--size 10x2` and `--size 1000x500` give a capture of that size from the command line, as from a call.
+- **The word of the flag**: `--size=160x50` is the same flag. Leading zeros are read as a number (`0160x050` is 160x50). `--size` given twice, `--size` with no word, and any other argument that begins with `--` on a capture command line are refused as in P1-3: nothing is captured at a size that was not asked for. `--frame ID` with `--size`: the size wins.
 
 ### 4.3 Completion Criteria
 
@@ -65,9 +68,11 @@ A capture is a rendering of the state at the size asked. It moves no cursor and 
 - **P1-3.** A wrong size is refused before any request is sent: the exit status is 1, one line on the error output names the flag and what is wrong, nothing is on the standard output. These are wrong: `160`, `160x50x1`, `x50`, `160x`, `0x24`, `9x24`, `1001x24`, `80x1`, `80x501`, `1.5x24`, `-80x24`, `160X50`, ` 160x50`.
 - **P1-4.** `--size` without `--capture` or `--capture-html` is refused the same way, and nothing is started.
 - **P1-5.** Without `--size` nothing changes: the capture is 80 by 24 with no terminal client, and the size of the frame with one.
-- **P1-6.** What a size does to the rows, on a live editor: (a) the cursor on line 1, no message: the first 23 rows of text of the 80x50 capture are the 23 rows of text of the 80x24 capture, and the 80x50 capture has 49 rows of text; (b) the cursor on line 600: the row of the cursor is the last row of text at 80x24, at 80x50 and at 80x200; (c) at 160 columns every row has 160 cells and shows more of a long line; (d) on a frame of a terminal client, a capture taller than the frame keeps the first row of the frame and shows more rows below.
-- **P1-7.** The server refuses a width or a height beyond the limits with an error that names the limit; a capture at the limits answers.
+- **P1-6.** What a size does to the rows, on a live editor: (a) the cursor on line 1, no message: the first 23 rows of text of the 80x50 capture are the 23 rows of text of the 80x24 capture, and the 80x50 capture has 49 rows of text; (b) the cursor on line 600: the row of the cursor is the last row of text at 80x24, at 80x50 and at 80x200; (c) at 160 columns every row has 160 cells and shows more of a long line; (d) on a frame of a terminal client after `zz`, a capture taller than the frame keeps the first row of the frame and shows more rows below; after `j` presses alone it does not, as 4.2 says.
+- **P1-7.** The server refuses a width or a height beyond the limits with an error that names the limit; a capture at the limits answers, from a call and from the command line.
 - **P1-8.** The usage text of `tmax` and of `tmaxclient` names the flag and its limits.
+- **P1-9.** At every size within the limits, every row of the text form has at most WIDTH cells, with a tab bar and without one. The status line is cut to the width.
+- **P1-10.** The word of the flag, as 4.2 says: `--size=160x50` is accepted; `0160x050` gives 160x50; `--size` given twice, `--size` with no word, and an unknown argument that begins with `--` are refused as in P1-3; `--frame ID --size 160x50` gives 50 lines of 160 cells.
 
 ## 5. Piece 2: the page says what it is (DECIDED: an artifact must say what it is)
 
