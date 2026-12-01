@@ -19,7 +19,6 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
-import { renderTabBarAnsi } from "../../src/frontend/render/tab-bar.ts";
 import { TmaxClient } from "../../src/client/rpc-client.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { __internals } from "../../src/cli/launcher.ts";
@@ -35,6 +34,14 @@ const ROWS = 24;
 const CLEAR_SCREEN = "\x1b[2J\x1b[H"; // every frame the client draws opens with it
 const MODE_LINE = /--(?:[A-Z]+|M-X)--/; // "--NORMAL--", "--COMMAND--", "--M-X--", "--TERMINAL--"…
 const ESC = "\x1b";
+/** The bar for the tabs alpha and beta at 80 cells, WRITTEN FROM THE RULE (not from the function
+ *  under test): an inactive tab dimmed (ESC[2m, its label with a space on each side, ESC[0m), the
+ *  active tab in inverse video (ESC[7m … ESC[0m), then spaces to 80 cells in all. */
+const DIM = (label: string): string => `${ESC}[2m ${label} ${ESC}[0m`;
+const INVERSE = (label: string): string => `${ESC}[7m ${label} ${ESC}[0m`;
+const PAD_TO_80 = (used: number): string => " ".repeat(COLS - used);
+const BAR_ALPHA_ACTIVE = INVERSE("alpha") + DIM("beta") + PAD_TO_80(13);
+const BAR_BETA_ACTIVE = DIM("alpha") + INVERSE("beta") + PAD_TO_80(13);
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -229,22 +236,36 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     rmSync(isoHome, { recursive: true, force: true });
   });
 
-  test("P3-3: with the flag and ONE tab the capture draws no bar, as the client draws none; the first row is the buffer's first row on both", async () => {
+  test("P3-3: with the flag and exactly ONE tab the capture draws no bar, as the client draws none: the buffer is on row 0 and the status line is last, and the screen shows the same row 0", async () => {
     await waitForFrame(() => true, "the first frame", 20_000);
     await key(ESC); // the splash takes the first key
-    const rows = await waitForFrame(() => true, "a frame after the key", 10_000);
-    expect(await rpc(sockPath, "eval", { code: "(tab-count)" })).toBe(0);
+    await rpc(sockPath, "eval", { code: '(tab-new "alpha")' });
+    expect(await rpc(sockPath, "eval", { code: "(tab-count)" })).toBe(1);
+    expect(await rpc(sockPath, "eval", { code: "(tab-list)" })).toEqual([[0, "alpha"]]);
+    const rows = await waitForFrame((r) => (r.at(-1) ?? "").includes("alpha"), "the frame of the one tab", 10_000);
 
+    // the capture with the flag: no bar — the first row is the buffer's first row (the gutter), not a label
     const cap = await captureCli(sockPath, isoHome, ["--tab-bar"]);
     expect(cap.lines).toHaveLength(ROWS);
-    expect(stripAnsi(cap.lines[0]!).trimEnd()).toBe(rows[0]!);
-    expect(cap.lines[0]).not.toContain("scratch");
-    // the first row is a line of the buffer (the gutter), not a bar
     expect(stripAnsi(cap.lines[0]!).trimEnd()).toMatch(/^ ?1 │/);
+    expect(cap.lines[0]).not.toContain("alpha");
+    expect(cap.lines[0]).not.toContain(ESC + "[7m");
     expect(MODE_LINE.test(stripAnsi(cap.lines.at(-1)!))).toBe(true);
+    // the screen: its row 0 is the buffer's first row too (a client that reserves a blank row for one tab fails here) …
+    expect(rows).toHaveLength(ROWS);
+    expect(rows[0]).toMatch(/^ ?1 │/);
+    // … and it is the capture's row 0
+    expect(rows[0]).toBe(stripAnsi(cap.lines[0]!).trimEnd());
+    expect(rows.at(-1)).toBe(stripAnsi(cap.lines.at(-1)!).trimEnd());
+    // what the client wrote at the home of the cursor is the gutter row, with no label and no inverse video
+    const firstRowWritten = lastFrameRaw().match(/\x1b\[1;1H([\s\S]*?)\x1b\[\d+;\d+H/)?.[1] ?? "";
+    expect(firstRowWritten).not.toBe("");
+    expect(stripAnsi(firstRowWritten).trimEnd()).toMatch(/^ ?1 │/);
+    expect(firstRowWritten).not.toContain(ESC + "[7m");
+    expect(firstRowWritten).not.toContain("alpha");
   });
 
-  test("P3-2 and P3-4: with several tabs, the capture with the flag and the screen show the same row 0, escape sequences included: the client's own function drew it", async () => {
+  test("P3-2: with several tabs, the capture with the flag shows the bar WRITTEN FROM THE RULE on row 0 (the inactive tab dimmed, the active tab in inverse video, 80 cells in all), and the client wrote that same row at the home of the cursor; the buffer starts on row 1 and the status line is last", async () => {
     await waitForFrame(() => true, "the first frame", 20_000);
     await key(ESC);
     await rpc(sockPath, "eval", { code: '(tab-new "alpha")' });
@@ -252,19 +273,19 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     await rpc(sockPath, "eval", { code: '(tab-new "beta")' });
     expect(await rpc(sockPath, "eval", { code: "(tab-count)" })).toBe(2);
 
-    const check = async (label: string, currentIndex: number, extra: string[]): Promise<void> => {
+    const check = async (label: string, expectedRow0: string, extra: string[]): Promise<void> => {
       const rows = await waitForFrame((r) => (r[0] ?? "").includes("alpha") && (r[0] ?? "").includes("beta"), `the bar on the screen (${label})`, 10_000);
       expect(rows).toHaveLength(ROWS);
       const cap = await captureCli(sockPath, isoHome, ["--tab-bar", ...extra]);
       expect(cap.lines).toHaveLength(ROWS);
 
-      // the bar as the client's own function draws it from the state the test knows
-      const bar = renderTabBarAnsi([{ label: "alpha" } as never, { label: "beta" } as never], currentIndex, COLS);
-      expect(cap.lines[0]).toBe(bar);
+      // the oracle is the LITERAL row, not the function: the look is stated here
+      expect(cap.lines[0]).toBe(expectedRow0);
+      expect(stripAnsi(expectedRow0)).toHaveLength(COLS);
       // row 0: the same cells on the screen
-      expect(rows[0]).toBe(stripAnsi(bar).trimEnd());
-      // escape sequences included: the client wrote the capture's row 0 at the home of the cursor
-      expect(lastFrameRaw().includes(ESC + "[1;1H" + cap.lines[0])).toBe(true);
+      expect(rows[0]).toBe(stripAnsi(expectedRow0).trimEnd());
+      // escape sequences included: the client wrote that same row at the home of the cursor
+      expect(lastFrameRaw().includes(ESC + "[1;1H" + expectedRow0)).toBe(true);
       // the rows of the buffer start on row 1 …
       expect(rows[1]).toBe(stripAnsi(cap.lines[1]!).trimEnd());
       expect(stripAnsi(cap.lines[1]!).trimEnd()).toMatch(/^ ?1 │/);
@@ -273,18 +294,18 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
       expect(rows.at(-1)).toBe(stripAnsi(cap.lines.at(-1)!).trimEnd());
     };
 
-    await check("the active frame", 1, []);
+    await check("the active frame, beta active", BAR_BETA_ACTIVE, []);
 
     // the frame named: the TUI's frame is the one that reported a terminal size
     const frames = (await rpc(sockPath, "frames", {})) as Array<{ id: string; terminalSize: { width: number; height: number } | null }>;
     const sized = frames.filter((f) => f.terminalSize !== null);
     expect(sized).toHaveLength(1);
-    await check("the frame named", 1, ["--frame", sized[0]!.id]);
+    await check("the frame named, beta active", BAR_BETA_ACTIVE, ["--frame", sized[0]!.id]);
 
     // the tab switched with the client's own keys: the highlighted tab follows
     await key("g");
     await key("t");
-    await check("after gt", 0, []);
+    await check("after gt, alpha active", BAR_ALPHA_ACTIVE, []);
   });
 
   test("P3-1: without the flag the rows are the same — the flag changes no row of a frame with several tabs (that is what was measured)", async () => {
@@ -304,10 +325,32 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     const sized = frames.find((f) => f.terminalSize !== null)!;
     expect((await byRpc({ tabBar: true })).lines).toEqual(withFlag.lines);
     expect((await byRpc({})).lines).toEqual(withFlag.lines);
+    // `tabBar: false` is accepted and ignored: the capture is the one without the flag
+    expect((await byRpc({ tabBar: false })).lines).toEqual(without.lines);
     expect((await byRpc({ frameId: sized.id, tabBar: true })).lines).toEqual(withFlag.lines);
     expect((await byRpc({ frameId: sized.id })).lines).toEqual(withFlag.lines);
     // a frame that does not exist: the editor's state, the bar under the same rule
     expect(stripAnsi((await byRpc({ frameId: "no-such-frame", tabBar: true })).lines[0]!).trimEnd()).toBe(" alpha  beta");
+  });
+
+  test("P3-7: on the live frame with several tabs, the FIRST DIVISION of the html capture with the flag shows the active tab in inverse video (a span with the page's text colour as its background) and an inactive tab dimmed", async () => {
+    await waitForFrame(() => true, "the first frame", 20_000);
+    await key(ESC);
+    await rpc(sockPath, "eval", { code: '(tab-new "alpha")' });
+    await sleep(300);
+    await rpc(sockPath, "eval", { code: '(tab-new "beta")' });
+    await waitForFrame((r) => (r[0] ?? "").includes("beta"), "the bar on the screen", 10_000);
+    const r = await run(CLI, ["-s", sockPath, "--capture-html", "--tab-bar"], privateEnv(sockPath, isoHome));
+    expect(r.exitCode).toBe(0);
+    const firstDivision = r.stdout.match(/<div[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
+    // the page's own colours, read from its style
+    const pageText = r.stdout.match(/color:\s*(#[0-9a-f]{6});/)?.[1];
+    const pageBackground = r.stdout.match(/background:\s*(#[0-9a-f]{6});/)?.[1];
+    expect(pageText).toBe("#abb2bf");
+    expect(pageBackground).toBe("#282c34");
+    expect(firstDivision).toContain(`<span style="opacity:0.6"> alpha </span>`);
+    expect(firstDivision).toContain(`<span style="color:${pageBackground};background:${pageText}"> beta </span>`);
+    expect(r.stdout).not.toContain(ESC);
   });
 
   test("the server guard: tabBar on the wire must be a boolean", async () => {
@@ -315,7 +358,7 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     await expect(rpc(sockPath, "capture", { format: "ansi", tabBar: "yes" })).rejects.toThrow(/tabBar/);
   });
 
-  test("P3-4: one function draws the bar — under src/ its callers are the capture and the terminal client, and no other", () => {
+  test("P3-4: a SCAN OF THE SOURCE (comments stripped) — the files under src/ that name the bar's function are the capture and the terminal client; it pins the callers and cannot see an exact copy under another name", () => {
     const files: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -325,9 +368,10 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
       }
     };
     walk(join(REPO, "src"));
+    const withoutComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
     const callers = files
-      // the definition itself is not a call
-      .filter((f) => readFileSync(f, "utf8").replace("function renderTabBarAnsi(", "").includes("renderTabBarAnsi("))
+      // the definition itself is not a call; a comment holding the name is not one either
+      .filter((f) => withoutComments(readFileSync(f, "utf8")).replace("function renderTabBarAnsi(", "").includes("renderTabBarAnsi("))
       .map((f) => f.slice(REPO.length + 1))
       .sort();
     expect(callers).toEqual(["src/client/tui-client.ts", "src/render/capture-frame.ts"]);
