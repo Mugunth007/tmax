@@ -371,6 +371,43 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(showsLineFromStart(tall[48]!, 49)).toBe(true);
   });
 
+  // ── P1-7: the server door ───────────────────────────────────────────────
+
+  test("P1-7: the server refuses a width or a height beyond the limits with an error that names the limit", async () => {
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ width: 1001 }, /width.*1000/],
+      [{ height: 501 }, /height.*500/],
+      [{ width: 9 }, /width.*10/],
+      [{ height: 1 }, /height.*\b2\b/],
+      [{ width: 0 }, /width.*10/],
+      [{ width: 1.5, height: 24 }, /width.*whole number/],
+      [{ width: 1000000, height: 1000000 }, /width.*1000/],
+    ];
+    for (const [params, said] of cases) {
+      let error: unknown;
+      try { await sendRpc(sock, "capture", { format: "ansi", ...params }); } catch (e) { error = e; }
+      expect(error).toBeInstanceOf(Error);
+      expect(String((error as Error).message)).toMatch(said);
+      expect(String((error as Error).message)).toMatch(/^-32602: /);
+    }
+  });
+
+  test("P1-7: a capture at the limits answers", async () => {
+    const result = await sendRpc(sock, "capture", { format: "ansi", width: 1000, height: 500 });
+    expect(result.width).toBe(1000);
+    expect(result.height).toBe(500);
+    expect(result.lines.length).toBe(500);
+    expect(cells(result.lines[0]).length).toBe(1000);
+    const smallest = await sendRpc(sock, "capture", { format: "ansi", width: 10, height: 2 });
+    expect(smallest.lines.length).toBe(2);
+    expect(cells(smallest.lines[0]).length).toBe(10);
+  });
+
+  test("P1-7: the daemon answers the next call after a refused size", async () => {
+    await expect(sendRpc(sock, "capture", { format: "ansi", width: 999999, height: 999999 })).rejects.toThrow(/1000/);
+    expect(await sendRpc(sock, "ping", {})).toMatchObject({ status: "running" });
+  });
+
   // ── P1-8: the usage texts ───────────────────────────────────────────────
 
   test("P1-8: the usage text of tmax names the flag and its limits", () => {

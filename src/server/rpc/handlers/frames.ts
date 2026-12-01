@@ -22,6 +22,8 @@ import type {
 import { editorStateToJson, renderHeightForTerminalSize, withTransientRevision, markTransientServed } from "../../serialize.ts";
 import { captureFrame } from "../../../render/capture-frame.ts";
 import { ansiLinesToHtmlDocument } from "../../../render/ansi-to-html.ts";
+import { RpcError } from "../router.ts";
+import { checkCaptureSize } from "../../../core/capture-size.ts";
 
 /** Pure reducer for client frame events (issue #23). Takes a frame's current
  *  state + the event + params + a `now` timestamp (injected for testability)
@@ -95,19 +97,17 @@ export function createFramesHandlers(ctx: ServerContext): {
   const capture = (params: CaptureParams): CaptureResult => {
     const format = params?.format ?? "ansi";
 
-    // Validate explicit dimensions if the caller provided them.
+    // Validate explicit dimensions if the caller provided them: the one
+    // function of the limits (SPEC-411 piece 1). The router's guard refuses
+    // them first on the wire; a direct caller of the handler is refused here.
     const explicitWidth = params?.width;
     const explicitHeight = params?.height;
-    const isPositiveInt = (v: unknown): v is number =>
-      typeof v === "number" && Number.isInteger(v) && v > 0;
-    if (explicitWidth !== undefined && !isPositiveInt(explicitWidth)) {
-      throw new Error(
-        `capture: width must be a positive integer (got ${JSON.stringify(explicitWidth)})`,
-      );
-    }
-    if (explicitHeight !== undefined && !isPositiveInt(explicitHeight)) {
-      throw new Error(
-        `capture: height must be a positive integer (got ${JSON.stringify(explicitHeight)})`,
+    const sizeProblem = checkCaptureSize(explicitWidth, explicitHeight);
+    if (sizeProblem) {
+      throw new RpcError(
+        -32602,
+        `Invalid params: capture: ${sizeProblem.message}`,
+        { field: sizeProblem.dimension, expected: sizeProblem.expected },
       );
     }
 
