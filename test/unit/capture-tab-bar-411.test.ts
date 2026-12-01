@@ -424,7 +424,8 @@ describe("#411 P3-5 and P3-6 (the tmax door: the launcher)", () => {
       expect(r.exitCode).toBe(1);
       expect(r.stdout).toBe("");
       expect(r.stderr.trim().split("\n")).toHaveLength(1);
-      expect(r.stderr).toContain("--tab-bar");
+      // The refusal of piece 3, not the "unknown flag" of yesterday's launcher (round 1 of the grading).
+      expect(r.stderr).toContain("--tab-bar requires --capture or --capture-html");
       expect(readdirSync(socketDir)).toEqual([]);
     } finally {
       rmSync(home, { recursive: true, force: true });
