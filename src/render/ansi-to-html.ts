@@ -10,7 +10,13 @@ interface StyleState {
   bg: string | null;
   bold: boolean;
   dim: boolean;
+  inverse: boolean; // SGR 7: the foreground and the background of the cell are swapped
 }
+
+/** The page's own colours (#411 P3-7): a default foreground is the colour of the page's text,
+ *  a default background the colour of the page. The style of the document is written from them. */
+const PAGE_TEXT = "#abb2bf";
+const PAGE_BACKGROUND = "#282c34";
 
 const ANSI_RE = /\x1b\[([0-9;]*)m/g;
 
@@ -46,8 +52,11 @@ function resolve256(index: number): string {
 
 function styleToCss(s: StyleState): string | null {
   const parts: string[] = [];
-  if (s.fg) parts.push(`color:${s.fg}`);
-  if (s.bg) parts.push(`background:${s.bg}`);
+  // In inverse video the foreground and the background swap; a default one is the page's own colour.
+  const fg = s.inverse ? (s.bg ?? PAGE_BACKGROUND) : s.fg;
+  const bg = s.inverse ? (s.fg ?? PAGE_TEXT) : s.bg;
+  if (fg) parts.push(`color:${fg}`);
+  if (bg) parts.push(`background:${bg}`);
   if (s.bold) parts.push("font-weight:bold");
   if (s.dim) parts.push("opacity:0.6");
   return parts.length > 0 ? parts.join(";") : null;
@@ -58,7 +67,7 @@ function styleToCss(s: StyleState): string | null {
  */
 export function ansiToHtml(text: string): string {
   const parts: string[] = [];
-  const state: StyleState = { fg: null, bg: null, bold: false, dim: false };
+  const state: StyleState = { fg: null, bg: null, bold: false, dim: false, inverse: false };
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -92,6 +101,7 @@ export function ansiToHtml(text: string): string {
       state.bg = null;
       state.bold = false;
       state.dim = false;
+      state.inverse = false;
     } else if (params.length === 1 && params[0] === 1) {
       state.bold = true;
     } else if (params.length === 1 && params[0] === 2) {
@@ -99,6 +109,10 @@ export function ansiToHtml(text: string): string {
     } else if (params.length === 1 && params[0] === 22) {
       state.bold = false;
       state.dim = false;
+    } else if (params.length === 1 && params[0] === 7) {
+      state.inverse = true;
+    } else if (params.length === 1 && params[0] === 27) {
+      state.inverse = false;
     } else if (params.length >= 3 && params[0] === 38 && params[1] === 2) {
       // 24-bit fg: 38;2;R;G;B
       state.fg = `rgb(${params[2]},${params[3]},${params[4]})`;
@@ -180,8 +194,8 @@ ${comment}<html lang="en">
   <title>${title}</title>
   <style>
     body {
-      background: #282c34;
-      color: #abb2bf;
+      background: ${PAGE_BACKGROUND};
+      color: ${PAGE_TEXT};
       font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
       font-size: 13px;
       line-height: 1.4;

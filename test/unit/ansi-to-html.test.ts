@@ -129,3 +129,47 @@ describe("ansiLinesToHtmlDocument", () => {
     expect(doc).toContain("&nbsp;");
   });
 });
+
+describe("#411 P3-7: inverse video (SGR 7 and 27) in the page", () => {
+  const PAGE_TEXT = "#abb2bf"; // the colour of the page's text
+  const PAGE_BACKGROUND = "#282c34"; // the colour of the page
+
+  test("a line with ESC[7m gives a span whose colour and background are the page's, swapped; ESC[0m ends it", () => {
+    const result = ansiToHtml("a\x1b[7mb\x1b[0mc");
+    expect(result).toContain(`<span>a</span><span style="color:${PAGE_BACKGROUND};background:${PAGE_TEXT}">b</span><span>c</span>`);
+  });
+
+  test("with ESC[7m and a foreground colour given, the two swap: the colour is the page's, the background is the foreground", () => {
+    const result = ansiToHtml("\x1b[38;2;255;0;0m\x1b[7mx\x1b[0m");
+    expect(result).toContain(`<span style="color:${PAGE_BACKGROUND};background:rgb(255,0,0)">x</span>`);
+  });
+
+  test("with ESC[7m and a background colour given, the two swap: the colour is that background, the background is the page's text", () => {
+    const result = ansiToHtml("\x1b[48;2;1;2;3m\x1b[7mx\x1b[0m");
+    expect(result).toContain(`<span style="color:rgb(1,2,3);background:${PAGE_TEXT}">x</span>`);
+  });
+
+  test("ESC[27m ends the inverse video; what follows has no style of its own", () => {
+    const result = ansiToHtml("\x1b[7mx\x1b[27my");
+    expect(result).toContain(`<span style="color:${PAGE_BACKGROUND};background:${PAGE_TEXT}">x</span><span>y</span>`);
+  });
+
+  test("ESC[7m and ESC[2m together: the cell is dim and inverted", () => {
+    const result = ansiToHtml("\x1b[7m\x1b[2mx\x1b[0m");
+    expect(result).toContain(`<span style="color:${PAGE_BACKGROUND};background:${PAGE_TEXT};opacity:0.6">x</span>`);
+  });
+
+  test("the page's own style is written from the two colours", () => {
+    const doc = ansiLinesToHtmlDocument(["x"]);
+    expect(doc).toContain(`background: ${PAGE_BACKGROUND};`);
+    expect(doc).toContain(`color: ${PAGE_TEXT};`);
+  });
+
+  test("the bar of a capture: the inactive tab dimmed, the active tab in inverse video (the tab bar as renderTabBarAnsi writes it)", () => {
+    const bar = "\x1b[2m alpha \x1b[0m\x1b[7m beta \x1b[0m" + " ".repeat(67);
+    const doc = ansiLinesToHtmlDocument([bar, "row 1"]);
+    const firstDivision = doc.match(/<div[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(firstDivision).toContain(`<span style="opacity:0.6"> alpha </span>`);
+    expect(firstDivision).toContain(`<span style="color:${PAGE_BACKGROUND};background:${PAGE_TEXT}"> beta </span>`);
+  });
+});
