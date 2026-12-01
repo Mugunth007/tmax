@@ -159,10 +159,12 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
  * SPEC-411 P1-9: one row of a capture, cut to the width with the renderer's
  * own tool for cells (it keeps the escape sequences whole, and a wide
  * character that does not fit is left out whole). The terminal client draws
- * its rows itself and is not touched. A cut leaves the colours of the row
- * open: the reset the row ended with is put back.
+ * its rows itself and is not touched. A cut can drop the reset a row ended
+ * with and leave its colours open: for a row that carries colour codes the
+ * reset is put back. A row without any is returned as it was cut.
  */
 function cutRow(row: string, width: number): string {
   const cut = sliceToVisualWidth(row, width);
-  return cut.length === row.length ? row : cut + "\x1b[0m";
+  if (cut.length === row.length) return row;
+  return cut.includes("\x1b[") ? cut + "\x1b[0m" : cut;
 }
