@@ -12,6 +12,7 @@ import { userInfo } from 'os';
 import { spawnSync, spawn } from 'child_process';
 import { resolve as pathResolve } from 'path';
 import { readFileSync } from 'fs';
+import { StringDecoder } from 'string_decoder';
 // Single source of truth for the wire-protocol version (RFC-025 #1 / SPEC-070).
 // Deliberately the first src import here: a second hardcoded copy of the
 // version in this client would re-create the exact version-drift hazard this
@@ -104,6 +105,10 @@ export class TmaxClient {
 
     return new Promise((resolve, reject) => {
       let buffer = '';
+      // A multibyte character split across two chunks of the socket (a 500-row
+      // capture answers more than one chunk) must not become two U+FFFD: the
+      // decoder keeps the partial bytes for the next chunk.
+      const decoder = new StringDecoder('utf8');
       // Bounded request timeout: a wedged daemon that accepted the connection
       // but never responds should fail fast, not block indefinitely. #75/BUG-57.
       const requestTimer = setTimeout(() => {
@@ -112,7 +117,7 @@ export class TmaxClient {
       }, timeoutMs);
       const responseHandler = (data: Buffer) => {
         try {
-          buffer += data.toString();
+          buffer += decoder.write(data);
           const responses = this.parseMultipleResponses(buffer);
 
           for (const response of responses) {
