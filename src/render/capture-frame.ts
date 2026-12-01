@@ -135,19 +135,12 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
   // before calling captureFrame, or by the daemon's render path).
   const terminalLines = (state as any).terminalLines as string[] | undefined;
 
-  if (terminalLines && terminalLines.length > 0) {
-    for (let i = 0; i < bufferHeight && i < terminalLines.length; i++) {
-      const line = terminalLines[i] ?? "";
-      // #205: slice by VISIBLE width — the rows are ANSI-styled (#202), so a
-      // JS-length slice cuts inside escape sequences and loses visible
-      // columns to the escape budget (claude's colored right border vanished).
-      screen.push(line);
-    }
-  } else {
-    // Placeholder when terminal lines aren't injected yet
-    for (let i = 0; i < bufferHeight; i++) {
-      screen.push("");
-    }
+  // The rows of the stored screen, then empty rows up to the height of the capture: a frame
+  // in terminal mode captured taller than its screen has HEIGHT rows like any other frame.
+  // The rows are cut to the width at the door, by cells (#205: the rows are ANSI-styled, so a
+  // JS-length slice cuts inside escape sequences).
+  for (let i = 0; i < bufferHeight; i++) {
+    screen.push(terminalLines?.[i] ?? "");
   }
 
   // The status line, last; every row is cut to the width at the door.

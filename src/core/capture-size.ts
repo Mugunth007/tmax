@@ -77,7 +77,9 @@ const SIZE_WORD = /^([0-9]+)x([0-9]+)$/;
  */
 export const parseCaptureSize = (text: string): Either<string, CaptureSize> => {
   const match = SIZE_WORD.exec(text);
-  if (!match) return Either.left(`'${text}' is not WIDTHxHEIGHT (${captureSizeLimitsText()})`);
+  // The word is shown the way JSON writes a string: a line break, a tab or another control
+  // character in it becomes two characters on the same line, so the diagnostic stays one line.
+  if (!match) return Either.left(`${JSON.stringify(text)} is not WIDTHxHEIGHT (${captureSizeLimitsText()})`);
   const width = Number(match[1]);
   const height = Number(match[2]);
   const problem = checkCaptureSize(width, height);

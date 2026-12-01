@@ -246,6 +246,20 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     }
   });
 
+  test("P1-3: a size word with a line break in it is refused with ONE line: the word is shown with its control characters made visible", () => {
+    // A word is any text a program can pass. A line break in it must not make the diagnostic
+    // two lines, and must not put a line of its own on the error output.
+    for (const word of ["160x50\n", "160x50\r\nsecond line", "\n160x50", "160\tx50"]) {
+      const r = tmax(["--capture", "--size", word], NO_DAEMON);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe("");
+      const said = errorLines(r.stderr);
+      expect(said.length).toBe(1);
+      expect(said[0]).toContain("--size");
+      expect(said[0]!.charCodeAt(10)).not.toBe(10);
+    }
+  });
+
   test("P1-3: an unknown long flag on a capture command line is refused with one line, not ignored", () => {
     // Before this piece such a word was dropped and the capture was 80x24 with exit 0: an agent
     // got the wrong size silently. The word refused is named by a literal for each case.
@@ -642,6 +656,15 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(cells(withTabs[6]!)).toBe("x : xxx     ");
     // a prompt row and the rows of a terminal
     allWithin(captureFrame(state({ mode: "command", commandLine: ":", cursorPosition: { line: 0, column: 1 } }), 10, 4), 10);
+    // a frame in terminal mode, captured TALLER than its stored screen: HEIGHT rows all the same
+    // (the screen holds 2 rows; before the fix the capture stopped at 3 rows)
+    const tall = captureFrame(state({ mode: "terminal", terminalLines: ["x".repeat(20), "y"] }), 10, 6);
+    expect(tall.length).toBe(6);
+    expect(cells(tall[0]!)).toBe("xxxxxxxxxx");
+    expect(cells(tall[1]!)).toBe("y");
+    expect(cells(tall[2]!)).toBe("");
+    expect(cells(tall[4]!)).toBe("");
+    expect(cells(tall[5]!)).toBe("--TERMINAL");
     allWithin(captureFrame(state({ mode: "terminal", terminalLines: ["\x1b[31m" + "x".repeat(20) + "\x1b[0m", "y"] }), 10, 4), 10);
     // a wide character that does not fit before the edge is left out whole
     const wideRows = captureFrame(state({ currentBuffer: TextBufferImpl.create("漢字漢字漢字漢字\nab\n") }), 10, 4);
