@@ -136,7 +136,7 @@ export function createFramesHandlers(ctx: ServerContext): {
 
     // #411 piece 3: with `tabBar: true` the ask is the screen of the frame of the terminal
     // client — and that is what this renders for every capture: the frame's state (named, or
-    // the active one) at the frame's size, the tab bar on row 0 by `renderTabBarAnsi`, the
+    // the active one) at the resolved capture size, the tab bar on row 0 by `renderTabBarAnsi`, the
     // client's own function, under the client's rule of more than one tab. Measured on a live
     // frame: the capture's row 0 is what the client writes, escape sequences included.
     const lines = captureFrame(state, width, height);

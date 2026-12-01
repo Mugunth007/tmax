@@ -83,7 +83,9 @@ const lines = (out: string): string[] => out.split("\n").filter((_, i, all) => !
 /** The lines of the error output that say something. */
 const errorLines = (err: string): string[] => lines(err).filter((l) => l.trim() !== "");
 const ANSI = /\x1b\[[0-9;]*m/g;
-/** The cells of a row: the row without its colour codes (the rows are padded to the width). */
+/** The text of a row without its colour codes. Its length is its number of cells only for
+ *  rows whose characters each take one cell (every fixture here but the one wide-character row,
+ *  whose cells are checked by a literal). */
 const cells = (row: string): string => row.replace(ANSI, "");
 /** The rows of text: every row but the status line. */
 const textRows = (rows: string[]): string[] => rows.slice(0, -1);
@@ -244,16 +246,39 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     }
   });
 
-  test("P1-3: an unknown flag on a capture command line is refused with one line, not ignored", () => {
-    // Today such a word is dropped and the capture is 80x24 with exit 0: an agent gets the wrong size silently.
-    for (const args of [["--capture", "--sise", "160x50"], ["--capture", "--size", "160x50", "--witdh"], ["--capture-html", "--size=160x50", "--json2"]]) {
+  test("P1-3: an unknown long flag on a capture command line is refused with one line, not ignored", () => {
+    // Before this piece such a word was dropped and the capture was 80x24 with exit 0: an agent
+    // got the wrong size silently. The word refused is named by a literal for each case.
+    const cases: ReadonlyArray<readonly [string[], string]> = [
+      [["--capture", "--sise", "160x50"], "--sise"],
+      [["--capture", "--size", "160x50", "--witdh"], "--witdh"],
+      [["--capture-html", "--size=160x50", "--json2"], "--json2"],
+    ];
+    for (const [args, theFlag] of cases) {
       const r = tmax(args, NO_DAEMON);
       expect(r.status).toBe(1);
       expect(r.stdout).toBe("");
       const said = errorLines(r.stderr);
       expect(said.length).toBe(1);
-      expect(said[0]).toContain(args.find((a) => a.startsWith("--") && a !== "--capture" && a !== "--capture-html" && !a.startsWith("--size"))!);
+      expect(said[0]).toContain(`unknown flag '${theFlag}'`);
       expect(said[0]).not.toContain("connecting");
+    }
+  });
+
+  test("P1-10: the short options the client read before this piece still work on a capture command line: -n, -c and -nw, with and without --size", async () => {
+    // The spec refuses "any other argument that begins with --". A short option is not one:
+    // refusing it would break a command that worked before the piece.
+    await showFile(sock);
+    const plain = lines(tmax(["-n", "--capture"]).stdout);
+    expect(plain.length).toBe(24);
+    expect(cells(plain[0]!).length).toBe(80);
+    expect(showsLineFromStart(plain[0]!, 1)).toBe(true);
+    for (const flag of ["-c", "-nw"]) {
+      const sized = lines(tmax([flag, "--capture", "--size", "10x2"]).stdout);
+      expect(sized.length).toBe(2);
+      expect(cells(sized[0]!).length).toBe(10);
+      const page = tmax([flag, "--capture-html", "--size=10x2"]).stdout;
+      expect(divisions(page)).toBe(2);
     }
   });
 
@@ -380,16 +405,64 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     expect(cells(sized[0]!).length).toBe(160);
   });
 
-  test("P1-5: with --frame ID the capture is the frame's size; --frame ID --size 160x50: the size wins over the frame's terminal size", async () => {
+  test("P1-5: without --size, an active frame supplies the dimensions of the capture; --size overrides them", async () => {
     const frame = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-frame-flag" });
     await sendRpc(sock, "client-event", { frameId: frame.frameId, event: "resize", terminalSize: { width: 100, height: 30 } });
-    const plain = lines(tmax(["--capture", "--frame", frame.frameId]).stdout);
+    const plain = lines(tmax(["--capture"]).stdout);
     expect(plain.length).toBe(30);
     expect(cells(plain[0]!).length).toBe(100);
-    const sized = lines(tmax(["--capture", "--frame", frame.frameId, "--size", "160x50"]).stdout);
+    const sized = lines(tmax(["--capture", "--size", "160x50"]).stdout);
     expect(sized.length).toBe(50);
     for (const row of sized) expect(cells(row).length).toBeLessThanOrEqual(160);
     expect(cells(sized[0]!).length).toBe(160);
+  });
+
+  test("P1-10: --frame ID names the frame of the capture: an INACTIVE frame, 100x30, with a text the active frame does not have; with --size the capture is 160x50", async () => {
+    // Frame A is made first and is no longer the active one once frame B exists. A shows FRAME A
+    // ONLY, B shows FRAME B ACTIVE. A capture that names A must show A's text, never B's - a
+    // capture of the active frame would fail here. The texts are literals.
+    const fileA = join(homeDir, "frame-a-only.txt");
+    const fileB = join(homeDir, "frame-b-active.txt");
+    writeFileSync(fileA, "FRAME A ONLY\nsecond line of A\n");
+    writeFileSync(fileB, "FRAME B ACTIVE\nsecond line of B\n");
+    const a = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-A" });
+    await sendRpc(sock, "client-event", { frameId: a.frameId, event: "resize", terminalSize: { width: 100, height: 30 } });
+    await sendRpc(sock, "open", { frameId: a.frameId, filepath: fileA });
+    const b = await sendRpc(sock, "connect-frame", { clientType: "tui", clientName: "capture-size-411-B" });
+    await sendRpc(sock, "open", { frameId: b.frameId, filepath: fileB });
+    try {
+      // without --size: the size of the frame named, 100x30
+      const plainA = lines(tmax(["--capture", "--frame", a.frameId]).stdout);
+      expect(plainA.length).toBe(30);
+      expect(cells(plainA[0]!).length).toBe(100);
+      expect(cells(plainA[0]!)).toContain("FRAME A ONLY");
+      expect(cells(plainA[1]!)).toContain("second line of A");
+      expect(plainA.join("\n")).not.toContain("FRAME B ACTIVE");
+      // with --size: the size wins over the frame's terminal size; the frame is still A
+      const sizedA = lines(tmax(["--capture", "--frame", a.frameId, "--size", "160x50"]).stdout);
+      expect(sizedA.length).toBe(50);
+      expect(cells(sizedA[0]!).length).toBe(160);
+      expect(cells(sizedA[0]!)).toContain("FRAME A ONLY");
+      expect(sizedA.join("\n")).not.toContain("FRAME B ACTIVE");
+      // the page reads the same frame
+      const pageA = tmax(["--capture-html", "--frame", a.frameId, "--size", "160x50"]).stdout;
+      expect(divisions(pageA)).toBe(50);
+      // The text of the page without its tags (the cursor's cell is a span of its own).
+      const pageText = pageA.replace(/<[^>]+>/g, "");
+      expect(pageText).toContain("FRAME A ONLY");
+      expect(pageText).toContain("second line of A");
+      expect(pageText).not.toContain("FRAME B ACTIVE");
+      // and without --frame the capture is the active frame, B: the two frames really differ
+      const active = lines(tmax(["--capture"]).stdout);
+      expect(cells(active[0]!)).toContain("FRAME B ACTIVE");
+      expect(active.join("\n")).not.toContain("FRAME A ONLY");
+    } finally {
+      for (const id of [a.frameId, b.frameId]) {
+        await sendRpc(sock, "client-event", { frameId: id, event: "disconnect" }).catch(() => undefined);
+      }
+      rmSync(fileA, { force: true });
+      rmSync(fileB, { force: true });
+    }
   });
 
   // ── the limits through the command line ─────────────────────────────────
@@ -489,10 +562,9 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     }
   });
 
-  test("P1-9: captureFrame cuts the status row to the width and closes its colours: a state with many lighters at WIDTH 10, 20, 44, 60, 1000", async () => {
+  test("P1-9: captureFrame cuts the status row to the width and closes its colours: a state with many lighters, the text of the row a literal at each width", async () => {
     const { captureFrame } = await import("../../src/render/capture-frame.ts");
     const { TextBufferImpl } = await import("../../src/core/buffer.ts");
-    const { stringWidth } = await import("../../src/frontend/render/width.ts");
     const state = {
       currentBuffer: TextBufferImpl.create("alpha\nbeta\ngamma\n"),
       cursorPosition: { line: 1, column: 0 },
@@ -506,15 +578,76 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
       currentMajorMode: "fundamental",
       activeMinorModeLighters: ["Indent", "Wiki", "WikiC", "Ln", "Fill", "Auto", "Fly", "Spell"],
     } as unknown as Parameters<typeof captureFrame>[0];
-    for (const width of NARROW_WIDTHS) {
+    // What the status line says, by its own rule: the mode, the place of the cursor, the major mode,
+    // then the lighters - and nothing past the width. Each text is 10, 20, 44 and 60 characters.
+    const expected: ReadonlyArray<readonly [number, string]> = [
+      [10, "--NORMAL--"],
+      [20, "--NORMAL--L2 C1 [fun"],
+      [44, "--NORMAL--L2 C1 [fundamental] (Indent Wiki W"],
+      [60, "--NORMAL--L2 C1 [fundamental] (Indent Wiki WikiC Ln Fill Aut"],
+    ];
+    for (const [width, text] of expected) {
       const rows = captureFrame(state, width, 4);
       expect(rows.length).toBe(4);
-      for (const row of rows) expect(stringWidth(row.replace(ANSI, ""))).toBeLessThanOrEqual(width);
+      for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(width);
       const status = rows[3]!;
-      expect(cells(status)).toContain("NORMAL");
+      expect(cells(status)).toBe(text);
       // The cut keeps the escape sequences whole and leaves no colour open at the end of the row.
       expect(status.endsWith("\x1b[0m")).toBe(true);
     }
+    // At 1000 the whole row fits and the name of the buffer stands in the middle of what is
+    // left: the mode (10 cells), 459 cells, the name (9 cells), 460 cells, then the place of
+    // the cursor, the major mode and the lighters (62 cells): 10 + 459 + 9 + 460 + 62 = 1000.
+    const wide = captureFrame(state, 1000, 4)[3]!;
+    expect(cells(wide).length).toBe(1000);
+    expect(cells(wide).trimEnd()).toBe(
+      "--NORMAL--" + " ".repeat(459) + "plain.txt" + " ".repeat(460) + "L2 C1 [fundamental] (Indent Wiki WikiC Ln Fill Auto Fly Spell)");
+  });
+
+  test("P1-9: every row of a capture has at most WIDTH cells, whoever draws the row: the which-key popup, a tab bar, a prompt row, the rows of a terminal, a wide character at the edge", async () => {
+    const { captureFrame } = await import("../../src/render/capture-frame.ts");
+    const { TextBufferImpl } = await import("../../src/core/buffer.ts");
+    const state = (extra: object) => ({
+      currentBuffer: TextBufferImpl.create("alpha\nbeta\ngamma\n"),
+      cursorPosition: { line: 0, column: 0 },
+      mode: "normal",
+      statusMessage: "",
+      viewportTop: 0,
+      config: { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false },
+      commandLine: "",
+      mxCommand: "",
+      currentFilename: "plain.txt",
+      currentMajorMode: "fundamental",
+      activeMinorModeLighters: [],
+      ...extra,
+    }) as unknown as Parameters<typeof captureFrame>[0];
+    const popup = { prefixLabel: "SPC", rows: [[{ key: "f", command: "find-file" }, { key: "b", command: "switch-buffer" }], [{ key: "x", command: "xxx" }]], height: 3 };
+    const tabs = [
+      { id: "a", label: "alpha", buffer: null, bufferName: "alpha" },
+      { id: "b", label: "beta", buffer: null, bufferName: "beta" },
+    ];
+    const allWithin = (rows: string[], width: number) => { for (const row of rows) expect(cells(row).length).toBeLessThanOrEqual(width); };
+    // the popup alone: its two rows are cut at 10 cells (before the fix they were 36 and 17)
+    const popupRows = captureFrame(state({ whichKeyActive: true, whichKeyPopup: popup }), 10, 8);
+    expect(popupRows.length).toBe(8);
+    allWithin(popupRows, 10);
+    expect(cells(popupRows[5]!)).toBe("f : find-f");
+    expect(cells(popupRows[6]!)).toBe("x : xxx   ");
+    // the popup under a tab bar, at 12: one row shorter, the bar on row 0, the popup cut at 12
+    const withTabs = captureFrame(state({ whichKeyActive: true, whichKeyPopup: popup, tabs, currentTabIndex: 1 }), 12, 8);
+    expect(withTabs.length).toBe(8);
+    allWithin(withTabs, 12);
+    expect(cells(withTabs[0]!)).toBe(" alpha      ");
+    expect(cells(withTabs[5]!)).toBe("f : find-fil");
+    expect(cells(withTabs[6]!)).toBe("x : xxx     ");
+    // a prompt row and the rows of a terminal
+    allWithin(captureFrame(state({ mode: "command", commandLine: ":", cursorPosition: { line: 0, column: 1 } }), 10, 4), 10);
+    allWithin(captureFrame(state({ mode: "terminal", terminalLines: ["\x1b[31m" + "x".repeat(20) + "\x1b[0m", "y"] }), 10, 4), 10);
+    // a wide character that does not fit before the edge is left out whole
+    const wideRows = captureFrame(state({ currentBuffer: TextBufferImpl.create("漢字漢字漢字漢字\nab\n") }), 10, 4);
+    allWithin(wideRows, 10);
+    expect(wideRows[0]).toBe("\x1b[38;5;16m\x1b[48;5;231m漢\x1b[0m字漢... ");
+    expect(cells(wideRows[1]!)).toBe("ab        ");
   });
 
   // ── P1-6: what a size does to the rows ─────────────────────────────────

@@ -81,8 +81,8 @@ export function captureFrame(state: EditorState, width: number, height: number):
     // last buffer line (height-2); captureFrame — used by the embedded Steep
     // frontend and `tmax --capture` — omitted it, so commands ran (messages
     // landed in *Messages*) but gave NO visible feedback. Mirror the TUI
-    // exactly: same row, same truncation, overlay semantics (frame stays
-    // exactly `height` lines).
+    // exactly: same row, same truncation, overlay semantics (the message
+    // replaces an existing text row).
     // #379: the budget is `width - 1` CELLS, and the cut falls between
     // characters (a wide character or an emoji is left out whole).
     const msg = sliceToVisualWidth(state.statusMessage, width - 1);
@@ -92,7 +92,7 @@ export function captureFrame(state: EditorState, width: number, height: number):
     }
   }
 
-  screen.push(renderStatusRow(state, width));
+  screen.push(renderStatusLine(state, width));
 
   // Which-key popup overlay on bottom of buffer area
   if (state.whichKeyActive && state.whichKeyPopup) {
@@ -106,7 +106,10 @@ export function captureFrame(state: EditorState, width: number, height: number):
     }
   }
 
-  return screen;
+  // SPEC-411 P1-9: no row is wider than the capture. Whoever drew the row - the
+  // buffer, the tab bar, a prompt, the status line or the popup - it is cut to
+  // the width here, once, at the door of the capture.
+  return screen.map((row) => cutRow(row, width));
 }
 
 /**
@@ -138,7 +141,7 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
       // #205: slice by VISIBLE width — the rows are ANSI-styled (#202), so a
       // JS-length slice cuts inside escape sequences and loses visible
       // columns to the escape budget (claude's colored right border vanished).
-      screen.push(sliceToVisualWidth(line, width));
+      screen.push(line);
     }
   } else {
     // Placeholder when terminal lines aren't injected yet
@@ -147,20 +150,19 @@ function captureTerminalFrame(state: EditorState, width: number, height: number)
     }
   }
 
-  // Status line
-  screen.push(renderStatusRow(state, width));
-
-  return screen;
+  // The status line, last; every row is cut to the width at the door.
+  screen.push(renderStatusLine(state, width));
+  return screen.map((row) => cutRow(row, width));
 }
 
 /**
- * SPEC-411 P1-9: the status row of a capture, cut to the width with the
- * renderer's own tool for cells (it keeps the escape sequences whole). The
- * terminal client draws the row itself and is not touched. A cut leaves the
- * colours of the row open: the reset the row ended with is put back.
+ * SPEC-411 P1-9: one row of a capture, cut to the width with the renderer's
+ * own tool for cells (it keeps the escape sequences whole, and a wide
+ * character that does not fit is left out whole). The terminal client draws
+ * its rows itself and is not touched. A cut leaves the colours of the row
+ * open: the reset the row ended with is put back.
  */
-function renderStatusRow(state: EditorState, width: number): string {
-  const status = renderStatusLine(state, width);
-  const cut = sliceToVisualWidth(status, width);
-  return cut.length === status.length ? status : cut + "\x1b[0m";
+function cutRow(row: string, width: number): string {
+  const cut = sliceToVisualWidth(row, width);
+  return cut.length === row.length ? row : cut + "\x1b[0m";
 }

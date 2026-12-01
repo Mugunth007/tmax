@@ -137,11 +137,12 @@ Examples:
     }
     captureSize = parsed.right;
   }
-  // A flag nobody reads on a capture command line is refused, not ignored: a
-  // mistyped --size would give the default 80x24 picture with no notice.
+  // An unknown LONG flag on a capture command line is refused, not ignored: a
+  // mistyped --size would give the default 80x24 picture with no notice. The
+  // short options the client read before (-n, -c, -nw, -s) are not touched.
   if (captureAnsi || captureHtml) {
     const read = new Set(['-s', '--socket', '--capture', '--capture-html', '--size', '--frame', '--json', '--tab-bar']);
-    const unknown = args.find((arg) => arg.startsWith('-') && arg !== '-' && !arg.startsWith('--size=') && !read.has(arg));
+    const unknown = args.find((arg) => arg.startsWith('--') && !arg.startsWith('--size=') && !read.has(arg));
     if (unknown !== undefined) {
       console.error(`Error: unknown flag '${unknown}' on a capture command line. Use --help for usage.`);
       process.exit(1);
@@ -649,10 +650,16 @@ Examples:
     }
   } else if (captureAnsi || captureHtml) {
     const format = captureHtml ? 'html' : 'ansi';
-    // The size of piece 1 and the tab bar of piece 3 go on the request only when they are asked
-    // for: without them the request carries the format only, and the daemon takes the size of
-    // the frame, or 80 by 24.
-    const params = { format, ...(captureSize ?? {}), ...(tabBarFlag ? { tabBar: true } : {}) };
+    // The frame, the size and the tab bar go on the request only when they are asked for:
+    // without them the request carries the format only. A frame named with --frame is the
+    // frame captured (the active one otherwise); an explicit size overrides that frame's
+    // terminal size, and without a size its size is used, or 80 by 24 with no frame.
+    const params = {
+      format,
+      ...(frameTarget ? { frameId: frameTarget } : {}),
+      ...(captureSize ?? {}),
+      ...(tabBarFlag ? { tabBar: true } : {}),
+    };
     const result = await client.sendRequest('capture', params);
     if (captureHtml) {
       process.stdout.write(result.html);
