@@ -353,6 +353,22 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     expect(r.stdout).not.toContain(ESC);
   });
 
+  test("P3-7: on the live frame, the LAST division of `tmaxclient --capture-html --tab-bar` — the status row — holds the mode name in a span with a green colour, a bold weight and a blue background", async () => {
+    await waitForFrame(() => true, "the first frame", 20_000);
+    await key(ESC);
+    await rpc(sockPath, "eval", { code: '(tab-new "alpha")' });
+    await sleep(300);
+    await rpc(sockPath, "eval", { code: '(tab-new "beta")' });
+    await waitForFrame((r) => (r[0] ?? "").includes("beta"), "the bar on the screen", 10_000);
+    const r = await run(CLI, ["-s", sockPath, "--capture-html", "--tab-bar"], privateEnv(sockPath, isoHome));
+    expect(r.exitCode).toBe(0);
+    const divisions = r.stdout.match(/<div[^>]*>[\s\S]*?<\/div>/g) ?? [];
+    expect(divisions).toHaveLength(ROWS);
+    const last = divisions.at(-1)!;
+    expect(last).toContain(`<span style="color:rgb(0,255,0);background:rgb(0,0,255);font-weight:bold">--NORMAL--</span>`);
+    expect(last).toContain("beta");
+  });
+
   test("the server guard: tabBar on the wire must be a boolean", async () => {
     await rpc(sockPath, "capture", { format: "ansi", tabBar: true }); // accepted
     await expect(rpc(sockPath, "capture", { format: "ansi", tabBar: "yes" })).rejects.toThrow(/tabBar/);
