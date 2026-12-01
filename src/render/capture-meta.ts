@@ -17,7 +17,7 @@
  */
 
 import pkg from "../../package.json" with { type: "json" };
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, normalize } from "node:path";
 
 /** The version of tmax: the one package.json declares. The binary reads the same value. */
@@ -51,15 +51,23 @@ export interface CaptureMeta {
   time: string;
 }
 
-/** The two fields of an EditorState the buffer and its file are read from. */
+/** The two fields of an EditorState the buffer and its file are read from (unknown at run time: a value of another kind is read as absent). */
 export interface CaptureStateFields {
-  currentBufferName?: string | null;
-  currentFilename?: string | null;
+  currentBufferName?: unknown;
+  currentFilename?: unknown;
 }
 
-/** A short commit as git prints it (`git rev-parse --short HEAD`): 7 to 40 hex digits. */
-const isCommit = (value: string | null | undefined): value is string =>
+/** A short commit as git prints it (`git rev-parse --short HEAD`): 7 to 40 hex digits, lower case. */
+export const isCommit = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{7,40}$/.test(value.trim());
+
+/** A field of the state as text: undefined for undefined, null, "" or a value of another kind. */
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined;
+
+/** Whether a path is a file on disk (the state with no frame keys a file buffer by its path). */
+const isFileOnDisk = (path: string): boolean =>
+  statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 /** The time of a clock, in UTC, to the second. */
 export const formatCaptureTime = (now: Date): string =>
@@ -79,15 +87,17 @@ export const captureMeta = (
   height: number,
   now: Date = new Date(),
 ): CaptureMeta => {
-  const name = state.currentBufferName ?? undefined;
-  const filename = state.currentFilename ?? undefined;
-  // A file buffer is keyed by its path, and the status line of the frame names
-  // it by the file's base name (`captureFrame`): the buffer shown is that name.
-  const shown = filename ?? name;
-  // The file is the state's filename, or the path a file buffer is keyed by.
-  const file = filename ?? (name !== undefined && name.includes("/") ? name : undefined);
+  const filename = text(state.currentFilename);
+  const name = text(state.currentBufferName);
+  // P2-7: the file is the state's filename; else, when the buffer is keyed by
+  // a path that is a file on disk, that path; else there is no file.
+  const keyedPath = filename === undefined && name !== undefined && isFileOnDisk(name) ? name : undefined;
+  const file = filename ?? keyedPath;
+  // The buffer is its name when that name is not the file's path; else the
+  // base name of the file; a buffer with neither is `unknown`.
+  const buffer = name !== undefined && name !== file ? name : file !== undefined ? basename(file) : UNKNOWN;
   const meta: CaptureMeta = {
-    buffer: shown ? basename(shown) : UNKNOWN,
+    buffer,
     version: TMAX_VERSION,
     commit: tmaxCommit(),
     width,
@@ -95,7 +105,7 @@ export const captureMeta = (
     time: formatCaptureTime(now),
   };
   // A buffer with no file names the buffer only: there is no file entry at all.
-  if (file !== undefined && file !== "") meta.file = file;
+  if (file !== undefined) meta.file = file;
   return meta;
 };
 
@@ -110,21 +120,37 @@ export const resolveSourceTreeRoot = (fromDir: string): string | null => {
   return existsSync(`${root}/package.json`) ? root : null;
 };
 
+/** What git answered: its exit code and the text on its output. */
+export interface GitAnswer {
+  exitCode: number | null;
+  stdout: string;
+}
+
+/** Run `git rev-parse --short HEAD` in a folder. */
+const runGit = (root: string): GitAnswer => {
+  const git = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 5000,
+  });
+  return { exitCode: git.exitCode, stdout: new TextDecoder().decode(git.stdout) };
+};
+
 /**
  * Ask git, once, for the short commit of the tree at `root`. Null when git
- * cannot answer: no git, no tree, or an answer that is not a commit.
+ * cannot answer: no git, no tree, or an answer that is not a commit (7 to 40
+ * lower-case hex digits, around which spaces are ignored).
+ *
+ * @param root  the folder git is run in
+ * @param ask   the call to git (the real one unless a test hands in its own)
  */
-export const readCommitFromGit = (root: string): string | null => {
+export const readCommitFromGit = (root: string, ask: (root: string) => GitAnswer = runGit): string | null => {
   try {
-    const git = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], {
-      cwd: root,
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 5000,
-    });
-    if (git.exitCode !== 0) return null;
-    const answer = new TextDecoder().decode(git.stdout).trim();
-    return isCommit(answer) ? answer : null;
+    const answer = ask(root);
+    if (answer.exitCode !== 0) return null;
+    const text = answer.stdout.trim();
+    return isCommit(text) ? text : null;
   } catch {
     // git is not there, or the root cannot be entered: nothing was read.
     return null;
@@ -142,17 +168,27 @@ export const resolveCommit = (builtIn: string | undefined, read: () => string | 
   return isCommit(answer) ? answer.trim() : UNKNOWN;
 };
 
-// The answer is kept for the life of the process: git is asked once.
-let commitKept: string | null = null;
-
-/** The commit of the tmax that runs: read once, then kept. */
-export const tmaxCommit = (): string => {
-  if (commitKept === null) {
-    const root = resolveSourceTreeRoot(import.meta.dir);
-    // `typeof` first: in a source tree nothing defines TMAX_COMMIT, and a bare
-    // read of it would throw. In the binary the bundler folds this test away.
-    const builtIn = typeof TMAX_COMMIT === "string" ? TMAX_COMMIT : undefined;
-    commitKept = resolveCommit(builtIn, () => (root === null ? null : readCommitFromGit(root)));
-  }
-  return commitKept;
+/**
+ * A reader of the commit that asks `read` once and keeps the answer, whatever
+ * `read` would answer later.
+ */
+export const askedOnce = (read: () => string | null): (() => string) => {
+  let kept: string | null = null;
+  return () => {
+    if (kept === null) kept = resolveCommit(undefined, read);
+    return kept;
+  };
 };
+
+/** Ask for the commit: the one put in at the build, else git from the root of the source tree. */
+const askCommit = (): string | null => {
+  // `typeof` first: in a source tree nothing defines TMAX_COMMIT, and a bare
+  // read of it would throw. In the binary the bundler folds this test away.
+  const builtIn = typeof TMAX_COMMIT === "string" ? TMAX_COMMIT : undefined;
+  if (isCommit(builtIn)) return builtIn.trim();
+  const root = resolveSourceTreeRoot(import.meta.dir);
+  return root === null ? null : readCommitFromGit(root);
+};
+
+/** The commit of the tmax that runs: asked once, then kept (the spec: "asks git once ... and keeps the answer"). */
+export const tmaxCommit = askedOnce(askCommit);

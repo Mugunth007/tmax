@@ -131,16 +131,19 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** A value as the page says it: no control character (a newline or a tab in a name adds no line and breaks no header), then HTML-escaped. */
+const said = (value: string): string => escapeHtml(value.replace(/[\x00-\x1f\x7f]/g, ""));
+
 /** The five things of a capture, each as `key: value` (SPEC-411, piece 2). The file is there only when the buffer has one. */
 const metaLines = (meta: CaptureMeta): string[] => {
-  const lines = [`buffer: ${meta.buffer}`];
-  if (meta.file !== undefined) lines.push(`file: ${meta.file}`);
-  lines.push(`version: ${meta.version}`);
-  lines.push(`commit: ${meta.commit}`);
-  lines.push(`width: ${meta.width}`);
-  lines.push(`height: ${meta.height}`);
-  lines.push(`time: ${meta.time}`);
-  return lines.map(escapeHtml);
+  const lines = [`buffer: ${said(meta.buffer)}`];
+  if (meta.file !== undefined) lines.push(`file: ${said(meta.file)}`);
+  lines.push(`version: ${said(meta.version)}`);
+  lines.push(`commit: ${said(meta.commit)}`);
+  lines.push(`width: ${said(String(meta.width))}`);
+  lines.push(`height: ${said(String(meta.height))}`);
+  lines.push(`time: ${said(meta.time)}`);
+  return lines;
 };
 
 /**
@@ -149,8 +152,9 @@ const metaLines = (meta: CaptureMeta): string[] => {
  * With a `meta` (SPEC-411, piece 2) the page says what it is: a comment before
  * the page with one `key: value` a line, one visible line above the frame with
  * the same values, and a title that names the buffer. The look of the page
- * stays as it is: the header takes the font and the colour of the page, and
- * the page loads nothing from outside. Without a `meta` the page is as it was.
+ * stays as it is: the header is a division like the rows, with no style of its
+ * own, and the page loads nothing from outside. Without a `meta` the page is
+ * as it was.
  */
 export function ansiLinesToHtmlDocument(lines: string[], meta?: CaptureMeta): string {
   const htmlLines = lines.map(l => {
@@ -162,9 +166,11 @@ export function ansiLinesToHtmlDocument(lines: string[], meta?: CaptureMeta): st
 
   // The comment before the page, and the one line above the frame: the same values.
   const comment = meta ? `<!--\n${metaLines(meta).join("\n")}\n-->\n` : "";
-  const header = meta ? `  <header>${metaLines(meta).join("  ")}</header>\n` : "";
-  const title = meta ? escapeHtml(meta.buffer) : "tmax frame capture";
-  const headerStyle = meta ? "\n    header {\n      white-space: pre;\n    }" : "";
+  // The header is a division like the rows of the frame, with no style of its
+  // own: the page's one rule for divisions (white-space: pre) and the page's
+  // font and colour apply to it, and the style of the page is as it was.
+  const header = meta ? `  <div>${metaLines(meta).join("  ")}</div>\n` : "";
+  const title = meta ? said(meta.buffer) : "tmax frame capture";
 
   return `<!DOCTYPE html>
 ${comment}<html lang="en">
@@ -185,7 +191,7 @@ ${comment}<html lang="en">
     }
     div {
       white-space: pre;
-    }${headerStyle}
+    }
   </style>
 </head>
 <body>
