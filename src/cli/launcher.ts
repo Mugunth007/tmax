@@ -52,6 +52,7 @@ Options:
   --capture      Capture current frame as ANSI (colors preserved)
   --capture-html Capture current frame as standalone HTML
   --size WIDTHxHEIGHT  Size of the capture (${captureSizeLimitsText()})
+  --tab-bar      With --capture or --capture-html: the tab bar on row 0 as the terminal client draws it
   --test         Run the trt native test suite (exit 0 pass / 1 fail / 2 no-tests)
   --json         With --test: emit JSON results (parseable by jq)
   -t             Open a new terminal frame
@@ -163,6 +164,7 @@ interface ParsedArgs {
   capture: '' | 'ansi' | 'html';
   /** The word after --size, when the flag is given (read by the client). */
   size: string | undefined;
+  tabBar: boolean; // #411 piece 3: with a capture only
   workspace: string;
   workspaces: boolean;
   workspaceKill: string;
@@ -177,7 +179,7 @@ interface ParsedArgs {
 function parseArgs(argv: string[]): ParsedArgs {
   const p: ParsedArgs = {
     daemonOnly: false, evalExpr: '', stop: false, sweep: false, sweepApply: false,
-    sweepForce: false, capture: '', workspace: '', workspaces: false, workspaceKill: '',
+    sweepForce: false, capture: '', tabBar: false, workspace: '', workspaces: false, workspaceKill: '',
     testMode: false, testJson: false, testTarget: '', initFile: '', cleanStart: false,
     size: undefined, files: [],
   };
@@ -204,6 +206,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       case '--capture': p.capture = 'ansi'; break;
       case '--capture-html': p.capture = 'html'; break;
       case '--size': shiftMode = 'size'; break;
+      case '--tab-bar': p.tabBar = true; break; // #411 piece 3 (the diagnostic hand-off passes it to the client)
       case '--test': p.testMode = true; break;
       case '--json': p.testJson = true; break;
       case '-t': break; // -t is default behavior (open terminal frame)
@@ -244,6 +247,8 @@ function parseArgs(argv: string[]): ParsedArgs {
   // flag is refused here, before any editor is started.
   if (shiftMode === 'size') { console.error(`Error: --size requires a size WIDTHxHEIGHT (${captureSizeLimitsText()})`); process.exit(1); }
   if (p.size !== undefined && !p.capture) { console.error('Error: --size is used with --capture or --capture-html'); process.exit(1); }
+  // #411 piece 3 (P3-5): --tab-bar names a capture; alone it starts nothing.
+  if (p.tabBar && !p.capture) { console.error('Error: --tab-bar requires --capture or --capture-html'); process.exit(1); }
   return p;
 }
 

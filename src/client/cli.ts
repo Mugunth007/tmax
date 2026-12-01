@@ -46,6 +46,7 @@ Options:
   --capture              Capture current frame as ANSI (colors preserved)
   --capture-html         Capture current frame as standalone HTML
   --size WIDTHxHEIGHT    Size of the capture (${captureSizeLimitsText()})
+  --tab-bar              With --capture or --capture-html: the tab bar on row 0 as the terminal client draws it
   --list-buffers         List all buffers
   --kill-buffer NAME     Kill specific buffer
   --insert TEXT          Insert text at cursor
@@ -139,12 +140,18 @@ Examples:
   // A flag nobody reads on a capture command line is refused, not ignored: a
   // mistyped --size would give the default 80x24 picture with no notice.
   if (captureAnsi || captureHtml) {
-    const read = new Set(['-s', '--socket', '--capture', '--capture-html', '--size', '--frame', '--json']);
+    const read = new Set(['-s', '--socket', '--capture', '--capture-html', '--size', '--frame', '--json', '--tab-bar']);
     const unknown = args.find((arg) => arg.startsWith('-') && arg !== '-' && !arg.startsWith('--size=') && !read.has(arg));
     if (unknown !== undefined) {
       console.error(`Error: unknown flag '${unknown}' on a capture command line. Use --help for usage.`);
       process.exit(1);
     }
+  }
+  // #411 piece 3: --tab-bar goes with a capture only, and is refused before any connection.
+  const tabBarFlag = args.includes('--tab-bar');
+  if (tabBarFlag && !captureAnsi && !captureHtml) {
+    console.error('Error: --tab-bar requires --capture or --capture-html');
+    process.exit(1);
   }
   let keyArg: string | undefined;
   let keysArg: string | undefined;
@@ -642,9 +649,11 @@ Examples:
     }
   } else if (captureAnsi || captureHtml) {
     const format = captureHtml ? 'html' : 'ansi';
-    // Without --size the request carries the format only: the daemon takes the
-    // size of the frame, or 80 by 24.
-    const result = await client.sendRequest('capture', captureSize ? { format, ...captureSize } : { format });
+    // The size of piece 1 and the tab bar of piece 3 go on the request only when they are asked
+    // for: without them the request carries the format only, and the daemon takes the size of
+    // the frame, or 80 by 24.
+    const params = { format, ...(captureSize ?? {}), ...(tabBarFlag ? { tabBar: true } : {}) };
+    const result = await client.sendRequest('capture', params);
     if (captureHtml) {
       process.stdout.write(result.html);
     } else {
