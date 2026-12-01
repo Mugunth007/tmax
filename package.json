@@ -29,7 +29,7 @@
     "bench": "bun run bench/bench.ts",
     "bench:all": "bun run bench/bench.ts all",
     "build": "bun run build:tmax && bun run build:tlisp && bun run build:tmax-use",
-    "build:tmax": "bun build bin/tmax-mcp-confirmation.ts --target=bun --outfile dist/tmax-mcp-confirmation.ts && bun build --compile ./src/main.ts --asset ./dist/tmax-mcp-confirmation.ts --asset ./src/tlisp/core --asset ./docs/tmax/tmax.texinfo --asset ./docs/tmax/tmax.info --asset ./docs/tmax/tlisp.info --asset ./docs/tmax/tlisp.texinfo --outfile dist/tmax",
+    "build:tmax": "bun build bin/tmax-mcp-confirmation.ts --target=bun --outfile dist/tmax-mcp-confirmation.ts && bun build --compile ./src/main.ts --asset ./dist/tmax-mcp-confirmation.ts --asset ./src/tlisp/core --asset ./docs/tmax/tmax.texinfo --asset ./docs/tmax/tmax.info --asset ./docs/tmax/tlisp.info --asset ./docs/tmax/tlisp.texinfo --define \"TMAX_COMMIT=\\\"$(git rev-parse --short HEAD 2>/dev/null || echo unknown)\\\"\" --outfile dist/tmax",
     "build:tlisp": "bun build --compile ./src/tlisp/cli.ts --outfile dist/tlisp",
     "build:tmax-use": "bun build --compile ./tmax-use/test/cli.ts --outfile dist/tmax-use",
     "test:trt": "bin/trt",
