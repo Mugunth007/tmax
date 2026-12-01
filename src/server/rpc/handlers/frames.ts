@@ -24,6 +24,7 @@ import { captureFrame } from "../../../render/capture-frame.ts";
 import { ansiLinesToHtmlDocument } from "../../../render/ansi-to-html.ts";
 import { RpcError } from "../router.ts";
 import { checkCaptureSize } from "../../../core/capture-size.ts";
+import { captureMeta } from "../../../render/capture-meta.ts";
 
 /** Pure reducer for client frame events (issue #23). Takes a frame's current
  *  state + the event + params + a `now` timestamp (injected for testability)
@@ -136,7 +137,8 @@ export function createFramesHandlers(ctx: ServerContext): {
     const lines = captureFrame(state, width, height);
 
     if (format === "html") {
-      return { html: ansiLinesToHtmlDocument(lines, width), width, height };
+      // SPEC-411 piece 2: the page says what it is (buffer, version, commit, size, time).
+      return { html: ansiLinesToHtmlDocument(lines, captureMeta(state, width, height)), width, height };
     }
     return { lines, width, height };
   };

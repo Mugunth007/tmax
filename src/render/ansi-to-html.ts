@@ -3,6 +3,8 @@
  * @description Converts ANSI escape sequences (24-bit, 256-color, attributes) to HTML.
  */
 
+import type { CaptureMeta } from "./capture-meta.ts";
+
 interface StyleState {
   fg: string | null;
   bg: string | null;
@@ -129,10 +131,28 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** The five things of a capture, each as `key: value` (SPEC-411, piece 2). The file is there only when the buffer has one. */
+const metaLines = (meta: CaptureMeta): string[] => {
+  const lines = [`buffer: ${meta.buffer}`];
+  if (meta.file !== undefined) lines.push(`file: ${meta.file}`);
+  lines.push(`version: ${meta.version}`);
+  lines.push(`commit: ${meta.commit}`);
+  lines.push(`width: ${meta.width}`);
+  lines.push(`height: ${meta.height}`);
+  lines.push(`time: ${meta.time}`);
+  return lines.map(escapeHtml);
+};
+
 /**
  * Convert an array of ANSI-encoded lines into a standalone HTML document.
+ *
+ * With a `meta` (SPEC-411, piece 2) the page says what it is: a comment before
+ * the page with one `key: value` a line, one visible line above the frame with
+ * the same values, and a title that names the buffer. The look of the page
+ * stays as it is: the header takes the font and the colour of the page, and
+ * the page loads nothing from outside. Without a `meta` the page is as it was.
  */
-export function ansiLinesToHtmlDocument(lines: string[], width?: number): string {
+export function ansiLinesToHtmlDocument(lines: string[], meta?: CaptureMeta): string {
   const htmlLines = lines.map(l => {
     const html = ansiToHtml(l);
     const stripped = l.replace(/\x1b\[[0-9;]*m/g, "").trim();
@@ -140,12 +160,18 @@ export function ansiLinesToHtmlDocument(lines: string[], width?: number): string
   });
   const body = htmlLines.join("\n");
 
+  // The comment before the page, and the one line above the frame: the same values.
+  const comment = meta ? `<!--\n${metaLines(meta).join("\n")}\n-->\n` : "";
+  const header = meta ? `  <header>${metaLines(meta).join("  ")}</header>\n` : "";
+  const title = meta ? escapeHtml(meta.buffer) : "tmax frame capture";
+  const headerStyle = meta ? "\n    header {\n      white-space: pre;\n    }" : "";
+
   return `<!DOCTYPE html>
-<html lang="en">
+${comment}<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>tmax frame capture</title>
+  <title>${title}</title>
   <style>
     body {
       background: #282c34;
@@ -159,11 +185,11 @@ export function ansiLinesToHtmlDocument(lines: string[], width?: number): string
     }
     div {
       white-space: pre;
-    }
+    }${headerStyle}
   </style>
 </head>
 <body>
-${body}
+${header}${body}
 </body>
 </html>`;
 }
