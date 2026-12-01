@@ -116,6 +116,11 @@ export interface CaptureParams extends FrameTarget {
   format?: "ansi" | "text" | "html";
   width?: number;
   height?: number;
+  /** #411 piece 3 (`--tab-bar`): the explicit ask for the screen of the frame — the tab bar on
+   *  row 0 as the terminal client draws it. That is what every capture renders (the frame's
+   *  state, the bar by the client's own function under its rule of more than one tab), so the
+   *  flag changes no row; it is carried so that the ask is on the wire. */
+  tabBar?: boolean;
 }
 
 // ── Workspace methods (fields optional — handlers resolve id/name/target) ─

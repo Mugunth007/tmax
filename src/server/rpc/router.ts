@@ -192,6 +192,7 @@ const captureGuard: ParamGuard = (p) => {
   }
   if ('width' in r && !isOptNumber(r.width)) throw new ParamError('width', 'number');
   if ('height' in r && !isOptNumber(r.height)) throw new ParamError('height', 'number');
+  if ('tabBar' in r && !isOptBoolean(r.tabBar)) throw new ParamError('tabBar', 'boolean');
 };
 const noParamsGuard: ParamGuard = (_p) => { /* methods that take no params */ };
 
