@@ -342,7 +342,8 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     await waitForFrame((r) => (r[0] ?? "").includes("beta"), "the bar on the screen", 10_000);
     const r = await run(CLI, ["-s", sockPath, "--capture-html", "--tab-bar"], privateEnv(sockPath, isoHome));
     expect(r.exitCode).toBe(0);
-    const firstDivision = r.stdout.match(/<div[^>]*>[\s\S]*?<\/div>/)?.[0] ?? "";
+    // The page carries one header line above the frame (SPEC-411 piece 2); the frame's divisions are the styled ones.
+    const firstDivision = r.stdout.match(/<div style="min-height:1\.2em">[\s\S]*?<\/div>/)?.[0] ?? "";
     // the page's own colours, read from its style
     const pageText = r.stdout.match(/color:\s*(#[0-9a-f]{6});/)?.[1];
     const pageBackground = r.stdout.match(/background:\s*(#[0-9a-f]{6});/)?.[1];
@@ -362,7 +363,8 @@ describe("#411 piece 3: the tab bar of a capture on a frame of the real terminal
     await waitForFrame((r) => (r[0] ?? "").includes("beta"), "the bar on the screen", 10_000);
     const r = await run(CLI, ["-s", sockPath, "--capture-html", "--tab-bar"], privateEnv(sockPath, isoHome));
     expect(r.exitCode).toBe(0);
-    const divisions = r.stdout.match(/<div[^>]*>[\s\S]*?<\/div>/g) ?? [];
+    // The frame's divisions: the header line of piece 2 above them is not one.
+    const divisions = r.stdout.match(/<div style="min-height:1\.2em">[\s\S]*?<\/div>/g) ?? [];
     expect(divisions).toHaveLength(ROWS);
     const last = divisions.at(-1)!;
     expect(last).toContain(`<span style="color:rgb(0,255,0);background:rgb(0,0,255);font-weight:bold">--NORMAL--</span>`);

@@ -177,8 +177,10 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     const a = tmax(["--capture-html", "--size", "160x50"]);
     const b = tmax(["--size", "160x50", "--capture-html"]);
     expect(divisions(b.stdout)).toBe(50);
-    // The two pages differ in nothing but the time-sensitive nothing: they are equal.
-    expect(b.stdout).toBe(a.stdout);
+    // The two pages are equal, except for the time of the capture, which the
+    // page carries since piece 2 and which may differ by a second.
+    const withoutTime = (html: string): string => html.replace(/time: \d{4}-\d\d-\d\dT[0-9:]+Z/g, "time: T");
+    expect(withoutTime(b.stdout)).toBe(withoutTime(a.stdout));
   });
 
   // ── P1-3 ────────────────────────────────────────────────────────────────

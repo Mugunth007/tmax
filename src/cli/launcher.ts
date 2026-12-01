@@ -368,12 +368,13 @@ export async function runLauncher(argv: string[]): Promise<LauncherRoute> {
   // --capture / --capture-html.
   // Not reached today: the diagnostic passthrough at the top of runLauncher
   // hands every command line with --capture / --capture-html to the client,
-  // --size included. Kept in step with it, so the day the flags leave
-  // DIAGNOSTIC_FLAGS the size travels too.
+  // --size and --tab-bar included. Kept in step with it, so the day the
+  // flags leave DIAGNOSTIC_FLAGS the size and the tab bar travel too.
   if (p.capture) {
     await ensureDaemon(p);
     const sizeArgs = p.size === undefined ? [] : ['--size', p.size];
-    await runTmaxClient(['-s', SOCKET, p.capture === 'html' ? '--capture-html' : '--capture', ...sizeArgs]);
+    const tabBarArgs = p.tabBar ? ['--tab-bar'] : [];
+    await runTmaxClient(['-s', SOCKET, p.capture === 'html' ? '--capture-html' : '--capture', ...sizeArgs, ...tabBarArgs]);
     process.exit(0);
   }
 
