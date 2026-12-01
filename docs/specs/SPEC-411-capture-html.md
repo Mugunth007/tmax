@@ -132,7 +132,7 @@ Measured on a private editor of `e3a2db6f` (`GRADE/411/evidence/p3-measure-bar.l
 - **P3-4.** One function draws the bar. The capture with the flag calls it; no second drawing exists.
 - **P3-5.** `--tab-bar` without `--capture` or `--capture-html` is refused as in P1-4, and nothing is started.
 - **P3-6.** The usage text of `tmax` and of `tmaxclient` names the flag.
-- **P3-7.** In the page, the active tab of the bar is drawn in inverse video and an inactive tab dimmed, as the terminal draws that row. The style of the page is as it was.
+- **P3-7.** In the page, the active tab of the bar is drawn in inverse video and an inactive tab dimmed, as the terminal draws that row. Every code of a list is read: the status row keeps its colours and its background, and the line numbers their dim grey. Today the page reads a code only when it comes alone, so the status row of every page has no blue background and its mode name no green (`src/render/ansi-to-html.ts:82-113`). The style of the page is as it was.
 
 ## 7. The flags, as they are proposed
 
