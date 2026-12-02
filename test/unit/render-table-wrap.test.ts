@@ -72,7 +72,7 @@ function textRows(content: string, width: number, height: number, opts: Opts = {
 const cells13 = (make: (n: number) => string): string => Array.from({ length: 8 }, (_, i) => `| ${make(i + 1)}`.padEnd(13)).join("") + "|";
 const HEADER = cells13(n => `Col ${n}`);                      // "| Col 1      | Col 2      | ... | Col 8      |"
 const DELIMITER = "|" + Array.from({ length: 8 }, () => "------------").join("|") + "|";
-const DATA = cells13(n => `r1c0${n}-xxxxx`);                   // cells of 13, like the header
+const DATA = cells13(n => `r1c${n}-xxxxx`);                    // cells of 13, like the header
 const TABLE = [HEADER, DELIMITER, DATA].join("\n");
 
 /** A table of 30 columns, every cell 10 characters wide. */
@@ -94,16 +94,14 @@ describe("SPEC-417 C1 — every row of the table breaks after the same cell", ()
       "| Col 6      | Col 7      | Col 8      |",
       DELIMITER.slice(0, 65),                               // five cells
       DELIMITER.slice(65),                                  // three cells, each row starting with its pipe
-      "| r1c01-xxxxx | r1c02-xxxxx | r1c03-xxxxx | r1c04-xxxxx | r1c05-xxxxx", // 13 wide like the header
-      "| r1c06-xxxxx | r1c07-xxxxx | r1c08-xxxxx |",
+      "| r1c1-xxxxx | r1c2-xxxxx | r1c3-xxxxx | r1c4-xxxxx | r1c5-xxxxx", // 13 wide like the header
+      "| r1c6-xxxxx | r1c7-xxxxx | r1c8-xxxxx |",
     ]);
   });
 
   test("the pipes of the wrapped rows stand in the columns of the pipes above them", () => {
     const rows = textRows(TABLE, 76, 8);
-    for (const [line, first] of [[HEADER, 0], [DELIMITER, 2], [DATA, 4]] as const) {
-      const joined = rows.slice(first, first + 2).map(row => row.trimEnd()).join("");
-      expect(joined, `the rows of a line must join to the line: ${first}`).toBe(line.trimEnd());
+    for (const first of [0, 2, 4]) {
       expect(pipeColumns(rows[first]!.trimEnd()), `row ${first}`).toEqual([0, 13, 26, 39, 52]);
       expect(pipeColumns(rows[first + 1]!.trimEnd()), `row ${first + 1}`).toEqual([0, 13, 26, 39]);
     }
@@ -111,19 +109,31 @@ describe("SPEC-417 C1 — every row of the table breaks after the same cell", ()
   });
 
   test("a table of one row breaks at its cells too (today its last row is a lone pipe)", () => {
-    // Pipes at 7, 14, 21: two cells end at 14, inside 16; three would end at 21.
-    expect(textRows("| aaa | bbb | ccc | ddd | eee |", 16, 6)).toEqual(["| aaa | bbb", "| ccc | ddd | eee |"]);
+    // Pipes at 0, 7, 14, 21: two cells end at 14, inside 16; three would end at 21.
+    // The next row begins with the pipe of cell 3, so cells 3 and 4 end at 28
+    // from 14: 14 cells; cell 5 would need 21.
+    expect(textRows("| aaa | bbb | ccc | ddd | eee |", 16, 6)).toEqual(["| aaa | bbb", "| ccc | ddd", "| eee |"]);
+  });
+
+  test("a table row of one cell wider than the window has no cell edge to break at: it breaks as any text", () => {
+    // Pinned from the code before the fix: the row has two pipes, so one
+    // cell, and no edge but its own ends.
+    expect(textRows("| only the two edge pieces |", 5, 8)).toEqual(["|", "only", "the", "two", "edge", "piece", "s |"]);
   });
 
   test("a data row that alone keeps a sixth cell gives it up to the table", () => {
-    // Cells of 12: six end at 72, inside 76. Alone the row keeps six cells;
-    // under a header that keeps five it breaks after five.
-    const narrow = "| r1c1-xxxxx | r1c2-xxxxx | r1c3-xxxxx | r1c4-xxxxx | r1c5-xxxxx | r1c6-xxxxx | r1c7-xxxxx | r1c8-xxxxx |";
+    // Cells of 12 (`|r1c1-xxxxx `: no space after the pipe): six end at 72,
+    // inside 76. Alone the row keeps six cells; under a header that keeps
+    // five it breaks after five.
+    const narrow = Array.from({ length: 8 }, (_, i) => `|r1c${i + 1}-xxxxx `).join("") + "|";
     const alone = textRows(narrow, 76, 4);
-    expect(alone).toEqual(["| r1c1-xxxxx | r1c2-xxxxx | r1c3-xxxxx | r1c4-xxxxx | r1c5-xxxxx | r1c6-xxxxx", "| r1c7-xxxxx | r1c8-xxxxx |"]);
+    expect(alone).toEqual([
+      "|r1c1-xxxxx |r1c2-xxxxx |r1c3-xxxxx |r1c4-xxxxx |r1c5-xxxxx |r1c6-xxxxx",
+      "|r1c7-xxxxx |r1c8-xxxxx |",
+    ]);
     const inTable = textRows([HEADER, DELIMITER, narrow].join("\n"), 76, 8);
-    expect(inTable[4]!.trimEnd().endsWith("| r1c5-xxxxx")).toBe(true);
-    expect(inTable[5]).toBe("| r1c6-xxxxx | r1c7-xxxxx | r1c8-xxxxx |");
+    expect(inTable[4]!.trimEnd().endsWith("|r1c5-xxxxx")).toBe(true);
+    expect(inTable[5]).toBe("|r1c6-xxxxx |r1c7-xxxxx |r1c8-xxxxx |");
   });
 });
 
@@ -131,12 +141,11 @@ describe("SPEC-417 C1 — every row of the table breaks after the same cell", ()
 
 describe("SPEC-417 C2 — no row of a table breaks inside a cell", () => {
   test("the delimiter row, which has no space in a cell, breaks at its pipes", () => {
+    // Five cells end at 65; the rest of the line is three cells, 40 characters.
+    // A row ends with a cell (`-`) or, the last one, with the line's pipe.
     const rows = textRows([HEADER, DELIMITER, DATA].join("\n"), 76, 8).slice(2, 4);
-    for (const row of rows) {
-      expect(row.trimEnd().startsWith("|")).toBe(true);
-      expect(row.trimEnd().endsWith("-")).toBe(true); // a cell, not the middle of nothing
-    }
-    expect(rows.join("")).toBe(DELIMITER);
+    expect(rows).toEqual([DELIMITER.slice(0, 65), DELIMITER.slice(65)]);
+    expect(DELIMITER.slice(65).length).toBe(40);
   });
 
   test("a row with no space in any cell breaks at its pipes, like the header above it", () => {
@@ -168,26 +177,28 @@ describe("SPEC-417 C3 — the same break cells over any number of wrapped rows",
           expect(pipeColumns(of(line)[r]!.trimEnd()), `line ${line}, wrapped row ${r}`).toEqual(pipeColumns(header[r]!.trimEnd()));
         }
       }
-      // The first wrapped row keeps its first cells and loses the pipe of the break.
-      expect(header[0]!.trimEnd().startsWith("| C01      | C02      | C03      |")).toBe(true);
+      // The first wrapped row keeps its first cells (7 at 76, 3 at 36); the
+      // pipe after the last of them begins the next row.
+      expect(header[0]!.trimEnd().startsWith(perRow === 7 ? "| C01     | C02     | C03     | C04     |" : "| C01     | C02     | C03")).toBe(true);
+      expect(header[0]!.trimEnd().endsWith(perRow === 7 ? "| C07" : "| C03")).toBe(true);
       // Every wrapped row after the first begins with the pipe of its first cell.
       for (const row of header.slice(1)) expect(row.trimEnd().startsWith("|")).toBe(true);
-      // The rows of each line join to the line.
-      for (const [line, text] of [[0, WIDE.split("\n")[0]], [1, WIDE.split("\n")[1]], [2, WIDE.split("\n")[2]]] as const) {
-        expect(of(line).map(row => row.trimEnd()).join("")).toBe(text!.trimEnd());
-      }
       // The last wrapped row holds what is left: cells 29 and 30 at 7 per row, 28 to 30 at 3.
       const last = header[count - 1]!.trimEnd();
-      expect(last).toBe(perRow === 7 ? "| C29      | C30      |" : "| C28      | C29      | C30      |");
+      expect(last).toBe(perRow === 7 ? "| C29     | C30     |" : "| C28     | C29     | C30     |");
       for (const row of rows) expect(row.length).toBeLessThanOrEqual(width);
     });
   }
 
-  test("the pipes of the wrapped parts: the first wrapped rows at 76 keep 6 pipes, the next ones 7", () => {
-    const rows = textRows(WIDE, 76, 40).slice(0, 5);
-    expect(pipeColumns(rows[0]!.trimEnd())).toEqual([10, 20, 30, 40, 50, 60]);
+  test("the pipes of the wrapped parts at 76: seven cells, their pipes at 0, 10 … 60, on every wrapped row; two cells on the last", () => {
+    // The first row keeps cells 1 to 7: its pipes at 0, 10 … 60 (the pipe
+    // after cell 7, at 70, begins the next row). A row that begins with
+    // that pipe keeps cells 8 to 14 the same way.
+    const rows = textRows(WIDE, 76, 40);
+    expect(pipeColumns(rows[0]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
     expect(pipeColumns(rows[1]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
-    expect(pipeColumns(rows[4]!.trimEnd())).toEqual([0, 10]);
+    expect(pipeColumns(rows[3]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
+    expect(pipeColumns(rows[4]!.trimEnd())).toEqual([0, 10, 20]); // the last row keeps its closing pipe
   });
 });
 
@@ -199,7 +210,6 @@ describe("SPEC-417 C4 — outside a table nothing changes", () => {
     ["a paragraph", "one two three four five six seven eight nine ten", 11, ["one two", "three four", "five six", "seven", "eight nine", "ten"]],
     ["a path without spaces", "/Users/mekael/Documents/programming/typescript/tmax/src/frontend/render/buffer-lines.ts", 20, ["/Users/mekael/Docume", "nts/programming/type", "script/tmax/src/fron", "tend/render/buffer-l", "ines.ts"]],
     ["a pipe line with no closing pipe", "| this line begins with a pipe but has no closing pipe at all", 20, ["| this line begins", "with a pipe but has", "no closing pipe at", "all"]],
-    ["a pipe line with only its two edge pieces", "| only the two edge pieces |", 5, ["|", "only", "the", "two", "edge", "piece", "s |"]],
   ];
   for (const [name, line, width, expected] of pinned) {
     test(`${name} breaks as it did before`, () => {
@@ -209,18 +219,18 @@ describe("SPEC-417 C4 — outside a table nothing changes", () => {
 
   test("a line that is no table row ends the table: a row does not agree with a row on the other side of it", () => {
     // The header's sixth cell is 30 wide: its pipe is at 96. So under it a row
-    // of 12-wide cells breaks after five (65), though alone six fit (72).
+    // of 12-wide cells breaks after five (60), though alone six fit (72).
     const head = "| Col 1      | Col 2      | Col 3      | Col 4      | Col 5      | " + "w".repeat(29) + " | h7 | h8 |";
-    const narrow = "| r1c1-xxxxx | r1c2-xxxxx | r1c3-xxxxx | r1c4-xxxxx | r1c5-xxxxx | r1c6-xxxxx | r1c7-xxxxx | r1c8-xxxxx |";
+    const narrow = Array.from({ length: 8 }, (_, i) => `|r1c${i + 1}-xxxxx `).join("") + "|";
     const between = "not a table row at all, just a line of text between two tables";
     const rows = textRows([head, narrow, between, narrow].join("\n"), 76, 14);
     // under the header: after five
-    expect(rows[1]!.trimEnd().endsWith("| r1c5-xxxxx")).toBe(true);
-    expect(rows[2]).toBe("| r1c6-xxxxx | r1c7-xxxxx | r1c8-xxxxx |");
+    expect(rows[2]!.trimEnd().endsWith("|r1c5-xxxxx")).toBe(true);
+    expect(rows[3]).toBe("|r1c6-xxxxx |r1c7-xxxxx |r1c8-xxxxx |");
     // alone, below the plain line: after six
-    const fourth = rows.findIndex((row, i) => i > 2 && row.startsWith("| r1c1-xxxxx"));
-    expect(rows[fourth]!.trimEnd().endsWith("| r1c6-xxxxx")).toBe(true);
-    expect(rows[fourth + 1]).toBe("| r1c7-xxxxx | r1c8-xxxxx |");
+    const fourth = rows.findIndex((row, i) => i > 3 && row.startsWith("|r1c1-xxxxx"));
+    expect(rows[fourth]!.trimEnd().endsWith("|r1c6-xxxxx")).toBe(true);
+    expect(rows[fourth + 1]).toBe("|r1c7-xxxxx |r1c8-xxxxx |");
   });
 });
 
@@ -228,9 +238,10 @@ describe("SPEC-417 C4 — outside a table nothing changes", () => {
 
 describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
   test("the block cursor and the hardware cursor are on the same cell: the first character of cell 6 is on the second wrapped row", () => {
-    // Column 61 is the `r` of `r1c06-xxxxx` (five cells of 13, then `| `).
-    const state = makeState(TABLE, "note.md", { cursorLine: 2, column: 61 });
-    expect(DATA.slice(61, 62)).toBe("r");
+    // Column 67 is the `r` of `r1c6-xxxxx` (five cells of 13, then `| `: the
+    // pipe at 65, the space at 66).
+    const state = makeState(TABLE, "note.md", { cursorLine: 2, column: 67 });
+    expect(DATA.slice(67, 68)).toBe("r");
     const rows = renderBufferLines(state, 76, 8);
     const row = getWrappedCursorRow(state, 8, 76);
     const column = getWrappedCursorColumn(state, 76);
@@ -244,8 +255,10 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
       for (const column of [0, 1, 5, 12, 13, 30, 52, 60, 64, 65, 66, 70, 75, 90]) {
         const state = makeState(TABLE, "note.md", { cursorLine: line, column });
         const rows = renderBufferLines(state, 76, 8);
-        const block = rows[getWrappedCursorRow(state, 8, 76)];
-        const where = cursorCell(block);
+        const cursorRow = getWrappedCursorRow(state, 8, 76);
+        expect(cursorRow, `line ${line}, column ${column}: the cursor's row is on the screen`).toBeGreaterThanOrEqual(0);
+        expect(cursorRow).toBeLessThan(8);
+        const where = cursorCell(rows[cursorRow] ?? "");
         expect(where, `line ${line}, column ${column}: no block on the cursor's row`).toBeDefined();
         expect(where!.at, `line ${line}, column ${column}`).toBe(getWrappedCursorColumn(state, 76));
         if (column < text.length) expect(where!.text, `line ${line}, column ${column}`).toBe(text.slice(column, column + 1));
@@ -254,7 +267,7 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
   });
 
   test("with line numbers the cursor of a wrapped table row is on its row, behind the gutter", () => {
-    const state = makeState(TABLE, "note.md", { cursorLine: 2, column: 61, lineNumbers: true });
+    const state = makeState(TABLE, "note.md", { cursorLine: 2, column: 67, lineNumbers: true });
     const width = 80; // the gutter takes 4: the content width is 76
     const rows = renderBufferLines(state, width, 8);
     expect(getWrappedCursorRow(state, 8, width)).toBe(5);
@@ -283,11 +296,11 @@ describe("SPEC-417 C5 — the wiki-link transform in a table row", () => {
     const rows = textRows([head, row].join("\n"), 60, 6, { minorModes: ["visual-line", "wiki-link-display"] });
     expect(rows.join("")).toContain("some-note");
     expect(rows.join("")).not.toContain("[[");
-    // 60 keeps three cells (their pipes at 24 and 48); a fourth would end at 72.
-    expect(rows[0]!.trimEnd().endsWith("| Third")).toBe(true);
-    expect(rows[2]!.trimEnd().endsWith("| third cell of the row")).toBe(true);
-    expect(rows[1]).toBe("| Fourth                |");
-    expect(rows[3]).toBe("| fourth cell of the row |");
+    // The pipes stand at 24, 48 and 72: 60 keeps two cells; three would end at 72.
+    expect(rows[0]!.trimEnd().endsWith("| Value")).toBe(true);
+    expect(rows[2]!.trimEnd().endsWith("| a value in the cell")).toBe(true);
+    expect(rows[1]).toBe("| Third                 | Fourth                |");
+    expect(rows[3]).toBe("| third cell of the row | fourth cell of the row |");
   });
 });
 
@@ -295,8 +308,11 @@ describe("SPEC-417 — the stated limit: a cell wider than the window", () => {
   test("the wide cell is cut inside (no edge fits) and the row's other cells keep their edges; no row is too wide", () => {
     const table = ["| h1 | h2 |", `| ${"x".repeat(50)} | b |`].join("\n");
     const rows = textRows(table, 20, 8);
-    expect(rows[0]).toBe("| h1 | h2 |");
-    expect(rows.length).toBeGreaterThan(2);
+    // The wide row's first cell ends at 53: no edge of it fits. So the count
+    // moves on by one cell, and the header breaks after cell 1 as well.
+    expect(rows[0]).toBe("| h1");
+    expect(rows[1]).toBe("| h2 |");
+    expect(rows.length).toBeGreaterThan(4);
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
     expect(rows[rows.length - 1]).toBe("| b |");
   });

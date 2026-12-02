@@ -135,7 +135,7 @@ export function makeRowsOfDisplay(
   getRawLine: (ln: number) => string,
   cw: number,
   foldRanges?: Map<number, number>,
-  transform?: (text: string) => { changed: boolean; text: string },
+  transform?: (text: string) => { changed: boolean; text: string; mapCol: (column: number) => number },
 ): (ln: number) => number {
   const hidden = new Set<number>();
   const starts = new Set<number>();
@@ -145,12 +145,15 @@ export function makeRowsOfDisplay(
       for (let ln = foldStart + 1; ln <= foldEnd; ln++) hidden.add(ln);
     }
   }
+  // SPEC-417: a table row breaks where its table breaks, as the renderer
+  // breaks it (one context for this walk).
+  const tableBreaks = makeTableWrap(getRawLine, cw);
   return (ln: number) => {
     if (hidden.has(ln)) return 0;
     if (starts.has(ln)) return 1; // the renderer emits ONE "... [N lines]" row
     const rawLine = getRawLine(ln) ?? "";
     const disp = transform && transform(rawLine);
-    return wrapLine(disp && disp.changed ? disp.text : rawLine, cw).length;
+    return wrapDisplayLine(rawLine, disp, cw, tableBreaks(ln)).length;
   };
 }
 
@@ -165,7 +168,10 @@ export function advanceWrappedTop(
   rowsOfOverride?: (ln: number) => number,
 ): number {
   if (cursorLine <= top) return top;
-  const rowsOf = rowsOfOverride ?? ((ln: number) => Math.max(1, wrapLine(getRawLine(ln), cw).length));
+  // SPEC-417: with no override, the same wrap as the renderer's (a table row
+  // breaks where its table breaks).
+  const tableBreaks = rowsOfOverride ? undefined : makeTableWrap(getRawLine, cw);
+  const rowsOf = rowsOfOverride ?? ((ln: number) => Math.max(1, wrapLine(getRawLine(ln) ?? "", cw, tableBreaks!(ln)).length));
   let span = 0;
   for (let ln = top; ln <= cursorLine && ln < totalLines; ln++) span += rowsOf(ln);
   while (span > visibleLines && top < cursorLine) {
@@ -269,13 +275,9 @@ function blockCellOf(text: string, cursorCell: number): number {
 function displayLineForWrap(
   state: EditorState,
   rawLine: string,
-  column: number,
-): [string, number] {
-  if (wikiDisplayActive(state)) {
-    const t = transformWikiLine(rawLine, undefined);
-    if (t.changed) return [t.text, t.mapCol(column)];
-  }
-  return [rawLine, column];
+): { changed: boolean; text: string; mapCol: (column: number) => number } | undefined {
+  if (wikiDisplayActive(state)) return transformWikiLine(rawLine, undefined);
+  return undefined;
 }
 
 /**
@@ -321,9 +323,11 @@ export function getWrappedCursorRow(
   const top = getWrappedViewportTop(state, bufferHeight, width);
   let row = 0;
   for (let ln = top; ln < state.cursorPosition.line && ln < totalLines; ln++) row += rowsOf(ln);
-  const [dispLine, dispCol] = displayLineForWrap(
-    state, getLine(state, state.cursorPosition.line) ?? "", state.cursorPosition.column);
-  const segs = wrapLine(dispLine, cw);
+  const rawLine = getLine(state, state.cursorPosition.line) ?? "";
+  const disp = displayLineForWrap(state, rawLine);
+  const dispLine = disp && disp.changed ? disp.text : rawLine;
+  const dispCol = disp && disp.changed ? disp.mapCol(state.cursorPosition.column) : state.cursorPosition.column;
+  const segs = wrapDisplayLine(rawLine, disp, cw, makeTableWrap((ln: number) => getLine(state, ln), cw)(state.cursorPosition.line));
   row += wrappedSegOf(segs, dispLine, dispCol)[0];
   return Math.max(0, Math.min(bufferHeight - 1, row));
 }
@@ -335,9 +339,11 @@ export function getWrappedCursorColumn(state: EditorState, width: number): numbe
   const gutterCfg = gutterConfigFromState(state.activeMinorModes, state.config);
   const gw = gutterDisplayWidth(totalLines, gutterCfg);
   const cw = Math.max(1, width - gw);
-  const [dispLine, dispCol] = displayLineForWrap(
-    state, getLine(state, state.cursorPosition.line) ?? "", state.cursorPosition.column);
-  const segs = wrapLine(dispLine, cw);
+  const rawLine = getLine(state, state.cursorPosition.line) ?? "";
+  const disp = displayLineForWrap(state, rawLine);
+  const dispLine = disp && disp.changed ? disp.text : rawLine;
+  const dispCol = disp && disp.changed ? disp.mapCol(state.cursorPosition.column) : state.cursorPosition.column;
+  const segs = wrapDisplayLine(rawLine, disp, cw, makeTableWrap((ln: number) => getLine(state, ln), cw)(state.cursorPosition.line));
   // The ABSOLUTE screen column: gutter + the within-segment VISUAL offset
   // (the rendered frame prefixes every row with the gutter; codex r3 c1).
   // #379: the cell the block is painted on in that row — on a row that is
@@ -818,8 +824,158 @@ function renderSingleWindow(
   return lines;
 }
 
-function wrapLine(rawLine: string, width: number): string[] {
+/**
+ * SPEC-417: is LINE a row of a pipe table? The test of
+ * `markdown-table-row-p` (src/tlisp/core/commands/markdown/tables.tlisp):
+ * the trimmed text is longer than two characters, begins with `|`, ends
+ * with `|`, and splits on `|` into more than its two edge pieces (so a row
+ * of ONE cell is a table row: three pieces). It is textual: it does not
+ * know the major mode, and an escaped `\|` counts as a pipe, as it does
+ * there.
+ */
+function isPipeTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length <= 2 || trimmed[0] !== "|" || trimmed[trimmed.length - 1] !== "|") return false;
+  return pipeIndexes(trimmed).length > 1; // pieces = pipes + 1 > 2
+}
+
+/** The string indexes of the pipes of LINE, in order. */
+function pipeIndexes(line: string): number[] {
+  const pipes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "|") pipes.push(i);
+  }
+  return pipes;
+}
+
+/**
+ * SPEC-417: where each row of ONE table breaks at content width CW.
+ *
+ * LINES are the rows of the table, PIPES the index of every pipe of each
+ * row (a row with N cells has N + 1 pipes; cell k lies between its pipes
+ * k-1 and k). The rows break after the same cells k1 < k2 < …: k1 is the
+ * largest count for which every row that has k1 cells shows its cells 1 to
+ * k1 within the width; then k2 is chosen the same way from cell k1 + 1, for
+ * every row that has a cell k1 + 1; and so on until no row has a cell left.
+ * A row breaks BEFORE the pipe after cell ki, and only when a cell ki + 1
+ * follows: the rows concatenate to the line, and the next row begins with
+ * its first pipe.
+ *
+ * The one case where no cell edge fits: a cell wider than the content
+ * width. Then the count moves on by one cell all the same, and the row of
+ * that cell is cut inside it, by `wrapLine` (the spec, section 6).
+ */
+function tableWrapBreaks(lines: readonly string[], pipes: readonly (readonly number[])[], cw: number): number[][] {
+  const breaks = lines.map((): number[] => []);
+  const cellsOf = (row: number): number => pipes[row]!.length - 1;
+  let maxCells = 0;
+  for (const row of pipes) maxCells = Math.max(maxCells, row.length - 1);
+
+  // Does every row that has a cell TO fit, on this wrapped row, from its
+  // first cell POS to the pipe after cell TO?
+  const allFit = (pos: number, to: number): boolean => {
+    for (let row = 0; row < pipes.length; row++) {
+      if (cellsOf(row) < to) continue;
+      const start = pos === 1 ? 0 : pipes[row]![pos - 1]!;
+      if (stringWidth(lines[row]!.slice(start, pipes[row]![to]!)) > cw) return false;
+    }
+    return true;
+  };
+
+  let pos = 1;
+  while (pos <= maxCells) {
+    let last = pos;
+    while (last + 1 <= maxCells && allFit(pos, last + 1)) last++;
+    for (let row = 0; row < pipes.length; row++) {
+      if (cellsOf(row) > last) breaks[row]!.push(pipes[row]![last]!);
+    }
+    pos = last + 1;
+  }
+  return breaks;
+}
+
+/**
+ * SPEC-417: one answer to "where does line LN break?" for every caller of
+ * `wrapLine`. The line is no table row: undefined. It is one: the breaks of
+ * its table (the contiguous rows that are table rows), computed once per
+ * table and kept for every line of it. The context lives as long as the
+ * walk that made it (a render, a top advance, a cursor helper): the next
+ * walk sees the buffer as it is then.
+ */
+function makeTableWrap(getLine: (ln: number) => string, cw: number): (ln: number) => number[] | undefined {
+  const cache = new Map<number, number[] | undefined>();
+  const pipesOf = (ln: number): number[] | undefined => {
+    const line = getLine(ln) ?? "";
+    return isPipeTableRow(line) ? pipeIndexes(line) : undefined;
+  };
+  return (ln: number): number[] | undefined => {
+    if (cache.has(ln)) return cache.get(ln);
+    let start = ln;
+    while (pipesOf(start - 1) !== undefined) start--;
+    const lines: string[] = [];
+    const pipes: number[][] = [];
+    for (let at = start; ; at++) {
+      const pipesHere = pipesOf(at);
+      if (pipesHere === undefined) break;
+      lines.push(getLine(at) ?? "");
+      pipes.push(pipesHere);
+    }
+    const breaks = tableWrapBreaks(lines, pipes, cw);
+    for (let i = 0; i < breaks.length; i++) cache.set(start + i, breaks[i]);
+    return cache.get(ln);
+  };
+}
+
+/** One piece of a table row between two breaks: one row when it fits the
+ *  content width (the rule chose it so); else cut as `wrapLine` cuts (a
+ *  cell wider than the content width, or a tail the rule did not measure). */
+function pieceRows(piece: string, width: number): string[] {
+  return stringWidth(piece) <= width ? [piece] : wrapLine(piece, width);
+}
+
+/**
+ * `wrapLine` over the DISPLAY line: the text of the wiki-link transform when
+ * it changed the line, with the table's breaks mapped onto it as the cursor
+ * column is (a pipe is never inside a link, so the mapped break is the same
+ * pipe); else the raw line with its breaks.
+ */
+function wrapDisplayLine(
+  rawLine: string,
+  display: { changed: boolean; text: string; mapCol: (column: number) => number } | undefined,
+  cw: number,
+  breaks: readonly number[] | undefined,
+): string[] {
+  if (display && display.changed) return wrapLine(display.text, cw, breaks?.map(at => display.mapCol(at)));
+  return wrapLine(rawLine, cw, breaks);
+}
+
+/**
+ * Wrap RAWLINE into rows of at most WIDTH cells.
+ *
+ * With BREAKS (SPEC-417), the string indexes at which a table row breaks,
+ * the line is cut there, in order: the rule of the table has chosen them so
+ * that every row of the table shows the same cells on each of its wrapped
+ * rows. A row that would fit the width whole is cut too (the header of a
+ * table breaks after the same cell as its widest row). A piece wider than
+ * WIDTH is cut as any text is, below.
+ *
+ * Without BREAKS, as it always was: at the last space before the edge when
+ * the cut falls inside a word, else hard at the edge; a character unit
+ * takes its own row when it fits none.
+ */
+function wrapLine(rawLine: string, width: number, breaks?: readonly number[]): string[] {
   if (width <= 0) return [""];
+  if (breaks && breaks.length > 0) {
+    const rows: string[] = [];
+    let from = 0;
+    for (const at of breaks) {
+      if (!(at > from) || at > rawLine.length) continue;
+      rows.push(...pieceRows(rawLine.slice(from, at), width));
+      from = at;
+    }
+    if (from < rawLine.length) rows.push(...pieceRows(rawLine.slice(from), width));
+    return rows.length > 0 ? rows : [""];
+  }
   if (stringWidth(rawLine) <= width) return [rawLine];
   const rows: string[] = [];
   let remaining = rawLine;
@@ -910,6 +1066,9 @@ function renderSingleWindowWrapped(
       )
     : viewportTop;
 
+  // SPEC-417: the breaks of every table on the screen, one context for
+  // this render.
+  const tableBreaks = makeTableWrap((ln: number) => getLineForBuffer(buffer, ln), cw);
   let logicalLine = top;
   while (screenRow < visibleLines && logicalLine < totalLines) {
     if (hiddenLines.has(logicalLine)) { logicalLine++; continue; }
@@ -941,16 +1100,16 @@ function renderSingleWindowWrapped(
     let displayLine = rawLine;
     let displaySpans: HighlightSpan[] | undefined = highlightSpans?.[logicalLine];
     let displayCursorCol = cursorColumn;
-    if (wikiDisplay) {
-      const t = transformWikiLine(rawLine, highlightSpans?.[logicalLine]);
-      if (t.changed) {
-        displayLine = t.text;
-        displaySpans = displaySpans ? t.spans : undefined;
-        displayCursorCol = t.mapCol(cursorColumn);
-      }
+    const display = wikiDisplay ? transformWikiLine(rawLine, highlightSpans?.[logicalLine]) : undefined;
+    if (display?.changed) {
+      displayLine = display.text;
+      displaySpans = displaySpans ? display.spans : undefined;
+      displayCursorCol = display.mapCol(cursorColumn);
     }
 
-    const wrappedRows = wrapLine(displayLine, cw);
+    // SPEC-417: a table row breaks where its table breaks — the same breaks
+    // the row count of the top advance and the cursor helpers count by.
+    const wrappedRows = wrapDisplayLine(rawLine, display, cw, tableBreaks(logicalLine));
     // SPEC-416: where each row starts in the display line, in string
     // indexes — the rows concatenate to the line exactly.
     const rowOffsets: number[] = [];
