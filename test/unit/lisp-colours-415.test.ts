@@ -998,7 +998,7 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
     expect(tokens.map(t => t.startCol)).toEqual([...tokens].sort((a, b) => a.startCol - b.startCol).map(t => t.startCol));
   });
 
-  test("a head after a block comment on the next line: closed on that line, or spanning lines", () => {
+  test("a head after a block comment, on the line of its parenthesis or on the next line: closed on that line, or spanning lines", () => {
     expect(typesOf(["(#| note |# foo)"])).toEqual([["punctuation:(", "comment:#| note |#", "function:foo", "punctuation:)"]]);
     expect(typesOf(["(", "#| note |# foo)"])).toEqual([["punctuation:("], ["comment:#| note |#", "function:foo", "punctuation:)"]]);
     expect(typesOf(["(", "#| note", "|# foo)"])).toEqual([["punctuation:("], ["comment:#| note"], ["comment:|#", "function:foo", "punctuation:)"]]);
@@ -1027,6 +1027,9 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
     expect(typesOf(["(defvar", "+1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["number:1", "punctuation:)"]]);
     expect(typesOf(["(", "-1)", "(foo)"])).toEqual([["punctuation:("], ["number:1", "punctuation:)"], ["punctuation:(", "function:foo", "punctuation:)"]]);
     expect(typesOf(["(defvar x", "1)", "(foo)"])).toEqual([["punctuation:(", "keyword:defvar", "variable:x"], ["number:1", "punctuation:)"], ["punctuation:(", "function:foo", "punctuation:)"]]);
+    // a quote: the quoted word after it is not taken for the name either
+    expect(typesOf(["(defvar 'foo later 1)"])).toEqual([["punctuation:(", "keyword:defvar", "number:1", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "'name later 1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["number:1", "punctuation:)"]]);
   });
 
   test("a name after comments: a line comment, a blank line, a closed block comment on its line, a block comment spanning lines", () => {
@@ -1044,16 +1047,22 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
     expect(typesOf(["(defvar", "#| note", "still", "|# name 1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["comment:#| note"], ["comment:still"], ["comment:|#", "variable:name", "number:1", "punctuation:)"]]);
   });
 
-  test("in none of these rows do two tokens of a line overlap, nor does a token stand inside a comment", () => {
+  test("in none of these rows do two tokens of a line overlap, nor does a token stand inside a comment; the tokens come in the order of their columns and every comment is one whole token", () => {
     const rows = [
       ["(defun #| note |# name (x) x)"], ["(defun", "#| note |# name (x) x)"], ["(defun", "#| note", "|# name (x) x)"], ["(defun", "; note", "name ; note", "(x) x)"],
       ["(#| note |# foo)"], ["(", "#| note |# foo)"], ["(", "#| note", "|# foo)"], ["(", "foo", "; note", ")"], ["(foo ; note", ")"], ["(defvar", "name", "1)"],
     ];
     for (const lines of rows) {
       for (const tokens of tokensOf(lines)) {
-        const sorted = [...tokens].sort((a, b) => a.startCol - b.startCol);
-        for (let k = 1; k < sorted.length; k++) expect(sorted[k]!.startCol, lines.join("/")).toBeGreaterThanOrEqual(sorted[k - 1]!.endCol);
+        // unsorted: a token that begins before the one before it ended is a broken order or an overlap
+        for (let k = 1; k < tokens.length; k++) expect(tokens[k]!.startCol, lines.join("/")).toBeGreaterThanOrEqual(tokens[k - 1]!.endCol);
       }
+      tokensOf(lines).forEach((tokens, n) => {
+        // every `#| ... |#` of the line and every `; ...` to the end of its line: one comment token with exactly that text
+        for (const text of [...lines[n]!.matchAll(/#\|[\s\S]*?\|#/g), ...lines[n]!.matchAll(/;.*$/g)].map(match => match[0])) {
+          expect(tokens.filter(token => token.type === "comment" && token.value === text).length, `${lines.join("/")} : ${text}`).toBe(1);
+        }
+      });
     }
   });
 
@@ -1120,7 +1129,7 @@ describe("SPEC-415, round 2 — a block comment that opens after a construct clo
   });
 });
 
-describe("SPEC-415 C6, round 2 — the shared tokenizer still enters every state it entered before", () => {
+describe("SPEC-415 C6, round 2 — the shared tokenizer still enters the states its string and comment rules reach: three string kinds, a block comment, the Lisp double string", () => {
   // Found by the grader in round 2: a line of the shared tokenizer was
   // corrupted when the function was rewritten through a script (the three
   // quotes of a triple-single string ended the script's own string), and no
@@ -1218,5 +1227,121 @@ describe("SPEC-415, round 2 — what the mutation battery found unheld", () => {
     // the opener's token begins at `#|`, at its column (7), not at the blanks
     expect(tokensOf(["       #| doc"])[0]![0]!.startCol).toBe(7);
     expect(stateAfter(["  #| note", "  and (f)", "  |#"]).inBlockComment).toBe(false);
+  });
+});
+
+// ── round 3 ────────────────────────────────────────────────────────────────
+// The three findings of grading round 3 (GRADE/415/round-3/verdict.md), one
+// class: a comment that stands before a head or a name. The members are those
+// of the coach of round 3 (GRADE/415/round-3/coach.md, section C). Every
+// expected token list is worked out by hand from the spec. On the code as it
+// was at the end of round 3: 60 of these rows fail (GRADE/415/evidence/round4-red-on-round3-code.log).
+
+/** Every comment before the element, each once and in the order of the line. */
+const ONE_COMMENT = ["#| a |#"];
+const TWO_COMMENTS = ["#| a |#", "#| b |#"];
+const THREE_COMMENTS = ["#| a |#", "#| b |#", "#| c |#"];
+
+describe("SPEC-415, round 3 — a comment before a head: the word a rule typed keeps its meaning", () => {
+  // The comment is no trigger: it is kept, and the head waits for its own token.
+  const heads: [string, string[]][] = [
+    ["foo", ["function:foo"]], ["car", ["builtin:car"]], ["nil", ["boolean:nil"]], ["1", ["number:1"]], ['"v"', ["string:\"v\""]],
+    ["(inner)", ["punctuation:(", "function:inner", "punctuation:)"]],
+    ["defun name (x) x", ["keyword:defun", "function:name", "punctuation:(", "punctuation:)"]], // the list closes after `later`
+    ["list->foo", ["function:list->foo"]], ["string-append", ["function:string-append"]], ["list-length", ["function:list-length"]],
+  ];
+  for (const comments of [ONE_COMMENT, TWO_COMMENTS, THREE_COMMENTS]) {
+    for (const [head, expected] of heads) {
+      test(`(${comments.join(" ")} ${head} later)`, () => {
+        // the word after the comments IS the head of the list; what follows it lies inside the list
+        expect(typesOf([`(${comments.join(" ")} ${head} later)`])).toEqual([["punctuation:(", ...comments.map(c => `comment:${c}`), ...expected, "punctuation:)"]]);
+      });
+    }
+  }
+
+  test("a comment that holds code-like words is one token and no element of the list", () => {
+    expect(typesOf(['(#| (defun fake) " nil |# foo)'])).toEqual([["punctuation:(", 'comment:#| (defun fake) " nil |#', "function:foo", "punctuation:)"]]);
+    expect(typesOf(['(defvar #| (defvar fake 1) |# name 2)'])).toEqual([["punctuation:(", "keyword:defvar", "comment:#| (defvar fake 1) |#", "variable:name", "number:2", "punctuation:)"]]);
+  });
+});
+
+describe("SPEC-415, round 3 — a comment before a name: typed once, or rejected once", () => {
+  const names: [string, string[]][] = [
+    ["name", ["variable:name"]], ["car", ["variable:car"]], ["nil", ["variable:nil"]], ["list-length", ["variable:list-length"]],
+    // a special form, a number, a string and a list are no name; the expectation ends there: `later` is not taken
+    ["if later", ["keyword:if"]], ["1 later", ["number:1"]], ['-1 later', ["number:1"]], ["+1 later", ["number:1"]], ["'foo later", []], ['"v" later', ["string:\"v\""]],
+    ["(inner) later", ["punctuation:(", "function:inner", "punctuation:)"]],
+  ];
+  for (const comments of [ONE_COMMENT, TWO_COMMENTS, THREE_COMMENTS]) {
+    for (const [name, expected] of names) {
+      test(`(defvar ${comments.join(" ")} ${name} 2)`, () => {
+        expect(typesOf([`(defvar ${comments.join(" ")} ${name} 2)`])).toEqual([["punctuation:(", "keyword:defvar", ...comments.map(c => `comment:${c}`), ...expected, "number:2", "punctuation:)"]]);
+      });
+    }
+  }
+
+  test("every defining form keeps its kind of name after one comment and after two", () => {
+    for (const comments of [ONE_COMMENT, TWO_COMMENTS]) {
+      const cs = comments.map(c => `comment:${c}`);
+      expect(typesOf([`(defun ${comments.join(" ")} concat (x) x)`]), comments.join()).toEqual([["punctuation:(", "keyword:defun", ...cs, "function:concat", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+      expect(typesOf([`(defmacro ${comments.join(" ")} name (x) x)`]), comments.join()).toEqual([["punctuation:(", "keyword:defmacro", ...cs, "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+      expect(typesOf([`(defmethod ${comments.join(" ")} name (x) x)`]), comments.join()).toEqual([["punctuation:(", "keyword:defmethod", ...cs, "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+      expect(typesOf([`(defvar ${comments.join(" ")} name 1)`]), comments.join()).toEqual([["punctuation:(", "keyword:defvar", ...cs, "variable:name", "number:1", "punctuation:)"]]);
+      expect(typesOf([`(defconst ${comments.join(" ")} name 1)`]), comments.join()).toEqual([["punctuation:(", "keyword:defconst", ...cs, "variable:name", "number:1", "punctuation:)"]]);
+      // a special form after a defining word and a comment keeps its keyword; the parameter list keeps its role
+      expect(typesOf([`(defun ${comments.join(" ")} if later (x) x)`]), comments.join()).toEqual([["punctuation:(", "keyword:defun", ...cs, "keyword:if", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    }
+  });
+});
+
+describe("SPEC-415, round 3 — a deferral made on a line holds for the rest of that line", () => {
+  test("a closed block comment and then a line comment: the head and the name are read on the next line, indented or not", () => {
+    for (const indent of ["", "  "]) {
+      expect(typesOf([`${indent}( #| a |# ; tail`, "foo", ")"]), JSON.stringify(indent)).toEqual([["punctuation:(", "comment:#| a |#", "comment:; tail"], ["function:foo"], ["punctuation:)"]]);
+      expect(typesOf([`${indent}(defvar #| a |# ; tail`, "name", "1)"]), JSON.stringify(indent)).toEqual([["punctuation:(", "keyword:defvar", "comment:#| a |#", "comment:; tail"], ["variable:name"], ["number:1", "punctuation:)"]]);
+      expect(typesOf([`${indent}(defun #| a |# ; tail`, "name", "(x) x)"]), JSON.stringify(indent)).toEqual([["punctuation:(", "keyword:defun", "comment:#| a |#", "comment:; tail"], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+      expect(typesOf([`${indent}(defvar #| a |# #| b |# ; tail`, "name", "2)"]), JSON.stringify(indent)).toEqual([["punctuation:(", "keyword:defvar", "comment:#| a |#", "comment:#| b |#", "comment:; tail"], ["variable:name"], ["number:2", "punctuation:)"]]);
+    }
+  });
+
+  test("a line comment, then no element: the expectation stays until the list closes", () => {
+    expect(typesOf(["  ( ; tail", "", "  )", "foo"])).toEqual([["punctuation:(", "comment:; tail"], [], ["punctuation:)"], []]);
+    expect(typesOf(["  (defvar ; tail", "", "  )", "name"])).toEqual([["punctuation:(", "keyword:defvar", "comment:; tail"], [], ["punctuation:)"], []]);
+  });
+
+  test("closed comments to the end of the line, and the list closes on the next line; with a line comment after them too", () => {
+    for (const tail of ["", " ; tail"]) {
+      expect(typesOf(["  ( #| a |# #| b |#" + tail, ")", "(foo)"]), tail).toEqual([["punctuation:(", "comment:#| a |#", "comment:#| b |#", ...(tail ? ["comment:; tail"] : [])], ["punctuation:)"], ["punctuation:(", "function:foo", "punctuation:)"]]);
+      expect(typesOf(["  (defvar #| a |# #| b |#" + tail, ")", "name"]), tail).toEqual([["punctuation:(", "keyword:defvar", "comment:#| a |#", "comment:#| b |#", ...(tail ? ["comment:; tail"] : [])], ["punctuation:)"], []]);
+    }
+  });
+
+  test("a closed block comment, then one that does not close on the line: the element waits for the closing line", () => {
+    expect(typesOf(["  (", "#| a |# #| b", "still", "|# car xs", ")"])).toEqual([
+      ["punctuation:("], ["comment:#| a |#", "comment:#| b"], ["comment:still"], ["comment:|#", "builtin:car"], ["punctuation:)"],
+    ]);
+    expect(typesOf(["  (defvar", "#| a |# #| b", "still", "|# car", "2)"])).toEqual([
+      ["punctuation:(", "keyword:defvar"], ["comment:#| a |#", "comment:#| b"], ["comment:still"], ["comment:|#", "variable:car"], ["number:2", "punctuation:)"],
+    ]);
+  });
+
+  test("in every row of round 3 the tokens come in the order of their columns, no two overlap, and every comment is one token", () => {
+    const rows: string[][] = [
+      ...[ONE_COMMENT, TWO_COMMENTS, THREE_COMMENTS].flatMap((cs: string[]) => [[`(defvar ${cs.join(" ")} name 2)`], [`(defvar ${cs.join(" ")} car 2)`], [`(defvar ${cs.join(" ")} if later 2)`], [`(${cs.join(" ")} foo later)`], [`(${cs.join(" ")} defun name (x) x later)`]]),
+      ["  ( #| a |# ; tail", "foo", ")"], ["  (defvar #| a |# #| b |# ; tail", "name", "2)"], ["  (", "#| a |# #| b", "still", "|# car xs", ")"],
+    ];
+    for (const lines of rows) {
+      const all = tokensOf(lines).flat();
+      for (const tokens of tokensOf(lines)) {
+        for (let k = 1; k < tokens.length; k++) {
+          // unsorted: a token that begins before the one before it ended is a broken order or an overlap
+          expect(tokens[k]!.startCol, lines.join("/")).toBeGreaterThanOrEqual(tokens[k - 1]!.endCol);
+        }
+      }
+      for (const line of lines) {
+        // every `#| ... |#` of the line is one comment token with exactly that text
+        for (const match of line.matchAll(/#\|[\s\S]*?\|#/g)) expect(all.some(t => t.type === "comment" && t.value === match[0]), line).toBe(true);
+      }
+    }
   });
 });

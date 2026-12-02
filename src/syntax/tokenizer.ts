@@ -236,14 +236,20 @@ function nextNonBlank(line: string, from: number): number {
  *    `defmethod`; `variable` after `defvar`, `defconst`). Both are the NEXT
  *    EXPOSED ELEMENT after the opening parenthesis or the defining word
  *    (`resolve`, below): blanks and comments are passed, over any number of
- *    lines; a line comment, or a block comment that does not close on the
- *    line, defers the element to the next line. The element is read on its
- *    own line even when no rule made a token there; it is never read inside a
- *    comment. When another rule typed the word (a word of the builtin list,
- *    a boolean), the token is retyped when it is the whole symbol; when the
- *    symbol is longer than the word, the whole symbol is read and the part
- *    is dropped; a special form keeps its keyword; a number, a string and a
- *    parenthesis are no name.
+ *    lines; when nothing exposed remains on the line, the element waits for
+ *    the next line. The element is read once, in the order of the line: a
+ *    comment that stands before it is kept and is no trigger; the reading
+ *    begins when the walk of the line reaches the token of the element, or
+ *    the first token after it, or the end of the line. So the element is
+ *    read on its own line even when no rule made a token there, and it is
+ *    never read inside a comment. What the element is does not depend on
+ *    which token began the reading: it is the token a rule made at its
+ *    column, or plain text. When another rule typed the word (a word of the
+ *    builtin list, a boolean), the token is retyped when it is the whole
+ *    symbol; when the symbol is longer than the word, the whole symbol is
+ *    read and the part is dropped; a special form keeps its keyword and is
+ *    processed as every head is (a defining word after a comment still
+ *    defines its name); a number, a string and a parenthesis are no name.
  * A rule that looked for the head or the name with a lookbehind scanned
  * every line for it; reading it where it stands costs nothing per line.
  *
@@ -261,11 +267,11 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     return lispSymbolAt.exec(line)?.[0] ?? null;
   };
   /** Where the next EXPOSED element of the line begins at or after column
-   *  FROM. Blanks are passed. A comment is passed too: every comment of the
-   *  Lisp rules runs to the end of its line (a line comment, a block comment
-   *  that does not close on it) or closes on it, so after a comment nothing
-   *  more is exposed on the line, or the search goes on after its end.
-   *  Returns -1 when nothing exposed follows. */
+   *  FROM. Blanks are passed, and so is a comment: a block comment that
+   *  closes on the line (the search goes on after its end) and a comment that
+   *  runs to the end of the line (a line comment, a block comment that does
+   *  not close on it: nothing follows it). Returns -1 when nothing exposed
+   *  follows. */
   const exposedAt = (from: number): number => {
     comments ??= tokens.filter(token => token.type === "comment");
     for (let at = nextNonBlank(line, from); at >= 0; ) {
@@ -316,15 +322,21 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
 
   /**
    * Resolve what a list still looks for: its head (`kind` is "head") or the
-   * name a defining form defines ("name"). The element is read at the next
-   * exposed place of the line at or after the recorded column (a column the
-   * line before deferred became 0 when this line began). TOKEN is the token
-   * being read, or null at the end of a line. Returns true when TOKEN was
-   * consumed (retyped as the name, dropped as a part of a symbol read whole,
-   * or kept as a comment that stands before the element).
+   * name a defining form defines ("name"). The element is the next exposed
+   * one of the line at or after the recorded column (a column the line before
+   * deferred became 0 when this line began). TOKEN is the token being read,
+   * or null at the end of a line. Returns true when TOKEN was consumed
+   * (retyped as the name, or dropped as a part of a symbol read whole).
+   *
+   * The reading begins once, in the order of the line. A comment that stands
+   * before the element is no trigger: it is kept by the walk, and the element
+   * waits for the token at its column (so a word a rule typed there is seen
+   * as what it is), or for the first token after it, or for the end of the
+   * line.
    */
   const resolve = (list: LispListRole, kind: "head" | "name", token: SyntaxToken | null): boolean => {
     const recorded = (kind === "head" ? list.headAt : list.nameAt) as number;
+    if (recorded === -1) return false; // THIS line deferred the element: it stays deferred to the end of the line
     const at = exposedAt(recorded);
     if (at < 0) {
       // nothing exposed on this line: the element is looked for on the next
@@ -332,20 +344,16 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       else list.nameAt = -1;
       return false;
     }
+    if (token !== null && token.type === "comment" && token.startCol < at) return false; // a comment before the element
     if (kind === "head") list.headAt = null;
     else list.nameAt = null;
-    // A comment that stands before the element (a block comment closed on this
-    // line) is kept first, so that the tokens stay in the order of the line;
-    // the caller is told that the token was consumed.
-    const commentBefore = token !== null && token.type === "comment" && token.startCol < at;
-    if (commentBefore) kept.push(token);
     // a rule typed a token exactly where the element begins
     const here = token !== null && token.type !== "comment" && token.startCol === at ? token : null;
     const symbol = symbolAt(at);
     if (kind === "name") {
       const type = list.want === "variable-name" ? "variable" : "function";
       endOfName(list);
-      if (!symbol) return commentBefore; // a number, a quote: no name, and nothing later is taken for it
+      if (!symbol) return false; // a number, a quote: no name, and nothing later is taken for it
       if (here && here.type !== "string" && here.type !== "keyword" && !isParen(here)) {
         if (here.endCol - at === symbol.length) {
           kept.push({ ...here, type }); // a word the rules typed is the name
@@ -360,12 +368,12 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       if (!here) {
         // plain text before this token, or the end of the line
         const end = readName(list, type, at);
-        if (end > 0 && token !== null && token.startCol >= at && token.startCol < end) {
+        if (end > 0 && token !== null && token.startCol < end) {
           wholeSymbolEnd = end; // a part of the name that a rule typed
           return true;
         }
       }
-      return commentBefore; // a special form keeps its keyword; a string or a parenthesis is no name
+      return false; // a special form keeps its keyword; a string or a parenthesis is no name
     }
     // the head of a list
     if (here && here.type !== "string" && here.type !== "keyword" && !isParen(here)) {
@@ -384,17 +392,18 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     if (!here) {
       // plain text before this token, or the end of the line
       const end = readHead(list, at);
-      if (end > 0 && token !== null && token.startCol >= at && token.startCol < end) {
+      if (end > 0 && token !== null && token.startCol < end) {
         wholeSymbolEnd = end; // a part of the head that a rule typed
         return true;
       }
     }
-    return commentBefore;
+    return false;
   };
 
   for (const token of tokens) {
     if (token.endCol <= wholeSymbolEnd) continue; // a part of a symbol read whole
     const top = stack[stack.length - 1];
+    // A comment before the element leaves it waiting; the walk goes on.
     if (top && top.headAt !== null && resolve(top, "head", token)) continue;
     const listed = stack[stack.length - 1];
     if (listed && listed.nameAt !== null && resolve(listed, "name", token)) continue;
@@ -444,15 +453,13 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     kept.push(token);
   }
   // The line ended with a head or a name still unread: it is the next exposed
-  // element of this line, read now though no token made the reading begin;
-  // when nothing is exposed here, it is looked for on the next line.
+  // element of this line (after its comments), read now though no token made
+  // the reading begin. A column THIS line deferred (-1) is refused by
+  // `resolve`: the element is looked for on the next line.
   const last = stack[stack.length - 1];
   if (last) {
-    // A column THIS line deferred (-1) is not read now: the next exposed
-    // element of this line would be the parenthesis or the defining word
-    // itself. It became 0 when this line began if the line before deferred it.
-    if (last.headAt !== null && last.headAt !== -1) resolve(last, "head", null);
-    if (last.nameAt !== null && last.nameAt !== -1) resolve(last, "name", null);
+    if (last.headAt !== null) resolve(last, "head", null);
+    if (last.nameAt !== null) resolve(last, "name", null);
   }
   return kept;
 }
