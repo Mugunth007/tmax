@@ -826,6 +826,17 @@ describe("SPEC-415 — a head or a name on the line after", () => {
     ]);
   });
 
+  test("a head that ends its line, and a name that ends its line", () => {
+    expect(typesOf(['(message', '  "a")', "(defun foo", "  (x) x)", "(defvar x", "  1)"])).toEqual([
+      ["punctuation:(", "function:message"],
+      ["string:\"a\"", "punctuation:)"],
+      ["punctuation:(", "keyword:defun", "function:foo"],
+      ["punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "variable:x"],
+      ["number:1", "punctuation:)"],
+    ]);
+  });
+
   test("a blank line or a comment between: the head and the name are still read", () => {
     expect(typesOf(["(defun", "", "  name (x)", "(defun ; the name follows", "  later (x)", "( ; what is called", "  foo)"])).toEqual([
       ["punctuation:(", "keyword:defun"],
