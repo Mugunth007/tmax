@@ -134,6 +134,14 @@ describe("SPEC-417 C1 — every row of the table breaks after the same cell", ()
     const inTable = textRows([HEADER, DELIMITER, narrow].join("\n"), 76, 8);
     expect(inTable[4]!.trimEnd().endsWith("|r1c5-xxxxx")).toBe(true);
     expect(inTable[5]).toBe("|r1c6-xxxxx |r1c7-xxxxx |r1c8-xxxxx |");
+    // And the cursor in its sixth cell is on that second row (a cursor helper
+    // that wrapped the row alone would put it on the first).
+    const column = narrow.indexOf("r1c6");
+    const state = makeState([HEADER, DELIMITER, narrow].join("\n"), "note.md", { cursorLine: 2, column });
+    const screenRows = renderBufferLines(state, 76, 8);
+    expect(getWrappedCursorRow(state, 8, 76)).toBe(5);
+    expect(cursorCell(screenRows[5]!)).toEqual({ text: "r", at: 1 });
+    expect(cursorCell(screenRows[4]!)).toBeUndefined();
   });
 });
 
@@ -293,9 +301,32 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
     expect(cursorCell(rows[5]!)).toEqual({ text: "r", at: 2 });
     expect(getWrappedCursorRow(state, 6, 40)).toBe(5);
     expect(getWrappedCursorColumn(state, 40)).toBe(2);
-    // And with a row count that ignored the table's breaks the cursor would
-    // be off the screen: the window shows rows of line 12 only.
-    expect(rows.slice(0, 3).some(row => stripAnsi(row).includes("r11c1"))).toBe(false);
+    // The window holds the three rows of the line before, then those of the
+    // cursor's line.
+    expect(stripAnsi(rows[0]!).startsWith("| r11c1")).toBe(true);
+  });
+
+  test("a short row of a table is two rows for the top advance too: the cursor in it stays on the screen", () => {
+    // The wide row's fourth cell is 20 wide (its pipe at 62): the table breaks
+    // after cell 3 at 40. The short row (20 characters) fits one row alone,
+    // but breaks after cell 3 like the table: two rows. Eight lines, wide and
+    // short in turn. The cursor is in the short row of the last pair: the
+    // window holds that pair, four rows, the cursor on the fourth. A row
+    // count that wrapped each short row as ONE row would count three rows
+    // per pair, start the window a pair higher, and leave the cursor's row
+    // below the window.
+    const wide = "| aaaaaaaaaa | bbbbbbbbbb | cccccccccc | " + "x".repeat(20) + " | e |";
+    const short = "| s | t | u | v | w |";
+    const table = Array.from({ length: 4 }, () => `${wide}\n${short}`).join("\n");
+    const column = short.indexOf("w");
+    const state = makeState(table, "note.md", { cursorLine: 7, column });
+    const rows = renderBufferLines(state, 40, 5);
+    expect(stripAnsi(rows[0]!).startsWith("| aaaaaaaaaa")).toBe(true);
+    expect(stripAnsi(rows[2]!).startsWith("| s | t | u")).toBe(true);
+    expect(stripAnsi(rows[3]!).trimEnd()).toBe("| v | w |");
+    expect(cursorCell(rows[3]!)).toEqual({ text: "w", at: 6 }); // `| v | w |`: the pipe, a space, v, a space, the pipe, a space, w
+    expect(getWrappedCursorRow(state, 5, 40)).toBe(3);
+    expect(getWrappedCursorColumn(state, 40)).toBe(6);
   });
 
   test("a table row keeps its colours on each of its wrapped rows", () => {
