@@ -259,15 +259,15 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   const comments = tokens.filter(token => token.type === "comment");
   /** Where the next EXPOSED element of the line begins at or after column
    *  FROM: blanks are passed; a block comment closed on the line is passed and
-   *  the search goes on after it; a line comment, or a block comment that does
-   *  not close on the line, leaves nothing exposed after it (-1). */
+   *  the search goes on after it. A block comment that does not close on the
+   *  line, and a line comment (nothing stands after it on its line), leave
+   *  nothing exposed (-1). */
   const exposedAt = (from: number): number => {
     let at = nextNonBlank(line, from);
     while (at >= 0) {
       const comment = comments.find(token => token.startCol === at);
       if (!comment) return at;
-      const body = comment.value.trim();
-      if (body.startsWith(";") || !body.endsWith("|#")) return -1;
+      if (!comment.value.endsWith("|#")) return -1;
       at = nextNonBlank(line, comment.endCol);
     }
     return -1;

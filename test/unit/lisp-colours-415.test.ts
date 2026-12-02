@@ -1064,6 +1064,17 @@ describe("SPEC-415, round 2 — a block comment that opens after a construct clo
     expect(typesOf(['"a" #| b ; note', "and (f)", "|#"])).toEqual([["string:\"a\"", "comment:#| b ; note"], ["comment:and (f)"], ["comment:|#"]]);
   });
 
+  test("a quote inside the string before the opener (escaped, or after a backslash) ends no string early", () => {
+    // `"a \" q"` is ONE string: the rule of the opener looks at what stands
+    // before it, and an escaped quote is a cell of the string.
+    expect(typesOf(['"a \\" q" #| b', "and (f)", "|#"])).toEqual([["string:\"a \\\" q\"", "comment:#| b"], ["comment:and (f)"], ["comment:|#"]]);
+    expect(stateAfter(['"a \\" q" #| b']).inBlockComment).toBe(true);
+    // `"a\\"` is one string (a backslash ends it after an escaped backslash);
+    // the opener follows it.
+    expect(typesOf(['"a\\\\" #| b', "and (f)", "|#"])).toEqual([["string:\"a\\\\\"", "comment:#| b"], ["comment:and (f)"], ["comment:|#"]]);
+    expect(stateAfter(['"a\\\\" #| b']).inBlockComment).toBe(true);
+  });
+
   test("after code on the line the opener still opens nothing (the limit of the spec, section 5)", () => {
     expect(typesOf(['"a" x #| b', "and (f)"])).toEqual([["string:\"a\""], ["builtin:and", "punctuation:(", "function:f", "punctuation:)"]]);
     expect(stateAfter(['"a" x #| b']).inBlockComment).toBe(false);
@@ -1152,5 +1163,26 @@ describe("SPEC-415, round 2 — the shared tokenizer still enters every state it
     expect(rows[0]!.state.stringType).toBe("double");
     expect(rows[1]!.tokens.map(t => `${t.type}:${t.value}`)).toEqual(["string:inside \"", "punctuation:(", "function:f", "punctuation:)"]);
     expect(rows[1]!.state.isInString()).toBe(false);
+  });
+});
+
+describe("SPEC-415, round 2 — what the mutation battery found unheld", () => {
+  // Two rows no test held when the battery of round 3 was written (a mutation
+  // of each would have survived): they are written before the battery ran.
+  test("a name that is longer than the word a rule typed is read whole, once; the part is dropped", () => {
+    expect(typesOf(["(defun string-append (a b) a)"])).toEqual([["punctuation:(", "keyword:defun", "function:string-append", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defvar list-length 1)"])).toEqual([["punctuation:(", "keyword:defvar", "variable:list-length", "number:1", "punctuation:)"]]);
+    expect(typesOf(["(defconst t-mode 1)"])).toEqual([["punctuation:(", "keyword:defconst", "variable:t-mode", "number:1", "punctuation:)"]]);
+    for (const tokens of [...tokensOf(["(defun string-append (a b) a)"]), ...tokensOf(["(defvar list-length 1)"])]) {
+      for (let k = 1; k < tokens.length; k++) expect(tokens[k]!.startCol).toBeGreaterThanOrEqual(tokens[k - 1]!.endCol);
+    }
+  });
+
+  test("an opener preceded by blanks opens the comment, as before this issue", () => {
+    expect(typesOf(["  #| note", "  and (f)", "  |#"])).toEqual([["comment:#| note"], ["comment:  and (f)"], ["comment:  |#"]]);
+    expect(typesOf(["(defun f (x)", "       #| doc", "       |# x)"])).toEqual([["punctuation:(", "keyword:defun", "function:f", "punctuation:(", "punctuation:)"], ["comment:#| doc"], ["comment:       |#", "punctuation:)"]]);
+    // the opener's token begins at `#|`, at its column (7), not at the blanks
+    expect(tokensOf(["       #| doc"])[0]![0]!.startCol).toBe(7);
+    expect(stateAfter(["  #| note", "  and (f)", "  |#"]).inBlockComment).toBe(false);
   });
 });
