@@ -936,7 +936,7 @@ describe("SPEC-415 — a head and a name are one symbol", () => {
       for (const [n, line] of readFileSync(file, "utf8").split("\n").entries()) {
         const result = tokenize(line, n, lispRules, state, "tlisp");
         const tokens = Array.isArray(result) ? result : result.tokens;
-        state.lispLists = result.nextState.lispLists; // one state per file
+        if (!Array.isArray(result)) state.lispLists = result.nextState.lispLists; // one state per file
         counted += tokens.length;
         for (let k = 1; k < tokens.length; k++) {
           if (tokens[k]!.startCol < tokens[k - 1]!.endCol) overlapping.push(`${file}:${n + 1} ${tokens[k - 1]!.type}:${tokens[k - 1]!.value} and ${tokens[k]!.type}:${tokens[k]!.value}`);
