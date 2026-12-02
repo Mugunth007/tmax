@@ -212,14 +212,14 @@ function tokenizeImpl(
 /** A symbol of T-Lisp read at one column of a line: it must begin there. */
 const lispSymbolAt = new RegExp(LISP_SYMBOL, "y");
 
-const NON_BLANK = /\S/g;
-
 /** The column of the first character that is not a blank in LINE from column
  *  FROM on, or -1 when there is none. A FROM before the start of the line is
- *  read as the start of it. */
+ *  read as the start of it (substring reads it so). */
 function nextNonBlank(line: string, from: number): number {
-  NON_BLANK.lastIndex = from;
-  return NON_BLANK.exec(line)?.index ?? -1;
+  const rest = line.substring(from);
+  let blanks = 0;
+  while (blanks < rest.length && (rest[blanks] === " " || rest[blanks] === "\t")) blanks++;
+  return blanks < rest.length ? from + blanks : -1;
 }
 
 /**
@@ -258,7 +258,6 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     lispSymbolAt.lastIndex = at;
     return lispSymbolAt.exec(line)?.[0] ?? null;
   };
-  const comments = tokens.filter(token => token.type === "comment");
   /** Where the next EXPOSED element of the line begins at or after column
    *  FROM. Blanks are passed. A comment is passed too: every comment of the
    *  Lisp rules runs to the end of its line (a line comment, a block comment
@@ -266,8 +265,9 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
    *  more is exposed on the line, or the search goes on after its end.
    *  Returns -1 when nothing exposed follows. */
   const exposedAt = (from: number): number => {
-    let at = nextNonBlank(line, from);
-    while (at >= 0) {
+    comments ??= tokens.filter(token => token.type === "comment");
+    for (let at = nextNonBlank(line, from); at >= 0; ) {
+      // the end of a comment that begins at this column (none: the column is exposed)
       const comment = comments.find(token => token.startCol === at);
       if (!comment) return at;
       at = nextNonBlank(line, comment.endCol);
@@ -277,6 +277,9 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   /** The end column of a head or a name that was read whole while a rule had
    *  typed a part of it: tokens inside it are dropped. */
   let wholeSymbolEnd = -1;
+  /** The comments of the line, collected when the rule first asks for one
+   *  (a comment line, a blank line or a line inside a string never asks). */
+  let comments: SyntaxToken[] | null = null;
   // A head or a name that the line before deferred to this line (-1) is due
   // from the start of it. So -1 means from now on: THIS line deferred it.
   for (const list of stack) {
