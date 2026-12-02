@@ -130,7 +130,7 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
   test("a string of one line is one token, and no state is left for the next line", () => {
     expect(typesOf(['(message "one line")', "(+ 1 2)"])).toEqual([
       ["punctuation:(", "function:message", "string:\"one line\"", "punctuation:)"],
-      ["punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['(message "one line")']).isInString()).toBe(false);
   });
@@ -138,7 +138,7 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
   test("two lines: the first from its quote to the end, the second to its closing quote; the rest of that line is code", () => {
     expect(typesOf(['  "Describe a thing here', 'and go on." (+ 1 2)'])).toEqual([
       ["string:\"Describe a thing here"],
-      ["string:and go on.\"", "punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["string:and go on.\"", "punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['  "Describe a thing here', 'and go on." (+ 1 2)']).isInString()).toBe(false);
   });
@@ -174,15 +174,15 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
       ["string:\"first part"],
       ["string:he said \\\"hi\\\" here"],
       ["string:and went on"],
-      ["string:end\"", "punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["string:end\"", "punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['"first part', 'he said \\"hi\\" here', 'and went on', 'end" (+ 1 2)']).isInString()).toBe(false);
   });
 
-  test("a quote inside a comment opens no string", () => {
+  test("a quote inside a line comment opens no string", () => {
     expect(typesOf(['; it says "quoted here', "(+ 1 2)"])).toEqual([
       ["comment:; it says \"quoted here"],
-      ["punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
   });
 
@@ -211,7 +211,7 @@ describe("SPEC-415 C2 — inside a string there is no comment", () => {
     expect(stateAfter(['(message "done; ok") ; a real comment']).isInString()).toBe(false);
   });
 
-  test("quotes inside a comment are a comment, as before", () => {
+  test("quotes inside a line comment are a comment, as before", () => {
     expect(typesOf(['; say "hi" there', ";; (kbd \"C-x C-s\") and ; more"])).toEqual([
       ["comment:; say \"hi\" there"],
       ["comment:;; (kbd \"C-x C-s\") and ; more"],
@@ -241,7 +241,7 @@ describe("SPEC-415 C2 — inside a string there is no comment", () => {
     }
   });
 
-  test("every Lisp file of the project ends outside any string and outside any block comment", () => {
+  test("every .tlisp and .lisp file under six roots of the project ends outside any string and outside any block comment", () => {
     // The probe that found the member, as a test: one state per file.
     const files: string[] = [];
     const walk = (dir: string): void => {
@@ -287,7 +287,7 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     ]);
   });
 
-  test("a symbol after an opening parenthesis, with spaces between, and with the characters of a T-Lisp symbol", () => {
+  test("a symbol after an opening parenthesis, with spaces between, and with the characters a symbol may have after its first letter", () => {
     expect(typesOf(["(  spaced-call  1)", "(foo-bar! x)", "(string= a b)", "(some->thing* x)"])).toEqual([
       ["punctuation:(", "function:spaced-call", "number:1", "punctuation:)"],
       ["punctuation:(", "function:foo-bar!", "punctuation:)"],
@@ -306,7 +306,7 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     ]);
   });
 
-  test("the first symbol of a parameter list or of a binding list is not a call", () => {
+  test("the first symbol of a parameter list or of a binding list is not a call: the shapes of one line", () => {
     expect(typesOf([
       "(defun name (x)", "(defmacro my-macro (x)", "(defmethod name (x)", "(lambda (x) x)",
       "(let ((name (symbol-at-point))))", "(let* ((x 1)) x)", "(let (x) x)", "(cond ((= x 1) 2))",
@@ -314,14 +314,15 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
       // the name is a function; the list after it is a parameter list
       ["punctuation:(", "keyword:defun", "function:name", "punctuation:(", "punctuation:)"],
       ["punctuation:(", "keyword:defmacro", "function:my-macro", "punctuation:(", "punctuation:)"],
-      // `defmethod` has no rule for a name (the issue names defun, defmacro, defvar); its list is not read as a call
-      ["punctuation:(", "keyword:defmethod", "punctuation:(", "punctuation:)"],
+      // `defmethod` defines a name too: it has the colour of a function, and
+      // its list is a parameter list
+      ["punctuation:(", "keyword:defmethod", "function:name", "punctuation:(", "punctuation:)"],
       ["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:)"],
       ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:symbol-at-point", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)"],
       // `let*` is tokenized as the keyword `let`, as before
       ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)"],
       ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:)", "punctuation:)"],
-      ["punctuation:(", "keyword:cond", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "number:2", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:cond", "punctuation:(", "punctuation:(", "function:=", "number:1", "punctuation:)", "number:2", "punctuation:)", "punctuation:)"],
     ]);
   });
 
@@ -336,7 +337,7 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     expect(typesOf(["(quote (foo bar))"])).toEqual([["punctuation:(", "keyword:quote", "punctuation:(", "function:foo", "punctuation:)", "punctuation:)"]]);
   });
 
-  test("a symbol that is not the first of a call has no token, as before", () => {
+  test("the symbols after the first of a call (bar, baz) have no token", () => {
     expect(typesOf(["(foo bar baz)"])).toEqual([["punctuation:(", "function:foo", "punctuation:)"]]);
   });
 
@@ -379,7 +380,7 @@ describe("SPEC-415 C4 — the name that a defining form defines", () => {
     expect(tokenNamed(tokens, "name")!.type).toBe("function");
   });
 
-  test("the words defun, defvar in a position that defines nothing are what they were", () => {
+  test("a quoted `defun` is a keyword, as before", () => {
     // a quoted defun is still a keyword (the rule of the special forms); the
     // symbol after it is taken as the name it defines: the rule reads the word.
     expect(tokenNamed(tokensOf(["'defun"])[0]!, "defun")!.type).toBe("keyword");
@@ -394,15 +395,15 @@ describe("SPEC-415 C4 — the name that a defining form defines", () => {
 
 // ── C5 ────────────────────────────────────────────────────────────────────
 
-describe("SPEC-415 C5 — outside the three, a line has the tokens it had before", () => {
+describe("SPEC-415 C5 — outside the three, a line has the tokens it had before (a call of an operator has the colour of a call now)", () => {
   // Pinned from main 036f23ec (GRADE/415/evidence/probe-today.log and the rows of syntax-highlighter.test.ts).
   const pinned: [string, string[]][] = [
-    ["(+ 1 2)", ["punctuation:(", "number:1", "number:2", "punctuation:)"]],
+    ["(+ 1 2)", ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"]],
     ["; this is a comment", ["comment:; this is a comment"]],
     ["#| a block comment on one line |#", ["comment:#| a block comment on one line |#"]],
     ["(lambda (x) x)", ["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:)"]],
     ["(setq x 10)", ["punctuation:(", "keyword:setq", "number:10", "punctuation:)"]],
-    ["(while (< i 5) (setq i (+ i 1)))", ["punctuation:(", "keyword:while", "punctuation:(", "number:5", "punctuation:)", "punctuation:(", "keyword:setq", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)"]],
+    ["(while (< i 5) (setq i (+ i 1)))", ["punctuation:(", "keyword:while", "punctuation:(", "function:<", "number:5", "punctuation:)", "punctuation:(", "keyword:setq", "punctuation:(", "function:+", "number:1", "punctuation:)", "punctuation:)", "punctuation:)"]],
     // outside any string, the words of the sentence are code to the rules: `not` is a builtin today
     ["  -42.5 is not a symbol", ["number:42.5", "builtin:not"]],
   ];
@@ -427,7 +428,7 @@ describe("SPEC-415 C7 — the other construct that spans lines: a block comment"
       ["comment:#| starts here"],
       ["comment:with \"a quote inside"],
       ["comment:and (a paren)"],
-      ["comment:|#", "punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["comment:|#", "punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(["#| starts here"]).inBlockComment).toBe(true);
     expect(stateAfter(["#| starts here", 'with "a quote inside', "and (a paren)", "|# (+ 1 2)"]).inBlockComment).toBe(false);
@@ -435,8 +436,8 @@ describe("SPEC-415 C7 — the other construct that spans lines: a block comment"
 
   test("a block comment that closes on its line enters no state: the next line is code", () => {
     expect(typesOf(["#| one line |# (+ 1 2)", "(+ 3 4)"])).toEqual([
-      ["comment:#| one line |#", "punctuation:(", "number:1", "number:2", "punctuation:)"],
-      ["punctuation:(", "number:3", "number:4", "punctuation:)"],
+      ["comment:#| one line |#", "punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:3", "number:4", "punctuation:)"],
     ]);
     expect(stateAfter(["#| one line |# (+ 1 2)"]).inBlockComment).toBe(false);
     expect(stateAfter(["#|", "still in it", "|#"]).inBlockComment).toBe(false); // `#|` alone opens, as before
@@ -450,12 +451,12 @@ describe("SPEC-415 C7 — the other construct that spans lines: a block comment"
     }
   });
 
-  test("a `#|` in the middle of a line is what it was before: no block comment opens there", () => {
+  test("a `#|` in the middle of a line, after a string closed, is a cell of the string; after code it opens nothing (section 5 of the spec)", () => {
     // (the limit of section 5: the new alternative is for a comment that opens
     // at the start of its line)
     expect(typesOf(['(message "see #| here")', "(+ 1 2)"])).toEqual([
       ["punctuation:(", "function:message", "string:\"see #| here\"", "punctuation:)"],
-      ["punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['(message "see #| here")']).inBlockComment).toBe(false);
   });
@@ -463,7 +464,7 @@ describe("SPEC-415 C7 — the other construct that spans lines: a block comment"
 
 // ── C6 ────────────────────────────────────────────────────────────────────
 
-describe("SPEC-415 C6 — the other languages are not touched", () => {
+describe("SPEC-415 C6 — three other languages give the same tokens as before", () => {
   // Pinned from main 036f23ec (GRADE/415/evidence/probe-other-languages.log).
   const pinned: [string, string[], string[][]][] = [
     ["typescript", ['const s = "a string";', "const t = 'unterminated", "const u = 2;", "const v = `template ${x} end`;"], [
@@ -489,13 +490,13 @@ describe("SPEC-415 C6 — the other languages are not touched", () => {
     });
   }
 
-  test("in those languages an opening quote that does not close puts the tokenizer into no string", () => {
+  test("in TypeScript and Python an opening single quote that does not close puts the tokenizer into no string", () => {
     for (const [language, lines] of [["typescript", ["const t = 'unterminated"]], ["python", ["t = 'unterminated"]]] as const) {
       expect(stateAfter(lines, language, languageMap.get(language)).isInString(), language).toBe(false);
     }
   });
 
-  test("only the count of the Lisp rules changes: 8 before, 12 after (four added; one of the eight widened)", () => {
+  test("the Lisp rules are 12 in this tree (8 on main); the counts of the other languages, counted on main", () => {
     const counts = [...languageMap.entries()].map(([name, rules]) => `${name}:${rules.length}`);
     // the others, counted on main 036f23ec
     expect(counts.filter(c => !c.startsWith("lisp:") && !c.startsWith("tlisp:"))).toEqual([
@@ -503,5 +504,289 @@ describe("SPEC-415 C6 — the other languages are not touched", () => {
       "c:10", "cpp:10", "h:10", "clojure:11", "clj:11", "markdown:21",
     ]);
     expect(counts.filter(c => c.startsWith("lisp:") || c.startsWith("tlisp:"))).toEqual(["lisp:12", "tlisp:12"]);
+  });
+});
+
+// ── round 1 ────────────────────────────────────────────────────────────────
+// The six findings of grading round 1 (GRADE/415/round-1/verdict.md) and the
+// members of their classes that the coach of round 1 named
+// (GRADE/415/round-1/coach.md). Every expected token list is worked out by
+// hand from the user's rule and the design of the spec. On the code as it was
+// at the end of round 1: 18 of the 27 rows fail (GRADE/415/evidence/round2-red-on-round1-code.log).
+
+describe("SPEC-415, round 1 — the state after a construct closes on its line", () => {
+  // Before: the rest of a line after a string (or a block comment) closed was
+  // tokenized without the state transitions, so a string that opened in that
+  // rest was not remembered and its next lines were code.
+  test("a string that opens right after another closes on the same line goes on", () => {
+    expect(typesOf(['"first', 'end" "second', 'and last"'])).toEqual([
+      ["string:\"first"],
+      ["string:end\"", "string:\"second"],
+      ["string:and last\""],
+    ]);
+    expect(stateAfter(['"first', 'end" "second', 'and last"']).isInString()).toBe(false);
+  });
+
+  test("a string that opens right after a block comment closes goes on", () => {
+    expect(typesOf(["#| first", '|# "second', 'and last"'])).toEqual([
+      ["comment:#| first"],
+      ["comment:|#", "string:\"second"],
+      ["string:and last\""],
+    ]);
+    expect(stateAfter(["#| first", '|# "second', 'and last"']).isInString()).toBe(false);
+  });
+
+  test("a block comment that opens right after a block comment closes goes on; and right after a string closes", () => {
+    expect(typesOf(["#| a", "|# #| b", "and c", "|#"])).toEqual([
+      ["comment:#| a"],
+      ["comment:|#", "comment: #| b"],  // the rest of the line begins with its blank
+      ["comment:and c"],
+      ["comment:|#"],
+    ]);
+    expect(stateAfter(["#| a", "|# #| b", "and c", "|#"]).inBlockComment).toBe(false);
+    expect(typesOf(['"a', 'b" #| c', "and d", "|#"])).toEqual([
+      ["string:\"a"],
+      ["string:b\"", "comment: #| c"],  // the rest of the line begins with its blank
+      ["comment:and d"],
+      ["comment:|#"],
+    ]);
+  });
+
+  test("a complete block comment right after another closes leaves no state; the next line is code", () => {
+    expect(typesOf(["#| a", "|# #| b |#", "(f)"])).toEqual([
+      ["comment:#| a"],
+      ["comment:|#", "comment:#| b |#"],
+      ["punctuation:(", "function:f", "punctuation:)"],
+    ]);
+  });
+
+  test("after a line comment nothing opens on that line: a quote there is no string", () => {
+    expect(typesOf(['"a', 'b" ; "fake', "(f)"])).toEqual([
+      ["string:\"a"],
+      ["string:b\"", "comment:; \"fake"],
+      ["punctuation:(", "function:f", "punctuation:)"],
+    ]);
+    expect(stateAfter(['"a', 'b" ; "fake']).isInString()).toBe(false);
+  });
+
+  test("a line comment ends with its line: a string on a later line is a string", () => {
+    expect(typesOf(['"a', "b\" ; comment", '"c', 'd"'])).toEqual([
+      ["string:\"a"],
+      ["string:b\"", "comment:; comment"],
+      ["string:\"c"],
+      ["string:d\""],
+    ]);
+  });
+
+  test("after a closed string a line comment holding a quote and a block comment marks opens nothing", () => {
+    expect(typesOf(['"a; b"', '(message "done") ; "x" #| y', "(g)"])).toEqual([
+      ["string:\"a; b\""],
+      ["punctuation:(", "function:message", "string:\"done\"", "punctuation:)", "comment:; \"x\" #| y"],
+      ["punctuation:(", "function:g", "punctuation:)"],
+    ]);
+    const state = stateAfter(['"a; b"', '(message "done") ; "x" #| y']);
+    expect([state.isInString(), state.inBlockComment]).toEqual([false, false]);
+  });
+});
+
+describe("SPEC-415, round 1 — a construct owns its whole span", () => {
+  // Before: the string rule scanned through a covered block comment and
+  // paired the quote inside it with the opening quote of the next string.
+  test("a quote inside a closed block comment does not touch the string after it", () => {
+    expect(typesOf(['#| " |# (message "ok")'])).toEqual([
+      ["comment:#| \" |#", "punctuation:(", "function:message", "string:\"ok\"", "punctuation:)"],
+    ]);
+    expect(stateAfter(['#| " |# (message "ok")']).isInString()).toBe(false);
+  });
+
+  test("a quote inside a closed block comment: the string right after it is whole", () => {
+    expect(typesOf(['#| " |# "ok"'])).toEqual([["comment:#| \" |#", "string:\"ok\""]]);
+    expect(stateAfter(['#| " |# "ok"']).isInString()).toBe(false);
+  });
+
+  test("a semicolon and a quote inside a closed block comment", () => {
+    expect(typesOf(['#| ; " |# "ok"'])).toEqual([["comment:#| ; \" |#", "string:\"ok\""]]);
+    expect(stateAfter(['#| ; " |# "ok"']).isInString()).toBe(false);
+  });
+
+  test("a `;` inside a block comment that opens on its line does not stop it from opening", () => {
+    expect(typesOf(["#| a ; b", "and (foo)", "|#"])).toEqual([
+      ["comment:#| a ; b"],
+      ["comment:and (foo)"],
+      ["comment:|#"],
+    ]);
+    expect(stateAfter(["#| a ; b"]).inBlockComment).toBe(true);
+  });
+
+  test("a `;` inside a block comment that closes on its line: the whole comment is one, and the code after it is code", () => {
+    expect(typesOf(["#| a ; b |# (+ 1 2)"])).toEqual([
+      ["comment:#| a ; b |#", "punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+    ]);
+    expect(stateAfter(["#| a ; b |# (+ 1 2)"]).inBlockComment).toBe(false);
+  });
+
+  test("a line comment keeps its line: a `#|` inside it opens nothing, as before", () => {
+    expect(typesOf(["; #| q |#", "(+ 1 2)"])).toEqual([
+      ["comment:; #| q |#"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+    ]);
+    expect(stateAfter(["; #| q |#"]).inBlockComment).toBe(false);
+  });
+
+  test("a `;` and a `#| … |#` inside one string are cells of the string", () => {
+    expect(typesOf(['"a; #| b |# c"', "(f)"])).toEqual([
+      ["string:\"a; #| b |# c\""],
+      ["punctuation:(", "function:f", "punctuation:)"],
+    ]);
+    const state = stateAfter(['"a; #| b |# c"']);
+    expect([state.isInString(), state.inBlockComment]).toEqual([false, false]);
+  });
+
+  test("a quote inside a line comment opens no string, and the next line is code", () => {
+    expect(typesOf(['; "unfinished', "(f)"])).toEqual([
+      ["comment:; \"unfinished"],
+      ["punctuation:(", "function:f", "punctuation:)"],
+    ]);
+    expect(stateAfter(['; "unfinished']).isInString()).toBe(false);
+  });
+});
+
+describe("SPEC-415, round 1 — the symbols of T-Lisp, and numbers", () => {
+  // The interpreter reads a symbol that begins with a letter or one of
+  // `_ + - * / = < > ! ? & # :` (src/tlisp/tokenizer.ts, isSymbolStart).
+  test("a call whose symbol begins with a punctuation character has the colour of a function", () => {
+    expect(typesOf(["(<= a b)", "(= a b)", "(!? x)", "(_foo x)", "(:foo x)", "(&foo x)", "(foo:bar x)", "(+ 1 2)", "(> lines 1)"])).toEqual([
+      ["punctuation:(", "function:<=", "punctuation:)"],
+      ["punctuation:(", "function:=", "punctuation:)"],
+      ["punctuation:(", "function:!?", "punctuation:)"],
+      ["punctuation:(", "function:_foo", "punctuation:)"],
+      ["punctuation:(", "function::foo", "punctuation:)"],
+      ["punctuation:(", "function:&foo", "punctuation:)"],
+      ["punctuation:(", "function:foo:bar", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:>", "number:1", "punctuation:)"],
+    ]);
+  });
+
+  test("a name that is defined and begins with a punctuation character has its colour", () => {
+    expect(typesOf(["(defun +foo () 1)", "(defmacro +foo (x) x)", "(defvar *thing* 1)", "(defconst *x* 1)", "(defvar :kw 1)"])).toEqual([
+      ["punctuation:(", "keyword:defun", "function:+foo", "punctuation:(", "punctuation:)", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defmacro", "function:+foo", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "variable:*thing*", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defconst", "variable:*x*", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "variable::kw", "number:1", "punctuation:)"],
+    ]);
+  });
+
+  test("a number with a sign is no symbol: `-1`, `+1` and `1+` give no function", () => {
+    expect(typesOf(["(-1 x)", "(+1 x)", "(1+ x)", "(- 1 2)", "(-- x)"])).toEqual([
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "function:-", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "function:--", "punctuation:)"],
+    ]);
+  });
+});
+
+describe("SPEC-415, round 1 — the role of a list", () => {
+  // Before: only the first binding of a let, and a parameter list written on
+  // the same line as its defun, were kept from the colour of a call.
+  test("every binding of a let is no call, whatever came before it", () => {
+    expect(typesOf(["(let ((x 1) (y 2)) y)", "(let* ((x 1) (y 2) (z 3)) z)", "(let (x 1) x)"])).toEqual([
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:(", "number:2", "punctuation:)", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:(", "number:2", "punctuation:)", "punctuation:(", "number:3", "punctuation:)", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "number:1", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a call in the value of a binding is a call, however deep; the names of the bindings are not", () => {
+    expect(typesOf(['(let ((x (f (g))) (y 2)) y)', '(let ((text (concat "a"))) (message text))'])).toEqual([
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:f", "punctuation:(", "function:g", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "number:2", "punctuation:)", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "builtin:concat", "string:\"a\"", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:message", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("the bindings of a let that go over a line: the second binding, on the next line, is no call", () => {
+    expect(typesOf(["(let ((x 1)", "  (y 2)) y)"])).toEqual([
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "number:2", "punctuation:)", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a parameter list written on the next line: of a defun, a defmacro, a lambda, a let", () => {
+    expect(typesOf(["(defun foo", "  (x)", "  x)"])).toEqual([
+      ["punctuation:(", "keyword:defun", "function:foo"],
+      ["punctuation:(", "punctuation:)"],
+      ["punctuation:)"],
+    ]);
+    expect(typesOf(["(defmacro m", "  (x) x)"])).toEqual([
+      ["punctuation:(", "keyword:defmacro", "function:m"],
+      ["punctuation:(", "punctuation:)", "punctuation:)"],
+    ]);
+    expect(typesOf(["(lambda", "  (x) x)"])).toEqual([
+      ["punctuation:(", "keyword:lambda"],
+      ["punctuation:(", "punctuation:)", "punctuation:)"],
+    ]);
+    expect(typesOf(["(let", "  (x) x)"])).toEqual([
+      ["punctuation:(", "keyword:let"],
+      ["punctuation:(", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a form the tracker does not know as a defining form (defclass): its first inner list is read as a call (a limit of the spec, section 5)", () => {
+    // The tracker knows `defun`, `defmacro`, `defmethod`, `lambda`, `let`.
+    expect(typesOf(["(defclass point (x)", "  (make-instance))"])).toEqual([
+      ["punctuation:(", "keyword:defclass", "punctuation:(", "function:x", "punctuation:)"],
+      ["punctuation:(", "function:make-instance", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("after a let or a defun closes, a list is a call again; and a defun inside a let keeps its own parameter list", () => {
+    expect(typesOf(["(let ((x 1)) x) (foo)", "(let ((f (lambda (n) (bar n)))) (f 1))", "(defun outer (a) (defun inner (b) b) (call a))"])).toEqual([
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:foo", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:(", "function:bar", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:f", "number:1", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defun", "function:outer", "punctuation:(", "punctuation:)", "punctuation:(", "keyword:defun", "function:inner", "punctuation:(", "punctuation:)", "punctuation:)", "punctuation:(", "function:call", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("the role is read from the code, not from a quote or a comment: parentheses inside them do not count", () => {
+    expect(typesOf(['(let ((x "a) b")) (foo)', "; (bar (baz))", "(defun f () \"(not (a list))\" (call))"])).toEqual([
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "string:\"a) b\"", "punctuation:)", "punctuation:)", "punctuation:(", "function:foo", "punctuation:)"],
+      ["comment:; (bar (baz))"],
+      ["punctuation:(", "keyword:defun", "function:f", "punctuation:(", "punctuation:)", "string:\"(not (a list))\"", "punctuation:(", "function:call", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+});
+
+describe("SPEC-415, round 1 — a Lisp block comment closes with `|#` only", () => {
+  // A line of the tokenizer that predates this change fell back to the
+  // C-style `*/` when a line inside a block comment held no `|#`.
+  test("a `*/` inside a Lisp block comment does not close it", () => {
+    expect(typesOf(["#| first", "*/ still comment", "|#"])).toEqual([
+      ["comment:#| first"],
+      ["comment:*/ still comment"],
+      ["comment:|#"],
+    ]);
+    expect(stateAfter(["#| first", "*/ still comment"]).inBlockComment).toBe(true);
+  });
+
+  test("a `*/` in a string or a line comment is what it was", () => {
+    expect(typesOf(['"*/"', "; */", "#| a", "*/ x |#"])).toEqual([
+      ["string:\"*/\""],
+      ["comment:; */"],
+      ["comment:#| a"],
+      ["comment:*/ x |#"],
+    ]);
+  });
+});
+
+describe("SPEC-415, round 1 — the limit of a `#|` after code on its line, as it is", () => {
+  test("a `#|` in the middle of a line, with no construct closed before it, opens no block comment (section 5 of the spec)", () => {
+    expect(typesOf(["x #| mid", "(+ 1 2)"])).toEqual([
+      [],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+    ]);
+    expect(stateAfter(["x #| mid"]).inBlockComment).toBe(false);
   });
 });

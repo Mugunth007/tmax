@@ -4,7 +4,7 @@
  */
 
 import type { SyntaxRule, SyntaxToken } from "../core/contracts/editor.ts";
-import { ParseState, type StateTransitions, cStyleTransitions, pythonTransitions, lispTransitions } from "./parse-state.ts";
+import { ParseState, type LispListRole, type StateTransitions, cStyleTransitions, pythonTransitions, lispTransitions } from "./parse-state.ts";
 
 export type { ParseState, StateTransitions };
 
@@ -78,89 +78,95 @@ function tokenizeImpl(
     };
   }
 
-  // If we're inside a block comment, check if it ends on this line
-  if (state.inBlockComment) {
-    const exitIdx = transitions ? line.indexOf("*/") : -1;
-    const lispExit = transitions === lispTransitions ? line.indexOf("|#") : -1;
-    const exitPos = lispExit >= 0 ? lispExit : exitIdx;
+  // Read the text piece by piece. A line that begins inside a block comment
+  // or a string is read to the end of that construct; for the Lisp rules what
+  // follows on the line is then read by the same rules, with the state
+  // transitions (SPEC-415, round 1: before, the rest of such a line was
+  // tokenized without them, so a string that opened right after another one
+  // closed was not remembered and its next lines were code). For the other
+  // languages the rest of the line is tokenized as it always was.
+  const isLisp = transitions === lispTransitions;
+  const tokens: SyntaxToken[] = [];
+  let text = line;
+  let offset = 0;
+  for (;;) {
+    // If we're inside a block comment, check if it ends on this line
+    if (state.inBlockComment) {
+      const exitIdx = transitions ? text.indexOf("*/") : -1;
+      // SPEC-415: a Lisp block comment closes with `|#` only (before, a
+      // line inside it that held no `|#` was closed by a C-style `*/`).
+      const lispExit = isLisp ? text.indexOf("|#") : -1;
+      const exitPos = isLisp ? lispExit : exitIdx;
 
-    if (exitPos >= 0) {
-      // Comment ends on this line
-      const commentEnd = lispExit >= 0 ? exitPos + 2 : exitPos + 2;
-      const tokens: SyntaxToken[] = [];
-      if (commentEnd > 0) {
+      if (exitPos >= 0) {
+        // Comment ends on this line
+        const commentEnd = exitPos + 2;
         tokens.push({
           type: "comment",
-          value: line.slice(0, commentEnd),
+          value: text.slice(0, commentEnd),
           line: lineNum,
-          startCol: 0,
-          endCol: commentEnd,
+          startCol: offset,
+          endCol: offset + commentEnd,
         });
+        state.inBlockComment = false;
+        state.blockCommentDepth = 0;
+        if (!isLisp) {
+          // Tokenize the rest of the line as before
+          tokens.push(...tokenizeRegexOnly(text.slice(commentEnd), lineNum, rules, offset + commentEnd));
+          return { tokens, nextState: state };
+        }
+        text = text.slice(commentEnd);
+        offset += commentEnd;
+        continue;
       }
-      state.inBlockComment = false;
-      state.blockCommentDepth = 0;
-      // Tokenize the rest of the line normally
-      const rest = line.slice(commentEnd);
-      const restTokens = tokenizeRegexOnly(rest, lineNum, rules, commentEnd);
-      return { tokens: [...tokens, ...restTokens], nextState: state };
+
+      // The rest of the line is inside the comment
+      tokens.push({ type: "comment", value: text, line: lineNum, startCol: offset, endCol: offset + text.length });
+      return { tokens, nextState: state };
     }
 
-    // Entire line is inside the comment
-    return {
-      tokens: [{
-        type: "comment",
-        value: line,
-        line: lineNum,
-        startCol: 0,
-        endCol: line.length,
-      }],
-      nextState: state,
-    };
-  }
+    // If we're inside a multi-line string, check if it ends on this line
+    if (state.isInString()) {
+      const endDelimiter = getStringEndDelimiter(state.stringType);
+      // SPEC-415: for the Lisp rules the string of double quotes ends at the
+      // first quote that is not escaped (`\"` inside a docstring is a quote of
+      // the text, not its end).
+      const endIdx = isLisp && endDelimiter === '"'
+        ? firstUnescapedDoubleQuote(text)
+        : text.indexOf(endDelimiter);
 
-  // If we're inside a multi-line string, check if it ends on this line
-  if (state.isInString()) {
-    const endDelimiter = getStringEndDelimiter(state.stringType);
-    // SPEC-415: for the Lisp rules the string of double quotes ends at the
-    // first quote that is not escaped (`\"` inside a docstring is a quote of
-    // the text, not its end).
-    const endIdx = transitions === lispTransitions && endDelimiter === '"'
-      ? firstUnescapedDoubleQuote(line)
-      : line.indexOf(endDelimiter);
+      if (endIdx >= 0) {
+        const stringEnd = endIdx + endDelimiter.length;
+        tokens.push({
+          type: "string",
+          value: text.slice(0, stringEnd),
+          line: lineNum,
+          startCol: offset,
+          endCol: offset + stringEnd,
+        });
+        state.stringType = "none";
+        if (!isLisp) {
+          tokens.push(...tokenizeRegexOnly(text.slice(stringEnd), lineNum, rules, offset + stringEnd));
+          return { tokens, nextState: state };
+        }
+        text = text.slice(stringEnd);
+        offset += stringEnd;
+        continue;
+      }
 
-    if (endIdx >= 0) {
-      const stringEnd = endIdx + endDelimiter.length;
-      const tokens: SyntaxToken[] = [{
-        type: "string",
-        value: line.slice(0, stringEnd),
-        line: lineNum,
-        startCol: 0,
-        endCol: stringEnd,
-      }];
-      state.stringType = "none";
-      const rest = line.slice(stringEnd);
-      const restTokens = tokenizeRegexOnly(rest, lineNum, rules, stringEnd);
-      return { tokens: [...tokens, ...restTokens], nextState: state };
+      // The rest of the line is inside the string
+      tokens.push({ type: "string", value: text, line: lineNum, startCol: offset, endCol: offset + text.length });
+      return { tokens, nextState: state };
     }
-
-    // Entire line is inside the string
-    return {
-      tokens: [{
-        type: "string",
-        value: line,
-        line: lineNum,
-        startCol: 0,
-        endCol: line.length,
-      }],
-      nextState: state,
-    };
+    break;
   }
 
   // Normal tokenization, but detect state transitions
-  const tokens = tokenizeRegexOnly(line, lineNum, rules, 0);
+  const scanned = tokenizeRegexOnly(text, lineNum, rules, offset);
+  tokens.push(...scanned);
 
   // Check if any token triggers a state transition
-  for (const token of tokens) {
+  for (const token of scanned) {
     if (token.type === "comment" && transitions) {
       const bc = transitions.checkBlockComment(token.value);
       if (bc === "enter") {
@@ -187,11 +193,11 @@ function tokenizeImpl(
       const raw = token.value;
       if (raw.startsWith('"""') && !raw.endsWith('"""')) {
         state.stringType = "triple-double";
-      } else if (raw.startsWith("'''") && !raw.endsWith("'''")) {
+      } else if (raw.startsWith(") && !raw.endsWith(")) {
         state.stringType = "triple-single";
       } else if (raw.startsWith("`") && !raw.endsWith("`")) {
         state.stringType = "template";
-      } else if (transitions === lispTransitions && raw.startsWith('"') && !/^"(?:\\.|[^"\\])*"$/.test(raw)) {
+      } else if (isLisp && raw.startsWith('"') && !/^"(?:\\.|[^"\\])*"$/.test(raw)) {
         // SPEC-415: for the Lisp rules a string token that does not close on
         // its line (a docstring across lines; `\"` is an escaped quote, not
         // its end) is a string that goes on.
@@ -200,7 +206,71 @@ function tokenizeImpl(
     }
   }
 
-  return { tokens, nextState: state };
+  return { tokens: isLisp ? trackLispLists(tokens, state) : tokens, nextState: state };
+}
+
+/**
+ * SPEC-415: read the parentheses and the heads of the lists of one line of
+ * Lisp code, in order, and take the token of a call from the first symbol of
+ * a list that is no call: the parameter list of a defining form or of
+ * `lambda`, the list of the bindings of a `let`, and each of those bindings
+ * (whatever binding comes before, and on whatever line it opened: the roles
+ * are kept in the state). A call in the value of a binding is a call.
+ *
+ * A comment is no element of its list; a string is one. Parentheses inside
+ * either are cells of it and are not read.
+ */
+function trackLispLists(tokens: SyntaxToken[], state: ParseState): SyntaxToken[] {
+  const stack = state.lispLists;
+  const kept: SyntaxToken[] = [];
+  for (const token of tokens) {
+    const isParen = token.type === "punctuation";
+    if (isParen && token.value === "(") {
+      const parent = stack[stack.length - 1];
+      let role: LispListRole["role"] = "expr";
+      if (!parent) {
+        role = "top";
+      } else if (parent.want === "bindings" || parent.want === "params") {
+        role = parent.want;
+        parent.want = null; // the list the head announced has opened
+      } else if (parent.role === "bindings") {
+        role = "binding";
+      }
+      stack.push({ role, count: 0, want: null });
+      kept.push(token);
+      continue;
+    }
+    if (isParen && token.value === ")") {
+      stack.pop();
+      kept.push(token);
+      continue;
+    }
+    if (token.type === "comment") {
+      kept.push(token);
+      continue;
+    }
+    const top = stack[stack.length - 1];
+    if (!top) {
+      kept.push(token);
+      continue;
+    }
+    const first = top.count === 0;
+    top.count++;
+    if (first) {
+      if ((top.role === "params" || top.role === "binding" || top.role === "bindings") && token.type === "function") {
+        continue; // a parameter or a binding name is no call
+      }
+      if (token.type === "keyword") {
+        if (token.value === "let") top.want = "bindings";
+        else if (token.value === "lambda") top.want = "params";
+        else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") top.want = "params-after-name";
+      }
+    } else if (top.want === "params-after-name" && top.count === 2) {
+      top.want = "params"; // the second element was the name
+    }
+    kept.push(token);
+  }
+  return kept;
 }
 
 /**

@@ -12,6 +12,27 @@ export type StringType =
   | "triple-double"
   | "raw";
 
+/**
+ * SPEC-415: the role of one open list of Lisp code. The tokenizer reads the
+ * parentheses and the heads of the lists as it goes, so that it can tell a
+ * call from a parameter list or a binding list: a lookbehind sees the text
+ * before a symbol on its line, not the line above nor the binding before.
+ * The roles live in the state, so they hold from line to line.
+ */
+export interface LispListRole {
+  /** `params`: the parameter list of a defining form or of `lambda`;
+   *  `bindings`: the list of the bindings of a `let`; `binding`: one of those
+   *  bindings. Any other list (`expr`, or `top` at the outermost level) has
+   *  a call for its first symbol. */
+  role: "top" | "expr" | "params" | "binding" | "bindings";
+  /** How many elements the list has had (a string is one; a comment none). */
+  count: number;
+  /** What the list expects its first inner list to be, read from its head:
+   *  the bindings of a `let`, the parameters of a `lambda`, or those of a
+   *  `defun`, `defmacro` or `defmethod` once its name is read. */
+  want: null | "bindings" | "params" | "params-after-name";
+}
+
 export class ParseState {
   inBlockComment = false;
   blockCommentDepth = 0;
@@ -21,6 +42,8 @@ export class ParseState {
   bracketDepth = 0;
   inCodeFence = false;
   codeFenceDelimiter: string | null = null;
+  /** SPEC-415: the roles of the lists of Lisp code that are open (outermost first). */
+  lispLists: LispListRole[] = [];
 
   clone(): ParseState {
     const s = new ParseState();
@@ -32,6 +55,7 @@ export class ParseState {
     s.bracketDepth = this.bracketDepth;
     s.inCodeFence = this.inCodeFence;
     s.codeFenceDelimiter = this.codeFenceDelimiter;
+    s.lispLists = this.lispLists.map(list => ({ ...list }));
     return s;
   }
 
