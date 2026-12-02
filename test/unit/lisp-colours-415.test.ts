@@ -885,3 +885,65 @@ describe("SPEC-415 — a head or a name on the line after", () => {
     }
   });
 });
+
+// ── one symbol, one token ─────────────────────────────────────────────────
+// Seen live in trt/parametrize.tlisp after the heads were read where they
+// stand: `string-append` had the colour of a function for its whole length on
+// the screen, but the builtin rule still made a token of the `append` inside
+// it, so the tokenizer handed out two overlapping tokens.
+
+describe("SPEC-415 — a head and a name are one symbol", () => {
+  test("a symbol that contains a word of the builtin list is read whole; the part is no token", () => {
+    expect(typesOf(['(string-append base "[" (number-to-string index) "]")', "(list->foo x)", "(car xs)", "(list->foo (string-append a b))"])).toEqual([
+      ["punctuation:(", "function:string-append", "string:\"[\"", "punctuation:(", "function:number-to-string", "punctuation:)", "string:\"]\"", "punctuation:)"],
+      ["punctuation:(", "function:list->foo", "punctuation:)"],
+      ["punctuation:(", "builtin:car", "punctuation:)"],
+      ["punctuation:(", "function:list->foo", "punctuation:(", "function:string-append", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a name that contains a word of the builtin list is read whole", () => {
+    expect(typesOf(["(defun list->x (y) y)", "(defvar list->v 1)", "(defun concat (x) x)", "(defvar car 1)"])).toEqual([
+      ["punctuation:(", "keyword:defun", "function:list->x", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "variable:list->v", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defun", "function:concat", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "variable:car", "number:1", "punctuation:)"],
+    ]);
+  });
+
+  test("a word of the builtin list inside a symbol that is neither a head nor a name keeps its colour, as before (a limit of the spec, section 5)", () => {
+    expect(typesOf(["(apply string-append xs)"])).toEqual([
+      ["punctuation:(", "builtin:apply", "builtin:append", "punctuation:)"],
+    ]);
+  });
+
+  test("no two tokens of a line overlap, in every Lisp file of the project", () => {
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(path); continue; }
+        if (entry.name.endsWith(".tlisp") || entry.name.endsWith(".lisp")) files.push(path);
+      }
+    };
+    for (const root of ["src/tlisp", "test/tlisp", "adws", "bin", "examples", "tmax-use"]) {
+      walk(fileURLToPath(new URL(`../../${root}`, import.meta.url)));
+    }
+    const overlapping: string[] = [];
+    let counted = 0;
+    for (const file of files) {
+      const state = new ParseState();
+      for (const [n, line] of readFileSync(file, "utf8").split("\n").entries()) {
+        const result = tokenize(line, n, lispRules, state, "tlisp");
+        const tokens = Array.isArray(result) ? result : result.tokens;
+        state.lispLists = result.nextState.lispLists; // one state per file
+        counted += tokens.length;
+        for (let k = 1; k < tokens.length; k++) {
+          if (tokens[k]!.startCol < tokens[k - 1]!.endCol) overlapping.push(`${file}:${n + 1} ${tokens[k - 1]!.type}:${tokens[k - 1]!.value} and ${tokens[k]!.type}:${tokens[k]!.value}`);
+        }
+      }
+    }
+    expect(counted).toBeGreaterThan(100000);
+    expect(overlapping.slice(0, 12)).toEqual([]);
+  });
+});

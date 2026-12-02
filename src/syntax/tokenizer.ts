@@ -260,24 +260,28 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   };
   /** The head of a list that no rule typed: a call in a list that is no
    *  parameter list and no binding list. Read at column AT of the line. */
-  const readHead = (list: LispListRole, at: number): void => {
+  const readHead = (list: LispListRole, at: number): number => {
     const head = symbolAt(at);
-    if (!head) return;
+    if (!head) return 0;
     list.count++;
     if (list.role === "expr" || list.role === "top") push("function", head, at);
+    return at + head.length;
   };
   /** The name a defining form defines, when no rule typed it: read at column AT. */
-  const readName = (list: LispListRole, at: number): boolean => {
+  const readName = (list: LispListRole, at: number): number => {
     const name = symbolAt(at);
-    if (!name) return false;
+    if (!name) return 0;
     push(list.want === "variable-name" ? "variable" : "function", name, at);
     list.count++;
-    return true;
+    return at + name.length;
   };
   const endOfName = (list: LispListRole): void => {
     list.want = list.want === "variable-name" ? null : "params";
     list.nameAt = null;
   };
+  /** The end column of a head or a name that was read whole while a rule had
+   *  typed a part of it: tokens inside it are dropped. */
+  let wholeSymbolEnd = -1;
 
   for (const token of tokens) {
     const top = stack[stack.length - 1];
@@ -290,18 +294,44 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       }
       continue;
     }
+    // A part of a symbol the tracker has read whole: dropped, so that no two
+    // tokens overlap.
+    if (token.endCol <= wholeSymbolEnd) continue;
     // The head of the list: typed by a rule (the token stands where it begins),
     // or plain text before this token, or looked for on this line's start.
     if (top && top.headAt !== null) {
       const at = top.headAt === -1 ? lineStart() : top.headAt;
       top.headAt = null;
-      if (token.startCol > at) readHead(top, at);
+      let end = 0;
+      if (token.startCol > at) {
+        end = readHead(top, at);
+      } else if (token.type !== "string" && token.type !== "keyword" && !isParen(token)) {
+        // A rule typed a word where the head begins. When the symbol there is
+        // longer than that word (`string-append`: the builtin rule typed its
+        // `append`), the head is that whole symbol. A special form keeps its
+        // token (`let*`: the keyword `let` and a plain `*`, as before).
+        const head = symbolAt(at);
+        if (head && token.endCol - at !== head.length) end = readHead(top, at);
+      }
+      // A head is one symbol, one token: a part of it that a rule typed
+      // (here or later in the line) is dropped.
+      if (end > 0 && token.startCol < end) {
+        wholeSymbolEnd = end;
+        continue;
+      }
     }
     // The name a defining form defines: the first thing read after its word.
     if (top && top.nameAt !== null) {
       const at = top.nameAt === -1 ? lineStart() : top.nameAt;
       const typed = token.startCol === at && token.type !== "string" && token.type !== "keyword" && !isParen(token);
       if (typed) {
+        const name = symbolAt(at);
+        if (name && token.endCol - at !== name.length) {
+          // a part of a longer name: the name is read whole, the part is dropped
+          wholeSymbolEnd = readName(top, at);
+          endOfName(top);
+          continue;
+        }
         // a word the rules typed (a word of the builtin list, a boolean) is the name
         kept.push({ ...token, type: top.want === "variable-name" ? "variable" : "function" });
         top.count++;
@@ -310,8 +340,16 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       }
       // plain text stands before this token: the name is read where it begins
       // (the kind of name is still remembered), and the token goes on to be read.
-      if (token.startCol > at) readName(top, at);
-      endOfName(top);
+      if (token.startCol > at) {
+        const end = readName(top, at);
+        endOfName(top);
+        if (end > 0 && token.startCol < end) {
+          wholeSymbolEnd = end; // a part of the name that a rule typed
+          continue;
+        }
+      } else {
+        endOfName(top);
+      }
     }
     if (isParen(token) && token.value === "(") {
       const parent = stack[stack.length - 1];
