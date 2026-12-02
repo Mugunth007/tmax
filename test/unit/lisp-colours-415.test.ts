@@ -132,7 +132,8 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
       ["punctuation:(", "function:message", "string:\"one line\"", "punctuation:)"],
       ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
-    expect(stateAfter(['(message "one line")']).isInString()).toBe(false);
+    // every field of the state is that of a new one: the string, the comment, the lists
+    expect(stateAfter(['(message "one line")'])).toEqual(new ParseState());
   });
 
   test("two lines: the first from its quote to the end, the second to its closing quote; the rest of that line is code", () => {
@@ -453,20 +454,27 @@ describe("SPEC-415 C7 — the other construct that spans lines: a block comment"
     }
   });
 
-  test("a `#|` in the middle of a line, after a string closed, is a cell of the string; after code it opens nothing (section 5 of the spec)", () => {
-    // (the limit of section 5: the new alternative is for a comment that opens
-    // at the start of its line)
+  test("a `#|` inside a string is a cell of the string; a `#|` after code on a line opens nothing (section 5 of the spec)", () => {
     expect(typesOf(['(message "see #| here")', "(+ 1 2)"])).toEqual([
       ["punctuation:(", "function:message", "string:\"see #| here\"", "punctuation:)"],
       ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['(message "see #| here")']).inBlockComment).toBe(false);
+    // after a string closed on the line, a `#|` inside the next string is a cell of it
+    expect(typesOf(['"a" "see #| here" (f)'])).toEqual([["string:\"a\"", "string:\"see #| here\"", "punctuation:(", "function:f", "punctuation:)"]]);
+    expect(stateAfter(['"a" "see #| here" (f)']).inBlockComment).toBe(false);
+    // after code on a line (here the call) a `#|` opens nothing, and the next line is code
+    expect(typesOf(['"a" (f) #| b', "(+ 1 2)"])).toEqual([
+      ["string:\"a\"", "punctuation:(", "function:f", "punctuation:)"],
+      ["punctuation:(", "function:+", "number:1", "number:2", "punctuation:)"],
+    ]);
+    expect(stateAfter(['"a" (f) #| b']).inBlockComment).toBe(false);
   });
 });
 
 // ── C6 ────────────────────────────────────────────────────────────────────
 
-describe("SPEC-415 C6 — three other languages give the same tokens as before", () => {
+describe("SPEC-415 C6 — TypeScript, Python and Markdown give the same tokens as before", () => {
   // Pinned from main 036f23ec (GRADE/415/evidence/probe-other-languages.log).
   const pinned: [string, string[], string[][]][] = [
     ["typescript", ['const s = "a string";', "const t = 'unterminated", "const u = 2;", "const v = `template ${x} end`;"], [
@@ -498,7 +506,7 @@ describe("SPEC-415 C6 — three other languages give the same tokens as before",
     }
   });
 
-  test("the Lisp rules are 9 in this tree (8 on main); the counts of the other languages, counted on main", () => {
+  test("the Lisp rules are 9 in this tree; the other languages have the counts recorded on main 036f23ec", () => {
     const counts = [...languageMap.entries()].map(([name, rules]) => `${name}:${rules.length}`);
     // the others, counted on main 036f23ec
     expect(counts.filter(c => !c.startsWith("lisp:") && !c.startsWith("tlisp:"))).toEqual([
@@ -529,7 +537,7 @@ describe("SPEC-415, round 1 — the state after a construct closes on its line",
     expect(stateAfter(['"first', 'end" "second', 'and last"']).isInString()).toBe(false);
   });
 
-  test("a string that opens right after a block comment closes goes on", () => {
+  test("a string that opens right after a block comment carried from the line before closes goes on", () => {
     expect(typesOf(["#| first", '|# "second', 'and last"'])).toEqual([
       ["comment:#| first"],
       ["comment:|#", "string:\"second"],
@@ -538,7 +546,7 @@ describe("SPEC-415, round 1 — the state after a construct closes on its line",
     expect(stateAfter(["#| first", '|# "second', 'and last"']).isInString()).toBe(false);
   });
 
-  test("a block comment that opens right after a block comment closes goes on; and right after a string closes", () => {
+  test("a block comment that opens right after a block comment carried from the line before closes goes on; and right after a string carried from the line before closes", () => {
     expect(typesOf(["#| a", "|# #| b", "and c", "|#"])).toEqual([
       ["comment:#| a"],
       ["comment:|#", "comment:#| b"],  // the token begins at the opener, not at the blank before it (round 2)
@@ -877,12 +885,26 @@ describe("SPEC-415 — a head or a name on the line after", () => {
   test("in the spans of a real file the heads and the names are where the tokens say", () => {
     // the renderer's spans for `help-follow`: every token of every line has its span
     const spans = HELP_FOLLOW_SPANS();
+    const lines = tokensOf(HELP_FOLLOW);
+    const colourOf = new Map<string, string>();
     for (const line of [0, 4, 5, 6, 7]) {
-      const tokens = tokensOf(HELP_FOLLOW)[line - 0]!;
+      const tokens = lines[line]!;
       const text = HELP_FOLLOW[line]!;
+      const lineSpans = spans[AT + line]!;
       for (const token of tokens) expect(text.slice(token.startCol, token.endCol), `${token.value}`).toBe(token.value);
-      expect(spans[AT + line]!.length, `line ${line}`).toBe(tokens.length);
+      // every token has ITS span: at its columns
+      expect(lineSpans.map(span => [span.start, span.end]), `line ${line}`).toEqual(tokens.map(token => [token.startCol, token.endCol]));
+      for (const [k, token] of tokens.entries()) {
+        const colour = lineSpans[k]!.style.fg!;
+        const seen = colourOf.get(token.type);
+        if (seen === undefined) colourOf.set(token.type, colour);
+        else expect(colour, `${token.type}`).toBe(seen); // one colour for every token of a type
+      }
     }
+    // a head and a name have a colour of their own: not that of a keyword or of a builtin
+    expect(colourOf.has("function")).toBe(true);
+    expect(colourOf.get("function")).not.toBe(colourOf.get("keyword"));
+    expect(colourOf.get("function")).not.toBe(colourOf.get("builtin"));
   });
 });
 
@@ -917,7 +939,7 @@ describe("SPEC-415 — a head and a name are one symbol", () => {
     ]);
   });
 
-  test("no two tokens of a line overlap, in every Lisp file of the project", () => {
+  test("the tokens of a line are in the order of their columns and no two overlap, in every .tlisp and .lisp file under six roots of the project", () => {
     const files: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -932,14 +954,15 @@ describe("SPEC-415 — a head and a name are one symbol", () => {
     const overlapping: string[] = [];
     let counted = 0;
     for (const file of files) {
-      const state = new ParseState();
+      let state = new ParseState();
       for (const [n, line] of readFileSync(file, "utf8").split("\n").entries()) {
         const result = tokenize(line, n, lispRules, state, "tlisp");
         const tokens = Array.isArray(result) ? result : result.tokens;
-        if (!Array.isArray(result)) state.lispLists = result.nextState.lispLists; // one state per file
+        if (!Array.isArray(result)) state = result.nextState; // one state per file
         counted += tokens.length;
+        // the order: each token begins where the one before it ended or after it
         for (let k = 1; k < tokens.length; k++) {
-          if (tokens[k]!.startCol < tokens[k - 1]!.endCol) overlapping.push(`${file}:${n + 1} ${tokens[k - 1]!.type}:${tokens[k - 1]!.value} and ${tokens[k]!.type}:${tokens[k]!.value}`);
+          if (tokens[k]!.startCol < tokens[k - 1]!.endCol) overlapping.push(`${file}:${n + 1} ${tokens[k - 1]!.type}:${tokens[k - 1]!.value}@${tokens[k - 1]!.startCol} and ${tokens[k]!.type}:${tokens[k]!.value}@${tokens[k]!.startCol}`);
         }
       }
     }
@@ -1034,6 +1057,17 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
     }
   });
 
+  test("a special form after a defining word keeps its keyword colour and is no name (section 5 of the spec)", () => {
+    expect(typesOf(["(defun if (x) x)", "(defmacro cond (x) x)", "(defvar let 1)", "(defconst lambda 2)"])).toEqual([
+      ["punctuation:(", "keyword:defun", "keyword:if", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defmacro", "keyword:cond", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar", "keyword:let", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defconst", "keyword:lambda", "number:2", "punctuation:)"],
+    ]);
+    // the word after it is not taken for the name either: the expectation ended
+    expect(typesOf(["(defun if else (x) x)"])).toEqual([["punctuation:(", "keyword:defun", "keyword:if", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+  });
+
   test("a form the reading does not know as a defining form does not acquire a name (defclass)", () => {
     expect(typesOf(["(", "defclass", "point", "(x))"])).toEqual([["punctuation:("], ["keyword:defclass"], [], ["punctuation:(", "function:x", "punctuation:)", "punctuation:)"]]);
   });
@@ -1086,7 +1120,7 @@ describe("SPEC-415, round 2 — a block comment that opens after a construct clo
   });
 });
 
-describe("SPEC-415, round 2 — the shared tokenizer still enters every state it entered before", () => {
+describe("SPEC-415 C6, round 2 — the shared tokenizer still enters every state it entered before", () => {
   // Found by the grader in round 2: a line of the shared tokenizer was
   // corrupted when the function was rewritten through a script (the three
   // quotes of a triple-single string ended the script's own string), and no
