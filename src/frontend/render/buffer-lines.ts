@@ -935,8 +935,9 @@ function renderSingleWindowWrapped(
     // SPEC-119: display-only [[wiki-link]] transform, then wrap the DISPLAY
     // text; the cursor column is mapped into display coordinates first.
     // SPEC-416: the same substitution of spans the path without wrap makes
-    // (:696-706) — the spans to colour the rows from are the line's, or the
-    // ones the transform mapped onto the display text when it changed it.
+    // (renderSingleWindow, below its wiki transform): the spans the rows are
+    // coloured from are the line's, or the ones the transform mapped onto the
+    // display text when it changed the line.
     let displayLine = rawLine;
     let displaySpans: HighlightSpan[] | undefined = highlightSpans?.[logicalLine];
     let displayCursorCol = cursorColumn;

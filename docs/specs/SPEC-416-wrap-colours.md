@@ -30,14 +30,19 @@ Reproduced by the lead on 2026-12-02 with the compiled tmax on a private editor:
 
 ## 3. The fix (the least change, in one place)
 
-In `renderSingleWindowWrapped`, at the one loop where a wrapped row is drawn (`buffer-lines.ts:940-956`):
+All in `src/frontend/render/buffer-lines.ts`. The line numbers are those of this branch (main's differ by the fix itself).
 
-1. Keep the display spans: start from `highlightSpans?.[logicalLine]`, and when the wiki transform changed the line, take the spans it mapped onto the display text (`t.spans`) — the same substitution the path without wrap makes at `:696-706`.
-2. Record, for each wrapped row, the string index in the display line where it starts. `wrapLine` returns rows that concatenate exactly to the display line (it slices successive prefixes), so the offsets are cumulative row lengths.
-3. For each row, cut the display spans to the columns the row shows (the row's string range, shifted to row-local indexes) and colour the row with `applyHighlights` — the same function the path without wrap uses at `:743` and `:752`. A span cut by the row's end ends there; the next row applies its own remainder, freshly opened and closed by `style` — one row's colour never runs into the next.
-4. Pad the coloured row to the content width after the spans (`padAnsiToWidth`), then render the cursor block as today (`renderWithBlockCursorAnsi`, which re-emits the active SGR after its own face).
+1. **Two helpers, beside `clampSpans` (`buffer-lines.ts:464-502`).**
+   - `spansOfWrappedRow(spans, from, length)`: the spans of a display line cut to the string range `[from, from + length)` and moved to row-local indexes; a span that does not meet the range is dropped.
+   - `shownCharsOf(raw, fitted, cw)`: how many leading characters of a wrapped row the row SHOWS. A row that fits shows all of itself. A clipped one shows up to its `...` marker, and a character unit wider than its row (#379), whose row `fitToWidth` makes empty, shows nothing.
+2. **The display spans are kept (`buffer-lines.ts:937-951`).** They are the line's spans, or the spans the wiki transform mapped onto the display text when it changed the line — the same substitution the path without wrap makes. Before, the transform's `t.spans` were computed and dropped.
+3. **Each row's start in the display line is recorded (`buffer-lines.ts:954-961`).** `wrapLine` returns rows that concatenate to the display line exactly, so the starts are the sums of the row lengths.
+4. **The row is coloured where it is drawn (`buffer-lines.ts:998-1015`).** The row's text is `fitToWidth` as before. Its spans are cut by `spansOfWrappedRow` to `shownCharsOf`, and `applyHighlights` — the function the path without wrap uses — colours the padded row. So the padding of a row is never inside a span. Each span's `style` ends with a reset: a colour open at a row's end is closed there, and the next row opens its own remainder.
+5. **The cursor block is painted as before**, on the coloured row (`renderWithBlockCursorAnsi`, which opens the active colour again after its own face).
 
-No second renderer. No dependency. No change of how a line is wrapped: `wrapLine` and where it breaks stay untouched.
+The rule of `shownCharsOf` was found by the wide-unit test of C5 before any grader ran: the first version cut the spans to the row's whole string, and the blank row of a clipped unit came out painted in the span's colour.
+
+No second renderer. No dependency. No change of how a line is wrapped: `wrapLine` and where it breaks are untouched, and the live proof shows the same rows from main's build and from the fix (`GRADE/416/evidence/COMPARE.md`).
 
 ## 4. Completion criteria (each is a test that fails before the fix)
 
