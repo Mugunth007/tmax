@@ -387,6 +387,14 @@ describe("SPEC-416 C5 — the wiki-link transform under wrap keeps its face", ()
     expect(row, `no transformed link in ${JSON.stringify(rows.map(stripAnsi))}`).toBeGreaterThanOrEqual(0);
     expect(stripAnsi(rows[row]!)).not.toContain("[[");
     expectStyled(rows[row]!, "some-note", LINK, "displayed wiki link");
+    // The face covers exactly the DISPLAYED link: the text after it is
+    // plain. (The spans the transform MAPPED are [9,18); the raw line's
+    // spans — "[[some-note]]", [9,22) — would also colour " t" of " today"
+    // on the shorter display text, so this row catches that substitution
+    // being skipped.)
+    const plain = stripAnsi(rows[row]!);
+    const at = plain.indexOf("some-note");
+    expectPlain(rows[row]!, at + "some-note".length, at + "some-note".length + 2, "text after the displayed link");
   });
 });
 
