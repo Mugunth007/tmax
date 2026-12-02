@@ -275,10 +275,12 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   /** The end column of a head or a name that was read whole while a rule had
    *  typed a part of it: tokens inside it are dropped. */
   let wholeSymbolEnd = -1;
-  /** Whether THIS line deferred the head or the name of a list to the next
-   *  line (its column is -1). A column deferred on an earlier line is read at
-   *  the end of this line when nothing made the reading begin. */
-  const deferredHere = { head: false, name: false };
+  // A head or a name that the line before deferred to this line (-1) is due
+  // from the start of it. So -1 means from now on: THIS line deferred it.
+  for (const list of stack) {
+    if (list.headAt === -1) list.headAt = 0;
+    if (list.nameAt === -1) list.nameAt = 0;
+  }
   /** The head of a list that no rule typed: a call in a list that is no
    *  parameter list and no binding list. Read at column AT of the line.
    *  Returns the column after the head, or 0 when no symbol stands there. */
@@ -308,19 +310,19 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   /**
    * Resolve what a list still looks for: its head (`kind` is "head") or the
    * name a defining form defines ("name"). The element is read at the next
-   * exposed place of the line at or after the recorded column, or at the
-   * line's start when it was deferred to this line (-1). TOKEN is the token
+   * exposed place of the line at or after the recorded column (a column the
+   * line before deferred became 0 when this line began). TOKEN is the token
    * being read, or null at the end of a line. Returns true when TOKEN was
-   * consumed (retyped as the name, or dropped as a part of a symbol read
-   * whole).
+   * consumed (retyped as the name, dropped as a part of a symbol read whole,
+   * or kept as a comment that stands before the element).
    */
   const resolve = (list: LispListRole, kind: "head" | "name", token: SyntaxToken | null): boolean => {
-    const recorded = kind === "head" ? list.headAt : list.nameAt;
-    const at = exposedAt(recorded === -1 ? 0 : (recorded as number));
+    const recorded = (kind === "head" ? list.headAt : list.nameAt) as number;
+    const at = exposedAt(recorded);
     if (at < 0) {
       // nothing exposed on this line: the element is looked for on the next
-      if (kind === "head") { list.headAt = -1; deferredHere.head = true; }
-      else { list.nameAt = -1; deferredHere.name = true; }
+      if (kind === "head") list.headAt = -1;
+      else list.nameAt = -1;
       return false;
     }
     if (kind === "head") list.headAt = null;
@@ -405,7 +407,6 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
         role = "binding";
       }
       const headAt = nextNonBlank(line, token.endCol);
-      if (headAt === -1) deferredHere.head = true;
       stack.push({ role, count: 0, want: null, nameAt: null, headAt });
       kept.push(token);
       continue;
@@ -428,11 +429,9 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") {
         current.want = "function-name";
         current.nameAt = nextNonBlank(line, token.endCol);
-        if (current.nameAt === -1) deferredHere.name = true;
       } else if (token.value === "defvar" || token.value === "defconst") {
         current.want = "variable-name";
         current.nameAt = nextNonBlank(line, token.endCol);
-        if (current.nameAt === -1) deferredHere.name = true;
       }
     }
     kept.push(token);
@@ -442,12 +441,11 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   // when nothing is exposed here, it is looked for on the next line.
   const last = stack[stack.length - 1];
   if (last) {
-    // A column of this line, or one deferred by an earlier line (-1), is read
-    // now. A column THIS line deferred waits for the next line: the next
-    // exposed element of this line would be the parenthesis or the defining
-    // word itself.
-    if (last.headAt !== null && !(last.headAt === -1 && deferredHere.head)) resolve(last, "head", null);
-    if (last.nameAt !== null && !(last.nameAt === -1 && deferredHere.name)) resolve(last, "name", null);
+    // A column THIS line deferred (-1) is not read now: the next exposed
+    // element of this line would be the parenthesis or the defining word
+    // itself. It became 0 when this line began if the line before deferred it.
+    if (last.headAt !== null && last.headAt !== -1) resolve(last, "head", null);
+    if (last.nameAt !== null && last.nameAt !== -1) resolve(last, "name", null);
   }
   return kept;
 }
