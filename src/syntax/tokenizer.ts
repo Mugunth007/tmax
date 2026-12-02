@@ -212,14 +212,16 @@ function tokenizeImpl(
 /** A symbol of T-Lisp read at one column of a line: it must begin there. */
 const lispSymbolAt = new RegExp(LISP_SYMBOL, "y");
 
+const NON_BLANK = /\S/g;
+
 /** The column of the first character that is not a blank in LINE from column
  *  FROM on, or -1 when there is none. A FROM before the start of the line is
- *  read as the start of it (substring reads it so). */
+ *  read as the start of it: a regular expression reads its start column so.
+ *  (So the guard at the end of a line, below, is the one thing that keeps a
+ *  column this line deferred from being read as column 0.) */
 function nextNonBlank(line: string, from: number): number {
-  const rest = line.substring(from);
-  let blanks = 0;
-  while (blanks < rest.length && (rest[blanks] === " " || rest[blanks] === "\t")) blanks++;
-  return blanks < rest.length ? from + blanks : -1;
+  NON_BLANK.lastIndex = from;
+  return NON_BLANK.exec(line)?.index ?? -1;
 }
 
 /**
