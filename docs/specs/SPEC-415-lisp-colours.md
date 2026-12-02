@@ -1,6 +1,6 @@
 # SPEC-415: the Lisp syntax colours — a string across lines, a call, a name that is defined
 
-**Status:** Proposed 2026-12-02, built in the worktree `tmax.wt-416` on branch `issue-415` from main `036f23ec`. Issue: #415.
+**Status:** Proposed 2026-12-02, built in the worktree `tmax.wt-416` on branch `issue-415` from main `036f23ec`. Issue: #415. Seven completion criteria: the three of the issue, what stays, the other languages, and one the tab found while writing them (a block comment across lines).
 
 ## The words of the user (the only decisions here)
 
@@ -44,6 +44,8 @@ All in `src/syntax/languages/lisp.ts`, and one line of the tokenizer's way of le
 2. **A call.** A new rule: a symbol that follows an opening parenthesis (spaces between allowed) has the type `function`. Its priority is below the rules of the special forms (keywords) and of the builtin list, which are applied first and keep their spans: a word of the builtin list keeps the colour of a builtin (`(car xs)`: `car` is a builtin, as the existing test `syntax-highlighter.test.ts` holds), a special form keeps the colour of a keyword, and every other first symbol of a call has the colour of a function.
 3. **A name that is defined.** Two new rules: the symbol after `defun` or `defmacro` has the type `function`; the symbol after `defvar` or `defconst` has the type `variable`. Both types exist in the theme (`function`, blue; `variable`, red): no type is added.
 
+4. **A block comment across lines (found while C5 was written; the same defect in the same mechanism).** Today an opening `#|` that does not close on its line makes no token, and the next line is tokenized as code; and a block comment that closes on ONE line enters the state all the same, so every line after it is a comment until a `|#` comes (`GRADE/415/evidence/probe-block-comment.log`). Two changes, for the Lisp rules only: the block-comment rule matches a comment that opens at the start of its line and does not close on it (from `#|` to the end of the line); and a comment token that opens and closes on one line no longer enters the state (`lispTransitions.checkBlockComment`, `src/syntax/parse-state.ts:132-137`). The alternative is limited to the start of a line on purpose: the comment rules run before the string rule, and a `#|` in the middle of a line must not swallow a string that holds one (`"see #| here"`).
+
 No dependency. No change to another language's rules. The theme is not changed.
 
 ## 4. Completion criteria (each is a test that fails before the fix)
@@ -53,6 +55,7 @@ No dependency. No change to another language's rules. The theme is not changed.
 - **C3 — a call.** `message`, `describe-function`, `symbol-at-point` and `nilp` in a call have the type `function`. A word of the builtin list in a call keeps the type `builtin`; a special form keeps the type `keyword`.
 - **C4 — a name that is defined.** The symbol after `defun` and `defmacro` has the type `function`; the symbol after `defvar` has the type `variable`.
 - **C5 — outside these three, as today.** A line that is no string has the tokens it has today: keywords, builtins, booleans, numbers, parentheses, a comment, a string that closes on its line (the eight rows of `syntax-highlighter.test.ts` pass unchanged, and rows here pin more).
+- **C7 — a block comment across lines.** A block comment that opens on one line and closes on a later one is a comment on every line between, and no string opens inside it; the code after the closing `|#` is tokenized as code. A block comment that closes on its line enters no state: the next line is code. `#|` alone opens one, as today. A `#|` in the middle of a line opens nothing, as today.
 - **C6 — the other languages are not touched.** The rules of no other language change, and a line of TypeScript, Python or Markdown is tokenized as today; an opening quote that does not close in those languages does not put the tokenizer into a string.
 
 ## 5. What is left open (stated, not decided)
@@ -60,10 +63,11 @@ No dependency. No change to another language's rules. The theme is not changed.
 - **A quoted list.** `(quote (foo bar))` and `'(foo bar)`: `foo` follows an opening parenthesis and takes the colour of a function, though it is not called. The rule reads the parenthesis, not the meaning.
 - **A string that never closes** colours the rest of the buffer as a string, as it does today for a block comment that never closes.
 - **The builtin list** (25 words) is not extended. A call of a word outside it has the colour of a function, not of a builtin.
+- **A block comment that opens in the middle of a line** and does not close on it is not recognised (it makes no token, as today): only one that opens at the start of its line is. The reason is in section 3, point 4.
 - **`.clj` files** have rules of their own (`clojure.ts`) and are not touched.
 
 ## 6. The proof
 
-- Unit tests for C1 to C6 in `test/unit/lisp-colours-415.test.ts`, red on main's code before the fix (recorded under `GRADE/415/evidence/`).
+- Unit tests for C1 to C7 in `test/unit/lisp-colours-415.test.ts`, red on main's code before the fix (recorded under `GRADE/415/evidence/`).
 - Recorded live evidence: a T-Lisp file with a docstring of two lines and a call, on a private editor with the build of this worktree: `--capture` and one `--capture-html`, main's build against the fix.
 - Mutations: each way the code can be wrong is made on purpose and a test must fail — under `GRADE/415/mutations/`.
