@@ -276,6 +276,28 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
     expect(stripAnsi(rows[5]!).startsWith("  ~ ")).toBe(true);
   });
 
+  test("the cursor deep in a long table is on the screen: the top advance counts the rows the renderer draws", () => {
+    // Twelve rows of eight cells of 13: three wrapped rows each at 40 (after
+    // cells 3 and 6). The cursor is in the third wrapped row of the last
+    // line, in a window of six rows: that row is the last on the screen.
+    const row8 = (n: number): string => Array.from({ length: 8 }, (_, i) => `| r${n}c${i + 1}`.padEnd(13)).join("") + "|";
+    const table = Array.from({ length: 12 }, (_, i) => row8(i + 1)).join("\n");
+    const last = row8(12);
+    const column = last.indexOf("r12c7"); // cell 7: the third wrapped row
+    expect(column).toBeGreaterThan(0);
+    const state = makeState(table, "note.md", { cursorLine: 11, column });
+    const rows = renderBufferLines(state, 40, 6);
+    expect(stripAnsi(rows[5]!).startsWith("| r12c7")).toBe(true);   // the last row of the window
+    expect(stripAnsi(rows[4]!).startsWith("| r12c4")).toBe(true);
+    // The row is `| r12c7…`: the pipe at 0, a space, the `r` at 2.
+    expect(cursorCell(rows[5]!)).toEqual({ text: "r", at: 2 });
+    expect(getWrappedCursorRow(state, 6, 40)).toBe(5);
+    expect(getWrappedCursorColumn(state, 40)).toBe(2);
+    // And with a row count that ignored the table's breaks the cursor would
+    // be off the screen: the window shows rows of line 12 only.
+    expect(rows.slice(0, 3).some(row => stripAnsi(row).includes("r11c1"))).toBe(false);
+  });
+
   test("a table row keeps its colours on each of its wrapped rows", () => {
     const red = { fg: "#ff0000" } as const;
     const spans: HighlightSpan[][] = [[], [{ start: 0, end: DELIMITER.length, style: red }], []];
