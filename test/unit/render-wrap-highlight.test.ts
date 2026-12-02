@@ -29,7 +29,7 @@ import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { ansiLinesToHtmlDocument } from "../../src/render/ansi-to-html.ts";
 import { computeHighlightSpans } from "../../src/syntax/highlight-buffer.ts";
-import { style } from "../../src/steep/matcha.ts";
+import { style, type AnsiColor } from "../../src/steep/matcha.ts";
 
 // ── reading a rendered row ────────────────────────────────────────────────
 
@@ -38,7 +38,7 @@ const stripAnsi = (row: string): string => row.replace(/\x1b\[[0-9;]*m/g, "");
 
 /** The exact SGR prefix `style()` opens STYLE with (matcha.ts is the source). */
 const sgrOf = (styleSpec: { fg?: string; bold?: boolean; dim?: boolean }): string =>
-  style("", styleSpec).slice(0, -RESET.length);
+  style("", styleSpec as { fg?: AnsiColor; bold?: boolean; dim?: boolean }).slice(0, -RESET.length);
 
 /** Every visible code unit of a row with the codes open on it (the row is
  *  parsed on its own — what the terminal inherits is never assumed). */
@@ -61,10 +61,24 @@ function charCodes(row: string): Array<{ ch: string; codes: Set<string> }> {
   return out;
 }
 
-/** The codes still open at a row's END: a balanced row closes them all. */
+/** The codes still open AFTER the whole row is read — what the terminal
+ *  would inherit on the next row. A balanced row closes everything it
+ *  opens, so the stack after its trailing reset is empty. */
 function openAtEnd(row: string): string[] {
-  const cells = charCodes(row);
-  return cells.length > 0 ? [...cells[cells.length - 1]!.codes] : [];
+  const open: string[] = [];
+  let i = 0;
+  while (i < row.length) {
+    if (row[i] === "\x1b") {
+      const m = /^\x1b\[[0-9;]*[A-Za-z]/.exec(row.slice(i));
+      if (!m) { i++; continue; }
+      if (m[0] === RESET || m[0] === "\x1b[m") open.length = 0;
+      else open.push(m[0]);
+      i += m[0].length;
+      continue;
+    }
+    i++;
+  }
+  return open;
 }
 
 function expectStyled(row: string, needle: string, code: string, label: string): void {
@@ -72,10 +86,15 @@ function expectStyled(row: string, needle: string, code: string, label: string):
   const at = plain.indexOf(needle);
   expect(at, `${label}: ${JSON.stringify(needle)} not found in ${JSON.stringify(plain)}`).toBeGreaterThanOrEqual(0);
   const cells = charCodes(row);
+  // CODE is the prefix `style` opens with — possibly several sequences
+  // (bold, then the colour). Every one of them must be open on every char.
+  const sequences = code.match(/\x1b\[[0-9;]*[A-Za-z]/g) ?? [code];
   for (let i = at; i < at + needle.length; i++) {
-    expect(cells[i]!.codes.has(code),
-      `${label}: ${JSON.stringify(plain[i])} at ${i} lacks ${JSON.stringify(code)} (open: ${[...cells[i]!.codes].join(" ")}) in ${JSON.stringify(plain)}`,
-    ).toBe(true);
+    for (const seq of sequences) {
+      expect(cells[i]!.codes.has(seq),
+        `${label}: ${JSON.stringify(plain[i])} at ${i} lacks ${JSON.stringify(seq)} (open: ${[...cells[i]!.codes].join(" ")}) in ${JSON.stringify(plain)}`,
+      ).toBe(true);
+    }
   }
 }
 
@@ -140,10 +159,12 @@ function wrapScreen(content: string, filename: string, width: number, height: nu
   return renderBufferLines(state, width, height, spans);
 }
 
-/** The wrapped render with HAND-MADE spans on one line (surgical cuts). */
+/** The wrapped render with HAND-MADE spans on one line (surgical cuts).
+ *  The renderer takes spans indexed BY LINE: line 0 gets SPANS. The
+ *  cursor sits on the second line so the rows under test carry no block. */
 function wrapScreenRaw(line: string, spans: HighlightSpan[], width: number, height: number, cursorColumn = 0): string[] {
-  const state = makeState(line + "\nsecond", "span.txt", { column: cursorColumn });
-  return renderBufferLines(state, width, height, spans);
+  const state = makeState(line + "\nsecond", "span.txt", { column: cursorColumn, cursorLine: 1 });
+  return renderBufferLines(state, width, height, [spans]);
 }
 
 const MD = [
@@ -241,7 +262,7 @@ describe("SPEC-416 C2 — a span cut by the end of a row goes on at the next row
 
   test("a span over the boundary: the first row shows its head, the next its tail", () => {
     const rows = wrapScreenRaw(THIRTY, span(3, 25), 20, 4);
-    expectStyled(rows[0]!, "cdefghijklmnopqrst", RED, "row 0 head of span");
+    expectStyled(rows[0]!, "defghijklmnopqrst", RED, "row 0 head of span");
     expectStyled(rows[1]!, "uvwxy", RED, "row 1 tail of span");
     expectPlain(rows[0]!, 0, 3, "row 0 before the span");
     expectPlain(rows[1]!, 5, 20, "row 1 after the span, padding included");

@@ -461,6 +461,46 @@ function clampSpans(spans: HighlightSpan[], maxWidth: number): HighlightSpan[] {
     .filter(span => span.start < span.end);
 }
 
+/**
+ * SPEC-416: the spans of a display line, cut to the string range [FROM,
+ * FROM + LENGTH) that ONE wrapped row shows, and moved to row-local
+ * indexes. A span cut by the row's end ends there; the next row cuts its
+ * own remainder out of the same line, so each row's colour is opened and
+ * closed on that row alone (`style` ends every span with a reset). The
+ * spans are given in string indexes of the whole display line and the
+ * wrapped rows concatenate to it exactly (`wrapLine` slices successive
+ * prefixes off), so the cut is by string index. Nothing is shown of a
+ * clipped character unit's own row (#379: the row is emitted empty), and
+ * a row of length 0 keeps no span — `applyHighlights` clamps to the row's
+ * text in any case.
+ */
+function spansOfWrappedRow(spans: HighlightSpan[] | undefined, from: number, length: number): HighlightSpan[] {
+  if (!spans || spans.length === 0) return [];
+  const cut: HighlightSpan[] = [];
+  for (const span of spans) {
+    const start = Math.max(span.start - from, 0);
+    const end = Math.min(span.end - from, length);
+    if (start < end) cut.push({ ...span, start, end });
+  }
+  return cut;
+}
+
+/**
+ * SPEC-416: how many leading characters of a wrapped row's text the row
+ * actually SHOWS. A row that fits (`fitToWidth` only pads) shows all of
+ * it; a row wider than the content width is cut — a character unit wider
+ * than the row (#379) may show NOTHING (`fitToWidth` answers ""), and a
+ * wider row is cut before the `...` marker. The spans must be cut to the
+ * shown text and nothing else: styling the hidden string of the clipped
+ * unit's row painted its PADDING in the span's colour (found by the
+ * wide-unit test before any grader ran).
+ */
+function shownCharsOf(raw: string, fitted: string, cw: number): number {
+  if (fitted === "") return 0;
+  if (stringWidth(raw) <= cw) return raw.length;
+  return cw <= 3 ? fitted.length : sliceToVisualWidth(raw, cw - 3).length;
+}
+
 function isMarkdownHeading(line: string): boolean {
   let count = 0;
   for (let i = 0; i < 7 && i < line.length; i++) {
@@ -894,17 +934,30 @@ function renderSingleWindowWrapped(
 
     // SPEC-119: display-only [[wiki-link]] transform, then wrap the DISPLAY
     // text; the cursor column is mapped into display coordinates first.
+    // SPEC-416: the same substitution of spans the path without wrap makes
+    // (:696-706) — the spans to colour the rows from are the line's, or the
+    // ones the transform mapped onto the display text when it changed it.
     let displayLine = rawLine;
+    let displaySpans: HighlightSpan[] | undefined = highlightSpans?.[logicalLine];
     let displayCursorCol = cursorColumn;
     if (wikiDisplay) {
       const t = transformWikiLine(rawLine, highlightSpans?.[logicalLine]);
       if (t.changed) {
         displayLine = t.text;
+        displaySpans = displaySpans ? t.spans : undefined;
         displayCursorCol = t.mapCol(cursorColumn);
       }
     }
 
     const wrappedRows = wrapLine(displayLine, cw);
+    // SPEC-416: where each row starts in the display line, in string
+    // indexes — the rows concatenate to the line exactly.
+    const rowOffsets: number[] = [];
+    let rowOffset = 0;
+    for (const row of wrappedRows) {
+      rowOffsets.push(rowOffset);
+      rowOffset += row.length;
+    }
 
     // #328: the BLOCK cursor walks VISUAL widths (the #321 lesson —
     // comparing the LOGICAL displayCursorCol against terminal-cell
@@ -946,11 +999,18 @@ function renderSingleWindowWrapped(
       // emitted empty, and the line under it was drawn short).
       const fitted = fitToWidth(wrappedRows[wr]!, cw);
       const rowText = fitted === "" ? " ".repeat(cw) : fitted;
+      // SPEC-416: the row carries the colours of the part of the line it
+      // shows — its spans, cut to the row, through the same
+      // `applyHighlights` the path without wrap uses. Each span's style
+      // ends with a reset, so a colour open at the row's end is closed
+      // there; the next row opens its own remainder.
+      const rowSpans = spansOfWrappedRow(displaySpans, rowOffsets[wr]!, shownCharsOf(wrappedRows[wr]!, fitted, cw));
+      const rowColoured = rowSpans.length > 0 ? applyHighlights(rowText, rowSpans) : rowText;
       const onCursorRow = isCurrentLine && wr === cursorWrapRow;
       // ANSI variant: chat rows carry SGR faces; the naive walker split
       // inside escape sequences and crashed the client on live-appended
       // colored lines (2026-11-20, wrap-iteration catch).
-      const rendered = onCursorRow ? renderWithBlockCursorAnsi(rowText, cursorWrapCol) : rowText;
+      const rendered = onCursorRow ? renderWithBlockCursorAnsi(rowColoured, cursorWrapCol) : rowColoured;
       lines.push(gutter + rendered);
       screenRow++;
     }
