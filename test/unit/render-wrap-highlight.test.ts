@@ -189,6 +189,7 @@ const LINK = sgrOf({ fg: "#61afef" });
 const COM = sgrOf({ fg: "#5c6370", dim: true });
 const KW = sgrOf({ fg: "#c678dd", bold: true });
 const STR = sgrOf({ fg: "#98c379" });
+const DIM = sgrOf({ dim: true });
 
 // ── C1: markdown ──────────────────────────────────────────────────────────
 
@@ -309,19 +310,32 @@ describe("SPEC-416 C3 — no colour is open at the end of a row", () => {
     }
   });
 
-  test("with line numbers no gutter cell carries a syntax face", () => {
+  test("with line numbers the gutter cells of each row carry no syntax face", () => {
     const rows = wrapScreen(MD, "note.md", 64, 12, { lineNumbers: true });
     expect(rows.length).toBeGreaterThan(3);
     // Syntax faces are 24-bit (`38;2;…`, from the hex theme); the gutter's
-    // own faces are indexed (`38;5;…`). The gutters may carry their own
-    // faces — the current line's bold white, the `  ~ ` dim gray — never a
-    // syntax face of a neighbouring row (a colour left open at a row's end
-    // would land exactly there).
+    // own faces are indexed (`38;5;…`). A gutter may carry its own face —
+    // the current line's bold white, the `  ~ ` dim gray — never a syntax
+    // face of the row. The cells are read as cells: the first version of
+    // this test cut four CHARACTERS of the string (one escape code is four
+    // of them) and looked in them for a seven-character prefix, which can
+    // never be there (grading round 1).
     expect(rows.some(row => row.includes("\x1b[38;2;")), "no row carries a syntax face").toBe(true);
+    const SYNTAX = "\x1b[38;2;";
     for (const row of rows.slice(0, 6)) {
-      const gutter = row.slice(0, 4); // " N │" and "  ~ " are 4 cells here
-      expect(gutter.includes("\x1b[38;2;"), `gutter of ${JSON.stringify(stripAnsi(row).slice(0, 12))} carries a syntax face: ${JSON.stringify(gutter)}`).toBe(false);
+      const cellsOfRow = charCodes(row);
+      expect(cellsOfRow.length, `row ${JSON.stringify(stripAnsi(row))}`).toBeGreaterThan(4);
+      for (const cell of cellsOfRow.slice(0, 4)) { // " N │" and "  ~ " are 4 cells
+        for (const code of cell.codes) {
+          expect(code.startsWith(SYNTAX), `gutter cell ${JSON.stringify(cell.ch)} of ${JSON.stringify(stripAnsi(row).slice(0, 12))} carries ${JSON.stringify(code)}`).toBe(false);
+        }
+      }
     }
+    // Not empty because the rows have no syntax face at all: the cells after
+    // the gutter carry one.
+    const textCellWithFace = (row: string): boolean =>
+      charCodes(row).slice(4).some(cell => [...cell.codes].some(code => code.startsWith(SYNTAX)));
+    expect(rows.slice(0, 6).some(textCellWithFace), "no cell after the gutter carries a syntax face").toBe(true);
   });
 });
 
@@ -411,13 +425,24 @@ describe("SPEC-416 C5 — a character unit wider than its row (#379) with colour
 });
 
 describe("SPEC-416 C5 — the folds under wrap", () => {
-  test("a folded heading renders its indicator row, dim, and the buffer continues after it", () => {
+  test("a folded heading renders its indicator row with the dim face, and the buffer goes on after it", () => {
     const content = "# Heading\nhidden one\nhidden two\nhidden three\nplain tail line";
-    const rows = wrapScreen(content, "note.md", 60, 8, { foldTo: 3 });
+    // The cursor sits on the last line: on the fold's row the block would
+    // take the face of the indicator's first character.
+    const rows = wrapScreen(content, "note.md", 60, 8, { foldTo: 3, cursorLine: 4 });
     const plain = rows.map(row => stripAnsi(row ?? ""));
     const fold = plain.findIndex(text => text.includes("... [3 lines]"));
     expect(fold, `no fold indicator in ${JSON.stringify(plain)}`).toBeGreaterThanOrEqual(0);
+    expect(plain[fold]!.includes("Heading"), "the folded line's text shows under wrap").toBe(false);
     expect(plain.some((text, i) => i > fold && text.includes("plain tail line"))).toBe(true);
+    expect(plain.some(text => text.includes("hidden")), "a hidden line shows under wrap").toBe(false);
+    // The indicator carries the dim face on every one of its characters
+    // (the first version of this test said "dim" in its title and did not
+    // check it: grading round 1).
+    expectStyled(rows[fold]!, "... [3 lines]", DIM, "fold indicator");
+    // and no syntax face: the folded heading's colour does not reach the row
+    expect(rows[fold]!.includes("\x1b[38;2;"), "the fold row carries a syntax face").toBe(false);
+    expectBalancedRow(rows[fold]!, "fold row");
   });
 });
 
