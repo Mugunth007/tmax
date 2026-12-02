@@ -4,7 +4,7 @@
  */
 
 import type { SyntaxRule, SyntaxToken } from "../core/contracts/editor.ts";
-import { ParseState, type LispListRole, type StateTransitions, cStyleTransitions, pythonTransitions, lispTransitions } from "./parse-state.ts";
+import { LISP_SYMBOL, ParseState, type LispListRole, type StateTransitions, cStyleTransitions, pythonTransitions, lispTransitions } from "./parse-state.ts";
 
 export type { ParseState, StateTransitions };
 
@@ -206,26 +206,114 @@ function tokenizeImpl(
     }
   }
 
-  return { tokens: isLisp ? trackLispLists(tokens, state) : tokens, nextState: state };
+  return { tokens: isLisp ? trackLispLists(tokens, state, line, lineNum) : tokens, nextState: state };
+}
+
+/** A symbol of T-Lisp read at one column of a line: it must begin there. */
+const lispSymbolAt = new RegExp(LISP_SYMBOL, "y");
+
+/** The column of the first character that is not a blank in LINE from column
+ *  FROM on, or -1 when there is none. */
+function nextNonBlank(line: string, from: number): number {
+  let at = from;
+  while (at < line.length && (line[at] === " " || line[at] === "\t")) at++;
+  return at < line.length ? at : -1;
 }
 
 /**
- * SPEC-415: read the parentheses and the heads of the lists of one line of
- * Lisp code, in order, and take the token of a call from the first symbol of
- * a list that is no call: the parameter list of a defining form or of
- * `lambda`, the list of the bindings of a `let`, and each of those bindings
- * (whatever binding comes before, and on whatever line it opened: the roles
- * are kept in the state). A call in the value of a binding is a call.
+ * SPEC-415: read one line of Lisp code, token by token, with the roles of
+ * the open lists kept in the state, and:
+ *  - tell a call from a list that is no call: the parameter list of a
+ *    defining form or of `lambda`, the list of the bindings of a `let`, and
+ *    each of those bindings (whatever binding comes before, and on whatever
+ *    line it opened). A call in the value of a binding is a call.
+ *  - give the head of a call its token (the type `function`) where it
+ *    stands, right after the opening parenthesis, and the name a defining
+ *    form defines its token (`function` after `defun`, `defmacro`,
+ *    `defmethod`; `variable` after `defvar`, `defconst`), right after the
+ *    defining word. When another rule has already typed that word (a word
+ *    of the builtin list, a boolean), the token is retyped; when it is
+ *    plain text, a token is made for it; when a special form keeps its
+ *    keyword, it keeps it. The head or the name may stand on the line
+ *    after the parenthesis or the defining word.
+ * A rule that looked for the head or the name with a lookbehind scanned
+ * every line for it; reading it where it stands costs nothing per line.
  *
  * A comment is no element of its list; a string is one. Parentheses inside
  * either are cells of it and are not read.
  */
-function trackLispLists(tokens: SyntaxToken[], state: ParseState): SyntaxToken[] {
+function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, lineNum: number): SyntaxToken[] {
   const stack = state.lispLists;
   const kept: SyntaxToken[] = [];
+  const isParen = (token: SyntaxToken): boolean => token.type === "punctuation";
+  /** The first non-blank of the line, found when a head or a name looked for
+   *  on the next line is read (rare: not on every line). */
+  const lineStart = (): number => line.search(/\S/);
+  /** The symbol that begins at column AT of the line, or null. */
+  const symbolAt = (at: number): string | null => {
+    if (at < 0) return null;
+    lispSymbolAt.lastIndex = at;
+    return lispSymbolAt.exec(line)?.[0] ?? null;
+  };
+  const push = (type: "function" | "variable", text: string, at: number): void => {
+    kept.push({ type, value: text, line: lineNum, startCol: at, endCol: at + text.length });
+  };
+  /** The head of a list that no rule typed: a call in a list that is no
+   *  parameter list and no binding list. Read at column AT of the line. */
+  const readHead = (list: LispListRole, at: number): void => {
+    const head = symbolAt(at);
+    if (!head) return;
+    list.count++;
+    if (list.role === "expr" || list.role === "top") push("function", head, at);
+  };
+  /** The name a defining form defines, when no rule typed it: read at column AT. */
+  const readName = (list: LispListRole, at: number): boolean => {
+    const name = symbolAt(at);
+    if (!name) return false;
+    push(list.want === "variable-name" ? "variable" : "function", name, at);
+    list.count++;
+    return true;
+  };
+  const endOfName = (list: LispListRole): void => {
+    list.want = list.want === "variable-name" ? null : "params";
+    list.nameAt = null;
+  };
+
   for (const token of tokens) {
-    const isParen = token.type === "punctuation";
-    if (isParen && token.value === "(") {
+    const top = stack[stack.length - 1];
+    if (token.type === "comment") {
+      kept.push(token);
+      // a comment is no element: what it covers is looked for on the next line
+      if (top) {
+        if (top.headAt === token.startCol) top.headAt = -1;
+        if (top.nameAt === token.startCol) top.nameAt = -1;
+      }
+      continue;
+    }
+    // The head of the list: typed by a rule (the token stands where it begins),
+    // or plain text before this token, or looked for on this line's start.
+    if (top && top.headAt !== null) {
+      const at = top.headAt === -1 ? lineStart() : top.headAt;
+      top.headAt = null;
+      if (token.startCol > at) readHead(top, at);
+    }
+    // The name a defining form defines: the first thing read after its word.
+    if (top && top.nameAt !== null) {
+      const at = top.nameAt === -1 ? lineStart() : top.nameAt;
+      const typed = token.startCol === at && token.type !== "string" && token.type !== "keyword" && !isParen(token);
+      if (typed) {
+        // a word the rules typed (a word of the builtin list, a boolean) is the name
+        kept.push({ ...token, type: top.want === "variable-name" ? "variable" : "function" });
+        top.count++;
+        endOfName(top);
+        continue;
+      }
+      // plain text stands before this token: the name is read where it begins
+      // (the kind of name is still remembered), and the token goes on to be read.
+      if (token.startCol > at) readName(top, at);
+      endOfName(top);
+    }
+    if (isParen(token) && token.value === "(") {
       const parent = stack[stack.length - 1];
       let role: LispListRole["role"] = "expr";
       if (!parent) {
@@ -236,39 +324,46 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState): SyntaxToken[]
       } else if (parent.role === "bindings") {
         role = "binding";
       }
-      stack.push({ role, count: 0, want: null });
+      stack.push({ role, count: 0, want: null, nameAt: null, headAt: nextNonBlank(line, token.endCol) });
       kept.push(token);
       continue;
     }
-    if (isParen && token.value === ")") {
+    if (isParen(token) && token.value === ")") {
       stack.pop();
       kept.push(token);
       continue;
     }
-    if (token.type === "comment") {
-      kept.push(token);
-      continue;
-    }
-    const top = stack[stack.length - 1];
     if (!top) {
       kept.push(token);
       continue;
     }
     const first = top.count === 0;
     top.count++;
-    if (first) {
-      if ((top.role === "params" || top.role === "binding" || top.role === "bindings") && token.type === "function") {
-        continue; // a parameter or a binding name is no call
+    if (first && token.type === "keyword") {
+      if (token.value === "let") top.want = "bindings";
+      else if (token.value === "lambda") top.want = "params";
+      else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") {
+        top.want = "function-name";
+        top.nameAt = nextNonBlank(line, token.endCol);
+      } else if (token.value === "defvar" || token.value === "defconst") {
+        top.want = "variable-name";
+        top.nameAt = nextNonBlank(line, token.endCol);
       }
-      if (token.type === "keyword") {
-        if (token.value === "let") top.want = "bindings";
-        else if (token.value === "lambda") top.want = "params";
-        else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") top.want = "params-after-name";
-      }
-    } else if (top.want === "params-after-name" && top.count === 2) {
-      top.want = "params"; // the second element was the name
     }
     kept.push(token);
+  }
+  // The line ended with the head or the name still unread: it is what stands
+  // after the parenthesis or the defining word on this line, or on the next.
+  const last = stack[stack.length - 1];
+  if (last) {
+    if (last.headAt !== null && last.headAt !== -1) {
+      readHead(last, last.headAt);
+      last.headAt = null;
+    }
+    if (last.nameAt !== null && last.nameAt !== -1) {
+      readName(last, last.nameAt);
+      endOfName(last);
+    }
   }
   return kept;
 }

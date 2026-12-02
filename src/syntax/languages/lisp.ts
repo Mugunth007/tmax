@@ -28,15 +28,6 @@ export const extensions = [".tlisp", ".lisp", ".el", ".clj"];
  */
 const OUTSIDE = String.raw`(?<=^(?:[^"\\#;]|\\.|#(?!\|)|"(?:\\.|[^"\\])*"|#\|[\s\S]*?\|#)*)`;
 
-/**
- * SPEC-415: a symbol of T-Lisp, as the interpreter reads one
- * (src/tlisp/tokenizer.ts, `isSymbolStart`): it begins with a letter or one
- * of `_ + - * / = < > ! ? & # :`, and goes on with those or a digit. A `+`
- * or a `-` followed by a digit begins no symbol: `-1` and `+1` read as a
- * sign and a number here.
- */
-const SYMBOL = String.raw`(?:(?![-+])[a-zA-Z_+\-*/=<>!?&#:]|[-+](?![0-9]))[a-zA-Z0-9_+\-*/=<>!?&#:]*`;
-
 export const rules: SyntaxRule[] = [
   // A block comment #| ... |# closed on its line. Its priority (101) is
   // above the two rules that follow: a `;` or a quote inside it is a cell of
@@ -61,27 +52,21 @@ export const rules: SyntaxRule[] = [
   { pattern: new RegExp(`${OUTSIDE}"(?:\\\\.|[^"\\\\])*(?:"|$|\\\\$)`, "g"), type: "string", priority: 90 },
   // Special forms / core macros
   { pattern: /\b(?:defun|defmacro|defvar|defconst|let|let\*|if|cond|when|unless|progn|lambda|quote|set!|setq|while|for|dolist|dotimes|return-from|defmethod|defclass|defstruct|deftest|defixture|do)\b/g, type: "keyword", priority: 70 },
-  // SPEC-415: the name a defining form defines (`defun`, `defmacro`,
-  // `defmethod`; `defvar`, `defconst`). Its priority (68) is below that of
-  // the special forms (70) and above that of the builtin list (60): a name
-  // that is a word of that list is a name here, not a call.
-  { pattern: new RegExp(`(?<=\\b(?:defun|defmacro|defmethod)\\s+)${SYMBOL}`, "g"), type: "function", priority: 68 },
-  { pattern: new RegExp(`(?<=\\b(?:defvar|defconst)\\s+)${SYMBOL}`, "g"), type: "variable", priority: 68 },
+  // SPEC-415: the name a defining form defines has no rule. Where it stands
+  // is a fact of the code (right after the defining word), and the tokenizer
+  // reads it there (`trackLispLists` in tokenizer.ts): a rule that looked for
+  // it with a lookbehind scanned every line for it.
   // Built-in functions
   { pattern: /\b(?:car|cdr|cons|list|append|length|map|filter|reduce|not|and|or|apply|funcall|eval|type-of|print|format|concat|split-string|string-match|string-replace|assert-true|assert-false|assert-equal)\b/g, type: "builtin", priority: 60 },
   // Boolean / nil
   { pattern: /\b(?:nil|t|true|false)\b/g, type: "boolean", priority: 65 },
   // Numbers
   { pattern: /\b-?\d+\.?\d*\b/g, type: "number", priority: 55 },
-  // SPEC-415: the first symbol of a list: a symbol after an opening
-  // parenthesis. Its priority (58) is below the special forms (70), the
-  // names of defining forms (68), the builtin list (60) and the booleans
-  // (65): those keep their spans and their colours. Whether the list is a
-  // call, a parameter list or a binding list is a fact of the code that a
-  // lookbehind cannot see; the tokenizer tells them apart
-  // (`trackLispLists` in tokenizer.ts) and takes this token from a list that
-  // is no call.
-  { pattern: new RegExp(`(?<=\\([\\s]*)${SYMBOL}`, "g"), type: "function", priority: 58 },
+  // SPEC-415: the head of a call has no rule either: it stands right after
+  // the opening parenthesis, and the tokenizer reads it there
+  // (`trackLispLists` in tokenizer.ts), after the rules above have typed the
+  // words they know (a special form, a word of the builtin list, a boolean,
+  // a number keep their colours).
   // Parentheses
   { pattern: /[()]/g, type: "punctuation", priority: 40 },
 ];

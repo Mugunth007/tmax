@@ -287,12 +287,14 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     ]);
   });
 
-  test("a symbol after an opening parenthesis, with spaces between, and with the characters a symbol may have after its first letter", () => {
-    expect(typesOf(["(  spaced-call  1)", "(foo-bar! x)", "(string= a b)", "(some->thing* x)"])).toEqual([
+  test("a symbol after an opening parenthesis, with blanks between, and with the characters a symbol may have after its first letter", () => {
+    expect(typesOf(["( spaced-call  1)", "(foo-bar! x)", "(string= a b)", "(some->thing* x)", "(  two-blanks 1)"])).toEqual([
       ["punctuation:(", "function:spaced-call", "number:1", "punctuation:)"],
       ["punctuation:(", "function:foo-bar!", "punctuation:)"],
       ["punctuation:(", "function:string=", "punctuation:)"],
       ["punctuation:(", "function:some->thing*", "punctuation:)"],
+      // any number of blanks may stand between
+      ["punctuation:(", "function:two-blanks", "number:1", "punctuation:)"],
     ]);
   });
 
@@ -496,14 +498,14 @@ describe("SPEC-415 C6 — three other languages give the same tokens as before",
     }
   });
 
-  test("the Lisp rules are 12 in this tree (8 on main); the counts of the other languages, counted on main", () => {
+  test("the Lisp rules are 9 in this tree (8 on main); the counts of the other languages, counted on main", () => {
     const counts = [...languageMap.entries()].map(([name, rules]) => `${name}:${rules.length}`);
     // the others, counted on main 036f23ec
     expect(counts.filter(c => !c.startsWith("lisp:") && !c.startsWith("tlisp:"))).toEqual([
       "typescript:11", "javascript:11", "tsx:11", "jsx:11", "python:12", "go:10",
       "c:10", "cpp:10", "h:10", "clojure:11", "clj:11", "markdown:21",
     ]);
-    expect(counts.filter(c => c.startsWith("lisp:") || c.startsWith("tlisp:"))).toEqual(["lisp:12", "tlisp:12"]);
+    expect(counts.filter(c => c.startsWith("lisp:") || c.startsWith("tlisp:"))).toEqual(["lisp:9", "tlisp:9"]);
   });
 });
 
