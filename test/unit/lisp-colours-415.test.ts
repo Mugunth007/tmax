@@ -792,3 +792,85 @@ describe("SPEC-415, round 1 — the limit of a `#|` after code on its line, as i
     expect(stateAfter(["x #| mid"]).inBlockComment).toBe(false);
   });
 });
+
+// ── the head of a call and the name a defining form defines, read where they stand ──
+// No rule scans a line for them (the cost, measured: three such rules made
+// the tokenizer of a Lisp file 1.7 to 2.0 times slower per line); the
+// tokenizer reads them right after the parenthesis or the defining word.
+
+describe("SPEC-415 — a head or a name on the line after", () => {
+  test("the name after a defining word that ended the line", () => {
+    expect(typesOf(["(defun", "  name (x)"])).toEqual([
+      ["punctuation:(", "keyword:defun"],
+      ["function:name", "punctuation:(", "punctuation:)"],
+    ]);
+    expect(typesOf(["(defmacro", "  my-macro (a) (b))", "(defvar", "  x 1)", "(defconst", "  max-count 100)"])).toEqual([
+      ["punctuation:(", "keyword:defmacro"],
+      // after the parameter list `(a)` closes, `(b)` is the body: a call
+      ["function:my-macro", "punctuation:(", "punctuation:)", "punctuation:(", "function:b", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:defvar"],
+      ["variable:x", "number:1", "punctuation:)"],
+      ["punctuation:(", "keyword:defconst"],
+      ["variable:max-count", "number:100", "punctuation:)"],
+    ]);
+  });
+
+  test("the head of a call after a parenthesis that ended the line", () => {
+    expect(typesOf(["(", "  foo x)", "(", "  car xs)", "(", "  (bar))"])).toEqual([
+      ["punctuation:("],
+      ["function:foo", "punctuation:)"],
+      ["punctuation:("],
+      ["builtin:car", "punctuation:)"],
+      ["punctuation:("],
+      ["punctuation:(", "function:bar", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a blank line or a comment between: the head and the name are still read", () => {
+    expect(typesOf(["(defun", "", "  name (x)", "(defun ; the name follows", "  later (x)", "( ; what is called", "  foo)"])).toEqual([
+      ["punctuation:(", "keyword:defun"],
+      [],
+      ["function:name", "punctuation:(", "punctuation:)"],
+      ["punctuation:(", "keyword:defun", "comment:; the name follows"],
+      ["function:later", "punctuation:(", "punctuation:)"],
+      ["punctuation:(", "comment:; what is called"],
+      ["function:foo", "punctuation:)"],
+    ]);
+  });
+
+  test("a head that another rule typed keeps its colour: a special form, a boolean, a number, a string", () => {
+    expect(typesOf(["(if t 1 2)", "(t)", "(nil)", "(1)", "(\"-\")", "(car xs)", "(defun concat (x)"])).toEqual([
+      ["punctuation:(", "keyword:if", "boolean:t", "number:1", "number:2", "punctuation:)"],
+      ["punctuation:(", "boolean:t", "punctuation:)"],
+      ["punctuation:(", "boolean:nil", "punctuation:)"],
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "string:\"-\"", "punctuation:)"],
+      ["punctuation:(", "builtin:car", "punctuation:)"],
+      ["punctuation:(", "keyword:defun", "function:concat", "punctuation:(", "punctuation:)"],
+    ]);
+  });
+
+  test("any number of blanks may stand between a parenthesis and the head of a call", () => {
+    expect(typesOf(["(   foo   x)"])).toEqual([["punctuation:(", "function:foo", "punctuation:)"]]);
+  });
+
+  test("a head that is no symbol gets no token: a number with a sign, a string quote, a lone parenthesis", () => {
+    expect(typesOf(["(-1 x)", "(+1 x)", "(\"a\" b)", "()"])).toEqual([
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "number:1", "punctuation:)"],
+      ["punctuation:(", "string:\"a\"", "punctuation:)"],
+      ["punctuation:(", "punctuation:)"],
+    ]);
+  });
+
+  test("in the spans of a real file the heads and the names are where the tokens say", () => {
+    // the renderer's spans for `help-follow`: every token of every line has its span
+    const spans = HELP_FOLLOW_SPANS();
+    for (const line of [0, 4, 5, 6, 7]) {
+      const tokens = tokensOf(HELP_FOLLOW)[line - 0]!;
+      const text = HELP_FOLLOW[line]!;
+      for (const token of tokens) expect(text.slice(token.startCol, token.endCol), `${token.value}`).toBe(token.value);
+      expect(spans[AT + line]!.length, `line ${line}`).toBe(tokens.length);
+    }
+  });
+});
