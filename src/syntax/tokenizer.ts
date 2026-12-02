@@ -193,7 +193,7 @@ function tokenizeImpl(
       const raw = token.value;
       if (raw.startsWith('"""') && !raw.endsWith('"""')) {
         state.stringType = "triple-double";
-      } else if (raw.startsWith(") && !raw.endsWith(")) {
+      } else if (raw.startsWith("'''") && !raw.endsWith("'''")) {
         state.stringType = "triple-single";
       } else if (raw.startsWith("`") && !raw.endsWith("`")) {
         state.stringType = "template";
@@ -227,15 +227,19 @@ function nextNonBlank(line: string, from: number): number {
  *    defining form or of `lambda`, the list of the bindings of a `let`, and
  *    each of those bindings (whatever binding comes before, and on whatever
  *    line it opened). A call in the value of a binding is a call.
- *  - give the head of a call its token (the type `function`) where it
- *    stands, right after the opening parenthesis, and the name a defining
- *    form defines its token (`function` after `defun`, `defmacro`,
- *    `defmethod`; `variable` after `defvar`, `defconst`), right after the
- *    defining word. When another rule has already typed that word (a word
- *    of the builtin list, a boolean), the token is retyped; when it is
- *    plain text, a token is made for it; when a special form keeps its
- *    keyword, it keeps it. The head or the name may stand on the line
- *    after the parenthesis or the defining word.
+ *  - give the head of a call its token (the type `function`) and the name a
+ *    defining form defines its token (`function` after `defun`, `defmacro`,
+ *    `defmethod`; `variable` after `defvar`, `defconst`). Both are the NEXT
+ *    EXPOSED ELEMENT after the opening parenthesis or the defining word
+ *    (`resolve`, below): blanks and comments are passed, over any number of
+ *    lines; a line comment, or a block comment that does not close on the
+ *    line, defers the element to the next line. The element is read on its
+ *    own line even when no rule made a token there; it is never read inside a
+ *    comment. When another rule typed the word (a word of the builtin list,
+ *    a boolean), the token is retyped when it is the whole symbol; when the
+ *    symbol is longer than the word, the whole symbol is read and the part
+ *    is dropped; a special form keeps its keyword; a number, a string and a
+ *    parenthesis are no name.
  * A rule that looked for the head or the name with a lookbehind scanned
  * every line for it; reading it where it stands costs nothing per line.
  *
@@ -246,32 +250,53 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   const stack = state.lispLists;
   const kept: SyntaxToken[] = [];
   const isParen = (token: SyntaxToken): boolean => token.type === "punctuation";
-  /** The first non-blank of the line, found when a head or a name looked for
-   *  on the next line is read (rare: not on every line). */
-  const lineStart = (): number => line.search(/\S/);
   /** The symbol that begins at column AT of the line, or null. */
   const symbolAt = (at: number): string | null => {
     if (at < 0) return null;
     lispSymbolAt.lastIndex = at;
     return lispSymbolAt.exec(line)?.[0] ?? null;
   };
-  const push = (type: "function" | "variable", text: string, at: number): void => {
-    kept.push({ type, value: text, line: lineNum, startCol: at, endCol: at + text.length });
+  const comments = tokens.filter(token => token.type === "comment");
+  /** Where the next EXPOSED element of the line begins at or after column
+   *  FROM: blanks are passed; a block comment closed on the line is passed and
+   *  the search goes on after it; a line comment, or a block comment that does
+   *  not close on the line, leaves nothing exposed after it (-1). */
+  const exposedAt = (from: number): number => {
+    let at = nextNonBlank(line, from);
+    while (at >= 0) {
+      const comment = comments.find(token => token.startCol === at);
+      if (!comment) return at;
+      const body = comment.value.trim();
+      if (body.startsWith(";") || !body.endsWith("|#")) return -1;
+      at = nextNonBlank(line, comment.endCol);
+    }
+    return -1;
   };
+  /** The end column of a head or a name that was read whole while a rule had
+   *  typed a part of it: tokens inside it are dropped. */
+  let wholeSymbolEnd = -1;
+  /** Whether THIS line deferred the head or the name of a list to the next
+   *  line (its column is -1). A column deferred on an earlier line is read at
+   *  the end of this line when nothing made the reading begin. */
+  const deferredHere = { head: false, name: false };
   /** The head of a list that no rule typed: a call in a list that is no
-   *  parameter list and no binding list. Read at column AT of the line. */
+   *  parameter list and no binding list. Read at column AT of the line.
+   *  Returns the column after the head, or 0 when no symbol stands there. */
   const readHead = (list: LispListRole, at: number): number => {
     const head = symbolAt(at);
     if (!head) return 0;
     list.count++;
-    if (list.role === "expr" || list.role === "top") push("function", head, at);
+    if (list.role === "expr" || list.role === "top") {
+      kept.push({ type: "function", value: head, line: lineNum, startCol: at, endCol: at + head.length });
+    }
     return at + head.length;
   };
-  /** The name a defining form defines, when no rule typed it: read at column AT. */
-  const readName = (list: LispListRole, at: number): number => {
+  /** The name a defining form defines, when no rule typed it: read at column
+   *  AT with the TYPE of the defining word. Returns the column after it, or 0. */
+  const readName = (list: LispListRole, type: "function" | "variable", at: number): number => {
     const name = symbolAt(at);
     if (!name) return 0;
-    push(list.want === "variable-name" ? "variable" : "function", name, at);
+    kept.push({ type, value: name, line: lineNum, startCol: at, endCol: at + name.length });
     list.count++;
     return at + name.length;
   };
@@ -279,77 +304,94 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     list.want = list.want === "variable-name" ? null : "params";
     list.nameAt = null;
   };
-  /** The end column of a head or a name that was read whole while a rule had
-   *  typed a part of it: tokens inside it are dropped. */
-  let wholeSymbolEnd = -1;
+
+  /**
+   * Resolve what a list still looks for: its head (`kind` is "head") or the
+   * name a defining form defines ("name"). The element is read at the next
+   * exposed place of the line at or after the recorded column, or at the
+   * line's start when it was deferred to this line (-1). TOKEN is the token
+   * being read, or null at the end of a line. Returns true when TOKEN was
+   * consumed (retyped as the name, or dropped as a part of a symbol read
+   * whole).
+   */
+  const resolve = (list: LispListRole, kind: "head" | "name", token: SyntaxToken | null): boolean => {
+    const recorded = kind === "head" ? list.headAt : list.nameAt;
+    const at = exposedAt(recorded === -1 ? 0 : (recorded as number));
+    if (at < 0) {
+      // nothing exposed on this line: the element is looked for on the next
+      if (kind === "head") { list.headAt = -1; deferredHere.head = true; }
+      else { list.nameAt = -1; deferredHere.name = true; }
+      return false;
+    }
+    if (kind === "head") list.headAt = null;
+    else list.nameAt = null;
+    // A comment that stands before the element (a block comment closed on this
+    // line) is kept first, so that the tokens stay in the order of the line;
+    // the caller is told that the token was consumed.
+    const commentBefore = token !== null && token.type === "comment" && token.startCol < at;
+    if (commentBefore) kept.push(token);
+    // a rule typed a token exactly where the element begins
+    const here = token !== null && token.type !== "comment" && token.startCol === at ? token : null;
+    const symbol = symbolAt(at);
+    if (kind === "name") {
+      const type = list.want === "variable-name" ? "variable" : "function";
+      endOfName(list);
+      if (!symbol) return commentBefore; // a number, a quote: no name, and nothing later is taken for it
+      if (here && here.type !== "string" && here.type !== "keyword" && !isParen(here)) {
+        if (here.endCol - at === symbol.length) {
+          kept.push({ ...here, type }); // a word the rules typed is the name
+          list.count++;
+          return true;
+        }
+        // the symbol is longer than the word: the name is read whole, the part dropped
+        readName(list, type, at);
+        wholeSymbolEnd = at + symbol.length;
+        return true;
+      }
+      if (!here) {
+        // plain text before this token, or the end of the line
+        const end = readName(list, type, at);
+        if (end > 0 && token !== null && token.startCol >= at && token.startCol < end) {
+          wholeSymbolEnd = end; // a part of the name that a rule typed
+          return true;
+        }
+      }
+      return commentBefore; // a special form keeps its keyword; a string or a parenthesis is no name
+    }
+    // the head of a list
+    if (here && here.type !== "string" && here.type !== "keyword" && !isParen(here)) {
+      // A rule typed a word where the head begins. When the symbol there is
+      // longer than that word (`string-append`: the builtin rule typed its
+      // `append`), the head is that whole symbol and the part is dropped. A
+      // special form keeps its token (`let*`: the keyword `let` and a plain
+      // `*`, as before).
+      if (symbol && here.endCol - at !== symbol.length) {
+        readHead(list, at);
+        wholeSymbolEnd = at + symbol.length;
+        return true;
+      }
+      return false;
+    }
+    if (!here) {
+      // plain text before this token, or the end of the line
+      const end = readHead(list, at);
+      if (end > 0 && token !== null && token.startCol >= at && token.startCol < end) {
+        wholeSymbolEnd = end; // a part of the head that a rule typed
+        return true;
+      }
+    }
+    return commentBefore;
+  };
 
   for (const token of tokens) {
+    if (token.endCol <= wholeSymbolEnd) continue; // a part of a symbol read whole
     const top = stack[stack.length - 1];
+    if (top && top.headAt !== null && resolve(top, "head", token)) continue;
+    const listed = stack[stack.length - 1];
+    if (listed && listed.nameAt !== null && resolve(listed, "name", token)) continue;
     if (token.type === "comment") {
-      kept.push(token);
-      // a comment is no element: what it covers is looked for on the next line
-      if (top) {
-        if (top.headAt === token.startCol) top.headAt = -1;
-        if (top.nameAt === token.startCol) top.nameAt = -1;
-      }
+      kept.push(token); // no element of its list
       continue;
-    }
-    // A part of a symbol the tracker has read whole: dropped, so that no two
-    // tokens overlap.
-    if (token.endCol <= wholeSymbolEnd) continue;
-    // The head of the list: typed by a rule (the token stands where it begins),
-    // or plain text before this token, or looked for on this line's start.
-    if (top && top.headAt !== null) {
-      const at = top.headAt === -1 ? lineStart() : top.headAt;
-      top.headAt = null;
-      let end = 0;
-      if (token.startCol > at) {
-        end = readHead(top, at);
-      } else if (token.type !== "string" && token.type !== "keyword" && !isParen(token)) {
-        // A rule typed a word where the head begins. When the symbol there is
-        // longer than that word (`string-append`: the builtin rule typed its
-        // `append`), the head is that whole symbol. A special form keeps its
-        // token (`let*`: the keyword `let` and a plain `*`, as before).
-        const head = symbolAt(at);
-        if (head && token.endCol - at !== head.length) end = readHead(top, at);
-      }
-      // A head is one symbol, one token: a part of it that a rule typed
-      // (here or later in the line) is dropped.
-      if (end > 0 && token.startCol < end) {
-        wholeSymbolEnd = end;
-        continue;
-      }
-    }
-    // The name a defining form defines: the first thing read after its word.
-    if (top && top.nameAt !== null) {
-      const at = top.nameAt === -1 ? lineStart() : top.nameAt;
-      const typed = token.startCol === at && token.type !== "string" && token.type !== "keyword" && !isParen(token);
-      if (typed) {
-        const name = symbolAt(at);
-        if (name && token.endCol - at !== name.length) {
-          // a part of a longer name: the name is read whole, the part is dropped
-          wholeSymbolEnd = readName(top, at);
-          endOfName(top);
-          continue;
-        }
-        // a word the rules typed (a word of the builtin list, a boolean) is the name
-        kept.push({ ...token, type: top.want === "variable-name" ? "variable" : "function" });
-        top.count++;
-        endOfName(top);
-        continue;
-      }
-      // plain text stands before this token: the name is read where it begins
-      // (the kind of name is still remembered), and the token goes on to be read.
-      if (token.startCol > at) {
-        const end = readName(top, at);
-        endOfName(top);
-        if (end > 0 && token.startCol < end) {
-          wholeSymbolEnd = end; // a part of the name that a rule typed
-          continue;
-        }
-      } else {
-        endOfName(top);
-      }
     }
     if (isParen(token) && token.value === "(") {
       const parent = stack[stack.length - 1];
@@ -362,7 +404,9 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       } else if (parent.role === "bindings") {
         role = "binding";
       }
-      stack.push({ role, count: 0, want: null, nameAt: null, headAt: nextNonBlank(line, token.endCol) });
+      const headAt = nextNonBlank(line, token.endCol);
+      if (headAt === -1) deferredHere.head = true;
+      stack.push({ role, count: 0, want: null, nameAt: null, headAt });
       kept.push(token);
       continue;
     }
@@ -371,37 +415,39 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       kept.push(token);
       continue;
     }
-    if (!top) {
+    const current = stack[stack.length - 1];
+    if (!current) {
       kept.push(token);
       continue;
     }
-    const first = top.count === 0;
-    top.count++;
+    const first = current.count === 0;
+    current.count++;
     if (first && token.type === "keyword") {
-      if (token.value === "let") top.want = "bindings";
-      else if (token.value === "lambda") top.want = "params";
+      if (token.value === "let") current.want = "bindings";
+      else if (token.value === "lambda") current.want = "params";
       else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") {
-        top.want = "function-name";
-        top.nameAt = nextNonBlank(line, token.endCol);
+        current.want = "function-name";
+        current.nameAt = nextNonBlank(line, token.endCol);
+        if (current.nameAt === -1) deferredHere.name = true;
       } else if (token.value === "defvar" || token.value === "defconst") {
-        top.want = "variable-name";
-        top.nameAt = nextNonBlank(line, token.endCol);
+        current.want = "variable-name";
+        current.nameAt = nextNonBlank(line, token.endCol);
+        if (current.nameAt === -1) deferredHere.name = true;
       }
     }
     kept.push(token);
   }
-  // The line ended with the head or the name still unread: it is what stands
-  // after the parenthesis or the defining word on this line, or on the next.
+  // The line ended with a head or a name still unread: it is the next exposed
+  // element of this line, read now though no token made the reading begin;
+  // when nothing is exposed here, it is looked for on the next line.
   const last = stack[stack.length - 1];
   if (last) {
-    if (last.headAt !== null && last.headAt !== -1) {
-      readHead(last, last.headAt);
-      last.headAt = null;
-    }
-    if (last.nameAt !== null && last.nameAt !== -1) {
-      readName(last, last.nameAt);
-      endOfName(last);
-    }
+    // A column of this line, or one deferred by an earlier line (-1), is read
+    // now. A column THIS line deferred waits for the next line: the next
+    // exposed element of this line would be the parenthesis or the defining
+    // word itself.
+    if (last.headAt !== null && !(last.headAt === -1 && deferredHere.head)) resolve(last, "head", null);
+    if (last.nameAt !== null && !(last.nameAt === -1 && deferredHere.name)) resolve(last, "name", null);
   }
   return kept;
 }

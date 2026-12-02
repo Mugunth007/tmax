@@ -33,14 +33,17 @@ export const rules: SyntaxRule[] = [
   // above the two rules that follow: a `;` or a quote inside it is a cell of
   // it, and never opens a line comment or a string.
   { pattern: new RegExp(`${OUTSIDE}#\\|[\\s\\S]*?\\|#`, "g"), type: "comment", priority: 101 },
-  // SPEC-415: a block comment that OPENS at the start of its text and does
-  // not close on it (100): from `#|` to the end of the line, and the
-  // tokenizer reads the next lines as the comment until `|#`. At the start
-  // of the text only (a line, or the rest of a line after a string or a
-  // block comment closed on it): after code on a line a `#|` opens nothing,
-  // and it can never be inside a string, since the rule above and the rule
-  // of strings own their spans.
-  { pattern: /^\s*#\|(?:(?!\|#)[\s\S])*$/g, type: "comment", priority: 100 },
+  // SPEC-415: a block comment that OPENS and does not close on its line
+  // (100): from `#|` to the end of the line, and the tokenizer reads the
+  // next lines as the comment until `|#`. Before the opener there may be
+  // blanks only, whole strings and block comments closed before it, in any
+  // order and any number: at the start of the text (a line, or the rest of a
+  // line after a string or a block comment closed on it) and right after a
+  // string or a block comment that closed on the same line. Before the
+  // opener there may not be code: after code on a line a `#|` opens nothing
+  // (the limit of the spec). It can never be inside a string or a comment,
+  // since the rules above and the rule of strings own their spans.
+  { pattern: new RegExp(`(?<=^(?:\\s|"(?:\\\\.|[^"\\\\])*"|#\\|[\\s\\S]*?\\|#)*)#\\|(?:(?!\\|#)[\\s\\S])*$`, "g"), type: "comment", priority: 100 },
   // A line comment (99): below the block comments, so a `;` inside one is
   // no comment of its own; to the end of its line, and nothing opens after.
   { pattern: new RegExp(`${OUTSIDE};.*`, "g"), type: "comment", priority: 99 },

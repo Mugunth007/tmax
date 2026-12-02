@@ -541,14 +541,14 @@ describe("SPEC-415, round 1 — the state after a construct closes on its line",
   test("a block comment that opens right after a block comment closes goes on; and right after a string closes", () => {
     expect(typesOf(["#| a", "|# #| b", "and c", "|#"])).toEqual([
       ["comment:#| a"],
-      ["comment:|#", "comment: #| b"],  // the rest of the line begins with its blank
+      ["comment:|#", "comment:#| b"],  // the token begins at the opener, not at the blank before it (round 2)
       ["comment:and c"],
       ["comment:|#"],
     ]);
     expect(stateAfter(["#| a", "|# #| b", "and c", "|#"]).inBlockComment).toBe(false);
     expect(typesOf(['"a', 'b" #| c', "and d", "|#"])).toEqual([
       ["string:\"a"],
-      ["string:b\"", "comment: #| c"],  // the rest of the line begins with its blank
+      ["string:b\"", "comment:#| c"],  // the token begins at the opener (round 2)
       ["comment:and d"],
       ["comment:|#"],
     ]);
@@ -945,5 +945,212 @@ describe("SPEC-415 — a head and a name are one symbol", () => {
     }
     expect(counted).toBeGreaterThan(100000);
     expect(overlapping.slice(0, 12)).toEqual([]);
+  });
+});
+
+// ── round 2 ────────────────────────────────────────────────────────────────
+// The four findings of grading round 2 (GRADE/415/round-2/verdict.md) and the
+// members of their classes that the coach of round 2 named
+// (GRADE/415/round-2/coach.md, section C). Every expected token list is
+// worked out by hand. On the code as it was at the end of round 2: 15 of these rows fail (GRADE/415/evidence/round3-red-on-round2-code.log).
+
+describe("SPEC-415, round 2 — a head and a name: the next exposed element", () => {
+  // One rule: the next exposed element after the parenthesis or the defining
+  // word is read where it stands; blanks and comments are passed; a line
+  // comment, or a block comment that does not close on the line, defers it to
+  // the next line; it is read on its own line even when no token is made
+  // there; it is never read inside a comment; a number is never a name.
+  test("a head alone on the line after its parenthesis, with a comment or a blank line between", () => {
+    expect(typesOf(["(", "  foo", ")"])).toEqual([["punctuation:("], ["function:foo"], ["punctuation:)"]]);
+    expect(typesOf(["(", "; note", "foo", ")"])).toEqual([["punctuation:("], ["comment:; note"], ["function:foo"], ["punctuation:)"]]);
+    expect(typesOf(["(", "", "  foo", ")"])).toEqual([["punctuation:("], [], ["function:foo"], ["punctuation:)"]]);
+    expect(typesOf(["(", "; note", "foo ; note", ")"])).toEqual([["punctuation:("], ["comment:; note"], ["function:foo", "comment:; note"], ["punctuation:)"]]);
+    // not read when the list closes first
+    expect(typesOf(["(", "  )", "foo)"])).toEqual([["punctuation:("], ["punctuation:)"], ["punctuation:)"]]);
+  });
+
+  test("the head is read before a comment on its own line, in column order", () => {
+    const tokens = tokensOf(["(foo ; note", ")"])[0]!;
+    expect(tokens.map(t => `${t.type}:${t.value}`)).toEqual(["punctuation:(", "function:foo", "comment:; note"]);
+    expect(tokens.map(t => t.startCol)).toEqual([...tokens].sort((a, b) => a.startCol - b.startCol).map(t => t.startCol));
+  });
+
+  test("a head after a block comment on the next line: closed on that line, or spanning lines", () => {
+    expect(typesOf(["(#| note |# foo)"])).toEqual([["punctuation:(", "comment:#| note |#", "function:foo", "punctuation:)"]]);
+    expect(typesOf(["(", "#| note |# foo)"])).toEqual([["punctuation:("], ["comment:#| note |#", "function:foo", "punctuation:)"]]);
+    expect(typesOf(["(", "#| note", "|# foo)"])).toEqual([["punctuation:("], ["comment:#| note"], ["comment:|#", "function:foo", "punctuation:)"]]);
+    expect(typesOf(["(", "#| note |#  ; after", "foo)"])).toEqual([["punctuation:("], ["comment:#| note |#", "comment:; after"], ["function:foo", "punctuation:)"]]);
+    for (const rows of [tokensOf(["(", "#| note", "|# foo)"]), tokensOf(["(", "#| note |# foo)"]), tokensOf(["(#| note |# foo)"])]) {
+      for (const tokens of rows) {
+        const sorted = [...tokens].sort((a, b) => a.startCol - b.startCol);
+        for (let k = 1; k < sorted.length; k++) expect(sorted[k]!.startCol, tokens.map(t => t.value).join(" ")).toBeGreaterThanOrEqual(sorted[k - 1]!.endCol);
+      }
+    }
+  });
+
+  test("a name alone on the line after its defining word, for every defining form; never a number", () => {
+    expect(typesOf(["(defun", "  name", "  (x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defmacro", "  my-macro", "  (x) x)"])).toEqual([["punctuation:(", "keyword:defmacro"], ["function:my-macro"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defmethod", "  name", "  (x) x)"])).toEqual([["punctuation:(", "keyword:defmethod"], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "  x", "  1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["variable:x"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(defconst", "  max", "  100)"])).toEqual([["punctuation:(", "keyword:defconst"], ["variable:max"], ["number:100", "punctuation:)"]]);
+    // the parameter after a name alone on its line is no call
+    expect(typesOf(["(defun", "name", "(x) (foo x))"])).toEqual([["punctuation:(", "keyword:defun"], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:(", "function:foo", "punctuation:)", "punctuation:)"]]);
+  });
+
+  test("a number, a signed number or a quote is no name: the expectation ends there and nothing later is taken for the name", () => {
+    expect(typesOf(["(defvar", "1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "-1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "+1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(", "-1)", "(foo)"])).toEqual([["punctuation:("], ["number:1", "punctuation:)"], ["punctuation:(", "function:foo", "punctuation:)"]]);
+    expect(typesOf(["(defvar x", "1)", "(foo)"])).toEqual([["punctuation:(", "keyword:defvar", "variable:x"], ["number:1", "punctuation:)"], ["punctuation:(", "function:foo", "punctuation:)"]]);
+  });
+
+  test("a name after comments: a line comment, a blank line, a closed block comment on its line, a block comment spanning lines", () => {
+    expect(typesOf(["(defun", "; note", "name", "(x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["comment:; note"], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defun", "; note", "", "name", "(x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["comment:; note"], [], ["function:name"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defun", "#| note |# name (x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["comment:#| note |#", "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defun", "#| note", "|# name (x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["comment:#| note"], ["comment:|#", "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defun", "name ; note", "(x) x)"])).toEqual([["punctuation:(", "keyword:defun"], ["function:name", "comment:; note"], ["punctuation:(", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(defun #| note |# name (x) x)"])).toEqual([["punctuation:(", "keyword:defun", "comment:#| note |#", "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+  });
+
+  test("a variable's name after comments is read once, and its number stays a number", () => {
+    expect(typesOf(["(defvar", "; note", "name", "1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["comment:; note"], ["variable:name"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "; note", "", "name", "1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["comment:; note"], [], ["variable:name"], ["number:1", "punctuation:)"]]);
+    expect(typesOf(["(defvar", "#| note", "still", "|# name 1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["comment:#| note"], ["comment:still"], ["comment:|#", "variable:name", "number:1", "punctuation:)"]]);
+  });
+
+  test("in none of these rows do two tokens of a line overlap, nor does a token stand inside a comment", () => {
+    const rows = [
+      ["(defun #| note |# name (x) x)"], ["(defun", "#| note |# name (x) x)"], ["(defun", "#| note", "|# name (x) x)"], ["(defun", "; note", "name ; note", "(x) x)"],
+      ["(#| note |# foo)"], ["(", "#| note |# foo)"], ["(", "#| note", "|# foo)"], ["(", "foo", "; note", ")"], ["(foo ; note", ")"], ["(defvar", "name", "1)"],
+    ];
+    for (const lines of rows) {
+      for (const tokens of tokensOf(lines)) {
+        const sorted = [...tokens].sort((a, b) => a.startCol - b.startCol);
+        for (let k = 1; k < sorted.length; k++) expect(sorted[k]!.startCol, lines.join("/")).toBeGreaterThanOrEqual(sorted[k - 1]!.endCol);
+      }
+    }
+  });
+
+  test("a form the reading does not know as a defining form does not acquire a name (defclass)", () => {
+    expect(typesOf(["(", "defclass", "point", "(x))"])).toEqual([["punctuation:("], ["keyword:defclass"], [], ["punctuation:(", "function:x", "punctuation:)", "punctuation:)"]]);
+  });
+});
+
+describe("SPEC-415, round 2 — a block comment that opens after a construct closed on the same line", () => {
+  // The rule of a block comment that opens and does not close was anchored at
+  // the start of the text: it held only when the construct before it began
+  // on the line before. Now blanks, whole strings and closed block comments
+  // may stand before the opener; code may not.
+  test("after a string closed on the line, and after a closed block comment on the line", () => {
+    expect(typesOf(['"a" #| b', "and (f)", "|#"])).toEqual([["string:\"a\"", "comment:#| b"], ["comment:and (f)"], ["comment:|#"]]);
+    expect(typesOf(["#| a |# #| b", "and (f)", "|#"])).toEqual([["comment:#| a |#", "comment:#| b"], ["comment:and (f)"], ["comment:|#"]]);
+    expect(stateAfter(['"a" #| b']).inBlockComment).toBe(true);
+  });
+
+  test("twice on one line, and a line comment inside the unfinished block is a cell of it", () => {
+    expect(typesOf(['"a" #| b |# "c" #| d', "and (f)", "|#"])).toEqual([
+      ["string:\"a\"", "comment:#| b |#", "string:\"c\"", "comment:#| d"],
+      ["comment:and (f)"],
+      ["comment:|#"],
+    ]);
+    expect(typesOf(["#| a |# #| b |# #| c", "and (f)", "|#"])).toEqual([
+      ["comment:#| a |#", "comment:#| b |#", "comment:#| c"],
+      ["comment:and (f)"],
+      ["comment:|#"],
+    ]);
+    expect(typesOf(['"a" #| b ; note', "and (f)", "|#"])).toEqual([["string:\"a\"", "comment:#| b ; note"], ["comment:and (f)"], ["comment:|#"]]);
+  });
+
+  test("after code on the line the opener still opens nothing (the limit of the spec, section 5)", () => {
+    expect(typesOf(['"a" x #| b', "and (f)"])).toEqual([["string:\"a\""], ["builtin:and", "punctuation:(", "function:f", "punctuation:)"]]);
+    expect(stateAfter(['"a" x #| b']).inBlockComment).toBe(false);
+  });
+
+  test("after a line comment nothing opens: a `#|` there is a cell of the line comment", () => {
+    expect(typesOf(['"a" ; #| b', "(f)"])).toEqual([["string:\"a\"", "comment:; #| b"], ["punctuation:(", "function:f", "punctuation:)"]]);
+    expect(stateAfter(['"a" ; #| b']).inBlockComment).toBe(false);
+  });
+});
+
+describe("SPEC-415, round 2 — the shared tokenizer still enters every state it entered before", () => {
+  // Found by the grader in round 2: a line of the shared tokenizer was
+  // corrupted when the function was rewritten through a script (the three
+  // quotes of a triple-single string ended the script's own string), and no
+  // rule of the project emits such a token, so nothing showed it. Custom
+  // rules stand in for a language: every way the tokenizer enters a string
+  // or a comment, its continuation, its closing, and the non-entry of a
+  // complete token.
+  type R = { tokens: { type: string; value: string }[]; state: ParseState };
+  const run = (rules: SyntaxRule[], language: string, lines: string[]): R[] => {
+    let state = new ParseState();
+    return lines.map((line, n) => {
+      const result = tokenize(line, n, rules, state, language);
+      if (Array.isArray(result)) throw new Error("no state");
+      state = result.nextState;
+      return { tokens: result.tokens.map(t => ({ type: t.type, value: t.value })), state: state.clone() };
+    });
+  };
+  const opened = (r: R, type: string): boolean => r.state.stringType === type || (type === "block" && r.state.inBlockComment);
+
+  test("triple-double, triple-single and template strings: entered by an unfinished token, continued, closed by the closing token", () => {
+    for (const [type, rule, opener, closer] of [
+      // Each rule takes a token from its opener up to its closer, or to the
+      // end of the line: so an opening line's token does not close (the state
+      // is entered) and a closing line's token is the closer alone.
+      ["triple-double", { pattern: /"""(?:(?!""")[^\n])*(?:"""|$)/g, type: "string", priority: 90 }, '"""open', '"""'],
+      ["triple-single", { pattern: /'''(?:(?!''')[^\n])*(?:'''|$)/g, type: "string", priority: 90 }, "'''open", "'''"],
+      ["template", { pattern: /`(?:(?!`)[^\n])*(?:`|$)/g, type: "string", priority: 90 }, "`open", "`"],
+    ] as const) {
+      const rules = [rule as SyntaxRule, { pattern: /\(\s*f\)/g, type: "function", priority: 50 }];
+      const rows = run(rules, "python", [opener, "inside (f)", `${closer} (f)`]);
+      expect(opened(rows[0]!, type), type).toBe(true);
+      expect(rows[1]!.tokens.map(t => t.type), type).toEqual(["string"]);
+      expect(rows[1]!.state.isInString(), type).toBe(true);
+      expect(rows[2]!.state.isInString(), type).toBe(false);
+      expect(rows[2]!.tokens.map(t => `${t.type}:${t.value}`), type).toEqual([`string:${closer}`, "function:(f)"]);
+    }
+  });
+
+  test("a complete token of each kind enters no state", () => {
+    for (const rule of [
+      { pattern: /"""[^\n]*"""/g, type: "string", priority: 90 },
+      { pattern: /'''[^\n]*'''/g, type: "string", priority: 90 },
+      { pattern: /`[^`]*`/g, type: "string", priority: 90 },
+    ] as const) {
+      const rules = [rule as SyntaxRule];
+      const rows = run(rules, "python", ['"""whole""" (f)', "'''whole''' (f)", "`whole` (f)"]);
+      for (const row of rows) expect(row.state.isInString()).toBe(false);
+    }
+  });
+
+  test("a C-style block comment: entered, continued, closed; a complete token enters the state, as on main", () => {
+    const rules: SyntaxRule[] = [{ pattern: /\/\*[\s\S]*?\*\//g, type: "comment", priority: 100 }, { pattern: /\/\*[^\n]*/g, type: "comment", priority: 90 }];
+    const rows = run(rules, "typescript", ["/* open", "inside (f)", "*/ (f)", "/* whole */ (f)"]);
+    expect(rows[0]!.state.inBlockComment).toBe(true);
+    expect(rows[1]!.tokens.map(t => t.type)).toEqual(["comment"]);
+    expect(rows[2]!.state.inBlockComment).toBe(false);
+    expect(rows[2]!.tokens.map(t => `${t.type}:${t.value}`)).toEqual(["comment:*/"]); // these rules type nothing else
+    // The transitions of that language answer "enter" for every token that
+    // begins with `/*`, a complete one too: the state of main (a known
+    // limitation, `stateful-tokenizer.test.ts`), which this issue does not
+    // touch. It is written here so that a change of it is seen.
+    expect(rows[3]!.state.inBlockComment).toBe(true);
+  });
+
+  test("a token whose whole value is the corrupted literal enters nothing", () => {
+    const rules: SyntaxRule[] = [{ pattern: /\) && !raw\.endsWith\(/g, type: "string", priority: 90 }];
+    const rows = run(rules, "python", [") && !raw.endsWith(", "inside"]);
+    expect(rows[0]!.state.isInString()).toBe(false);
+    expect(rows[1]!.state.isInString()).toBe(false);
+  });
+
+  test("the Lisp double string is entered by its rule and left at its closing quote", () => {
+    const rows = run(lispRules, "lisp", ['"open', 'inside " (f)']);
+    expect(rows[0]!.state.stringType).toBe("double");
+    expect(rows[1]!.tokens.map(t => `${t.type}:${t.value}`)).toEqual(["string:inside \"", "punctuation:(", "function:f", "punctuation:)"]);
+    expect(rows[1]!.state.isInString()).toBe(false);
   });
 });
