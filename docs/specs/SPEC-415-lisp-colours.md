@@ -67,6 +67,7 @@ No dependency. No change to another language's rules. The theme is not changed.
 
 - **The rule reads the parentheses and four words, not the meaning.** Three cases take the colour of a function though nothing is called: a quoted list (`(quote (foo bar))`: `foo`); the first list inside a form such as `(dotimes (i 10) …)` or a parameter list of another form (`(destructuring-bind (a b) …)`: `a`); and a marker form that is in neither list (`(interactive)`), which every command holds. The exclusions of section 3 cover the shapes of every `defun`, `lambda` and `let`.
 - **A string that never closes** colours the rest of the buffer as a string, as it does today for a block comment that never closes.
+- **A symbol that ends with a word of the builtin list** (`(string-append base …)`): the rule of that list matches the word after the hyphen, as before (`append` keeps the colour of a builtin), and the rule of a call then colours what precedes it (`string-`) as a function: two colours on one symbol (seen in `trt/parametrize.tlisp`). The rule of the builtin list reads word boundaries, not symbols; it is not changed here.
 - **The builtin list** (25 words) is not extended. A call of a word outside it has the colour of a function, not of a builtin.
 - **A block comment that opens in the middle of a line** and does not close on it is not recognised (it makes no token, as today): only one that opens at the start of its line is. The reason is in section 3, point 4.
 - **`.clj` files** have rules of their own (`clojure.ts`) and are not touched.
