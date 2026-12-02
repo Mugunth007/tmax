@@ -260,16 +260,16 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   };
   const comments = tokens.filter(token => token.type === "comment");
   /** Where the next EXPOSED element of the line begins at or after column
-   *  FROM: blanks are passed; a block comment closed on the line is passed and
-   *  the search goes on after it. A block comment that does not close on the
-   *  line, and a line comment (nothing stands after it on its line), leave
-   *  nothing exposed (-1). */
+   *  FROM. Blanks are passed. A comment is passed too: every comment of the
+   *  Lisp rules runs to the end of its line (a line comment, a block comment
+   *  that does not close on it) or closes on it, so after a comment nothing
+   *  more is exposed on the line, or the search goes on after its end.
+   *  Returns -1 when nothing exposed follows. */
   const exposedAt = (from: number): number => {
     let at = nextNonBlank(line, from);
     while (at >= 0) {
       const comment = comments.find(token => token.startCol === at);
       if (!comment) return at;
-      if (!comment.value.endsWith("|#")) return -1;
       at = nextNonBlank(line, comment.endCol);
     }
     return -1;
