@@ -1,0 +1,69 @@
+# SPEC-415: the Lisp syntax colours — a string across lines, a call, a name that is defined
+
+**Status:** Proposed 2026-12-02, built in the worktree `tmax.wt-416` on branch `issue-415` from main `036f23ec`. Issue: #415.
+
+## The words of the user (the only decisions here)
+
+From the body of #415, "What is expected":
+
+1. "Every cell between the opening quote and the closing quote of a string has the string colour, over any number of lines."
+2. "The first symbol of a call has the colour of a function."
+3. "The name that a defining form defines has a colour of its own."
+
+And the order of 2026-12-02: #415 is built in this tab, third, after #416 and #417.
+
+The names of the token types below are the tab's proposal. The rule is the three lines above.
+
+## 1. Goal
+
+In a buffer of a `.tlisp`, `.lisp` or `.el` file (and wherever a T-Lisp file is shown with its colours, as the Source section of a help page): a docstring has the colour of a string on every line it spans; a function that is called has the colour of a function; the name a `defun`, `defmacro` or `defvar` defines has a colour.
+
+## 2. The defect (reproduced on main `036f23ec`: `GRADE/415/evidence/probe-today.log`)
+
+The rules of the Lisp language are eight regular expressions, each on one line (`src/syntax/languages/lisp.ts:10-27`). The tokens of `help-follow` (`src/tlisp/core/commands/describe.tlisp:368-375`), one state for all the lines:
+
+| Line | Text | Tokens today |
+|---|---|---|
+| 368 | `(defun help-follow ()` | `defun` is a keyword; `help-follow` has no token |
+| 369 | `  "Describe the symbol at point in *Help* and push o…` | one token: `and`, a builtin |
+| 370 | `Bound to RET in help-mode."` | no token |
+| 372 | `  (let ((name (symbol-at-point)))` | `symbol-at-point` has no token |
+| 373 | `    (if (or (nilp name) (string= name ""))` | `or` is a builtin; `nilp` has no token |
+| 374 | `      (message "No symbol at cursor")` | `"No symbol at cursor"` is a string; `message` has no token |
+| 375 | `      (describe-function name))))` | `describe-function` has no token |
+
+- **The string across lines.** The rule of strings matches only a string that opens and closes on the same line (`"(?:[^"\\]|\\.)*"`). A docstring that opens on one line and closes on the next makes no token, so no state is set; the words of the second line are tokenized as code (`and` is a builtin), and the rest has no token. The tokenizer has a state for a string that spans lines (`ParseState.stringType`, `tokenizer.ts:121-151`; a string is entered at `tokenizer.ts:180-190`): when a line begins inside a string, the line is a string up to its closing quote. Nothing makes the Lisp rules enter it.
+- **A call.** No Lisp rule makes a token of type `function`, though the theme has it (`src/syntax/types.ts:20`, blue).
+- **A name that is defined.** Nothing colours the symbol after `defun`, `defmacro` or `defvar`.
+
+## 3. The design (the tab's proposal)
+
+All in `src/syntax/languages/lisp.ts`, and one line of the tokenizer's way of leaving a string.
+
+1. **A string across lines.** The rule of strings matches a string that closes on its line, as today, AND a string that opens on the line and does not close on it (from the quote to the end of the line). The tokenizer, for the Lisp rules only, enters its state "inside a string" when a token of type string does not end with a closing quote (`\"` being an escaped quote, not a closing one), and leaves it on the line of the closing quote, as it already does for the other languages (`tokenizer.ts:121-151`). So: on the opening line the string token runs from the quote to the end of the line; every whole line between is one string token; on the closing line the token runs to the closing quote, and the rest of that line is tokenized as code.
+2. **A call.** A new rule: a symbol that follows an opening parenthesis (spaces between allowed) has the type `function`. Its priority is below the rules of the special forms (keywords) and of the builtin list, which are applied first and keep their spans: a word of the builtin list keeps the colour of a builtin (`(car xs)`: `car` is a builtin, as the existing test `syntax-highlighter.test.ts` holds), a special form keeps the colour of a keyword, and every other first symbol of a call has the colour of a function.
+3. **A name that is defined.** Two new rules: the symbol after `defun` or `defmacro` has the type `function`; the symbol after `defvar` or `defconst` has the type `variable`. Both types exist in the theme (`function`, blue; `variable`, red): no type is added.
+
+No dependency. No change to another language's rules. The theme is not changed.
+
+## 4. Completion criteria (each is a test that fails before the fix)
+
+- **C1 — the reproduction.** `help-follow`, its eight lines with one state: lines 369 and 370 each hold one token of type string — the whole of line 370 up to its closing quote, and on line 369 from the opening quote to the end of the line — and no token of type builtin, keyword or other inside them.
+- **C2 — any number of lines.** A string of one, two, three and more lines has the string colour between its quotes on every line; the code after the closing quote on the last line is tokenized as code; an escaped quote `\"` inside a string does not close it.
+- **C3 — a call.** `message`, `describe-function`, `symbol-at-point` and `nilp` in a call have the type `function`. A word of the builtin list in a call keeps the type `builtin`; a special form keeps the type `keyword`.
+- **C4 — a name that is defined.** The symbol after `defun` and `defmacro` has the type `function`; the symbol after `defvar` has the type `variable`.
+- **C5 — outside these three, as today.** A line that is no string has the tokens it has today: keywords, builtins, booleans, numbers, parentheses, a comment, a string that closes on its line (the eight rows of `syntax-highlighter.test.ts` pass unchanged, and rows here pin more).
+- **C6 — the other languages are not touched.** The rules of no other language change, and a line of TypeScript, Python or Markdown is tokenized as today; an opening quote that does not close in those languages does not put the tokenizer into a string.
+
+## 5. What is left open (stated, not decided)
+
+- **A quoted list.** `(quote (foo bar))` and `'(foo bar)`: `foo` follows an opening parenthesis and takes the colour of a function, though it is not called. The rule reads the parenthesis, not the meaning.
+- **A string that never closes** colours the rest of the buffer as a string, as it does today for a block comment that never closes.
+- **The builtin list** (25 words) is not extended. A call of a word outside it has the colour of a function, not of a builtin.
+- **`.clj` files** have rules of their own (`clojure.ts`) and are not touched.
+
+## 6. The proof
+
+- Unit tests for C1 to C6 in `test/unit/lisp-colours-415.test.ts`, red on main's code before the fix (recorded under `GRADE/415/evidence/`).
+- Recorded live evidence: a T-Lisp file with a docstring of two lines and a call, on a private editor with the build of this worktree: `--capture` and one `--capture-html`, main's build against the fix.
+- Mutations: each way the code can be wrong is made on purpose and a test must fail — under `GRADE/415/mutations/`.
