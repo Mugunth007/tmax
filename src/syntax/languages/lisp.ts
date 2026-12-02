@@ -8,10 +8,19 @@ import type { SyntaxRule } from "../../core/contracts/editor.ts";
 export const extensions = [".tlisp", ".lisp", ".el", ".clj"];
 
 export const rules: SyntaxRule[] = [
-  // Line comments
-  { pattern: /;.*$/g, type: "comment", priority: 100 },
-  // Block comments #| ... |#, closed on their line
-  { pattern: /#\|[\s\S]*?\|#/g, type: "comment", priority: 100 },
+  // Line comments, and block comments #| ... |# closed on their line. SPEC-415:
+  // only OUTSIDE the strings of the line. The comment rules run before the
+  // rule of strings; a `;` or a `#| … |#` inside a string made a comment
+  // there, the string before it was left open, and (since a string now goes
+  // on across lines when it does not close) the rest of the file was a
+  // string (trt/parametrize.tlisp: a docstring holding a `;`). The lookbehind
+  // walks the line from its start over what is no string, over escapes and
+  // over whole strings (and, for the block comment, over a block comment
+  // closed before it: a line can hold more than one); it is evaluated only
+  // where a `;` (a `#|`) stands, so its cost on a line is its length for
+  // each of those.
+  { pattern: /(?<=^(?:[^"\\]|\\.|"(?:\\.|[^"\\])*")*);.*$/g, type: "comment", priority: 100 },
+  { pattern: /(?<=^(?:[^"\\#]|\\.|#(?!\|)|"(?:\\.|[^"\\])*"|#\|[\s\S]*?\|#)*)#\|[\s\S]*?\|#/g, type: "comment", priority: 100 },
   // SPEC-415: a block comment that OPENS at the start of its line and does
   // not close on it: from `#|` to the end of the line, and the tokenizer
   // reads the next lines as the comment until `|#`. It comes after the rule

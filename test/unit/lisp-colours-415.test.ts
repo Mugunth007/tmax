@@ -21,7 +21,9 @@
  * `variable` for a name `defvar` or `defconst` defines.
  */
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "fs";
+import { readFileSync, readdirSync } from "fs";
+import { join } from "path";
+import { fileURLToPath } from "url";
 import { tokenize } from "../../src/syntax/tokenizer.ts";
 import { ParseState } from "../../src/syntax/parse-state.ts";
 import type { SyntaxRule, SyntaxToken, HighlightSpan } from "../../src/core/contracts/editor.ts";
@@ -189,6 +191,76 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
       ["punctuation:(", "function:message", "string:\"started here"],
       ["string:ended.\"", "punctuation:(", "function:nilp", "punctuation:)"],
     ]);
+  });
+});
+
+// ── C2, the member the probe found ────────────────────────────────────────
+
+describe("SPEC-415 C2 — inside a string there is no comment", () => {
+  // Found by a probe over every Lisp file of the project, before any grader
+  // ran (GRADE/415/evidence/probe-one-file.log): trt/parametrize.tlisp holds a
+  // docstring with a `;` in it. The comment rules run before the rule of
+  // strings, so `; …"` was a comment, the string before it was left open, and
+  // (a string now going on across lines) the last ten lines of the file were a
+  // string. A `;` or a closed block comment inside a string is no comment now.
+  test("a `;` inside a string is a cell of the string; a `;` after it is a comment", () => {
+    expect(typesOf(['(message "done; ok") ; a real comment', '(defun f () "doc; with ; two" nil)'])).toEqual([
+      ["punctuation:(", "function:message", "string:\"done; ok\"", "punctuation:)", "comment:; a real comment"],
+      ["punctuation:(", "keyword:defun", "function:f", "punctuation:(", "punctuation:)", "string:\"doc; with ; two\"", "boolean:nil", "punctuation:)"],
+    ]);
+    expect(stateAfter(['(message "done; ok") ; a real comment']).isInString()).toBe(false);
+  });
+
+  test("quotes inside a comment are a comment, as before", () => {
+    expect(typesOf(['; say "hi" there', ";; (kbd \"C-x C-s\") and ; more"])).toEqual([
+      ["comment:; say \"hi\" there"],
+      ["comment:;; (kbd \"C-x C-s\") and ; more"],
+    ]);
+    expect(stateAfter(['; say "hi" there']).isInString()).toBe(false);
+  });
+
+  test("the docstring of trt/parametrize.tlisp: a string over its two lines, and the file goes on as code", () => {
+    const lines = ['  "Register a parametrized test. NAME is the base name; BODY-FN is a lambda taking the case args;', "CASES is a list of arg-lists. Each case becomes its own test.\"", "  (let ((index 0))"];
+    expect(typesOf(lines)).toEqual([
+      ["string:\"Register a parametrized test. NAME is the base name; BODY-FN is a lambda taking the case args;"],
+      ["string:CASES is a list of arg-lists. Each case becomes its own test.\""],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:0", "punctuation:)", "punctuation:)"],
+    ]);
+    expect(stateAfter(lines).isInString()).toBe(false);
+  });
+
+  test("a closed block comment inside a string is a cell of the string; one outside it is a comment and enters no state", () => {
+    expect(typesOf(['(m "a #| b |# c")', '(m "x") #| q |# z', "x #| a |# y #| b |#"])).toEqual([
+      ["punctuation:(", "function:m", "string:\"a #| b |# c\"", "punctuation:)"],
+      ["punctuation:(", "function:m", "string:\"x\"", "punctuation:)", "comment:#| q |#"],
+      ["comment:#| a |#", "comment:#| b |#"],
+    ]);
+    for (const line of ['(m "a #| b |# c")', '(m "x") #| q |# z', "x #| a |# y #| b |#"]) {
+      const state = stateAfter([line]);
+      expect([state.isInString(), state.inBlockComment], line).toEqual([false, false]);
+    }
+  });
+
+  test("every Lisp file of the project ends outside any string and outside any block comment", () => {
+    // The probe that found the member, as a test: one state per file.
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(path); continue; }
+        if (entry.name.endsWith(".tlisp") || entry.name.endsWith(".lisp")) files.push(path);
+      }
+    };
+    for (const root of ["src/tlisp", "test/tlisp", "adws", "bin", "examples", "tmax-use"]) {
+      walk(fileURLToPath(new URL(`../../${root}`, import.meta.url)));
+    }
+    expect(files.length).toBeGreaterThan(150);
+    const open: string[] = [];
+    for (const file of files) {
+      const state = stateAfter(readFileSync(file, "utf8").split("\n"));
+      if (state.isInString() || state.inBlockComment) open.push(`${file}: ${state.isInString() ? "string" : "block comment"}`);
+    }
+    expect(open).toEqual([]);
   });
 });
 
