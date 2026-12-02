@@ -131,8 +131,14 @@ export const pythonTransitions: StateTransitions = {
  */
 export const lispTransitions: StateTransitions = {
   checkBlockComment(token: string): "enter" | "exit" | null {
-    if (token.startsWith("#|")) return "enter";
-    if (token.endsWith("|#")) return "exit";
+    // SPEC-415: a comment token may begin with the spaces of its line; and a
+    // block comment that closes on ONE line (`#| ... |#`, `#||#`) enters no
+    // state: before, it did, and every line after it was a comment.
+    const comment = token.trimStart();
+    if (comment.startsWith("#|")) {
+      return comment.length > 2 && comment.endsWith("|#") ? null : "enter";
+    }
+    if (comment.endsWith("|#")) return "exit";
     return null;
   },
   checkStringStart(char: string): StringType {

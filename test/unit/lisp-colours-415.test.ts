@@ -55,6 +55,9 @@ const tokenNamed = (tokens: SyntaxToken[], value: string): SyntaxToken | undefin
 /** The eight lines of `help-follow` in the source of the editor. */
 const DESCRIBE = readFileSync(new URL("../../src/tlisp/core/commands/describe.tlisp", import.meta.url), "utf8").split("\n");
 const HELP_FOLLOW = DESCRIBE.slice(367, 375);
+/** The first line of `help-follow` in the buffer (0-based): the renderer numbers the spans by the buffer's line. */
+const AT = 367;
+/** The spans of the lines of `help-follow` (its eight lines, 368 to 375 of the buffer). */
 const HELP_FOLLOW_SPANS = (): HighlightSpan[][] =>
   computeHighlightSpans(ln => DESCRIBE[ln] ?? "", 367, 375, "describe.tlisp");
 
@@ -98,11 +101,13 @@ describe("SPEC-415 C1 — the reproduction: help-follow", () => {
     const spans = HELP_FOLLOW_SPANS();
     const STRING = "#98c379";
     const line1 = HELP_FOLLOW[1]!;
-    expect(spans[1]).toEqual([{ start: line1.indexOf('"'), end: line1.length, style: { fg: STRING } }]);
-    expect(spans[2]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: STRING } }]);
-    expect(spans[0]!.some(span => span.style.fg === STRING)).toBe(false);
-    // the line after the docstring is code again
-    expect(typesOf(HELP_FOLLOW)[3]).toEqual(["punctuation:(", "punctuation:)"]);
+    expect(spans[AT + 1]).toEqual([{ start: line1.indexOf('"'), end: line1.length, style: { fg: STRING } }]);
+    expect(spans[AT + 2]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: STRING } }]);
+    expect(spans[AT]!.some(span => span.style.fg === STRING)).toBe(false);
+    // the line after the docstring is code again. `interactive` is in neither
+    // the list of the special forms nor the builtin list: the colour of a call
+    // (the limit of the spec, section 5).
+    expect(typesOf(HELP_FOLLOW)[3]).toEqual(["punctuation:(", "function:interactive", "punctuation:)"]);
   });
 
   test("the same lines seen through the window's warm-up: a capture of lines 369 to 371 only colours the docstring the same", () => {
@@ -110,8 +115,9 @@ describe("SPEC-415 C1 — the reproduction: help-follow", () => {
     // the state over the lines above: a window that begins inside the
     // docstring must colour it as a string too.
     const spans = computeHighlightSpans(ln => DESCRIBE[ln] ?? "", 369, 372, "describe.tlisp");
-    expect(spans[369]!.every(span => span.style.fg === "#98c379")).toBe(true);
-    expect(spans[370]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: "#98c379" } }]);
+    // 369 is the second line of the docstring; 370 and 371 the code after it
+    expect(spans[369]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: "#98c379" } }]);
+    expect(spans[370]!.some(span => span.style.fg === "#98c379")).toBe(false);
     expect(spans[371]!.some(span => span.style.fg === "#98c379")).toBe(false);
   });
 });
@@ -130,7 +136,7 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
   test("two lines: the first from its quote to the end, the second to its closing quote; the rest of that line is code", () => {
     expect(typesOf(['  "Describe a thing here', 'and go on." (+ 1 2)'])).toEqual([
       ["string:\"Describe a thing here"],
-      ["string:\"and go on.\"", "punctuation:(", "number:1", "number:2", "punctuation:)"],
+      ["string:and go on.\"", "punctuation:(", "number:1", "number:2", "punctuation:)"],
     ]);
     expect(stateAfter(['  "Describe a thing here', 'and go on." (+ 1 2)']).isInString()).toBe(false);
   });
@@ -157,7 +163,7 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
     // two lines: the first ends with an escaped quote, so it is still open
     expect(typesOf(['"it ends with \\"', 'and closes here"'])).toEqual([
       ["string:\"it ends with \\\""],
-      ["string:\"and closes here\""],
+      ["string:and closes here\""],
     ]);
   });
 
@@ -171,7 +177,7 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
   test("a string that opens after code on its line colours the rest of that line and goes on", () => {
     expect(typesOf(['(message "started here', 'ended." (nilp x)'])).toEqual([
       ["punctuation:(", "function:message", "string:\"started here"],
-      ["string:\"ended.\"", "punctuation:(", "function:nilp", "punctuation:)"],
+      ["string:ended.\"", "punctuation:(", "function:nilp", "punctuation:)"],
     ]);
   });
 });
@@ -190,7 +196,9 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
 
   test("the four calls, token by token", () => {
     expect(typesOf(HELP_FOLLOW.slice(4))).toEqual([
-      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "function:symbol-at-point", "punctuation:)", "punctuation:)", "punctuation:)"],
+      // `(let ((name (symbol-at-point)))`: four opening parentheses, of which
+      // one is the call's own; `name` is a binding, not a call
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:symbol-at-point", "punctuation:)", "punctuation:)", "punctuation:)"],
       ["punctuation:(", "keyword:if", "punctuation:(", "builtin:or", "punctuation:(", "function:nilp", "punctuation:)", "punctuation:(", "function:string=", "string:\"\"", "punctuation:)", "punctuation:)"],
       ["punctuation:(", "function:message", "string:\"No symbol at cursor\"", "punctuation:)"],
       ["punctuation:(", "function:describe-function", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)"],
@@ -216,6 +224,36 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     ]);
   });
 
+  test("the first symbol of a parameter list or of a binding list is not a call", () => {
+    expect(typesOf([
+      "(defun name (x)", "(defmacro my-macro (x)", "(defmethod name (x)", "(lambda (x) x)",
+      "(let ((name (symbol-at-point))))", "(let* ((x 1)) x)", "(let (x) x)", "(cond ((= x 1) 2))",
+    ])).toEqual([
+      // the name is a function; the list after it is a parameter list
+      ["punctuation:(", "keyword:defun", "function:name", "punctuation:(", "punctuation:)"],
+      ["punctuation:(", "keyword:defmacro", "function:my-macro", "punctuation:(", "punctuation:)"],
+      // `defmethod` has no rule for a name (the issue names defun, defmacro, defvar); its list is not read as a call
+      ["punctuation:(", "keyword:defmethod", "punctuation:(", "punctuation:)"],
+      ["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:symbol-at-point", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)"],
+      // `let*` is tokenized as the keyword `let`, as before
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "keyword:cond", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "number:2", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a call inside a call is a call", () => {
+    expect(typesOf(["(foo (bar))", "(message (nilp name))"])).toEqual([
+      ["punctuation:(", "function:foo", "punctuation:(", "function:bar", "punctuation:)", "punctuation:)"],
+      ["punctuation:(", "function:message", "punctuation:(", "function:nilp", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+
+  test("a quoted list is read as a call (the limit of the spec, section 5)", () => {
+    expect(typesOf(["(quote (foo bar))"])).toEqual([["punctuation:(", "keyword:quote", "punctuation:(", "function:foo", "punctuation:)", "punctuation:)"]]);
+  });
+
   test("a symbol that is not the first of a call has no token, as before", () => {
     expect(typesOf(["(foo bar baz)"])).toEqual([["punctuation:(", "function:foo", "punctuation:)"]]);
   });
@@ -224,9 +262,9 @@ describe("SPEC-415 C3 — the first symbol of a call has the colour of a functio
     const spans = HELP_FOLLOW_SPANS();
     const FUNCTION = "#61afef";
     const call = tokenNamed(tokensOf(HELP_FOLLOW)[6]!, "message")!;
-    expect(spans[6]).toContainEqual({ start: call.startCol, end: call.endCol, style: { fg: FUNCTION } });
+    expect(spans[AT + 6]).toContainEqual({ start: call.startCol, end: call.endCol, style: { fg: FUNCTION } });
     const or = tokenNamed(tokensOf(HELP_FOLLOW)[5]!, "or")!;
-    expect(spans[5]).toContainEqual({ start: or.startCol, end: or.endCol, style: { fg: "#e5c07b" } });
+    expect(spans[AT + 5]).toContainEqual({ start: or.startCol, end: or.endCol, style: { fg: "#e5c07b" } });
   });
 });
 
@@ -268,7 +306,7 @@ describe("SPEC-415 C4 — the name that a defining form defines", () => {
   test("in the spans, the defined name has the colour of a function", () => {
     const spans = HELP_FOLLOW_SPANS();
     const name = tokenNamed(tokensOf(HELP_FOLLOW)[0]!, "help-follow")!;
-    expect(spans[0]).toContainEqual({ start: name.startCol, end: name.endCol, style: { fg: "#61afef" } });
+    expect(spans[AT]).toContainEqual({ start: name.startCol, end: name.endCol, style: { fg: "#61afef" } });
   });
 });
 

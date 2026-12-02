@@ -121,7 +121,12 @@ function tokenizeImpl(
   // If we're inside a multi-line string, check if it ends on this line
   if (state.isInString()) {
     const endDelimiter = getStringEndDelimiter(state.stringType);
-    const endIdx = line.indexOf(endDelimiter);
+    // SPEC-415: for the Lisp rules the string of double quotes ends at the
+    // first quote that is not escaped (`\"` inside a docstring is a quote of
+    // the text, not its end).
+    const endIdx = transitions === lispTransitions && endDelimiter === '"'
+      ? firstUnescapedDoubleQuote(line)
+      : line.indexOf(endDelimiter);
 
     if (endIdx >= 0) {
       const stringEnd = endIdx + endDelimiter.length;
@@ -186,6 +191,11 @@ function tokenizeImpl(
         state.stringType = "triple-single";
       } else if (raw.startsWith("`") && !raw.endsWith("`")) {
         state.stringType = "template";
+      } else if (transitions === lispTransitions && raw.startsWith('"') && !/^"(?:\\.|[^"\\])*"$/.test(raw)) {
+        // SPEC-415: for the Lisp rules a string token that does not close on
+        // its line (a docstring across lines; `\"` is an escaped quote, not
+        // its end) is a string that goes on.
+        state.stringType = "double";
       }
     }
   }
@@ -228,6 +238,15 @@ function tokenizeRegexOnly(
 
   tokens.sort((a, b) => a.startCol - b.startCol);
   return tokens;
+}
+
+/** The index of the first `"` of LINE that is not escaped by a backslash, or -1. */
+function firstUnescapedDoubleQuote(line: string): number {
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "\\") { i++; continue; }
+    if (line[i] === '"') return i;
+  }
+  return -1;
 }
 
 function getStringEndDelimiter(stringType: string): string {
