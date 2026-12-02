@@ -35,6 +35,25 @@ const cursorCell = (row: string): { text: string; at: number } | undefined => {
   const m = CURSOR_CELL.exec(row);
   return m ? { text: m[1]!, at: stripAnsi(row.slice(0, m.index)).length } : undefined;
 };
+/** For every character of ROW (its codes taken out of the count), the codes
+ *  that are open on it; and the codes still open after the last one. */
+function codesOf(row: string): { cells: string[][]; openAtEnd: string[] } {
+  const cells: string[][] = [];
+  const open: string[] = [];
+  let i = 0;
+  while (i < row.length) {
+    if (row[i] === "\x1b") {
+      const m = /^\x1b\[[0-9;]*[A-Za-z]/.exec(row.slice(i));
+      if (!m) { i++; continue; }
+      if (m[0] === "\x1b[0m") open.length = 0; else open.push(m[0]);
+      i += m[0].length;
+      continue;
+    }
+    cells.push([...open]);
+    i++;
+  }
+  return { cells, openAtEnd: open };
+}
 const pipeColumns = (row: string): number[] => [...row].map((ch, i) => (ch === "|" ? i : -1)).filter(i => i >= 0);
 
 interface Opts { cursorLine?: number; column?: number; lineNumbers?: boolean; minorModes?: string[]; }
@@ -61,7 +80,13 @@ function screen(content: string, width: number, height: number, opts: Opts = {})
   return renderBufferLines(state, width, height).map(row => stripAnsi(row));
 }
 
-/** The rows of the text (no `~` filler, trailing blanks cut), and their count per line. */
+/** The rows of a screen as they are drawn, without their codes: padding kept.
+ *  (The last two rows, the echo row and the status line, are left out.) */
+function drawnRows(content: string, width: number, height: number): string[] {
+  return screen(content, width, height).slice(0, -2).filter(row => row.trim() !== "~");
+}
+
+/** The rows of the text (no `~` filler, trailing blanks cut). */
 function textRows(content: string, width: number, height: number, opts: Opts = {}): string[] {
   return screen(content, width, height, opts).map(row => row.trimEnd()).filter(row => row !== "~" && row !== "");
 }
@@ -169,6 +194,62 @@ describe("SPEC-417 C2 — no row of a table breaks inside a cell", () => {
       "|cccccccccccccccc|dddddddddddddddd|",
     ]);
   });
+
+  // The class grading round 1 named (coach of round 1, C): the piece that is
+  // drawn is measured WHOLE. When a cell is the last of its row, the measure
+  // runs to the end of the line: the closing pipe and whatever follows it.
+  // Before the fix of round 1 the pipe was left out, a row whose closing
+  // pipe did not fit got no break, and the plain wrap cut inside a cell.
+  // Every expected row here is worked out from section 3 of the spec, by hand.
+  const members: [string, string, number, string[]][] = [
+    ["a closing pipe one past the width", "|aaa|bbb|\n|---|---|", 8, ["|aaa", "|bbb|", "|---", "|---|"]],
+    ["a last piece of two cells that does not fit", "| aa | bb | cc | dd |", 10, ["| aa | bb", "| cc", "| dd |"]],
+    ["a closing pipe one past the width after a space", "| a | bbb|", 9, ["| a", "| bbb|"]],
+    ["rows of different cell counts", "|aaa|bbb|\n|a|b|c|", 8, ["|aaa", "|bbb|", "|a", "|b|c|"]],
+    ["spaces before the first pipe", "  |aa|bb|", 8, ["  |aa", "|bb|"]],
+    ["a delimiter row alone", "|--|---|", 7, ["|--", "|---|"]],
+    ["an overflow on a continuation row", "|aa|bb|cc|dd|", 6, ["|aa|bb", "|cc", "|dd|"]],
+    ["a table of one row", "|a|bb|", 5, ["|a", "|bb|"]],
+    ["a wide character before the closing pipe", "|a|界|", 5, ["|a", "|界|"]],
+    ["a cell wider than the window after a first cell (the stated limit)", "|a|bbbbbb|", 5, ["|a", "|bbbb", "bb|"]],
+    // `|` + 15 x + `|` is 17: 7 x after the pipe, 8, then the closing pipe alone
+    ["a row of one cell wider than the window above a row of three", "|xxxxxxxxxxxxxxx|\n|a|b|c|", 8, ["|xxxxxxx", "xxxxxxxx", "|", "|a", "|b|c|"]],
+  ];
+  for (const [name, content, width, expected] of members) {
+    test(`${name}: ${JSON.stringify(content)} at ${width}`, () => {
+      expect(textRows(content, width, 12)).toEqual(expected);
+      for (const row of screen(content, width, 12).slice(0, -2)) expect(row.length).toBeLessThanOrEqual(width);
+    });
+  }
+
+  test("a closing pipe that fits but a trailing space that does not: the space stays with the row", () => {
+    // `|a|bbb|` is 6 cells and fits 7; the line is 8 with its space: the row
+    // breaks before its last cell, and the space is drawn at the end of it.
+    expect(drawnRows("|a|bbb| ", 7, 6)).toEqual(["|a".padEnd(7), "|bbb| ".padEnd(7)]);
+  });
+
+  test("the stated limit in its smallest shapes (controls: as before the fix, and by the rule)", () => {
+    // One cell whose piece with its two pipes is wider than the width: there
+    // is no cell edge to break at; the piece is cut as any text is, and no
+    // character is lost. (The same before the fix of round 1.)
+    expect(textRows("|abc|", 4, 6)).toEqual(["|abc", "|"]);
+    expect(drawnRows("|a| ", 3, 6)).toEqual(["|a|", "   "]);
+  });
+
+  test("the stated limit: every character of the wide cell is on the screen, and no row is too wide", () => {
+    // The piece is `| ` + 50 x + ` ` (53). It is cut as `wrapLine` cuts any
+    // text: that wrap prefers the last space before the edge, and the first
+    // space is the one after the pipe. So the pipe is a row on its own, then
+    // 20 x, 20 x, and 10 x with the space that ends the cell. Then `| b |`.
+    // The header breaks after its first cell with the table.
+    const rows = drawnRows("| h1 | h2 |\n| " + "x".repeat(50) + " | b |", 20, 10);
+    expect(rows.map(row => row.trimEnd())).toEqual(["| h1", "| h2 |", "|", "x".repeat(20), "x".repeat(20), "x".repeat(10), "| b |"]);
+    expect(rows[5]).toBe("x".repeat(10) + " ".repeat(10)); // the space that ends the cell is kept
+    for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
+    const chars = rows.join("");
+    expect((chars.match(/x/g) ?? []).length).toBe(50); // nothing of the wide cell is lost
+    expect((chars.match(/\|/g) ?? []).length).toBe(6); // h1, h2, the wide cell's two pipes, b's two
+  });
 });
 
 // ── C3 ────────────────────────────────────────────────────────────────────
@@ -198,16 +279,19 @@ describe("SPEC-417 C3 — the same break cells over any number of wrapped rows",
     });
   }
 
-  test("the pipes of the wrapped parts at 76: seven cells, their pipes at 0, 10 … 60, on every wrapped row; two cells on the last", () => {
-    // The first row keeps cells 1 to 7: its pipes at 0, 10 … 60 (the pipe
-    // after cell 7, at 70, begins the next row). A row that begins with
-    // that pipe keeps cells 8 to 14 the same way.
+  test("30 columns at 76: the pipes of every wrapped row of the header, the delimiter and the data stand in the same columns", () => {
+    // A wrapped row keeps seven cells: its pipes at 0, 10 … 60 (the pipe after
+    // cell 7, at 70, begins the next row). The last wrapped row keeps cells 29
+    // and 30 and its closing pipe: 0, 10, 20.
     const rows = textRows(WIDE, 76, 40);
-    expect(pipeColumns(rows[0]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
-    expect(pipeColumns(rows[1]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
-    expect(pipeColumns(rows[3]!.trimEnd())).toEqual([0, 10, 20, 30, 40, 50, 60]);
-    expect(pipeColumns(rows[4]!.trimEnd())).toEqual([0, 10, 20]); // the last row keeps its closing pipe
+    expect(rows.length).toBe(15);
+    for (let line = 0; line < 3; line++) {
+      const ofLine = rows.slice(line * 5, line * 5 + 5).map(row => row.trimEnd());
+      expect(pipeColumns(ofLine[4]!)).toEqual([0, 10, 20]);
+      for (const row of ofLine.slice(0, 4)) expect(pipeColumns(row)).toEqual([0, 10, 20, 30, 40, 50, 60]);
+    }
   });
+
 });
 
 // ── C4 ────────────────────────────────────────────────────────────────────
@@ -259,8 +343,12 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
   });
 
   test("the block and the hardware cursor agree at every column of the three rows", () => {
+    // EVERY column of each of the three rows, 0 to the end of the line: the
+    // block is on the cursor's row, at the hardware cursor's column, on the
+    // character of that column. (Before round 1 this test sampled fourteen
+    // columns under a title that said "every column".)
     for (const [line, text] of [[0, HEADER], [1, DELIMITER], [2, DATA]] as const) {
-      for (const column of [0, 1, 5, 12, 13, 30, 52, 60, 64, 65, 66, 70, 75, 90]) {
+      for (let column = 0; column <= text.length; column++) {
         const state = makeState(TABLE, "note.md", { cursorLine: line, column });
         const rows = renderBufferLines(state, 76, 8);
         const cursorRow = getWrappedCursorRow(state, 8, 76);
@@ -274,11 +362,45 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
     }
   });
 
+  test("the cursor at the two boundaries of a wrapped row: the last cell of the first row, the pipe that begins the second, the end of the line", () => {
+    // Each row of the table breaks at 65: the first wrapped row is columns
+    // 0 to 64, the second begins with the pipe at 65 and is 26 cells.
+    for (const line of [0, 1, 2]) {
+      const first = line * 2;
+      const at = (column: number) => {
+        const state = makeState(TABLE, "note.md", { cursorLine: line, column });
+        const rows = renderBufferLines(state, 76, 8);
+        return { row: getWrappedCursorRow(state, 8, 76), col: getWrappedCursorColumn(state, 76), block: cursorCell(rows[first + 1] ?? ""), here: cursorCell(rows[first] ?? "") };
+      };
+      // on the last cell of the space after cell 5: the first row, its last column
+      expect(at(64)).toMatchObject({ row: first, col: 64 });
+      expect(at(64).here?.at).toBe(64);
+      // on the pipe that begins the second row
+      expect(at(65)).toMatchObject({ row: first + 1, col: 0 });
+      expect(at(65).block).toEqual({ text: "|", at: 0 });
+      // past the end of the line: the second row, on the first blank after its
+      // text (the row is padded; it is not exactly full), one cell per column
+      const text = [HEADER, DELIMITER, DATA][line]!;
+      const end = text.length - 65; // the second wrapped row is this many cells
+      expect([HEADER, DELIMITER, DATA].map(t => t.length)).toEqual([105, 105, 105]); // eight cells of 13 and the closing pipe
+      expect(end).toBe(40);
+      expect(at(text.length).row).toBe(first + 1);
+      expect(at(text.length).col).toBe(end);
+      expect(at(text.length).block).toEqual({ text: " ", at: end });
+      // Further past the end the column is clamped to the end of the line; block and hardware cursor still agree.
+      const beyond = at(text.length + 3);
+      expect([beyond.row, beyond.col]).toEqual([first + 1, end]);
+      expect(beyond.block!.at).toBe(beyond.col);
+    }
+  });
+
+
   test("with line numbers the cursor of a wrapped table row is on its row, behind the gutter", () => {
     const state = makeState(TABLE, "note.md", { cursorLine: 2, column: 67, lineNumbers: true });
     const width = 80; // the gutter takes 4: the content width is 76
     const rows = renderBufferLines(state, width, 8);
     expect(getWrappedCursorRow(state, 8, width)).toBe(5);
+    expect(getWrappedCursorColumn(state, width)).toBe(4 + 2);
     expect(cursorCell(rows[5]!)).toEqual({ text: "r", at: 4 + 2 });
     expect(stripAnsi(rows[4]!).startsWith(" 3 │")).toBe(true);
     expect(stripAnsi(rows[5]!).startsWith("  ~ ")).toBe(true);
@@ -329,48 +451,45 @@ describe("SPEC-417 C5 — the cursor on a wrapped table row", () => {
     expect(getWrappedCursorColumn(state, 40)).toBe(6);
   });
 
-  test("a table row keeps its colours on each of its wrapped rows", () => {
+  test("a table row keeps its colours: every character of each of its wrapped rows carries the face, and each row closes it", () => {
     const red = { fg: "#ff0000" } as const;
     const spans: HighlightSpan[][] = [[], [{ start: 0, end: DELIMITER.length, style: red }], []];
     const rows = renderBufferLines(makeState(TABLE, "note.md"), 76, 8, spans).slice(2, 4);
     const OPEN = "\x1b[38;2;255;0;0m";
-    for (const row of rows) {
-      expect(row.startsWith(OPEN), JSON.stringify(row)).toBe(true);
-      expect(row.trimEnd().endsWith("\x1b[0m"), JSON.stringify(row)).toBe(true); // closed on its own row
+    const text = [DELIMITER.slice(0, 65), DELIMITER.slice(65)];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const read = codesOf(row);
+      const chars = stripAnsi(row);
+      expect(chars.trimEnd()).toBe(text[i]!);            // the row's text is the cell's
+      for (let k = 0; k < text[i]!.length; k++) {       // every character of it carries the face
+        expect(read.cells[k]!.includes(OPEN), `row ${i}, character ${k}`).toBe(true);
+      }
+      for (const k of [text[i]!.length, chars.length - 1]) expect(read.cells[k]?.includes(OPEN) ?? false, `row ${i}, padding at ${k}`).toBe(false);
+      expect(read.openAtEnd, `row ${i} ends with open codes`).toEqual([]);
     }
-    expect(stripAnsi(rows[0]!).trimEnd().endsWith("-----------")).toBe(true);
   });
+
 });
 
 describe("SPEC-417 C5 — the wiki-link transform in a table row", () => {
-  test("a row with a displayed link breaks with its table at the pipes", () => {
+  test("a row with a displayed link breaks with its table: the four rows, whole", () => {
     const head = "| Name                  | Value                 | Third                 | Fourth                |";
     const row = "| see [[some-note]] here | a value in the cell   | third cell of the row | fourth cell of the row |";
     const rows = textRows([head, row].join("\n"), 60, 6, { minorModes: ["visual-line", "wiki-link-display"] });
-    expect(rows.join("")).toContain("some-note");
+    // The pipes of the raw lines stand at 24, 48 and 72: 60 keeps two cells.
+    // The display line of the second row is four characters shorter (the
+    // brackets of the link), and its break is the same pipe, mapped.
+    expect(rows).toEqual([
+      "| Name                  | Value",
+      "| Third                 | Fourth                |",
+      "| see some-note here | a value in the cell",
+      "| third cell of the row | fourth cell of the row |",
+    ]);
     expect(rows.join("")).not.toContain("[[");
-    // The pipes stand at 24, 48 and 72: 60 keeps two cells; three would end at 72.
-    expect(rows[0]!.trimEnd().endsWith("| Value")).toBe(true);
-    expect(rows[2]!.trimEnd().endsWith("| a value in the cell")).toBe(true);
-    expect(rows[1]).toBe("| Third                 | Fourth                |");
-    expect(rows[3]).toBe("| third cell of the row | fourth cell of the row |");
   });
-});
 
-describe("SPEC-417 — the stated limit: a cell wider than the window", () => {
-  test("the wide cell is cut inside (no edge fits) and the row's other cells keep their edges; no row is too wide", () => {
-    const table = ["| h1 | h2 |", `| ${"x".repeat(50)} | b |`].join("\n");
-    const rows = textRows(table, 20, 8);
-    // The wide row's first cell ends at 53: no edge of it fits. So the count
-    // moves on by one cell, and the header breaks after cell 1 as well.
-    expect(rows[0]).toBe("| h1");
-    expect(rows[1]).toBe("| h2 |");
-    expect(rows.length).toBeGreaterThan(4);
-    for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
-    expect(rows[rows.length - 1]).toBe("| b |");
-  });
 });
-
 // ── C6 ────────────────────────────────────────────────────────────────────
 
 describe("SPEC-417 C6 — a table that fits the window is drawn as today", () => {

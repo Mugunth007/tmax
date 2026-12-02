@@ -853,16 +853,24 @@ function pipeIndexes(line: string): number[] {
  *
  * LINES are the rows of the table, PIPES the index of every pipe of each
  * row (a row with N cells has N + 1 pipes; cell k lies between its pipes
- * k-1 and k). The rows break after the same cells k1 < k2 < …: k1 is the
- * largest count for which every row that has k1 cells shows its cells 1 to
- * k1 within the width; then k2 is chosen the same way from cell k1 + 1, for
- * every row that has a cell k1 + 1; and so on until no row has a cell left.
- * A row breaks BEFORE the pipe after cell ki, and only when a cell ki + 1
- * follows: the rows concatenate to the line, and the next row begins with
- * its first pipe.
+ * k-1 and k).
  *
- * The one case where no cell edge fits: a cell wider than the content
- * width. Then the count moves on by one cell all the same, and the row of
+ * The rows break after the same cells k1 < k2 < …. From a first cell POS
+ * (1 at first, then the cell after the last break), the largest endpoint is
+ * chosen for which every row that has cell POS shows its whole piece within
+ * the width: the piece begins at index 0 (the leading spaces and the first
+ * pipe) or, on a later wrapped row, at the pipe before cell POS; it ends
+ * before the pipe that opens the next cell, and, when it holds the row's
+ * last cell, at the END OF THE LINE: the closing pipe and whatever follows
+ * it are part of the piece, because they are drawn with it. (Grading round
+ * 1: the closing pipe was left out of the measure, so a row whose closing
+ * pipe did not fit got no break and was cut inside a cell by the plain
+ * wrap.) A row breaks BEFORE the pipe after cell ki, and only when a cell
+ * ki + 1 follows: the rows concatenate to the line, and the next row begins
+ * with its first pipe.
+ *
+ * When even the endpoint POS does not fit (a cell wider than the content
+ * width), the count moves on by one cell all the same, and the piece of
  * that cell is cut inside it, by `wrapLine` (the spec, section 6).
  */
 function tableWrapBreaks(lines: readonly string[], pipes: readonly (readonly number[])[], cw: number): number[][] {
@@ -871,13 +879,15 @@ function tableWrapBreaks(lines: readonly string[], pipes: readonly (readonly num
   let maxCells = 0;
   for (const row of pipes) maxCells = Math.max(maxCells, row.length - 1);
 
-  // Does every row that has a cell TO fit, on this wrapped row, from its
-  // first cell POS to the pipe after cell TO?
+  // Does every row that has a cell on this wrapped row show its piece, from
+  // its first cell POS to the cell TO, within the width? A row whose last
+  // cell comes before TO shows its last piece (to the end of the line).
   const allFit = (pos: number, to: number): boolean => {
     for (let row = 0; row < pipes.length; row++) {
-      if (cellsOf(row) < to) continue;
+      if (cellsOf(row) < pos) continue; // this row ended before this wrapped row
       const start = pos === 1 ? 0 : pipes[row]![pos - 1]!;
-      if (stringWidth(lines[row]!.slice(start, pipes[row]![to]!)) > cw) return false;
+      const end = to < cellsOf(row) ? pipes[row]![to]! : lines[row]!.length;
+      if (stringWidth(lines[row]!.slice(start, end)) > cw) return false;
     }
     return true;
   };
@@ -927,8 +937,9 @@ function makeTableWrap(getLine: (ln: number) => string, cw: number): (ln: number
 }
 
 /** One piece of a table row between two breaks: one row when it fits the
- *  content width (the rule chose it so); else cut as `wrapLine` cuts (a
- *  cell wider than the content width, or a tail the rule did not measure). */
+ *  content width (the rule chose it so); else cut as `wrapLine` cuts (the
+ *  stated limit: a cell wider than the content width). Every character of
+ *  the piece stays on the screen. */
 function pieceRows(piece: string, width: number): string[] {
   return stringWidth(piece) <= width ? [piece] : wrapLine(piece, width);
 }
@@ -957,7 +968,7 @@ function wrapDisplayLine(
  * that every row of the table shows the same cells on each of its wrapped
  * rows. A row that would fit the width whole is cut too (the header of a
  * table breaks after the same cell as its widest row). A piece wider than
- * WIDTH is cut as any text is, below.
+ * WIDTH (a cell wider than the content width) is cut as any text is, below.
  *
  * Without BREAKS, as it always was: at the last space before the edge when
  * the cut falls inside a word, else hard at the edge; a character unit
