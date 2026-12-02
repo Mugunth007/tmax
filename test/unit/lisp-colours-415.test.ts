@@ -167,6 +167,16 @@ describe("SPEC-415 C2 — a string over any number of lines", () => {
     ]);
   });
 
+  test("an escaped quote on a line INSIDE the string does not close it", () => {
+    expect(typesOf(['"first part', 'he said \\"hi\\" here', 'and went on', 'end" (+ 1 2)'])).toEqual([
+      ["string:\"first part"],
+      ["string:he said \\\"hi\\\" here"],
+      ["string:and went on"],
+      ["string:end\"", "punctuation:(", "number:1", "number:2", "punctuation:)"],
+    ]);
+    expect(stateAfter(['"first part', 'he said \\"hi\\" here', 'and went on', 'end" (+ 1 2)']).isInString()).toBe(false);
+  });
+
   test("a quote inside a comment opens no string", () => {
     expect(typesOf(['; it says "quoted here', "(+ 1 2)"])).toEqual([
       ["comment:; it says \"quoted here"],
