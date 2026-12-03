@@ -267,16 +267,19 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     return lispSymbolAt.exec(line)?.[0] ?? null;
   };
   /** Where the next EXPOSED element of the line begins at or after column
-   *  FROM. Blanks are passed, and so is a comment: a block comment that
-   *  closes on the line (the search goes on after its end) and a comment that
-   *  runs to the end of the line (a line comment, a block comment that does
-   *  not close on it: nothing follows it). Returns -1 when nothing exposed
-   *  follows. */
+   *  FROM. Blanks are passed, and so is a comment: a column that lies INSIDE
+   *  a comment (from its first cell to the one before its last: a closing
+   *  line of a block comment begins at its own column, with blanks or comment
+   *  text before the closer) is not exposed, and the search goes on from the
+   *  comment's end: past a block comment that closes on the line, or to
+   *  nothing when the comment runs to the end of the line (a line comment, a
+   *  block comment that does not close on it). Returns -1 when nothing
+   *  exposed follows. */
   const exposedAt = (from: number): number => {
     comments ??= tokens.filter(token => token.type === "comment");
     for (let at = nextNonBlank(line, from); at >= 0; ) {
-      // the end of a comment that begins at this column (none: the column is exposed)
-      const comment = comments.find(token => token.startCol === at);
+      // the comment this column lies in (none: the column is exposed)
+      const comment = comments.find(token => token.startCol <= at && at < token.endCol);
       if (!comment) return at;
       at = nextNonBlank(line, comment.endCol);
     }
@@ -300,7 +303,6 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
   const readHead = (list: LispListRole, at: number): number => {
     const head = symbolAt(at);
     if (!head) return 0;
-    list.count++;
     if (list.role === "expr" || list.role === "top") {
       kept.push({ type: "function", value: head, line: lineNum, startCol: at, endCol: at + head.length });
     }
@@ -312,13 +314,18 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
     const name = symbolAt(at);
     if (!name) return 0;
     kept.push({ type, value: name, line: lineNum, startCol: at, endCol: at + name.length });
-    list.count++;
     return at + name.length;
   };
   const endOfName = (list: LispListRole): void => {
     list.want = list.want === "variable-name" ? null : "params";
     list.nameAt = null;
   };
+  /** The keyword a rule typed exactly in the place of the head, found by
+   *  `resolve`: it is the one token of the line that carries the meaning of a
+   *  special form (a defining word, `let`, `lambda`). A keyword after a first
+   *  element that is no symbol (a list, a quoted atom) is no head, whatever
+   *  its position. */
+  const headKeyword: { token: SyntaxToken | null } = { token: null };
 
   /**
    * Resolve what a list still looks for: its head (`kind` is "head") or the
@@ -357,7 +364,6 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       if (here && here.type !== "string" && here.type !== "keyword" && !isParen(here)) {
         if (here.endCol - at === symbol.length) {
           kept.push({ ...here, type }); // a word the rules typed is the name
-          list.count++;
           return true;
         }
         // the symbol is longer than the word: the name is read whole, the part dropped
@@ -389,6 +395,7 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       }
       return false;
     }
+    if (here && here.type === "keyword") headKeyword.token = here; // the special form that is the head
     if (!here) {
       // plain text before this token, or the end of the line
       const end = readHead(list, at);
@@ -423,7 +430,7 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
         role = "binding";
       }
       const headAt = nextNonBlank(line, token.endCol);
-      stack.push({ role, count: 0, want: null, nameAt: null, headAt });
+      stack.push({ role, want: null, nameAt: null, headAt });
       kept.push(token);
       continue;
     }
@@ -437,9 +444,9 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       kept.push(token);
       continue;
     }
-    const first = current.count === 0;
-    current.count++;
-    if (first && token.type === "keyword") {
+    // A special form has its meaning only in the place of the head: the walk
+    // reaches the keyword there after `resolve` looked at it.
+    if (token === headKeyword.token) {
       if (token.value === "let") current.want = "bindings";
       else if (token.value === "lambda") current.want = "params";
       else if (token.value === "defun" || token.value === "defmacro" || token.value === "defmethod") {

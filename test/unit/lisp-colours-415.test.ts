@@ -1345,3 +1345,137 @@ describe("SPEC-415, round 3 — a deferral made on a line holds for the rest of 
     }
   });
 });
+
+// ── round 4 ────────────────────────────────────────────────────────────────
+// The two findings of grading round 4 (GRADE/415/round-4/verdict.md): a
+// column inside a comment is not exposed (an indented closing line of a block
+// comment), and a first element that is no symbol (a list, a quoted atom)
+// still takes the head's place. The members are those of the coach of round 4
+// (GRADE/415/round-4/coach.md, section C). Every expected token list is worked
+// out by hand from the spec. On the code as it was at the end of round 4: see
+// GRADE/415/evidence/round5-red-on-round4-code.log.
+
+/** The fixtures of rounds 3 and 4: the lines, and the tokens each must give. */
+const ROUND34: [string[], string[][]][] = [
+  // a closing line of a block comment that is indented, or holds comment text before the closer
+  [["(", "#| open", "  |# foo", ")"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "function:foo"], ["punctuation:)"]]],
+  [["(", "#| open", "\t|# foo", ")"], [["punctuation:("], ["comment:#| open"], ["comment:\t|#", "function:foo"], ["punctuation:)"]]],
+  [["(", "#| open", "  more comment |# foo", ")"], [["punctuation:("], ["comment:#| open"], ["comment:  more comment |#", "function:foo"], ["punctuation:)"]]],
+  [["(", "#| a |# #| open", "|# foo", ")"], [["punctuation:("], ["comment:#| a |#", "comment:#| open"], ["comment:|#", "function:foo"], ["punctuation:)"]]],
+  [["(", "#| open", "  |#foo)"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "function:foo", "punctuation:)"]]],
+  [["(", "#| open", "  |# #| a |# #| b |# car)"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "comment:#| a |#", "comment:#| b |#", "builtin:car", "punctuation:)"]]],
+  [["(defun", "#| open", "\ttext |# car (x) x)"], [["punctuation:(", "keyword:defun"], ["comment:#| open"], ["comment:\ttext |#", "function:car", "punctuation:(", "punctuation:)", "punctuation:)"]]],
+  [["(defvar", "#| open", "  text |# list-length 1)"], [["punctuation:(", "keyword:defvar"], ["comment:#| open"], ["comment:  text |#", "variable:list-length", "number:1", "punctuation:)"]]],
+  [["(", "#| open", "  |# defvar name 1)"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "keyword:defvar", "variable:name", "number:1", "punctuation:)"]]],
+  [["(", "#| open", "  |# \"v\" lambda (argument))"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "string:\"v\"", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(defvar", "#| open", "  |# \"v\" later 1)"], [["punctuation:(", "keyword:defvar"], ["comment:#| open"], ["comment:  |#", "string:\"v\"", "number:1", "punctuation:)"]]],
+  [["(", "#| open", "  |# ; lambda (fake)", "foo", ")"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "comment:; lambda (fake)"], ["function:foo"], ["punctuation:)"]]],
+  [["(defvar", "#| open", "  |# ; fake", "name", "1)"], [["punctuation:(", "keyword:defvar"], ["comment:#| open"], ["comment:  |#", "comment:; fake"], ["variable:name"], ["number:1", "punctuation:)"]]],
+  // a child list, or a quoted atom, in the place of the head: a later keyword is no head
+  [["((factory) lambda (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["((factory) let (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:let", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["((factory) cond (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:cond", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["((factory) defun ordinary (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["((factory) defvar ordinary (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:defvar", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["((factory) car (argument))"], [["punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "builtin:car", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(() defun ordinary (argument))"], [["punctuation:(", "punctuation:(", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(#| a |# (factory) #| b |# lambda (argument))"], [["punctuation:(", "comment:#| a |#", "punctuation:(", "function:factory", "punctuation:)", "comment:#| b |#", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(outer (factory) lambda (argument))"], [["punctuation:(", "function:outer", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(defvar (factory) defun ordinary (argument))"], [["punctuation:(", "keyword:defvar", "punctuation:(", "function:factory", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(defun (factory) lambda (argument))"], [["punctuation:(", "keyword:defun", "punctuation:(", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(((factory) lambda (inner)) defun ordinary (argument))"], [["punctuation:(", "punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:inner", "punctuation:)", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(quote ((factory) lambda (argument)))"], [["punctuation:(", "keyword:quote", "punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:)"]]],
+  [["(lambda ((factory) lambda (argument)) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+  [["(let ((factory) defun ordinary (argument)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:)", "keyword:defun", "punctuation:(", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+  [["(let (((factory) lambda (argument))) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+  // a quoted atom in the place of the head (a quoted list is a limit of the spec, section 5)
+  [["('foo lambda (argument))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["('foo defun ordinary (argument))"], [["punctuation:(", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  [["(defvar 'x defun ordinary (argument))"], [["punctuation:(", "keyword:defvar", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+  // a child closed on a later line, and the parent resumed on another
+  [["((factory", ")", "lambda (argument))", "(fresh)"], [["punctuation:(", "punctuation:(", "function:factory"], ["punctuation:)"], ["keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:fresh", "punctuation:)"]]],
+  // both findings in one line
+  [["(", "#| open", "  text |# (factory) defun ordinary (argument))"], [["punctuation:("], ["comment:#| open"], ["comment:  text |#", "punctuation:(", "function:factory", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)"]]],
+];
+
+describe("SPEC-415, round 4 — a column inside a comment is not exposed", () => {
+  test("a closing line that is indented, or holds comment text before the closer: the element after the closer is read once", () => {
+    for (const [lines, expected] of ROUND34.slice(0, 13)) expect(typesOf(lines), lines.join("/")).toEqual(expected);
+  });
+
+  test("every defining form keeps its kind of name after an indented closing line", () => {
+    for (const [word, name] of [["defun", "function"], ["defmacro", "function"], ["defmethod", "function"], ["defvar", "variable"], ["defconst", "variable"]] as const) {
+      for (const close of ["  |#", "\ttext |#", "  more comment |#"]) {
+        // after a function's name the list that follows is its parameter list; after a variable's name it is a call
+        const inner = name === "function" ? ["punctuation:(", "punctuation:)"] : ["punctuation:(", "function:x", "punctuation:)"];
+        expect(typesOf([`(${word}`, "#| open", `${close} name (x) 1)`]), `${word} ${close}`[0]).toEqual([
+          ["punctuation:(", `keyword:${word}`], ["comment:#| open"], [`comment:${close}`, `${name}:name`, ...inner, "number:1", "punctuation:)"],
+        ]);
+      }
+    }
+  });
+
+  test("a candidate of every kind after an indented closer is what it is", () => {
+    const close = "  |# ";
+    for (const [head, tokens] of [
+      ["foo", ["function:foo"]], ["car", ["builtin:car"]], ["nil", ["boolean:nil"]], ["1", ["number:1"]], ["-1", ["number:1"]], ["\"v\"", ["string:\"v\""]], ["string-append", ["function:string-append"]],
+      ["defun name (x) x", ["keyword:defun", "function:name", "punctuation:(", "punctuation:)"]],
+      ["(inner)", ["punctuation:(", "function:inner", "punctuation:)"]], ["'quoted later", []],
+    ] as const) {
+      expect(typesOf(["(", "#| open", close + head + " later)"]), head).toEqual([["punctuation:("], ["comment:#| open"], ["comment:  |#", ...tokens, "punctuation:)"]]);
+    }
+  });
+});
+
+describe("SPEC-415, round 4 — a first element that is no symbol takes the head's place", () => {
+  test("a child list, or a quoted atom, in the place of the head: a keyword after it is no head", () => {
+    for (const [lines, expected] of ROUND34.slice(13)) expect(typesOf(lines), lines.join("/")).toEqual(expected);
+  });
+
+  test("a keyword that IS the head keeps its meaning after a comment and on the next line", () => {
+    expect(typesOf(["(#| a |# let ((x 1)) x)"])).toEqual([["punctuation:(", "comment:#| a |#", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)"]]);
+    expect(typesOf(["(", "let ((x 1))", "x)"])).toEqual([["punctuation:("], ["keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)"], ["punctuation:)"]]);
+    expect(typesOf(["(", "lambda (x) x)"])).toEqual([["punctuation:("], ["keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    // a special form that is the second element is no head
+    expect(typesOf(["(foo let (x))", "(lambda (x) (let ((y 1)) y))"])).toEqual([
+      ["punctuation:(", "function:foo", "keyword:let", "punctuation:(", "function:x", "punctuation:)", "punctuation:)"], // the list after it is a call
+      ["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)"],
+    ]);
+  });
+});
+
+describe("SPEC-415, rounds 3 and 4 — the properties of every fixture", () => {
+  const fixtures: [string[], string[][]][] = [
+    ...[ONE_COMMENT, TWO_COMMENTS, THREE_COMMENTS].flatMap((cs: string[]): [string[], string[][]][] => [
+      [[`(defvar ${cs.join(" ")} name 2)`], [["punctuation:(", "keyword:defvar", ...cs.map(c => `comment:${c}`), "variable:name", "number:2", "punctuation:)"]]],
+      [[`(defvar ${cs.join(" ")} car 2)`], [["punctuation:(", "keyword:defvar", ...cs.map(c => `comment:${c}`), "variable:car", "number:2", "punctuation:)"]]],
+      [[`(defvar ${cs.join(" ")} if later 2)`], [["punctuation:(", "keyword:defvar", ...cs.map(c => `comment:${c}`), "keyword:if", "number:2", "punctuation:)"]]],
+      [[`(${cs.join(" ")} foo later)`], [["punctuation:(", ...cs.map(c => `comment:${c}`), "function:foo", "punctuation:)"]]],
+      [[`(${cs.join(" ")} defun name (x) x later)`], [["punctuation:(", ...cs.map(c => `comment:${c}`), "keyword:defun", "function:name", "punctuation:(", "punctuation:)", "punctuation:)"]]],
+    ]),
+    [["  ( #| a |# ; tail", "foo", ")"], [["punctuation:(", "comment:#| a |#", "comment:; tail"], ["function:foo"], ["punctuation:)"]]],
+    [["  (defvar #| a |# #| b |# ; tail", "name", "2)"], [["punctuation:(", "keyword:defvar", "comment:#| a |#", "comment:#| b |#", "comment:; tail"], ["variable:name"], ["number:2", "punctuation:)"]]],
+    [["  (", "#| a |# #| b", "still", "|# car xs", ")"], [["punctuation:("], ["comment:#| a |#", "comment:#| b"], ["comment:still"], ["comment:|#", "builtin:car"], ["punctuation:)"]]],
+    ...ROUND34,
+  ];
+  for (const [lines, expected] of fixtures) test(`${lines.join(" / ").slice(0, 70)}`, () => {
+    const rows = tokensOf(lines);
+    // the tokens are the expected ones, in the order they are returned (not sorted)
+    expect(rows.map(tokens => tokens.map(token => `${token.type}:${token.value}`))).toEqual(expected);
+    tokensOf(lines).forEach((tokens, n) => {
+      for (let k = 1; k < tokens.length; k++) {
+        // unsorted: a token that begins before the one before it ended is a broken order or an overlap
+        expect(tokens[k]!.startCol).toBeGreaterThanOrEqual(tokens[k - 1]!.endCol);
+        expect(tokens[k]!.startCol).toBeGreaterThan(tokens[k - 1]!.startCol);
+      }
+      // every token is the text of the line between its columns, and every comment is one whole token with its text
+      for (const token of tokens) expect(lines[n]!.slice(token.startCol, token.endCol), `${token.type}:${token.value}`).toBe(token.value);
+      const comments = expected[n]!.filter(t => t.startsWith("comment:")).map(t => t.slice("comment:".length));
+      for (const text of [...lines[n]!.matchAll(/#\|[\s\S]*?\|#/g), ...lines[n]!.matchAll(/;.*$/g)].map(match => match[0])) {
+        expect(comments.filter(comment => comment === text).length, `${lines.join("/")} : ${text}`).toBe(1);
+      }
+      // the carried fragments of a block comment (a line inside it, an indented closer) are whole tokens too
+      expect(tokens.filter(token => token.type === "comment").length).toBe(comments.length);
+    });
+  });
+});

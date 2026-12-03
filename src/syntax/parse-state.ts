@@ -27,11 +27,10 @@ export interface LispListRole {
    *  bindings. Any other list (`expr`, or `top` at the outermost level) has
    *  a call for its head. */
   role: "top" | "expr" | "params" | "binding" | "bindings";
-  /** How many elements the list has had (a string is one; a comment none). */
-  count: number;
   /** What the list expects its first inner list to be, read from its head:
    *  the bindings of a `let`, the parameters of a `lambda`, or those of a
-   *  `defun`, `defmacro` or `defmethod` once its name is read. */
+   *  `defun`, `defmacro` or `defmethod` once its name is read. A special
+   *  form has this meaning only in the place of the head. */
   want: null | "bindings" | "params" | "function-name" | "variable-name";
   /** SPEC-415: where the HEAD of the list begins, when no rule typed it:
    *  its column on the line; -1 when it is looked for on the next line
