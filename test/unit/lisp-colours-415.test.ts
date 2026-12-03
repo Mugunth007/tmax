@@ -1479,3 +1479,44 @@ describe("SPEC-415, rounds 3 and 4 — the properties of every fixture", () => {
     });
   });
 });
+
+// ── the tokenizer ends ─────────────────────────────────────────────────────
+// A loop in the tokenizer is an editor that does not answer. The search for
+// the next exposed element passes the comments of a line once each, so it
+// ends with the last of them; a loop that looked again could turn for ever on
+// a comment followed directly by code (`  |#foo)`) when one of its
+// comparisons was wrong (seen in the attack by mutation of round 4: that
+// mutation hung the test file for an hour). The test runner's own timeout
+// cannot interrupt a synchronous loop, so the tokenizer runs in a worker
+// thread that the test ends itself: the test fails, it does not hang.
+
+import { Worker } from "node:worker_threads";
+
+/** The tokens of LINES made in a worker thread: the promise is rejected when the worker does not answer in MS. */
+function tokensInWorker(lines: readonly string[], ms = 5000): Promise<string[][]> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("../helpers/tokenize-once-worker.ts", import.meta.url), { workerData: { lines } });
+    const timer = setTimeout(() => {
+      void worker.terminate();
+      reject(new Error(`the tokenizer did not end in ${ms} ms on: ${lines.join(" / ")}`));
+    }, ms);
+    worker.on("message", (rows: string[][]) => { clearTimeout(timer); void worker.terminate(); resolve(rows); });
+    worker.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+}
+
+describe("SPEC-415 — the tokenizer ends on a comment followed directly by code", () => {
+  test("each of these lines gives its tokens in a worker thread that is ended if it does not answer", async () => {
+    const rows: [string[], string[][]][] = [
+      [["(", "#| open", "  |#foo)"], [["punctuation:("], ["comment:#| open"], ["comment:  |#", "function:foo", "punctuation:)"]]],
+      [["(#| a |#foo)"], [["punctuation:(", "comment:#| a |#", "function:foo", "punctuation:)"]]],
+      [["(defvar #| a |#car 1)"], [["punctuation:(", "keyword:defvar", "comment:#| a |#", "variable:car", "number:1", "punctuation:)"]]],
+      [["(#| a |# #| b |# #| c |#foo)"], [["punctuation:(", "comment:#| a |#", "comment:#| b |#", "comment:#| c |#", "function:foo", "punctuation:)"]]],
+      [["  ( #| a |#; tail", "foo", ")"], [["punctuation:(", "comment:#| a |#", "comment:; tail"], ["function:foo"], ["punctuation:)"]]],
+    ];
+    for (const [lines, expected] of rows) {
+      expect(await tokensInWorker(lines), lines.join(" / ")).toEqual(expected);
+      expect(typesOf(lines)).toEqual(expected); // and the same in this thread
+    }
+  }, 30000);
+});

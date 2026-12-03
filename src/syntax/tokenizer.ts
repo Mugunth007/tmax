@@ -274,16 +274,23 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
    *  comment's end: past a block comment that closes on the line, or to
    *  nothing when the comment runs to the end of the line (a line comment, a
    *  block comment that does not close on it). Returns -1 when nothing
-   *  exposed follows. */
+   *  exposed follows.
+   *
+   *  The comments are passed once each, in the order of their columns. So
+   *  the search ends with the last comment of the line, whatever the
+   *  comparison says: a loop that looked again for the comment a column lies
+   *  in could turn for ever on a comment followed directly by code
+   *  (`  |#foo)`) when one of its comparisons was wrong, and a tokenizer that
+   *  does not end freezes the editor. */
   const exposedAt = (from: number): number => {
-    comments ??= tokens.filter(token => token.type === "comment");
-    for (let at = nextNonBlank(line, from); at >= 0; ) {
-      // the comment this column lies in (none: the column is exposed)
-      const comment = comments.find(token => token.startCol <= at && at < token.endCol);
-      if (!comment) return at;
-      at = nextNonBlank(line, comment.endCol);
+    comments ??= tokens.filter(token => token.type === "comment").sort((a, b) => a.startCol - b.startCol);
+    let at = nextNonBlank(line, from);
+    for (const comment of comments) {
+      if (at < 0) break;
+      // the column lies in this comment: the search goes on from its end
+      if (comment.startCol <= at && at < comment.endCol) at = nextNonBlank(line, comment.endCol);
     }
-    return -1;
+    return at;
   };
   /** The end column of a head or a name that was read whole while a rule had
    *  typed a part of it: tokens inside it are dropped. */
