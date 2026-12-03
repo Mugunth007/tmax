@@ -276,14 +276,14 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
    *  block comment that does not close on it). Returns -1 when nothing
    *  exposed follows.
    *
-   *  The comments are passed once each, in the order of their columns. So
-   *  the search ends with the last comment of the line, whatever the
-   *  comparison says: a loop that looked again for the comment a column lies
-   *  in could turn for ever on a comment followed directly by code
-   *  (`  |#foo)`) when one of its comparisons was wrong, and a tokenizer that
-   *  does not end freezes the editor. */
+   *  The comments are passed once each, in the order of their columns (the
+   *  tokens come in that order). So the search ends with the last comment of
+   *  the line, whatever the comparison says: a loop that looked again for the
+   *  comment a column lies in could turn for ever on a comment followed
+   *  directly by code (`  |#foo)`) when one of its comparisons was wrong, and
+   *  a tokenizer that does not end freezes the editor. */
   const exposedAt = (from: number): number => {
-    comments ??= tokens.filter(token => token.type === "comment").sort((a, b) => a.startCol - b.startCol);
+    comments ??= tokens.filter(token => token.type === "comment");
     let at = nextNonBlank(line, from);
     for (const comment of comments) {
       if (at < 0) break;
