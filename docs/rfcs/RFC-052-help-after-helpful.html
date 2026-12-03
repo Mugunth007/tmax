@@ -123,7 +123,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <h3 id="s4-4">4.4 The help buffer of today: one real capture</h3>
 <figure class="shot today" id="today-key-bind">
   <figcaption><b>Today (real).</b> The page of <code>key-bind</code>, after <kbd>SPC h f</kbd> and the name. Window of 80 cells by 24 rows.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The help page of key-bind. The title, the signature, a one-line docstring cut by the window, a References line with the names of thirty modules, cut by the window, then Related, Examples, and a block that repeats them from the hand-written table. All the text has one colour."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: key-bind                                                          </span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The help page of key-bind. The title, the signature, a one-line docstring cut by the window, a References line with the names of modules, cut by the window, then Related, Examples, and a block that repeats them from the hand-written table. All the text has one colour."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: key-bind                                                          </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│[key-bind] ()                                                               </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
@@ -147,7 +147,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">22 </span>│Description:                                                                </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│Bind a key sequence to a command. Optionally specify the mode (normal, in...</span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: SPC h f, then key-bind and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <kbd>SPC h f</kbd> is <code>(describe-function-at-point)</code>; here <code>(describe-function "key-bind")</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: key-bind
  2 │
  3 │[key-bind] ()
@@ -174,8 +174,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
 </figure>
 <figure class="shot today" id="today-key-bind-end">
-  <figcaption><b>Today (real).</b> The end of the same page, after <kbd>G</kbd>.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The end of the page of key-bind. The block of the hand-written table repeats the docstring, the examples and the related names. Inside the examples, names are in square brackets where no reference is: ([key-bind] key command) and ("([save-file])")."><span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│— References —                                                              </span>
+  <figcaption><b>Today (real).</b> The end of the same page, the cursor on its last line.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The end of the page of key-bind, the cursor on its last line. The block of the hand-written table repeats the docstring, the examples and the related names. Inside the examples, names are in square brackets where no reference is: ([key-bind] key command) and ("([save-file])")."><span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│— References —                                                              </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│editor/modes/typescript, editor/modes/python, editor/modes/lisp, editor/m...</span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 9 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">10 </span>│— Related —                                                                 </span>
@@ -199,7 +199,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">28 </span>│                                                                            </span>
 <span class="r"><span style="color:#ffffff;font-weight:700">29 </span>│<span style="color:#000000;background:#ffffff">R</span>elated: [key-unbind], [key-bindings], [key-binding]                        </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>              <span style="color:#ffffff">L29 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken the same way: SPC h f, then key-bind and Enter; then G.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: the same page, then <code>(cursor-move 99999 0)</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 7 │— References —
  8 │editor/modes/typescript, editor/modes/python, editor/modes/lisp, editor/m...
  9 │
@@ -248,8 +248,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <div class="pair" id="pair-1">
   <p class="look"><b>What to look at.</b> Today the source stops at the sixth of eight lines, in one colour, and the line of the file is cut before its number. The mockup shows all eight lines with the colours of a T-Lisp file, and the file with its number on one line.</p>
   <div class="today"><figure class="shot today" id="today-help-follow">
-  <figcaption><b>Today (real).</b> The page of <code>help-follow</code>.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The help page of help-follow. Under the heading Source there is a long path that ends in an ellipsis, then six lines of the definition in one colour. The definition has eight lines. The last two are not shown."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: help-follow                                                       </span>
+  <figcaption><b>Today (real).</b> The page of <code>help-follow</code> on an editor started from the source of this worktree.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The help page of help-follow on an editor started from the source of this worktree. Under the heading Source there is a long path that ends in an ellipsis, then six lines of the definition in one colour. The definition has eight lines. The last two are not shown."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: help-follow                                                       </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│[help-follow] () — from module editor/commands/describe                     </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
@@ -273,7 +273,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">22 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│— References —                                                              </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: q, then SPC h f, then help-follow and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the source of this worktree (<code>bun src/server/server.ts</code> at <code>eae6a615</code>), the same way as the screens of the binary: <code>tmax -e</code> with <code>(describe-function "help-follow")</code>, then <code>tmax --capture-html --size 80x24 --tab-bar</code>.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: help-follow
  2 │
  3 │[help-follow] () — from module editor/commands/describe
@@ -298,62 +298,64 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 22 │
 23 │— References —
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
   <div class="proposed"><figure class="shot proposed" id="proposed-help-follow">
   <figcaption><b>Proposed (a mockup).</b> The same page after part 1 of the design.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The page of help-follow as proposed. One line reads: Source, commands/describe.tlisp:368. Under it the whole definition of eight lines, in the colours of a T-Lisp file: the word defun in purple and bold, the docstring in green, the parentheses in grey."><span class="r"><span style="font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: help-follow                                                       </span>
-<span class="r"><span style="opacity:.6"> 2 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 3 </span>│[help-follow] () — from module editor/commands/describe                     </span>
-<span class="r"><span style="opacity:.6"> 4 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 5 </span>│Describe the symbol at point in *Help* and push onto history.               </span>
-<span class="r"><span style="opacity:.6"> 6 </span>│Bound to RET in help-mode.                                                  </span>
-<span class="r"><span style="opacity:.6"> 7 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 8 </span>│From module: editor/commands/describe                                       </span>
-<span class="r"><span style="opacity:.6"> 9 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">10 </span>│— Source —  commands/describe.tlisp:368                                     </span>
-<span class="r"><span style="opacity:.6">11 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">12 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> help-follow <span style="color:#abb2bf">()</span>                                                       </span>
-<span class="r"><span style="opacity:.6">13 </span>│  "Describe the symbol at point in *Help* <span style="color:#e5c07b">and</span> push onto history.            </span>
-<span class="r"><span style="opacity:.6">14 </span>│Bound to RET in help-mode."                                                 </span>
-<span class="r"><span style="opacity:.6">15 </span>│  <span style="color:#abb2bf">(</span>interactive<span style="color:#abb2bf">)</span>                                                             </span>
-<span class="r"><span style="opacity:.6">16 </span>│  <span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">let</span> <span style="color:#abb2bf">((</span>name <span style="color:#abb2bf">(</span>symbol-at-point<span style="color:#abb2bf">)))</span>                                           </span>
-<span class="r"><span style="opacity:.6">17 </span>│    <span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">if</span> <span style="color:#abb2bf">(</span><span style="color:#e5c07b">or</span> <span style="color:#abb2bf">(</span>nilp name<span style="color:#abb2bf">)</span> <span style="color:#abb2bf">(</span>string= name <span style="color:#98c379">""</span><span style="color:#abb2bf">))</span>                                  </span>
-<span class="r"><span style="opacity:.6">18 </span>│      <span style="color:#abb2bf">(</span>message <span style="color:#98c379">"No symbol at cursor"</span><span style="color:#abb2bf">)</span>                                       </span>
-<span class="r"><span style="opacity:.6">19 </span>│      <span style="color:#abb2bf">(</span>describe-function name<span style="color:#abb2bf">))))</span>                                           </span>
-<span class="r"><span style="opacity:.6">20 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">21 </span>│— Key bindings —                                                            </span>
-<span class="r"><span style="opacity:.6">22 </span>│Enter                                                                       </span>
-<span class="r"><span style="opacity:.6">23 </span>│                                                                            </span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The page of help-follow as proposed. The title Function: help-follow is bold. The name in brackets is blue. The first line of the docstring stands alone over an empty line. One line reads: Source, then commands/describe.tlisp:368 in blue and underlined. Under it the whole definition of eight lines, in the colours of a T-Lisp file: the word defun in purple and bold, the docstring in green, the parentheses in grey, the heads of the calls in blue, the built-in word or in yellow. The title of the section Key bindings is bold."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span><span style="font-weight:700">unction: help-follow</span>                                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│<span style="color:#61afef">[help-follow</span>] <span style="color:#abb2bf">()</span> — from module editor/commands/describe                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 5 </span>│Describe the symbol at point in *Help* and push onto history.               </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 6 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│Bound to RET in help-mode.                                                  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 9 </span>│From module: editor/commands/describe                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">10 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">11 </span>│<span style="font-weight:700">— Source —</span>  <span style="color:#61afef;text-decoration:underline">commands/describe.tlisp:368</span>                                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">12 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">13 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> <span style="color:#61afef">help-follow</span> <span style="color:#abb2bf">()</span>                                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">14 </span>│  <span style="color:#98c379">"Describe the symbol at point in *Help* and push onto history.</span>            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">15 </span>│<span style="color:#98c379">Bound to RET in help-mode."</span>                                                 </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">16 </span>│  <span style="color:#abb2bf">(</span><span style="color:#61afef">interactive</span><span style="color:#abb2bf">)</span>                                                             </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">17 </span>│  <span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">let</span> <span style="color:#abb2bf">((</span>name <span style="color:#abb2bf">(</span><span style="color:#61afef">symbol-at-point</span><span style="color:#abb2bf">)))</span>                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">18 </span>│    <span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">if</span> <span style="color:#abb2bf">(</span><span style="color:#e5c07b">or</span> <span style="color:#abb2bf">(</span><span style="color:#61afef">nilp</span> name<span style="color:#abb2bf">)</span> <span style="color:#abb2bf">(</span><span style="color:#61afef">string=</span> name <span style="color:#98c379">""</span><span style="color:#abb2bf">))</span>                                  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">19 </span>│      <span style="color:#abb2bf">(</span><span style="color:#61afef">message</span> <span style="color:#98c379">"No symbol at cursor"</span><span style="color:#abb2bf">)</span>                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">20 </span>│      <span style="color:#abb2bf">(</span><span style="color:#61afef">describe-function</span> name<span style="color:#abb2bf">))))</span>                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">21 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">22 </span>│<span style="font-weight:700">— Key bindings —</span>                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│Enter                                                                       </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">A mockup. The eight lines of source are the rows that the editor drew for lines 368 to 375 of <code>src/tlisp/core/commands/describe.tlisp</code> in a window of the same private editor (the file opened in a window of 80 by 24 cells with :e; the cursor put on each of these lines with a count and G: 361, 376, 81, 102, 365). They carry 25 runs of one colour. The window is the one of the captures: the gutter, the empty rows and the status line. The status line is made by <code>src/frontend/render/status-line.ts:5-68</code>, and it is the same text as the status line of the capture beside it. The block cursor has the colours the terminal drew it with.</p>
+  <p class="how">A mockup; nothing of it is built. The window is the one of the captures: the gutter, the rows past the end of the buffer, the block cursor and the status line are the cells of a real capture. Its source lines are the rows the editor drew for the same lines in a <code>.tlisp</code> file of the private temp folder, read from <code>tmax --capture-html --size 80x24 --tab-bar</code> on a private editor of the binary built from this worktree: the colours are those of main <code>eae6a615</code> (the fixes #415 and #416), not colours chosen by hand. Faces on it: the title of the page and the titles of the sections are bold (<code>help-heading</code>); the name in brackets is blue (<code>help-link</code>); the path of the file is blue and underlined (<code>help-path</code>); the signature has the colours the tokenizer gives it; the source lines have the colours of the tokenizer (six of its nine token types are on these lines) (6.7; the faces are a proposal).</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: help-follow
  2 │
  3 │[help-follow] () — from module editor/commands/describe
  4 │
  5 │Describe the symbol at point in *Help* and push onto history.
- 6 │Bound to RET in help-mode.
- 7 │
- 8 │From module: editor/commands/describe
- 9 │
-10 │— Source —  commands/describe.tlisp:368
-11 │
-12 │(defun help-follow ()
-13 │  "Describe the symbol at point in *Help* and push onto history.
-14 │Bound to RET in help-mode."
-15 │  (interactive)
-16 │  (let ((name (symbol-at-point)))
-17 │    (if (or (nilp name) (string= name ""))
-18 │      (message "No symbol at cursor")
-19 │      (describe-function name))))
-20 │
-21 │— Key bindings —
-22 │Enter
-23 │
+ 6 │
+ 7 │Bound to RET in help-mode.
+ 8 │
+ 9 │From module: editor/commands/describe
+10 │
+11 │— Source —  commands/describe.tlisp:368
+12 │
+13 │(defun help-follow ()
+14 │  "Describe the symbol at point in *Help* and push onto history.
+15 │Bound to RET in help-mode."
+16 │  (interactive)
+17 │  (let ((name (symbol-at-point)))
+18 │    (if (or (nilp name) (string= name ""))
+19 │      (message "No symbol at cursor")
+20 │      (describe-function name))))
+21 │
+22 │— Key bindings —
+23 │Enter
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
 </div>
-<figure class="shot today-binary" id="today-binary-help-follow">
-  <figcaption><b>Today (the binary).</b> The page of <code>help-follow</code> in the binary built from this worktree: the same screen, with one row changed.</figcaption>
+</div>
+<figure class="shot today" id="today-binary-help-follow">
+  <figcaption><b>Today (real).</b> The page of <code>help-follow</code> in the binary built from this worktree: the same screen, with one row changed.</figcaption>
   <div class="scroll"><pre class="term" role="img" aria-label="The same page in the binary. The line of the file reads: slash dollar bunfs slash root slash core slash commands slash describe.tlisp colon 368. The whole line is seen."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: help-follow                                                       </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│[help-follow] () — from module editor/commands/describe                     </span>
@@ -378,7 +380,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">22 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│— References —                                                              </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken the same way on a private editor started from the binary built from this worktree at 972d04ef: q, then SPC h f, then help-follow and Enter. The other 22 rows are the same as in the capture from the source.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <code>(describe-function "help-follow")</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: help-follow
  2 │
  3 │[help-follow] () — from module editor/commands/describe
@@ -410,15 +412,15 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <div class="pair" id="pair-2">
   <p class="look"><b>What to look at.</b> Today the docstring is the new one, and the Source is the definition of another function, <code>apropos--render-empty</code>. The key bindings are those of <code>apropos-documentation</code> too. The mockup shows the definition that runs, and says that no file holds it. It leaves the key bindings as they are: no part of the design changes them.</p>
   <div class="today"><figure class="shot today" id="today-redefined">
-  <figcaption><b>Today (real).</b> The page of <code>apropos</code> after a new definition was typed in the scratch buffer and evaluated there.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The help page of apropos. The docstring says: A docstring written live. Under the heading Source there is a long path that ends in an ellipsis, then the definition of apropos--render-empty, a function with another name. The key bindings are SPC h a, SPC h A and C-h A."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: apropos                                                           </span>
+  <figcaption><b>Today (real).</b> The page of <code>apropos</code> after it was redefined live: its new definition was put in the scratch buffer and evaluated there.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The help page of apropos after it was redefined live. The docstring says: A docstring written live. Under the heading Source there is the path of the file in the binary with the number 281, then the definition of apropos--render-empty, a function with another name. The key bindings are SPC h a, SPC h A and C-h A. The row of messages says: eval-buffer: *scratch* evaluated."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: apropos                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│apropos ()                                                                  </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 5 </span>│A docstring written live.                                                   </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 6 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│— Source —                                                                  </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│/Users/mekael/Documents/programming/typescript/tmax.wt-rfc052/src/tlisp/c...</span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│/$bunfs/root/core/commands/describe.tlisp:281                               </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 9 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">10 </span>│(defun apropos--render-empty (title)                                        </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">11 </span>│  "Render a no-matches *Help* page."                                        </span>
@@ -433,9 +435,9 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">20 </span>│— References —                                                              </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">21 </span>│editor/commands/describe, editor/commands/command-line                      </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r">eval-buffer: *scratch* evaluated                                                </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: a defun typed in *scratch* and evaluated with M-x eval-buffer redefined apropos; then q, SPC h f, apropos and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: the definition was put in <code>*scratch*</code> and <code>(eval-buffer)</code> was called; then <code>(describe-function "apropos")</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: apropos
  2 │
  3 │apropos ()
@@ -443,7 +445,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
  5 │A docstring written live.
  6 │
  7 │— Source —
- 8 │/Users/mekael/Documents/programming/typescript/tmax.wt-rfc052/src/tlisp/c...
+ 8 │/$bunfs/root/core/commands/describe.tlisp:281
  9 │
 10 │(defun apropos--render-empty (title)
 11 │  "Render a no-matches *Help* page."
@@ -458,36 +460,37 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 20 │— References —
 21 │editor/commands/describe, editor/commands/command-line
   ~ ~
-  ~ ~
+eval-buffer: *scratch* evaluated
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
   <div class="proposed"><figure class="shot proposed" id="proposed-redefined">
-  <figcaption><b>Proposed (a mockup).</b> The same page after parts 1 and 2 of the design. Part 4 is not applied: the References section is still there.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The page of apropos as proposed. The docstring says: A docstring written live. One line reads: Source, evaluated live; no file holds it. Under it the new definition on one line, in the colours of a T-Lisp file. The key bindings are SPC h a, SPC h A and C-h A, as in the screen of today."><span class="r"><span style="font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: apropos                                                           </span>
-<span class="r"><span style="opacity:.6"> 2 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 3 </span>│apropos ()                                                                  </span>
-<span class="r"><span style="opacity:.6"> 4 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 5 </span>│A docstring written live.                                                   </span>
-<span class="r"><span style="opacity:.6"> 6 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 7 </span>│— Source —  evaluated live; no file holds it                                </span>
-<span class="r"><span style="opacity:.6"> 8 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 9 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> apropos <span style="color:#abb2bf">()</span> <span style="color:#98c379">"A docstring written live."</span> <span style="color:#abb2bf">(</span>interactive<span style="color:#abb2bf">)</span> <span style="color:#abb2bf">(</span>message <span style="color:#98c379">"l"</span><span style="color:#abb2bf">))</span>  </span>
-<span class="r"><span style="opacity:.6">10 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">11 </span>│— Key bindings —                                                            </span>
-<span class="r"><span style="opacity:.6">12 </span>│SPC h a, SPC h A, C-h A                                                     </span>
-<span class="r"><span style="opacity:.6">13 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">14 </span>│— References —                                                              </span>
-<span class="r"><span style="opacity:.6">15 </span>│editor/commands/describe, editor/commands/command-line                      </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
+  <figcaption><b>Proposed (a mockup).</b> The same page after parts 1 and 2 of the design. Part 4 is not applied here: the References section is still on this screen, as it is today.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The page of apropos as proposed. The docstring says: A docstring written live. One line reads: Source, evaluated live; no file holds it. Under it the new definition on one line, in the colours of a T-Lisp file: defun in purple and bold, the strings in green, the parentheses in grey, the heads of the calls in blue. The titles Source, Key bindings and References are bold. The key bindings are SPC h a, SPC h A and C-h A, as in the screen of today."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span><span style="font-weight:700">unction: apropos</span>                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│apropos <span style="color:#abb2bf">()</span>                                                                  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 5 </span>│A docstring written live.                                                   </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 6 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│<span style="font-weight:700">— Source —</span>  evaluated live; no file holds it                                </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 9 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> <span style="color:#61afef">apropos</span> <span style="color:#abb2bf">()</span> <span style="color:#98c379">"A docstring written live."</span> <span style="color:#abb2bf">(</span><span style="color:#61afef">interactive</span><span style="color:#abb2bf">)</span> <span style="color:#abb2bf">(</span><span style="color:#61afef">message</span> <span style="color:#98c379">"l"</span><span style="color:#abb2bf">))</span>  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">10 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">11 </span>│<span style="font-weight:700">— Key bindings —</span>                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">12 </span>│SPC h a, SPC h A, C-h A                                                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">13 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">14 </span>│<span style="font-weight:700">— References —</span>                                                              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">15 </span>│editor/commands/describe, editor/commands/command-line                      </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">A mockup. The colours of the line of source are those the editor drew for the same line written in a T-Lisp file of the private temp folder (the file opened in a window of 80 by 24 cells with :e; the cursor put on each of these lines with a count and G: 361, 376, 81, 102, 365). The window is the one of the captures: the gutter, the empty rows and the status line. The status line is made by <code>src/frontend/render/status-line.ts:5-68</code>, and it is the same text as the status line of the capture beside it. The block cursor has the colours the terminal drew it with.</p>
+  <p class="how">A mockup; nothing of it is built. The window is the one of the captures: the gutter, the rows past the end of the buffer, the block cursor and the status line are the cells of a real capture. Its source lines are the rows the editor drew for the same lines in a <code>.tlisp</code> file of the private temp folder, read from <code>tmax --capture-html --size 80x24 --tab-bar</code> on a private editor of the binary built from this worktree: the colours are those of main <code>eae6a615</code> (the fixes #415 and #416), not colours chosen by hand. Faces on it: the title of the page and the titles of the sections are bold (<code>help-heading</code>); the signature has the colours the tokenizer gives it; the line of source has the colours of the tokenizer (6.7; the faces are a proposal).</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: apropos
  2 │
  3 │apropos ()
@@ -503,20 +506,21 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 13 │
 14 │— References —
 15 │editor/commands/describe, editor/commands/command-line
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
 </div>
 <figure class="shot today" id="today-live-new">
   <figcaption><b>Today (real).</b> A function defined live that no file holds: <code>rfc052-live-one</code>. Today the page has its signature and its docstring, and no source.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The help page of rfc052-live-one. The signature with one parameter, a docstring that says the function was defined live and no file holds it, and then nothing."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: rfc052-live-one                                                   </span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The help page of rfc052-live-one, a function defined live that no file holds. The signature with one parameter, a docstring that says the function was defined live and no file holds it, and then nothing. The row of messages says: eval-buffer: *scratch* evaluated."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">F</span>unction: rfc052-live-one                                                   </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│[rfc052-live-one] (name)                                                    </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
@@ -538,9 +542,9 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r">eval-buffer: *scratch* evaluated                                                </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: a defun typed in *scratch* and evaluated with M-x eval-buffer defined rfc052-live-one; then q, SPC h f, rfc052-live-one and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <code>(defun rfc052-live-one (name) …)</code> by <code>tmax -e</code>, then <code>(describe-function "rfc052-live-one")</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: rfc052-live-one
  2 │
  3 │[rfc052-live-one] (name)
@@ -563,7 +567,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
   ~ ~
   ~ ~
   ~ ~
-  ~ ~
+eval-buffer: *scratch* evaluated
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
 </figure>
 <p>How the redefinition was made matters. It was typed in the scratch buffer of the window and evaluated there, with M-x eval-buffer. In an earlier run a definition made by <code>tmax -e</code> with no frame named was not found from the keys of the window: the page said “rfc052-live-one is not defined.” Where a definition lives is the subject of RFC-051 §4.2. It was not looked into here, and the screen of that run was not kept.</p>
@@ -572,8 +576,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <div class="pair" id="pair-3">
   <p class="look"><b>What to look at.</b> Today the prompt does not open once a global variable exists. A program that asks for the page gets one line of placeholders. The mockup shows the value over six lines, each element under the first.</p>
   <div class="today"><figure class="shot today" id="today-variable-error">
-  <figcaption><b>Today (real).</b> <kbd>SPC h v</kbd> after a variable was defined at the top level. No prompt opens.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The scratch buffer, not the help. The row of messages says: TL4001, Undefined function: describe-variable-candidate."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│(defun apropos () "A docstring written live." (interactive) (message "l")..<span style="color:#000000;background:#ffffff">.</span></span>
+  <figcaption><b>Today (real).</b> <kbd>SPC h v</kbd> on the window, after a variable was defined at the top level. No prompt opens.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The scratch buffer, not the help. Its first line is the text of a definition, cut by the window. The row of messages says: TL4001, Undefined function: describe-variable-candidate."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│(defun apropos () "A docstring written live." (interactive) (message "l")..<span style="color:#000000;background:#ffffff">.</span></span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
@@ -596,8 +600,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r">[TL4001] Undefined function: describe-variable-candidate                        </span>
-<span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>        <span style="color:#ffffff">*scratch*</span>         <span style="color:#ffffff">L1 C326</span><span style="color:#00ffff"> [fundamental] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: a defvar typed in *scratch* and evaluated with M-x eval-buffer; then q, then SPC h v.</p>
+<span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>         <span style="color:#ffffff">*scratch*</span>         <span style="color:#ffffff">L1 C96</span><span style="color:#00ffff"> [fundamental] (Indent Wiki WikiC Ln)</span></span></pre></div>
+  <p class="how">Taken on 2026-12-04 from the window of a terminal client of a private editor started from the binary built from this worktree at <code>eae6a615</code>, in a terminal of 80 cells by 24 rows: what the client wrote, replayed as a terminal does. The daemon was asked at the same moment: <code>tmax --frames</code> listed no frame, and <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the buffer of the editor of the daemon, not this window (D10). The definition of the second pair was typed in the window, then <code>(defvar rfc052-var 1)</code> was typed after it and evaluated with M-x eval-buffer; then <kbd>SPC h v</kbd>.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │(defun apropos () "A docstring written live." (interactive) (message "l")...
   ~ ~
   ~ ~
@@ -621,10 +625,10 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
   ~ ~
   ~ ~
 [TL4001] Undefined function: describe-variable-candidate
---NORMAL--        *scratch*         L1 C326 [fundamental] (Indent Wiki WikiC Ln)</pre></details>
+--NORMAL--         *scratch*         L1 C96 [fundamental] (Indent Wiki WikiC Ln)</pre></details>
 </figure>
 <figure class="shot today" id="today-variable-module">
-  <figcaption><b>Today (real).</b> Before that, the prompt opens, and a variable of a module is not found: <code>help-buffer-name</code>.</figcaption>
+  <figcaption><b>Today (real).</b> Before any variable was defined, the prompt opens, and a variable of a module is not found: <code>help-buffer-name</code>.</figcaption>
   <div class="scroll"><pre class="term" role="img" aria-label="The help page of the variable help-buffer-name. It says: help-buffer-name is not defined."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">V</span>ariable: help-buffer-name                                                  </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│help-buffer-name is not defined.                                            </span>
@@ -649,7 +653,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: q, then SPC h v, then help-buffer-name and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <code>(describe-variable "help-buffer-name")</code>, on an editor where no global variable exists yet; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Variable: help-buffer-name
  2 │
  3 │help-buffer-name is not defined.
@@ -681,36 +685,38 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r">Variable: rfc052-sample</span>
 <span class="r"></span>
 <span class="r">rfc052-sample is [object Object],[object Object],[object Object],[object Object],[object Object],[object Object]</span>
+<span class="r"></span>
 <span class="r">(the call ends with status 0)</span></pre></div>
-  <p class="how">Not a picture of a terminal. It is the output of the call as the script of the captures received it, standard output and error.</p>
-</figure></div>
+  <p class="how">Not a picture of a terminal. It is the output of the call as the script of the captures received it from the private editor, standard output and error.</p>
+</figure>
+</div>
   <div class="proposed"><figure class="shot proposed" id="proposed-variable">
   <figcaption><b>Proposed (a mockup).</b> The page of the same variable after part 3 of the design.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The page of the variable rfc052-sample as proposed. The line says: rfc052-sample is, an opening parenthesis, and the first name in quotes. Under it five names in quotes, one a line, each under the first. The last closes the list."><span class="r"><span style="font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">V</span>ariable: rfc052-sample                                                     </span>
-<span class="r"><span style="opacity:.6"> 2 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 3 </span>│rfc052-sample is ("describe-function"                                       </span>
-<span class="r"><span style="opacity:.6"> 4 </span>│                  "describe-variable"                                       </span>
-<span class="r"><span style="opacity:.6"> 5 </span>│                  "describe-key"                                            </span>
-<span class="r"><span style="opacity:.6"> 6 </span>│                  "describe-mode"                                           </span>
-<span class="r"><span style="opacity:.6"> 7 </span>│                  "apropos"                                                 </span>
-<span class="r"><span style="opacity:.6"> 8 </span>│                  "helpgrep")                                               </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The page of the variable rfc052-sample as proposed. The title Variable: rfc052-sample is bold. The line says: rfc052-sample is, an opening parenthesis, and the first name in quotes. Under it five names in quotes, one a line, each under the first. The last closes the list. The names in quotes are green and the parentheses grey: the colours of a T-Lisp file."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">V</span><span style="font-weight:700">ariable: rfc052-sample</span>                                                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│rfc052-sample is <span style="color:#abb2bf">(</span><span style="color:#98c379">"describe-function"</span>                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                  <span style="color:#98c379">"describe-variable"</span>                                       </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 5 </span>│                  <span style="color:#98c379">"describe-key"</span>                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 6 </span>│                  <span style="color:#98c379">"describe-mode"</span>                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│                  <span style="color:#98c379">"apropos"</span>                                                 </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│                  <span style="color:#98c379">"helpgrep"</span><span style="color:#abb2bf">)</span>                                               </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">A mockup. No colour is on this screen but the cursor's. The window is the one of the captures: the gutter, the empty rows and the status line. The status line is made by <code>src/frontend/render/status-line.ts:5-68</code>, and it is the same text as the status line of the capture beside it. The block cursor has the colours the terminal drew it with.</p>
+  <p class="how">A mockup; nothing of it is built. The window is the one of the captures: the gutter, the rows past the end of the buffer, the block cursor and the status line are the cells of a real capture. Its source lines are the rows the editor drew for the same lines in a <code>.tlisp</code> file of the private temp folder, read from <code>tmax --capture-html --size 80x24 --tab-bar</code> on a private editor of the binary built from this worktree: the colours are those of main <code>eae6a615</code> (the fixes #415 and #416), not colours chosen by hand. Faces on it: the title of the page is bold (<code>help-heading</code>); the value has the colours of the tokenizer, as code (6.7; the faces are a proposal).</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Variable: rfc052-sample
  2 │
  3 │rfc052-sample is ("describe-function"
@@ -719,23 +725,24 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
  6 │                  "describe-mode"
  7 │                  "apropos"
  8 │                  "helpgrep")
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
 </div>
 <p>Before the variable was defined, the prompt of <kbd>SPC h v</kbd> opened: the second screen. After it, the first. One global variable is enough.</p>
 
@@ -743,8 +750,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <div class="pair" id="pair-4">
   <p class="look"><b>What to look at.</b> Today the References section names one module. Below it, the block of the hand-written table repeats the docstring. The mockup has two sections instead: Calls, with ten names, and Called by, with one. The ten names are the calls in the body of the function as the body is today. Each name in brackets can be followed with <kbd>Enter</kbd>.</p>
   <div class="today"><figure class="shot today" id="today-references">
-  <figcaption><b>Today (real).</b> The page of <code>describe-function</code> from its 23rd line: the end of the page, after <kbd>G</kbd>.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The end of the help page of describe-function. The key bindings, then a References section with one name of a module, then Related, Examples, and the block of the table that repeats them."><span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│SPC h f, C-h f                                                              </span>
+  <figcaption><b>Today (real).</b> The page of <code>describe-function</code> from its 23rd line: the end of the page, the cursor on its last line.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The end of the help page of describe-function, the cursor on its last line. The key bindings, then a References section with one name of a module, then Related, Examples, and the block of the table that repeats them."><span class="r"><span style="color:#8a8a8a;opacity:.6">23 </span>│SPC h f, C-h f                                                              </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">24 </span>│                                                                            </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">25 </span>│— References —                                                              </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">26 </span>│editor/commands/describe                                                    </span>
@@ -768,7 +775,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">44 </span>│                                                                            </span>
 <span class="r"><span style="color:#ffffff;font-weight:700">45 </span>│<span style="color:#000000;background:#ffffff">R</span>elated: [describe-mode], [describe-variable], [describe-key]               </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>              <span style="color:#ffffff">L45 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: q, then SPC h f, then describe-function and Enter; then G.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <code>(describe-function "describe-function")</code>, then <code>(cursor-move 99999 0)</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain">23 │SPC h f, C-h f
 24 │
 25 │— References —
@@ -793,59 +800,61 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 44 │
 45 │Related: [describe-mode], [describe-variable], [describe-key]
 --NORMAL--              *Help*              L45 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
   <div class="proposed"><figure class="shot proposed" id="proposed-references">
   <figcaption><b>Proposed (a mockup).</b> The same page from the same first line, after part 4 of the design, with the body of the function as it is today. The page is five lines longer, so the block of the table ends below the window.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The page of describe-function from its 23rd line, as proposed. A section Calls lists describe-function-data, nilp, describe-to-help, concat, hashmap-get, help-source-location, help-symbol-references and help-linkify in square brackets, and help-source-section and help-list-section in plain text. A section Called by lists help-follow in square brackets. Then Related, Examples and the beginning of the block of the table, as today."><span class="r"><span style="opacity:.6"> 1 </span>│SPC h f, C-h f                                                              </span>
-<span class="r"><span style="opacity:.6"> 2 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 3 </span>│— Calls —                                                                   </span>
-<span class="r"><span style="opacity:.6"> 4 </span>│[describe-function-data]  [nilp]  [describe-to-help]  [concat]              </span>
-<span class="r"><span style="opacity:.6"> 5 </span>│[hashmap-get]  [help-source-location]  [help-symbol-references]             </span>
-<span class="r"><span style="opacity:.6"> 6 </span>│[help-linkify]  help-source-section  help-list-section                      </span>
-<span class="r"><span style="opacity:.6"> 7 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 8 </span>│— Called by —                                                               </span>
-<span class="r"><span style="opacity:.6"> 9 </span>│[help-follow]                                                               </span>
-<span class="r"><span style="opacity:.6">10 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">11 </span>│— Related —                                                                 </span>
-<span class="r"><span style="opacity:.6">12 </span>│describe-mode, describe-variable, describe-key                              </span>
-<span class="r"><span style="opacity:.6">13 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">14 </span>│— Examples —                                                                </span>
-<span class="r"><span style="opacity:.6">15 </span>│(describe-function "buffer-save")                                           </span>
-<span class="r"><span style="opacity:.6">16 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">17 </span>│Name: [describe-function]                                                   </span>
-<span class="r"><span style="opacity:.6">18 </span>│Category: help                                                              </span>
-<span class="r"><span style="opacity:.6">19 </span>│Type: function                                                              </span>
-<span class="r"><span style="opacity:.6">20 </span>│Signature: ([describe-function] name)                                       </span>
-<span class="r"><span style="opacity:.6">21 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">22 </span>│Description:                                                                </span>
-<span class="r"><span style="font-weight:700">23 </span>│<span style="color:#000000;background:#ffffff">S</span>how the signature, docstring, and source of the named T-Lisp function in...</span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The page of describe-function from its 23rd line, as proposed. A section Calls, in a bold title with the count 10 functions in a dim colour, lists ten names in square brackets, each name in brackets blue: describe-function-data, nilp, describe-to-help, concat, hashmap-get, help-source-location, help-symbol-references, help-linkify, help-source-section and help-list-section. A section Called by, in a bold title with the count 1 function in a dim colour, lists help-follow in blue brackets. Then Related, Examples with its line in the colours of a T-Lisp file, and the beginning of the block of the table, where the names in brackets are blue."><span class="r"><span style="color:#ffffff;font-weight:700">23 </span>│<span style="color:#000000;background:#ffffff">S</span>PC h f, C-h f                                                              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">24 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">25 </span>│<span style="font-weight:700">— Calls —</span>  <span style="opacity:.6">10 functions</span>                                                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">26 </span>│<span style="color:#61afef">[describe-function-data]</span>  <span style="color:#61afef">[nilp]</span>  <span style="color:#61afef">[describe-to-help]</span>  <span style="color:#61afef">[concat]</span>              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">27 </span>│<span style="color:#61afef">[hashmap-get]</span>  <span style="color:#61afef">[help-source-location]</span>  <span style="color:#61afef">[help-symbol-references]</span>             </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">28 </span>│<span style="color:#61afef">[help-linkify]</span>  <span style="color:#61afef">[help-source-section]</span>  <span style="color:#61afef">[help-list-section]</span>                  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">29 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">30 </span>│<span style="font-weight:700">— Called by —</span>  <span style="opacity:.6">1 function</span>                                                   </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">31 </span>│<span style="color:#61afef">[help-follow]</span>                                                               </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">32 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">33 </span>│<span style="font-weight:700">— Related —</span>                                                                 </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">34 </span>│describe-mode, describe-variable, describe-key                              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">35 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">36 </span>│<span style="font-weight:700">— Examples —</span>                                                                </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">37 </span>│<span style="color:#abb2bf">(</span><span style="color:#61afef">describe-function</span> <span style="color:#98c379">"buffer-save"</span><span style="color:#abb2bf">)</span>                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">38 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">39 </span>│Name: <span style="color:#61afef">[describe-function]</span>                                                   </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">40 </span>│Category: help                                                              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">41 </span>│Type: function                                                              </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">42 </span>│Signature: <span style="color:#61afef">[describe-function]</span> name                                         </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">43 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">44 </span>│Description:                                                                </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">45 </span>│Show the signature, docstring, and source of the named T-Lisp function in...</span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>              <span style="color:#ffffff">L23 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">A mockup. The names are those that a scan written for this page found in the body of <code>describe-function</code> with the rule of part 4. The scan is a script written for this page, not the primitive of the design. A name is in brackets when <code>describe-function-data</code> finds it today; the two without brackets are not exported by their module. The window is the one of the captures: the gutter, the empty rows and the status line. The status line is made by <code>src/frontend/render/status-line.ts:5-68</code>, and it is the same text as the status line of the capture beside it. The block cursor has the colours the terminal drew it with.</p>
-  <details><summary>The text of this screen</summary><pre class="plain"> 1 │SPC h f, C-h f
- 2 │
- 3 │— Calls —
- 4 │[describe-function-data]  [nilp]  [describe-to-help]  [concat]
- 5 │[hashmap-get]  [help-source-location]  [help-symbol-references]
- 6 │[help-linkify]  help-source-section  help-list-section
- 7 │
- 8 │— Called by —
- 9 │[help-follow]
-10 │
-11 │— Related —
-12 │describe-mode, describe-variable, describe-key
-13 │
-14 │— Examples —
-15 │(describe-function "buffer-save")
-16 │
-17 │Name: [describe-function]
-18 │Category: help
-19 │Type: function
-20 │Signature: ([describe-function] name)
-21 │
-22 │Description:
-23 │Show the signature, docstring, and source of the named T-Lisp function in...
+  <p class="how">A mockup; nothing of it is built. The window is the one of the captures: the gutter, the rows past the end of the buffer, the block cursor and the status line are the cells of a real capture. Its source lines are the rows the editor drew for the same lines in a <code>.tlisp</code> file of the private temp folder, read from <code>tmax --capture-html --size 80x24 --tab-bar</code> on a private editor of the binary built from this worktree: the colours are those of main <code>eae6a615</code> (the fixes #415 and #416), not colours chosen by hand. Faces on it: the titles of the sections are bold (<code>help-heading</code>); the counts are dim (<code>help-count</code>); every name in brackets is blue (<code>help-link</code>), the two that only their module defines included (decision 8); the line of the example has the colours of the tokenizer (6.7; the faces are a proposal). The names are those that a scan written for this page found in the body of <code>describe-function</code> with the rule of part 4 (<code>RFC-052-WORK/rev/counts.ts</code>, read again on this main); the scan is a script written for this page, not the primitive of the design.</p>
+  <details><summary>The text of this screen</summary><pre class="plain">23 │SPC h f, C-h f
+24 │
+25 │— Calls —  10 functions
+26 │[describe-function-data]  [nilp]  [describe-to-help]  [concat]
+27 │[hashmap-get]  [help-source-location]  [help-symbol-references]
+28 │[help-linkify]  [help-source-section]  [help-list-section]
+29 │
+30 │— Called by —  1 function
+31 │[help-follow]
+32 │
+33 │— Related —
+34 │describe-mode, describe-variable, describe-key
+35 │
+36 │— Examples —
+37 │(describe-function "buffer-save")
+38 │
+39 │Name: [describe-function]
+40 │Category: help
+41 │Type: function
+42 │Signature: [describe-function] name
+43 │
+44 │Description:
+45 │Show the signature, docstring, and source of the named T-Lisp function in...
 --NORMAL--              *Help*              L23 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
 </div>
 <p>Today the section names modules because it reads the text: it cannot tell a call from a mention. The two scans read from disk at each call. The scan for the source goes through the loaded modules that have a path, in order, and stops at the first line that matches; a file it cannot read is skipped (<code>src/editor/editor.ts:1676-1687</code>). The scan for the references reads each of those files the same way (<code>src/editor/editor.ts:1698-1719</code>).</p>
 
@@ -878,7 +887,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken from the terminal of a private editor started from the source of this worktree at 972d04ef: q, then SPC h f, then defun and Enter.</p>
+  <p class="how">Taken on 2026-12-04 through the daemon of a private editor started from the binary built from this worktree at <code>eae6a615</code>. <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the screen, cell for cell with its colours; the page of the capture says its commit. <code>tmax --capture</code> of the same moment gave the same text. The screen was made by <code>tmax -e</code>: <code>(describe-function "defun")</code>; the row of messages was cleared with <code>(message "")</code> before the capture.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Function: defun
  2 │
  3 │defun is not defined.
@@ -903,34 +912,35 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
   ~ ~
   ~ ~
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
   <div class="proposed"><figure class="shot proposed" id="proposed-defun">
   <figcaption><b>Proposed (a mockup).</b> The page of the same name after part 5 of the design.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The page of the special form defun as proposed. The signature is (defun name params [docstring] [(interactive)] body...). Then one sentence of the manual: Define a named function in the current environment. Then an example of three lines. Then a line that names the node Special Forms of the T-Lisp manual."><span class="r"><span style="font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">S</span>pecial form: defun                                                         </span>
-<span class="r"><span style="opacity:.6"> 2 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 3 </span>│(defun name params [docstring] [(interactive)] body...)                     </span>
-<span class="r"><span style="opacity:.6"> 4 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6"> 5 </span>│Define a named function in the current environment.                         </span>
-<span class="r"><span style="opacity:.6"> 6 </span>│(defun square (x)                                                           </span>
-<span class="r"><span style="opacity:.6"> 7 </span>│  (* x x))                                                                  </span>
-<span class="r"><span style="opacity:.6"> 8 </span>│(square 5)  ; =&gt; 25                                                         </span>
-<span class="r"><span style="opacity:.6"> 9 </span>│                                                                            </span>
-<span class="r"><span style="opacity:.6">10 </span>│— Manual —  T-Lisp manual, node “Special Forms”                             </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
-<span class="r"><span style="color:#8a8a8a;opacity:.6"> ~</span> ~                                                                            </span>
+  <div class="scroll"><pre class="term" role="img" aria-label="The page of the special form defun as proposed. The title Special form: defun is bold. The signature is (defun name params [docstring] [(interactive)] body...), where defun is purple and bold and name blue. Then one sentence of the manual: Define a named function in the current environment. Then an example of three lines in the colours of a T-Lisp file: the number 5 in orange, the comment in a dim grey. Then a line whose title Manual is bold; it names the node Special Forms of the T-Lisp manual."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│<span style="color:#000000;background:#ffffff">S</span><span style="font-weight:700">pecial form: defun</span>                                                         </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 2 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 3 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> <span style="color:#61afef">name</span> params [docstring] [<span style="color:#abb2bf">(</span>interactive<span style="color:#abb2bf">)</span>] body...<span style="color:#abb2bf">)</span>                     </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 4 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 5 </span>│Define a named function in the current environment.                         </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 6 </span>│<span style="color:#abb2bf">(</span><span style="color:#c678dd;font-weight:700">defun</span> <span style="color:#61afef">square</span> <span style="color:#abb2bf">(</span>x<span style="color:#abb2bf">)</span>                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 7 </span>│  <span style="color:#abb2bf">(</span><span style="color:#61afef">*</span> x x<span style="color:#abb2bf">))</span>                                                                  </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 8 </span>│<span style="color:#abb2bf">(</span><span style="color:#61afef">square</span> <span style="color:#d19a66">5</span><span style="color:#abb2bf">)</span>  <span style="color:#5c6370;opacity:.6">; =&gt; 25</span>                                                         </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6"> 9 </span>│                                                                            </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">10 </span>│<span style="font-weight:700">— Manual —</span>  T-Lisp manual, node “Special Forms”                             </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
+<span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>              <span style="color:#ffffff">*Help*</span>               <span style="color:#ffffff">L1 C1</span><span style="color:#00ffff"> [help] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">A mockup. The sentence and the example are the entry for <code>defun</code> in the manual (<code>docs/tmax/tlisp.texinfo:249-256</code>), as the reader of manuals shows it. The window is the one of the captures: the gutter, the empty rows and the status line. The status line is made by <code>src/frontend/render/status-line.ts:5-68</code>, and it is the same text as the status line of the capture beside it. The block cursor has the colours the terminal drew it with.</p>
+  <p class="how">A mockup; nothing of it is built. The window is the one of the captures: the gutter, the rows past the end of the buffer, the block cursor and the status line are the cells of a real capture. Its source lines are the rows the editor drew for the same lines in a <code>.tlisp</code> file of the private temp folder, read from <code>tmax --capture-html --size 80x24 --tab-bar</code> on a private editor of the binary built from this worktree: the colours are those of main <code>eae6a615</code> (the fixes #415 and #416), not colours chosen by hand. Faces on it: the title of the page and the title of the section are bold (<code>help-heading</code>); the signature and the example have the colours of the tokenizer (five of its nine token types are on these lines) (6.7; the faces are a proposal). The sentence and the example are the entry for <code>defun</code> in the manual (<code>docs/tmax/tlisp.texinfo:249-256</code>), as the reader of manuals shows it.</p>
   <details><summary>The text of this screen</summary><pre class="plain"> 1 │Special form: defun
  2 │
  3 │(defun name params [docstring] [(interactive)] body...)
@@ -941,21 +951,22 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
  8 │(square 5)  ; =&gt; 25
  9 │
 10 │— Manual —  T-Lisp manual, node “Special Forms”
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
- ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
+  ~ ~
 --NORMAL--              *Help*               L1 C1 [help] (Indent Wiki WikiC Ln)</pre></details>
-</figure></div>
+</figure>
+</div>
 </div>
 <p>The text is the entry of the manual as it is today: one sentence and an example. The page cannot say more than the manual says. That a command is a <code>defun</code> whose first body form is <code>(interactive)</code> is in no entry of the manual: the trial of RFC-051 looked for it and did not find it.</p>
 
@@ -964,11 +975,13 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
   <p class="look"><b>What to look at.</b> Today two calls fail and one gives a fixed sentence. The text of a page comes in two calls, and the first one switches the buffer. The mockup shows three calls that each return the text a person reads.</p>
   <div class="today"><figure class="shot program" id="today-program">
   <figcaption><b>Today: what a program gets.</b></figcaption>
-  <div class="scroll"><pre class="term"><span class="r">tmax -e "(documentation 'buffer-save)"</span>
+  <div class="scroll"><pre class="term"><span class="r">tmax -e '(documentation 'buffer-save)'</span>
+<span class="r"></span>
 <span class="r">Error evaluating code: -32010: Undefined symbol: documentation</span>
 <span class="r">(the call ends with status 1)</span>
 <span class="r"></span>
 <span class="r">tmax -e '(editor/commands/describe/apropos-documentation-run "terminal")'</span>
+<span class="r"></span>
 <span class="r">Error evaluating code: -32010: T-Lisp evaluation error: lambda expects 0-0 arguments, got 1</span>
 <span class="r">(the call ends with status 1)</span>
 <span class="r"></span>
@@ -988,6 +1001,7 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r">Bind a key sequence to a command. Optionally specify the mode (normal, insert, visual, command, mx).</span>
 <span class="r"></span>
 <span class="r">— References —</span>
+<span class="r">editor/modes/typescript, editor/modes/python, editor/modes/lisp, editor/modes/go, editor/modes/markdown, editor/commands/operators, editor/commands/motions, editor/commands/buffers, editor/commands/isearch, editor/commands/vim-replace, editor/commands/indent-ops, editor/commands/marks, editor/commands/jumplist, editor/commands/dired, editor/commands/windows, editor/commands/tabs, editor/commands/markdown/src-blocks, editor/commands/capture, editor/commands/macros, editor/commands/repeat, editor/commands/comment, editor/commands/eval, editor/commands/case, editor/commands/occur, editor/commands/project, editor/commands/shell, editor/commands/describe, editor/commands/man, fikra/mode, stagehand/status</span>
 <span class="r">… (the rest of the page is cut here)</span>
 <span class="r">(the call ends with status 0)</span>
 <span class="r"></span>
@@ -997,18 +1011,19 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"></span>
 <span class="r">tmax -e '(editor-mode)'</span>
 <span class="r">normal</span>
-<span class="r">(the call ends with status 0)</span>
-<span class="r"></span></pre></div>
+<span class="r">(the call ends with status 0)</span></pre></div>
   <p class="how">Not a picture of a terminal. Each block is the output of one <code>tmax -e</code> call against the private editor of the captures, as the script received it. The command line is written above each. The page of <code>key-bind</code> is cut after its first lines.</p>
-</figure></div>
-  <div class="proposed"><figure class="shot program" id="proposed-program">
-  <figcaption><b>Proposed: what a program gets after section 7 and parts 1 and 2 of the design.</b></figcaption>
+</figure>
+</div>
+  <div class="proposed"><figure class="shot proposed" id="proposed-program">
+  <figcaption><b>Proposed (a mockup).</b> <b>Proposed: what a program gets after section 7 and parts 1 and 2 of the design.</b></figcaption>
   <div class="scroll"><pre class="term"><span class="r">tmax -e '(help-function-text "help-follow")'</span>
 <span class="r">Function: help-follow</span>
 <span class="r"></span>
 <span class="r">[help-follow] () — from module editor/commands/describe</span>
 <span class="r"></span>
 <span class="r">Describe the symbol at point in *Help* and push onto history.</span>
+<span class="r"></span>
 <span class="r">Bound to RET in help-mode.</span>
 <span class="r"></span>
 <span class="r">From module: editor/commands/describe</span>
@@ -1017,7 +1032,6 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"></span>
 <span class="r">(defun help-follow ()</span>
 <span class="r">  "Describe the symbol at point in *Help* and push onto history.</span>
-<span class="r">Bound to RET in help-mode."</span>
 <span class="r">… (the rest of the page is the rest of the proposed screen of the first pair)</span>
 <span class="r"></span>
 <span class="r">tmax -e "(documentation 'editor-quit)"</span>
@@ -1034,8 +1048,9 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r">  The SHORT question after the plan was reviewed (y in the plan</span>
 <span class="r">  …</span>
 <span class="r"></span></pre></div>
-  <p class="how">A mockup. The first answer is the text of the screen of pair 1. The second is the entry of editor-quit in the hand-written table as <code>documentation-get</code> gives it today. The third is the first match that <code>apropos-documentation</code> gives today, in the form the page uses (<code>src/tlisp/core/commands/describe.tlisp:306-322</code>).</p>
-</figure></div>
+  <p class="how">A mockup. The first answer is the text of the screen of pair 1, with no face: a text for a program has no colour (6.1, 6.7). The second is the entry of <code>editor-quit</code> in the hand-written table as <code>documentation-get</code> gives it today. The third is the first match that <code>apropos-documentation</code> gives today, in the form the page uses (<code>src/tlisp/core/commands/describe.tlisp:306-322</code>).</p>
+</figure>
+</div>
 </div>
 
 <h3 id="s5-4">5.4 The number for the docstrings</h3>
@@ -1130,8 +1145,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <p><b>What it costs.</b> No frame is drawn and no buffer is changed. After 6.1 and 6.4 the text for a function reads no file from disk. Each other tool reads what its tool reads today, as helpgrep reads the two manuals (<code>src/editor/editor.ts:1221-1250</code>). The text is composed once a call, as a page is.</p>
 <p>The picture is the sixth pair, in 5.3. The next screen is the window of the private editor after the calls of that pair, with no key pressed: it still shows the scratch buffer. No terminal was open in that run.</p>
 <figure class="shot today" id="today-after-calls">
-  <figcaption><b>Today (real).</b> The window after the calls of the sixth pair.</figcaption>
-  <div class="scroll"><pre class="term" role="img" aria-label="The scratch buffer with the text of a definition on its first line, cut by the window. The row of messages shows an earlier error of the help. The buffer of the window is still the scratch buffer."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│(defun apropos () "A docstring written live." (interactive) (message "l")..<span style="color:#000000;background:#ffffff">.</span></span>
+  <figcaption><b>Today (real).</b> The window after the calls of the sixth pair, with no key pressed.</figcaption>
+  <div class="scroll"><pre class="term" role="img" aria-label="The scratch buffer with the text of a definition on its first line. The row of messages shows the message of the last command of the window: eval-buffer, scratch evaluated. The buffer of the window is still the scratch buffer."><span class="r"><span style="color:#ffffff;font-weight:700"> 1 </span>│(defun apropos () "A docstring written live." (interactive) (message "l"))<span style="color:#000000;background:#ffffff"> </span> </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
@@ -1153,10 +1168,10 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
 <span class="r"><span style="color:#8a8a8a;opacity:.6">  ~</span> ~                                                                           </span>
-<span class="r">[TL4001] Undefined function: describe-variable-candidate                        </span>
-<span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>        <span style="color:#ffffff">*scratch*</span>         <span style="color:#ffffff">L1 C326</span><span style="color:#00ffff"> [fundamental] (Indent Wiki WikiC Ln)</span></span></pre></div>
-  <p class="how">Taken the same way as the other screens of today: the terminal after the calls above, with no key pressed.</p>
-  <details><summary>The text of this screen</summary><pre class="plain"> 1 │(defun apropos () "A docstring written live." (interactive) (message "l")...
+<span class="r">eval-buffer: *scratch* evaluated                                                </span>
+<span class="r"><span style="color:#00ff00;background:#0000ff;font-weight:700">--NORMAL--</span>         <span style="color:#ffffff">*scratch*</span>         <span style="color:#ffffff">L1 C75</span><span style="color:#00ffff"> [fundamental] (Indent Wiki WikiC Ln)</span></span></pre></div>
+  <p class="how">Taken on 2026-12-04 from the window of a terminal client of a private editor started from the binary built from this worktree at <code>eae6a615</code>, in a terminal of 80 cells by 24 rows: what the client wrote, replayed as a terminal does. The daemon was asked at the same moment: <code>tmax --frames</code> listed no frame, and <code>tmax --capture-html --size 80x24 --tab-bar</code> gave the buffer of the editor of the daemon, not this window (D10). The calls were made by <code>tmax -e</code> on the editor of the daemon after the definition was typed and evaluated in the window; no key was pressed after them.</p>
+  <details><summary>The text of this screen</summary><pre class="plain"> 1 │(defun apropos () "A docstring written live." (interactive) (message "l"))
   ~ ~
   ~ ~
   ~ ~
@@ -1178,8 +1193,8 @@ footer{margin-top:2.6rem;padding-top:1rem;border-top:1px solid var(--line);font-
   ~ ~
   ~ ~
   ~ ~
-[TL4001] Undefined function: describe-variable-candidate
---NORMAL--        *scratch*         L1 C326 [fundamental] (Indent Wiki WikiC Ln)</pre></details>
+eval-buffer: *scratch* evaluated
+--NORMAL--         *scratch*         L1 C75 [fundamental] (Indent Wiki WikiC Ln)</pre></details>
 </figure>
 </section>
 
