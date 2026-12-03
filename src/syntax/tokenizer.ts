@@ -402,7 +402,11 @@ function trackLispLists(tokens: SyntaxToken[], state: ParseState, line: string, 
       }
       return false;
     }
-    if (here && here.type === "keyword") headKeyword.token = here; // the special form that is the head
+    // The special form that is the head: a keyword has its meaning only in a
+    // list whose head is a call. In a parameter list, in a binding list and in
+    // a binding the first place is a name, and a keyword spelled there keeps
+    // its colour and means nothing.
+    if (here && here.type === "keyword" && (list.role === "expr" || list.role === "top")) headKeyword.token = here;
     if (!here) {
       // plain text before this token, or the end of the line
       const end = readHead(list, at);

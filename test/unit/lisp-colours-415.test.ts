@@ -1047,7 +1047,7 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
     expect(typesOf(["(defvar", "#| note", "still", "|# name 1)"])).toEqual([["punctuation:(", "keyword:defvar"], ["comment:#| note"], ["comment:still"], ["comment:|#", "variable:name", "number:1", "punctuation:)"]]);
   });
 
-  test("in none of these rows do two tokens of a line overlap, nor does a token stand inside a comment; the tokens come in the order of their columns and every comment is one whole token", () => {
+  test("in none of these rows do two tokens of a line overlap, nor does a token stand inside a comment; the tokens come in the order of their columns, and every complete block comment and line comment of a line is one whole token with its text", () => {
     const rows = [
       ["(defun #| note |# name (x) x)"], ["(defun", "#| note |# name (x) x)"], ["(defun", "#| note", "|# name (x) x)"], ["(defun", "; note", "name ; note", "(x) x)"],
       ["(#| note |# foo)"], ["(", "#| note |# foo)"], ["(", "#| note", "|# foo)"], ["(", "foo", "; note", ")"], ["(foo ; note", ")"], ["(defvar", "name", "1)"],
@@ -1073,8 +1073,8 @@ describe("SPEC-415, round 2 — a head and a name: the next exposed element", ()
       ["punctuation:(", "keyword:defvar", "keyword:let", "number:1", "punctuation:)"],
       ["punctuation:(", "keyword:defconst", "keyword:lambda", "number:2", "punctuation:)"],
     ]);
-    // the word after it is not taken for the name either: the expectation ended
-    expect(typesOf(["(defun if else (x) x)"])).toEqual([["punctuation:(", "keyword:defun", "keyword:if", "punctuation:(", "punctuation:)", "punctuation:)"]]);
+    // the word after it is not taken for the name: it would have the colour of a function then
+    expect(typesOf(["(defun if later-name (x) x)"])).toEqual([["punctuation:(", "keyword:defun", "keyword:if", "punctuation:(", "punctuation:)", "punctuation:)"]]);
   });
 
   test("a form the reading does not know as a defining form does not acquire a name (defclass)", () => {
@@ -1325,7 +1325,7 @@ describe("SPEC-415, round 3 — a deferral made on a line holds for the rest of 
     ]);
   });
 
-  test("in every row of round 3 the tokens come in the order of their columns, no two overlap, and every comment is one token", () => {
+  test("in the selected rows of round 3 the tokens come in the order of their columns and no two overlap, and every complete block comment of a row is one token with its text", () => {
     const rows: string[][] = [
       ...[ONE_COMMENT, TWO_COMMENTS, THREE_COMMENTS].flatMap((cs: string[]) => [[`(defvar ${cs.join(" ")} name 2)`], [`(defvar ${cs.join(" ")} car 2)`], [`(defvar ${cs.join(" ")} if later 2)`], [`(${cs.join(" ")} foo later)`], [`(${cs.join(" ")} defun name (x) x later)`]]),
       ["  ( #| a |# ; tail", "foo", ")"], ["  (defvar #| a |# #| b |# ; tail", "name", "2)"], ["  (", "#| a |# #| b", "still", "|# car xs", ")"],
@@ -1415,7 +1415,7 @@ describe("SPEC-415, round 4 — a column inside a comment is not exposed", () =>
     }
   });
 
-  test("a candidate of every kind after an indented closer is what it is", () => {
+  test("a candidate of each listed kind after an indented closer is what it is", () => {
     const close = "  |# ";
     for (const [head, tokens] of [
       ["foo", ["function:foo"]], ["car", ["builtin:car"]], ["nil", ["boolean:nil"]], ["1", ["number:1"]], ["-1", ["number:1"]], ["\"v\"", ["string:\"v\""]], ["string-append", ["function:string-append"]],
@@ -1519,4 +1519,122 @@ describe("SPEC-415 — the tokenizer ends on a comment followed directly by code
       expect(typesOf(lines)).toEqual(expected); // and the same in this thread
     }
   }, 30000);
+});
+
+// ── round 5 ────────────────────────────────────────────────────────────────
+// The finding of grading round 5 (GRADE/415/round-5/verdict.md): a special
+// form that is the NAME of a parameter or of a binding got the meaning of a
+// head. The members are those of the coach of round 5
+// (GRADE/415/round-5/coach.md, section C). Every expected token list is worked
+// out by hand from the spec. On the code as it was at the end of round 5: see
+// GRADE/415/evidence/round6-red-on-round5-code.log.
+
+describe("SPEC-415, round 5 — a keyword-spelled name of a parameter or of a binding is no head", () => {
+  /** Every word of the keyword rule, and the token it makes (none for `set!`: its rule ends in a word boundary that `!` does not give). */
+  const SPELLINGS: [string, string[]][] = [
+    ["defun", ["keyword:defun"]], ["defmacro", ["keyword:defmacro"]], ["defmethod", ["keyword:defmethod"]], ["defvar", ["keyword:defvar"]], ["defconst", ["keyword:defconst"]],
+    ["lambda", ["keyword:lambda"]], ["let", ["keyword:let"]], ["let*", ["keyword:let"]], ["if", ["keyword:if"]], ["cond", ["keyword:cond"]], ["when", ["keyword:when"]], ["unless", ["keyword:unless"]],
+    ["progn", ["keyword:progn"]], ["quote", ["keyword:quote"]], ["set!", []], ["setq", ["keyword:setq"]], ["while", ["keyword:while"]], ["for", ["keyword:for"]], ["dolist", ["keyword:dolist"]],
+    ["dotimes", ["keyword:dotimes"]], ["return-from", ["keyword:return-from"]], ["defclass", ["keyword:defclass"]], ["defstruct", ["keyword:defstruct"]], ["deftest", ["keyword:deftest"]], ["defixture", ["keyword:defixture"]], ["do", ["keyword:do"]],
+  ];
+  const BIND_START = ["punctuation:(", "keyword:let", "punctuation:(", "punctuation:("];
+  const BIND_END = ["punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"];
+  const PARAM_START = ["punctuation:(", "keyword:lambda", "punctuation:("];
+  const PARAM_END = ["punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"];
+
+  test("as the name of a binding its value is a call; as the name of a parameter the next parameter is no name", () => {
+    for (const [spelling, nameTokens] of SPELLINGS) {
+      expect(typesOf([`(let ((${spelling} (value-call))) (body))`]), spelling).toEqual([[...BIND_START, ...nameTokens, ...BIND_END]]);
+      expect(typesOf([`(lambda (${spelling} ordinary) (body))`]), spelling).toEqual([[...PARAM_START, ...nameTokens, ...PARAM_END]]);
+    }
+  });
+
+  test("the same with the line ending after the name, and with the name alone on the next line", () => {
+    for (const [spelling, nameTokens] of SPELLINGS) {
+      // after the name: an expectation wrongly set there would have to live on to the next line
+      expect(typesOf([`(let ((${spelling}`, "(value-call))) (body))"]), spelling).toEqual([[...BIND_START, ...nameTokens], BIND_END]);
+      expect(typesOf([`(lambda (${spelling}`, "ordinary) (body))"]), spelling).toEqual([[...PARAM_START, ...nameTokens], PARAM_END]);
+      // before the name: the name is the next exposed element of the next line
+      expect(typesOf(["(let ((", `${spelling} (value-call))) (body))`]), spelling).toEqual([BIND_START, [...nameTokens, ...BIND_END]]);
+      expect(typesOf(["(lambda (", `${spelling} ordinary) (body))`]), spelling).toEqual([PARAM_START, [...nameTokens, ...PARAM_END]]);
+    }
+  });
+
+  test("right after such a name the list expects nothing: no head, no name, no inner list of a kind", () => {
+    for (const spelling of ["defun", "defvar", "let", "lambda"]) {
+      // the line ends right after the name; or the name is alone on the line after its list opened
+      for (const lines of [[`(let ((${spelling}`], [`(lambda (${spelling}`], ["(let ((", spelling], ["(lambda (", spelling]]) {
+        const state = stateAfter(lines);
+        const open = state.lispLists[state.lispLists.length - 1];
+        expect(open, `${lines.join(" / ")}`).toBeDefined();
+        expect([open!.headAt, open!.nameAt, open!.want], `${lines.join(" / ")} / ${spelling}`).toEqual([null, null, null]);
+      }
+    }
+  });
+
+  test("as the second parameter it is only a keyword; the list after the next parameter is a call", () => {
+    for (const [spelling, nameTokens] of SPELLINGS) {
+      const expected = [["punctuation:(", "keyword:lambda", "punctuation:(", ...nameTokens, "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]];
+      expect(typesOf([`(lambda (ordinary ${spelling} later (argument)) (body))`]), spelling).toEqual(expected);
+      // the line ends after it, or it is alone on the next line
+      expect(typesOf([`(lambda (ordinary ${spelling}`, "later (argument)) (body))"]), spelling).toEqual([
+        ["punctuation:(", "keyword:lambda", "punctuation:(", ...nameTokens],
+        ["punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"],
+      ]);
+      expect(typesOf(["(lambda (ordinary", `${spelling} later (argument)) (body))`]), spelling).toEqual([
+        ["punctuation:(", "keyword:lambda", "punctuation:("],
+        [...nameTokens, "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"],
+      ]);
+    }
+  });
+
+  test("the value of such a binding, the body after it, a list inside the bindings, a keyword as a whole entry of the bindings", () => {
+    const rows: [string[], string[][]][] = [
+      [["(let ((lambda 1)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:lambda", "number:1", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [['(let ((defun "v")) (body))'], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:defun", "string:\"v\"", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let ((defvar ordinary)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:defvar", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let ((lambda (let ((x (value-call))) (inner)))) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:lambda", "punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:inner", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      // a bare nested list is a binding by its place, not a call
+      [["(let ((let ((value-call)))) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let (let (ordinary 1)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "keyword:let", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let (defun ordinary (x 1)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "keyword:defun", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let (ordinary lambda (x 1)) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "keyword:lambda", "punctuation:(", "number:1", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(lambda (lambda) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "keyword:lambda", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(lambda (lambda (argument)) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "keyword:lambda", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(lambda (lambda)", "(argument) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "keyword:lambda", "punctuation:)"], ["punctuation:(", "function:argument", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(lambda ((factory) defun ordinary (argument)) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:(", "function:factory", "punctuation:)", "keyword:defun", "punctuation:(", "function:argument", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      // a list that is a parameter is a call of its own: a real special form in it keeps its meaning
+      [["(lambda ((lambda (x) (inner))) (body))"], [["punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:(", "keyword:lambda", "punctuation:(", "punctuation:)", "punctuation:(", "function:inner", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+      [["(let ((x (let ((y (value-call))) (inner)))) (body))"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:inner", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"]]],
+    ];
+    for (const [lines, expected] of rows) expect(typesOf(lines), lines.join("/")).toEqual(expected);
+  });
+
+  test("a keyword-spelled name after a defining word: the name's place is taken once, and a function still announces its parameters", () => {
+    const spellings: [string, string[]][] = [["defun", ["keyword:defun"]], ["defmacro", ["keyword:defmacro"]], ["defmethod", ["keyword:defmethod"]], ["defvar", ["keyword:defvar"]], ["defconst", ["keyword:defconst"]], ["lambda", ["keyword:lambda"]], ["let", ["keyword:let"]]];
+    for (const [word, kind] of [["defun", "function"], ["defmacro", "function"], ["defmethod", "function"], ["defvar", "variable"], ["defconst", "variable"]] as const) {
+      // after a function's name the list that follows is its parameter list; after a variable's name it is a call
+      const rest = kind === "function" ? ["punctuation:(", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"] : ["punctuation:(", "function:body", "punctuation:)", "punctuation:)"];
+      const restLine = kind === "function" ? "(ordinary) (body))" : "(body))";
+      for (const [spelling, nameTokens] of spellings) {
+        const why = `${word} ${spelling}`;
+        const head = ["punctuation:(", `keyword:${word}`, ...nameTokens];
+        expect(typesOf([`(${word} ${spelling} ${restLine}`]), why).toEqual([[...head, ...rest]]);
+        // the line ends after the name: what follows keeps its role
+        expect(typesOf([`(${word} ${spelling}`, restLine]), why).toEqual([head, rest]);
+        // the name is the next exposed element of the next line
+        expect(typesOf([`(${word}`, `${spelling} ${restLine}`]), why).toEqual([["punctuation:(", `keyword:${word}`], [...nameTokens, ...rest]]);
+      }
+    }
+  });
+
+  test("with comments before such a name; and a list after the whole form is a call again", () => {
+    const rows: [string[], string[][]][] = [
+      [["(let ((", "#| open", "  text |# lambda", "(value-call))) (body))", "(fresh)"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:("], ["comment:#| open"], ["comment:  text |#", "keyword:lambda"], ["punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:fresh", "punctuation:)"]]],
+      [["(lambda (", "#| a |# #| b |# defun ; tail", "ordinary) (body))", "(fresh)"], [["punctuation:(", "keyword:lambda", "punctuation:("], ["comment:#| a |#", "comment:#| b |#", "keyword:defun", "comment:; tail"], ["punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:fresh", "punctuation:)"]]],
+      [["(lambda (defun", "ordinary) (body))", "(fresh)"], [["punctuation:(", "keyword:lambda", "punctuation:(", "keyword:defun"], ["punctuation:)", "punctuation:(", "function:body", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:fresh", "punctuation:)"]]],
+      [["(let ((let (value-call)))", "(body))", "(fresh)"], [["punctuation:(", "keyword:let", "punctuation:(", "punctuation:(", "keyword:let", "punctuation:(", "function:value-call", "punctuation:)", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:body", "punctuation:)", "punctuation:)"], ["punctuation:(", "function:fresh", "punctuation:)"]]],
+    ];
+    for (const [lines, expected] of rows) expect(typesOf(lines), lines.join("/")).toEqual(expected);
+  });
 });
