@@ -574,26 +574,6 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
         }),
     },
 
-    // ── faces on a range of a buffer (SPEC-423) ────────────────────────
-    {
-      name: "faces",
-      factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> =>
-        createFaceOps({
-          getCurrentBuffer: () => ctx.access.getModel().currentBuffer ?? null,
-          setCurrentBuffer: (buffer) => ctx.setCurrentBuffer(buffer),
-        }),
-    },
-
-    // ── faces on a range of a buffer (SPEC-423) ────────────────────────
-    {
-      name: "faces",
-      factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> =>
-        createFaceOps({
-          getCurrentBuffer: () => ctx.access.getModel().currentBuffer ?? null,
-          setCurrentBuffer: (buffer) => ctx.setCurrentBuffer(buffer),
-        }),
-    },
-
     // ── ghost text (RFC-029 §8.8) ──────────────────────────────────────
     {
       name: "ghost",
