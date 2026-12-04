@@ -17,7 +17,7 @@ The keys of the issue in an editor of the test fixture, on the code of `main` (`
 - `V`, then `j`: the two first lines are selected. The row of each line is the row of an editor that never selected: on its text cells the only codes are those of its tokens. The one cell with a background is the cell of the cursor, `48;5;231`.
 - `v`, `l`, `l`; `C-v`, `j`, `l`, `l`: the same. No code of any row changes with the selection.
 
-The live reproduction, on a real client: section 4, V-8.
+The same keys on a real client in a pseudo-terminal of 110 by 30, with the binary of `bc11cf5d` (`GRADE/421/evidence/before/report.txt`, the script `GRADE/421/evidence/live-repro.ts`): after every key the screen of the client has 0 cells with the background of the selection and 1 with the block cursor; the picture through the daemon and its page the same. The selection is where the state says (after `V`, `j`: the mode `visual`, the selection lines 1 to 2, line mode) and nothing on the screen shows it.
 
 ### 2.2 The cause: two facts
 
@@ -75,7 +75,20 @@ Each numbered, each with tests in `test/unit/selection-face-421.test.ts` unless 
 - **V-5 — the selection is gone with the mode.** After `Escape` and after the yank of the selection: the editor is in the normal mode, its state carries no selection, and no row has the background. The state carries a selection in the visual mode only. The editor leaves the visual mode by the update every command sends, with no command around it: the editor still holds a selection, the state carries none, and no row has the background.
 - **V-6 — the ways a row is drawn.** A wrapped line, in line mode (each of its rows) and in character mode (the last cell of the text of a row, and the block on the first cell of the next). A cut row (what the row shows, the three dots included, and no cell of the padding). A scrolled row (the marker has nothing; the cells behind it have the background; the block one cell right of the marker; the lines below and the line too short for the scroll have nothing). Two panes on one buffer: the focused pane has the background, the other has none. The gutter of line numbers and the padding of a row never have it. A face with a weight alone and a flash with a colour alone keep what they have and take the background; a span with a background of its own keeps it on its cells.
 - **V-7 — the wire.** The selection is on the wire and comes back whole. The selection on the state is a copy. A change of the selection alone asks the client for a frame. A frame of the daemon: in the normal mode it carries none while the editor holds one; with `V` it carries the selection of the line of its cursor; with `j` the selection grows with the cursor; its capture draws the background on the text and not on the gutter; a second frame opens with the state of the editor; when the editor goes to another buffer, the frame left on the first buffer carries none while the state of the editor still carries a selection; when the editor leaves the visual mode by a primitive, the frame keeps the visual mode and carries none.
-- **V-8 — the live proof, recorded.** The steps of V-1 with the keys written to the terminal of a real client (110 by 30, the size of the reproduction of the issue) on a private daemon: the state read through the daemon after each step, the codes of the screen of the client cell by cell, and a picture through the daemon (`tmax --capture` and `tmax --capture-html --size 110x30 --tab-bar`). Before (the binary of `bc11cf5d`) and after (the binary of this change), in `GRADE/421/evidence/before/` and `GRADE/421/evidence/after/`.
+- **V-8 — the live proof, recorded.** The steps of V-1 with the keys written to the terminal of a real client (110 by 30, the size of the reproduction of the issue) on a private daemon: the state read through the daemon after each step, the codes of the screen of the client cell by cell, and a picture through the daemon (`tmax --capture` and `tmax --capture-html --size 110x30 --tab-bar`). Before (the binary of `bc11cf5d`) and after (the binary of this change), in `GRADE/421/evidence/before/` and `GRADE/421/evidence/after/`. Measured (`report.txt` of each; a cell of the text of each line: `S` the background of the selection, `C` the block cursor, `.` neither):
+
+| The keys | The state through the daemon | Before | After |
+|---|---|---|---|
+| `V` | the visual mode, line mode, line 1 | `(defun one ()` C............ | CSSSSSSSSSSSS |
+| `j` | line mode, lines 1 to 2 | line 1 ............. ; line 2 C............. | line 1 SSSSSSSSSSSSS ; line 2 CSSSSSSSSSSSSS |
+| `Escape` | the normal mode | no cell | no cell |
+| `k`, `v`, `l`, `l` | character mode, columns 1 to 3 of line 1 | ..C.......... | SSC.......... |
+| `Escape`, `C-v`, `j`, `l` | block mode, lines 1 and 2, columns 3 and 4 | line 1 ............. ; line 2 ...C.......... | line 1 ..SS......... ; line 2 ..SC.......... |
+| `Escape` | the normal mode | no cell | no cell |
+
+After, the lines 3 to 5 have no background at every step, as before. After `V`, `j`: the 11 coloured cells of line 1 and the 12 coloured cells of line 2 have the colour of their token AND the background (the string `"two words"` in `38;2;152;195;121` on `48;2;62;68;81`); the picture through the daemon (`3-V-j.ansi.txt`) and its page (`3-V-j.html`: `color:rgb(152,195,121)` on `background:rgb(62,68,81)`) show the same runs.
+
+The binary before is built from the source of `bc11cf5d` put back in this worktree for the build (`GRADE/421/build-main.log`; the tree clean after it); its page names the commit `cf3ef68d`, because the stamp of a build is the name of `HEAD`. The binary after is `dist/tmax` of `cf3ef68d` (`GRADE/421/build-branch.log`).
 - **V-9 — the gates.** The typecheck of the four projects; the tests of the branch; the attack on the tests by mutation; the test files that read what the change touches; the full unit suite and the sweep once, on the final code, clean against the known failures.
 
 ## 5. PROPOSALS to the user (each one can be changed)
