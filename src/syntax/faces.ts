@@ -6,8 +6,9 @@
  * T-Lisp names a face; it does not define one.
  */
 
-import type { ANSIStyle, HighlightSpan } from "../core/contracts/editor.ts";
-import { facesOf, type TextBuffer } from "../core/contracts/buffer.ts";
+import type { ANSIStyle, FaceSpans } from "../core/contracts/editor.ts";
+import { isFacedBuffer, type FacedBuffer, type TextBuffer } from "../core/contracts/buffer.ts";
+import { Either } from "../utils/task-either.ts";
 
 /** The faces, by name. */
 export const FACE_STYLES: Readonly<Record<string, Readonly<ANSIStyle>>> = {
@@ -24,31 +25,43 @@ export const FACE_NAMES: readonly string[] = Object.keys(FACE_STYLES);
 export const faceStyle = (name: string): Readonly<ANSIStyle> | undefined =>
   Object.prototype.hasOwnProperty.call(FACE_STYLES, name) ? FACE_STYLES[name] : undefined;
 
+/** The spans of each buffer that has a span. A buffer is a value (an edit makes another
+ * buffer), so the spans of one buffer are made once, at its first read: the state of the editor
+ * is read at every poll of a client, and a frame is drawn again for each key. */
+const spansOfBuffer = new WeakMap<FacedBuffer, FaceSpans>();
+
 /**
- * The ranges with a face of a buffer as the spans a frame carries (SPEC-423): an array indexed
- * by the line of the buffer, as the flash is; a range gives one span a line, its column slice
- * on that line cut to the length of the line; the lines before the first one with a span have
- * an empty array, as the flash pads its own. undefined for a buffer with no range.
+ * The ranges with a face of a buffer as the spans a frame carries (SPEC-423): by the number of
+ * the line (`FaceSpans`). A range gives one span to each of its lines, its column slice on that
+ * line cut to the length of the line. A line with no span has no key, so the spans cost what the
+ * ranges cost, wherever in the buffer they are. undefined for a buffer with no span. Each span
+ * carries the name of its face. The result is frozen: it is shared by every reader of the buffer
+ * and must not be changed.
  */
-export function faceSpansOf(buffer: TextBuffer | null | undefined, getLine: (line: number) => string): HighlightSpan[][] | undefined {
-  const faces = facesOf(buffer);
-  if (faces.length === 0) return undefined;
-  let out: HighlightSpan[][] | undefined;
-  for (const range of faces) {
+export function faceSpansOf(buffer: TextBuffer | null | undefined): FaceSpans | undefined {
+  if (!isFacedBuffer(buffer)) return undefined;
+  const cached = spansOfBuffer.get(buffer);
+  if (cached) return cached;
+  const out: FaceSpans = {};
+  let any = false;
+  for (const range of buffer.getFaces()) {
     const style = faceStyle(range.face);
     if (style === undefined) continue;
     for (let line = range.start.line; line <= range.end.line; line++) {
-      const length = getLine(line).length;
+      const text = buffer.getLine(line);
+      const length = Either.isRight(text) ? text.right.length : 0;
       const from = line === range.start.line ? range.start.column : 0;
       const to = line === range.end.line ? range.end.column : length;
       const start = from; // a start is a cell of its line (the primitive refuses any other); past the end, the span is left out below
       const end = Math.max(start, Math.min(to, length));
       if (start >= end) continue;
-      out ??= [];
-      (out[line] ??= []).push({ start, end, style: { ...style } });
+      (out[line] ??= []).push({ start, end, style: { ...style }, face: range.face });
+      any = true;
     }
   }
-  // the lines before the first one with a span: an empty array each, so the array is dense and rides the wire
-  if (out) for (let line = 0; line < out.length; line++) out[line] ??= [];
-  return out;
+  if (!any) return undefined;
+  for (const line of Object.keys(out)) Object.freeze(out[Number(line)]!);
+  const frozen: FaceSpans = Object.freeze(out);
+  spansOfBuffer.set(buffer, frozen);
+  return frozen;
 }

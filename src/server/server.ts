@@ -55,6 +55,7 @@ import { loadTrtFrameworkSync } from '../tlisp/trt/bootstrap.ts';
 import { cloneJsonValue } from '../tlisp/serialization.ts';
 import { createBoolean, createHashmap, createList, createNil, createString } from '../tlisp/values.ts';
 import type { TLispValue } from '../tlisp/types.ts';
+import { faceSpansOf } from '../syntax/faces.ts';
 
 // JSON-RPC 2.0 wire shapes are re-exported from rpc/router.ts (typed router
 // boundary — AC5.8). The daemon's per-connection buffer + client record types
@@ -1014,8 +1015,9 @@ export class TmaxServer {
 		      whichKeyPopup: shared.whichKeyPopup,
 		      // #231: flash spans ride frame render-state too.
 		      flashSpans: shared.flashSpans,
-		      // SPEC-423: the spans of the faces ride with them.
-		      faceSpans: shared.faceSpans,
+		      // SPEC-423: the spans of the faces of the buffer THIS frame shows (not those of the
+		      // current buffer of the editor: an inactive frame shows another buffer).
+		      faceSpans: faceSpansOf(frameBuffer),
 	    };
 	  }
 

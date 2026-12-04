@@ -1,4 +1,4 @@
-import type { EditorState, FoldState, HighlightSpan, Window } from "../../core/contracts/editor.ts";
+import type { EditorState, FaceSpans, FoldState, HighlightSpan, Window } from "../../core/contracts/editor.ts";
 import { getVisibleViewportTop } from "../../core/viewport.ts";
 import { Either } from "../../utils/task-either.ts";
 import { style, type AnsiColor } from "../../steep/matcha.ts";
@@ -13,6 +13,8 @@ import { computeLayout, renderSeparators, type WindowCell } from "./window-layou
 import { wikiDisplayActive, transformWikiLine } from "./wiki-display.ts";
 import { computeHighlightSpans } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
+import { faceSpansOf } from "../../syntax/faces.ts";
+import { mergeUnderSpans } from "../../render/flash-merge.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
   cursorCellOf, cursorUnitWidth, firstUnitOf, isSgrReset, tokenizeRow, unitStartOf, unitEndOf,
@@ -445,7 +447,10 @@ function applyHighlights(rawLine: string, spans: HighlightSpan[]): string {
     if (span.style.bg) opts.bg = span.style.bg as AnsiColor;
     if (span.style.bold) opts.bold = true;
     if (span.style.dim) opts.dim = true;
-    if (span.style.underline) opts.underline = true; // SPEC-423: the face of a path
+    // SPEC-423: an underline is drawn for a span of a face only (the path of a Source line); the
+    // theme gives an underline to the tokens `link` and `wiki-link`, and no token was ever drawn
+    // underlined.
+    if (span.style.underline && span.face !== undefined) opts.underline = true;
     parts.push(style(segment, opts));
 
     pos = end;
@@ -1201,7 +1206,10 @@ export function renderBufferLines(
   state: EditorState,
   width: number,
   height: number,
-  highlightSpans?: HighlightSpan[][]
+  highlightSpans?: HighlightSpan[][],
+  // SPEC-423: the spans of the faces of the buffer the frame shows (state.faceSpans): they go
+  // under the spans, for ONE window. Several windows each take the faces of their own buffer.
+  faceSpans?: FaceSpans
 ): string[] {
   const windows = state.windows;
   const currentWindowIndex = state.currentWindowIndex ?? 0;
@@ -1214,6 +1222,8 @@ export function renderBufferLines(
 
   // Single-window path (default, most common)
   if (!windows || windows.length <= 1) {
+    // SPEC-423: the faces go under the tokens and the flash.
+    const spans = mergeUnderSpans(highlightSpans, faceSpans);
     const gutterCfg = gutterConfigFromState(state.activeMinorModes, state.config);
     const gw = gutterDisplayWidth(getLineCount(state), gutterCfg);
     const cw = Math.max(1, width - gw);
@@ -1232,7 +1242,7 @@ export function renderBufferLines(
         height,
         gutterCfg,
         true,
-        highlightSpans,
+        spans,
         state.foldRanges,
         wikiDisp,
       );
@@ -1251,7 +1261,7 @@ export function renderBufferLines(
       height,
       gutterCfg,
       true,
-      highlightSpans,
+      spans,
       state.foldRanges,
       wikiDisp,
     );
@@ -1288,15 +1298,18 @@ export function renderBufferLines(
     const winWrap = windowWrapActive(state, win, isFocused, wordWrap);
     const winViewportLeft = isFocused ? viewportLeft : (winWrap ? 0 : (win.viewportLeft ?? 0));
 
+    // SPEC-423: a pane draws the faces of the buffer IT shows (the window carries its buffer
+    // here), never those of the focused buffer: `faceSpans` is for the single window above.
+    const paneSpans = mergeUnderSpans(highlightSpans, faceSpansOf(win.buffer));
     const cellLines = winWrap
       ? renderSingleWindowWrapped(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
-          cell.width, cell.height, gutterCfg, isFocused, highlightSpans,
+          cell.width, cell.height, gutterCfg, isFocused, paneSpans,
           undefined, isFocused && wikiDisp,
         )
       : renderSingleWindow(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
-          winViewportLeft, cell.width, cell.height, gutterCfg, isFocused, highlightSpans,
+          winViewportLeft, cell.width, cell.height, gutterCfg, isFocused, paneSpans,
           undefined, isFocused && wikiDisp,
         );
 

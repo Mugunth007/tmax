@@ -270,9 +270,11 @@ export function editorStateToJson(
     flashSpans: state.flashSpans
       ? state.flashSpans.map((line) => line.map((s) => ({ start: s.start, end: s.end, style: s.style })))
       : undefined,
-    // SPEC-423: the spans of the faces ride the wire as the flash does.
+    // SPEC-423: the spans of the faces ride the wire by the number of their line (only the lines
+    // that have one). A span keeps the name of its face: the client draws an underline for a span
+    // of a face only.
     faceSpans: state.faceSpans
-      ? state.faceSpans.map((line) => line.map((s) => ({ start: s.start, end: s.end, style: s.style })))
+      ? Object.fromEntries(Object.entries(state.faceSpans).map(([line, spans]) => [line, spans.map((s) => ({ start: s.start, end: s.end, style: s.style, face: s.face }))]))
       : undefined,
     ghostText: state.ghostText,
     ghostAnchor: state.ghostAnchor,

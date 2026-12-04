@@ -8,8 +8,11 @@
 import { describe, expect, test } from "bun:test";
 import { moveFaces, type EditZone } from "../../src/core/buffer-faces.ts";
 import type { FaceRange } from "../../src/core/contracts/buffer.ts";
-import { faceSpansOf } from "../../src/syntax/faces.ts";
+import { FACE_STYLES, faceSpansOf } from "../../src/syntax/faces.ts";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
+import { Either } from "../../src/utils/task-either.ts";
+import { editorStateToJson } from "../../src/server/serialize.ts";
+import type { FaceSpans, HighlightSpan } from "../../src/core/contracts/editor.ts";
 
 const P = (line: number, column: number) => ({ line, column });
 const R = (sl: number, sc: number, el: number, ec: number, face = "help-link"): FaceRange => ({ start: P(sl, sc), end: P(el, ec), face });
@@ -78,45 +81,73 @@ describe("SPEC-423 F1-4: moveFaces, the rule by which a range follows the text",
 });
 
 describe("SPEC-423 F1-5: faceSpansOf, the ranges of a buffer as the spans of a frame", () => {
-  const lines = ["Function: key-bind", "", "[key-bind] ()", "Name: [key-bind]"];
-  const getLine = (n: number): string => lines[n] ?? "";
+  const LINES = ["Function: key-bind", "", "[key-bind] ()", "Name: [key-bind]"];
+  const bufferWith = (ranges: FaceRange[]): TextBufferImpl => TextBufferImpl.create(LINES.join("\n")).withFaces(ranges) as TextBufferImpl;
+  /** The span a range gives: its cells, the style of its face and the name of its face. */
+  const S = (start: number, end: number, face: string): HighlightSpan => ({ start, end, style: { ...FACE_STYLES[face] }, face });
+  /** The lines that have a span: the keys of the record, as numbers. */
+  const linesWithSpan = (spans: FaceSpans): number[] => Object.keys(spans).map(Number);
 
-  test("F1-5 one span a line, the array dense from line 0 to the last line that has one, undefined for none", () => {
-    expect(faceSpansOf(TextBufferImpl.create("x"), getLine)).toBeUndefined();
-    expect(faceSpansOf(undefined, getLine)).toBeUndefined();
-    const buffer = TextBufferImpl.create("x").withFaces([R(3, 6, 3, 16)]);
-    expect(faceSpansOf(buffer, getLine)).toEqual([[], [], [], [{ start: 6, end: 16, style: { fg: "#61afef" } }]]);
-    const two = TextBufferImpl.create("x").withFaces([R(0, 0, 0, 18, "help-heading"), R(3, 6, 3, 16)]);
-    expect(faceSpansOf(two, getLine)).toEqual([
-      [{ start: 0, end: 18, style: { bold: true } }],
-      [],
-      [],
-      [{ start: 6, end: 16, style: { fg: "#61afef" } }],
-    ]);
+  test("F1-5 a buffer with no range gives undefined; so does one that is no buffer", () => {
+    expect(faceSpansOf(TextBufferImpl.create("x"))).toBeUndefined();
+    expect(faceSpansOf(undefined)).toBeUndefined();
+    const plain = { getContent: () => ({ _tag: "Right", right: "x" }) } as unknown as Parameters<typeof faceSpansOf>[0];
+    expect(faceSpansOf(plain)).toBeUndefined(); // a buffer that cannot hold a range holds none
+  });
+
+  test("F1-5 one span a line: only a line that has a span has a key", () => {
+    const spans = faceSpansOf(bufferWith([R(3, 6, 3, 16)]))!;
+    expect(spans).toEqual({ 3: [S(6, 16, "help-link")] });
+    expect(linesWithSpan(spans)).toEqual([3]);
+    const two = faceSpansOf(bufferWith([R(0, 0, 0, 18, "help-heading"), R(3, 6, 3, 16)]))!;
+    expect(linesWithSpan(two)).toEqual([0, 3]);
+    expect(two[0]).toEqual([S(0, 18, "help-heading")]);
+  });
+
+  test("F1-5 two ranges on one line give two spans, in the order they were set", () => {
+    expect(faceSpansOf(bufferWith([R(3, 6, 3, 9), R(3, 10, 3, 16)]))?.[3]).toEqual([S(6, 9, "help-link"), S(10, 16, "help-link")]);
+    expect(faceSpansOf(bufferWith([R(3, 10, 3, 16), R(3, 6, 3, 9, "help-heading")]))?.[3]).toEqual([S(10, 16, "help-link"), S(6, 9, "help-heading")]);
   });
 
   test("F1-5 a range over several lines gives each line its slice; a range past the end of its line is cut to it", () => {
-    expect(faceSpansOf(TextBufferImpl.create("x").withFaces([R(0, 9, 2, 9)]), getLine)).toEqual([
-      [{ start: 9, end: 18, style: { fg: "#61afef" } }],
-      [], // an empty line: no cell to style
-      [{ start: 0, end: 9, style: { fg: "#61afef" } }],
-    ]);
+    const spans = faceSpansOf(bufferWith([R(0, 9, 2, 9)]))!;
+    expect(linesWithSpan(spans)).toEqual([0, 2]); // line 1 is empty: no cell to style
+    expect(spans[0]).toEqual([S(9, 18, "help-link")]);
+    expect(spans[2]).toEqual([S(0, 9, "help-link")]);
     // a range wider than its line (the buffer grew shorter by a road that moved no range)
-    expect(faceSpansOf(TextBufferImpl.create("x").withFaces([R(2, 6, 2, 40)]), getLine)).toEqual([
-      [],
-      [],
-      [{ start: 6, end: 13, style: { fg: "#61afef" } }], // line 2 has 13 cells
-    ]);
+    expect(faceSpansOf(bufferWith([R(2, 6, 2, 40)]))?.[2]).toEqual([S(6, 13, "help-link")]); // line 2 has 13 cells
   });
 
   test("F1-5 a word that is not a face gives no span; a range with no cell gives none", () => {
-    expect(faceSpansOf(TextBufferImpl.create("x").withFaces([R(0, 0, 0, 5, "no-such-face")]), getLine)).toBeUndefined();
-    expect(faceSpansOf(TextBufferImpl.create("x").withFaces([R(1, 0, 1, 0)]), getLine)).toBeUndefined();
-    expect(faceSpansOf(TextBufferImpl.create("x").withFaces([]), getLine)).toBeUndefined();
+    expect(faceSpansOf(bufferWith([R(0, 0, 0, 5, "no-such-face")]))).toBeUndefined();
+    expect(faceSpansOf(bufferWith([R(1, 0, 1, 0)]))).toBeUndefined();
+    expect(faceSpansOf(bufferWith([]))).toBeUndefined();
   });
 
-  test("F1-5 a plain buffer (not a TextBufferImpl) holds no range", () => {
-    const plain = { getContent: () => ({ _tag: "Right", right: "x" }) } as unknown as Parameters<typeof faceSpansOf>[0];
-    expect(faceSpansOf(plain, getLine)).toBeUndefined();
+  test("F1-5 the spans of a buffer are made once: a second read gives the same object, and an edit gives a buffer with its own", () => {
+    const buffer = bufferWith([R(0, 0, 0, 5)]);
+    const first = faceSpansOf(buffer);
+    expect(faceSpansOf(buffer)).toBe(first);
+    const stateReads = Array.from({ length: 1000 }, () => faceSpansOf(buffer));
+    expect(new Set(stateReads).size).toBe(1);
+    const edited = buffer.insert({ line: 0, column: 0 }, "ab");
+    if (Either.isLeft(edited)) throw new Error(edited.left);
+    expect(faceSpansOf(edited.right)).not.toBe(first); // another buffer: its own spans
+    expect(faceSpansOf(edited.right)?.[0]).toEqual([S(2, 7, "help-link")]); // moved with the text
+  });
+
+  test("F1-5 a range far down a long buffer costs what one near the top costs: nothing on the wire for the lines before it", () => {
+    const lines = 100000;
+    const text = Array.from({ length: lines - 1 }, () => "a line of text").join("\n") + "\nlast line";
+    const buffer = TextBufferImpl.create(text).withFaces([R(lines - 1, 0, lines - 1, 4, "help-heading")]);
+    const far = JSON.stringify(faceSpansOf(buffer));
+    const near = JSON.stringify(faceSpansOf(TextBufferImpl.create("last line").withFaces([R(0, 0, 0, 4, "help-heading")])));
+    expect(Object.keys(faceSpansOf(buffer)!)).toEqual([String(lines - 1)]);
+    expect(far.length).toBe(near.length + 4); // the same span; four more bytes for the key "99999" against "0"
+    // through the serializer, as a client receives it at every poll
+    const state = { faceSpans: faceSpansOf(buffer) } as Parameters<typeof editorStateToJson>[0];
+    const json = JSON.parse(JSON.stringify(editorStateToJson(state)));
+    expect(Object.keys(json.faceSpans)).toEqual([String(lines - 1)]);
+    expect(json.faceSpans[String(lines - 1)]).toEqual([S(0, 4, "help-heading")]);
   });
 });

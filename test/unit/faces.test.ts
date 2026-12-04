@@ -9,12 +9,23 @@
 import { describe, expect, test } from "bun:test";
 import { Editor } from "../../src/editor/editor.ts";
 import { Either } from "../../src/utils/task-either.ts";
-import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
+import type { EditorState, FaceSpans, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { ansiLinesToHtmlDocument } from "../../src/render/ansi-to-html.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
 import { repaintSnapshot, shouldRepaint } from "../../src/client/repaint-decision.ts";
+import { readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { TextBufferImpl } from "../../src/core/buffer.ts";
+import type { Window } from "../../src/core/contracts/editor.ts";
+import { defaultDarkTheme } from "../../src/syntax/types.ts";
+import { faceSpansOf } from "../../src/syntax/faces.ts";
+import { CASES, stateFor, type FrameCase } from "../fixtures/faces-423/state.ts";
+import { testSocketPath } from "../fixtures/server-test-helpers.ts";
+import { TmaxServer } from "../../src/server/server.ts";
 // A namespace import: on a main without the export the one test that needs it fails, not the file.
 import * as tui from "../../src/client/tui-client.ts";
 
@@ -66,7 +77,7 @@ const codesAt = (row: string, cell: number): string[] => {
 };
 const plainText = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 
-const facesOf = (editor: Editor): HighlightSpan[][] | undefined => (editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans;
+const facesOf = (editor: Editor): FaceSpans | undefined => (editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans;
 /** The error of an expression that must fail, as its message. */
 const errorOf = (editor: Editor, expression: string): string => {
   const r = editor.getInterpreter().execute(expression);
@@ -88,6 +99,28 @@ const frame = (editor: Editor, wrap: boolean, filename?: string): EditorState =>
   const s = editor.getState();
   return { ...s, config: { ...s.config, ...CONFIG_NO_NUMBERS }, activeMinorModes: wrap ? ["visual-line"] : [], currentFilename: filename ?? s.currentFilename };
 };
+/** The writes of the terminal client for one frame (the function of the client itself) on a terminal of WIDTH x HEIGHT. */
+function clientWrites(state: EditorState, width: number, height: number): string[] {
+  const render = (tui as unknown as { renderFrame?: (state: EditorState) => void }).renderFrame;
+  if (!render) throw new Error("the terminal client does not export its render as renderFrame");
+  const written: string[] = [];
+  const out = process.stdout as unknown as { write: (chunk: string) => boolean; columns?: number; rows?: number };
+  const original = out.write;
+  const { columns, rows } = out;
+  out.write = (chunk: string) => { written.push(chunk); return true; };
+  out.columns = width;
+  out.rows = height;
+  try {
+    render(state);
+  } finally {
+    out.write = original;
+    out.columns = columns;
+    out.rows = rows;
+  }
+  return written;
+}
+/** The row of the buffer a write of the client holds: what follows its `ESC[row;1H`. */
+const rowOf = (write: string): string => write.slice(write.indexOf("H") + 1);
 
 describe("SPEC-423 F1-1: buffer-set-face marks a range of the current buffer", () => {
   test("F1-1 buffer-set-face marks a range", async () => {
@@ -95,17 +128,17 @@ describe("SPEC-423 F1-1: buffer-set-face marks a range of the current buffer", (
     setFace(editor, '0 0 0 5 "help-heading"');
     const spans = facesOf(editor);
     expect(spans).toBeDefined();
-    expect(spans).toEqual([[{ start: 0, end: 5, style: { bold: true } }]]); // up to the last line that has one
+    expect(spans).toEqual({ 0: [{ start: 0, end: 5, style: { bold: true }, face: "help-heading" }] }); // a key for the one line that has a span
   });
 
   test("F1-1 a range over several lines gives one span a line", async () => {
     const editor = await createStartedEditor("abc\nxyz\nqrs\nlast");
     setFace(editor, '0 1 2 2 "help-link"');
-    expect(facesOf(editor)).toEqual([
-      [{ start: 1, end: 3, style: { fg: "#61afef" } }],
-      [{ start: 0, end: 3, style: { fg: "#61afef" } }],
-      [{ start: 0, end: 2, style: { fg: "#61afef" } }],
-    ]);
+    expect(facesOf(editor)).toEqual({
+      0: [{ start: 1, end: 3, style: { fg: "#61afef" }, face: "help-link" }],
+      1: [{ start: 0, end: 3, style: { fg: "#61afef" }, face: "help-link" }],
+      2: [{ start: 0, end: 2, style: { fg: "#61afef" }, face: "help-link" }],
+    });
   });
 
   test("F1-1 a range that is backwards is refused and named", async () => {
@@ -138,7 +171,7 @@ describe("SPEC-423 F1-1: buffer-set-face marks a range of the current buffer", (
     expect(errorOf(editor, '(buffer-set-face 0 0.5 0 5 "help-heading")')).toContain("0:0.5");
     expect(errorOf(editor, "(buffer-set-face 0 0 0 5 7)")).toContain("string");
     // none of them changed the ranges
-    expect(facesOf(editor)).toEqual([[{ start: 0, end: 1, style: { bold: true } }]]);
+    expect(facesOf(editor)).toEqual({ 0: [{ start: 0, end: 1, style: { bold: true }, face: "help-heading" }] });
   });
 });
 
@@ -252,6 +285,17 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
     expect(await rangesAfter("hello world", '0 3 0 3 "help-link"', '(buffer-insert-at-position 0 3 "XX")')).toEqual([]);
   });
 
+  test("F1-4 an edit that changes no text goes through the same rule: a range left with no cell is removed and the others stay", async () => {
+    // an insertion of no text, where an empty range stands and elsewhere
+    expect(await rangesAfter("hello world", '0 3 0 3 "help-link"', '(buffer-insert-at-position 0 3 "")')).toEqual([]);
+    expect(await rangesAfter("hello world", '0 3 0 3 "help-link"', '(buffer-insert-at-position 0 0 "")')).toEqual([]);
+    expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 4 "")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+    expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 2 "")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+    // a deletion of nothing: the same point asked for both ends
+    expect(await rangesAfter("hello world", '0 3 0 3 "help-link"', '(buffer-delete-range 0 3 0 3)')).toEqual([]);
+    expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-delete-range 0 3 0 3)')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+  });
+
   test("F1-4 a refused edit changes nothing", async () => {
     const editor = await createStartedEditor("abc\nTITLE");
     setFace(editor, '1 0 1 3 "help-heading"');
@@ -261,7 +305,7 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
 });
 
 describe("SPEC-423 F1-5: both renderers draw a face", () => {
-  test("F1-5 the capture draws a face on the cells of its range and nowhere else", async () => {
+  test("F1-5 the capture draws a face on the checked cells of its range and on neither of the two checked cells outside it", async () => {
     const editor = await createStartedEditor("hello world");
     executeTlisp(editor, "(cursor-move 0 9)"); // the block cursor leaves the cells this test reads
     setFace(editor, '0 0 0 5 "help-link"');
@@ -276,27 +320,11 @@ describe("SPEC-423 F1-5: both renderers draw a face", () => {
   test("F1-5 the terminal client draws the same face", async () => {
     const editor = await createStartedEditor("hello world");
     setFace(editor, '0 0 0 5 "help-link"');
-    const render = (tui as unknown as { renderFrame?: (state: EditorState) => void }).renderFrame;
-    expect(typeof render).toBe("function");
-    const written: string[] = [];
-    const out = process.stdout as unknown as { write: (chunk: string) => boolean; columns: number; rows: number };
-    const original = out.write;
-    const { columns, rows } = out;
-    out.write = (chunk: string) => { written.push(chunk); return true; };
-    out.columns = 40;
-    out.rows = 6;
-    try {
-      render!(frame(editor, false));
-    } finally {
-      out.write = original;
-      out.columns = columns;
-      out.rows = rows;
-    }
     // each row of the buffer is one write: `ESC[row;1H` then the row
-    const first = written.find((w) => plainText(w).includes("hello"))!;
+    const first = clientWrites(frame(editor, false), 40, 6).find((w) => plainText(w).includes("hello"))!;
     expect(first).toBeDefined();
-    expect(codesAt(first.slice(first.indexOf("H") + 1), 0)).toContain(LINK);
-    expect(codesAt(first.slice(first.indexOf("H") + 1), 6)).not.toContain(LINK);
+    expect(codesAt(rowOf(first), 0)).toContain(LINK);
+    expect(codesAt(rowOf(first), 6)).not.toContain(LINK);
   });
 
   test("F1-5 the page of a capture draws the four faces", async () => {
@@ -340,10 +368,13 @@ describe("SPEC-423 F1-5: both renderers draw a face", () => {
   test("F1-5 the face spans ride the wire, and a change of face asks for a frame", async () => {
     const editor = await createStartedEditor("one\ntwo\nthree\nfour");
     setFace(editor, '3 1 3 3 "help-link"');
-    // the array is dense from line 0: a hole would become null on the wire
+    // only the line that has a span is on the wire (its key is a string there); the span keeps its face
     const json = editorStateToJson(editor.getState(), 40, 6);
-    const back = jsonToEditorState(JSON.parse(JSON.stringify(json)));
-    expect(back.faceSpans).toEqual([[], [], [], [{ start: 1, end: 3, style: { fg: "#61afef" } }]]);
+    const onTheWire = JSON.parse(JSON.stringify(json));
+    expect(Object.keys(onTheWire.faceSpans)).toEqual(["3"]);
+    expect(onTheWire.faceSpans).toEqual({ 3: [{ start: 1, end: 3, style: { fg: "#61afef" }, face: "help-link" }] });
+    const back = jsonToEditorState(onTheWire);
+    expect(back.faceSpans).toEqual({ 3: [{ start: 1, end: 3, style: { fg: "#61afef" }, face: "help-link" }] });
     // the state keeps its line numbers: the text of the row begins after the gutter of 4 cells
     const captured = captureFrame(back, 40, 6)[3]!;
     expect(plainText(captured).startsWith(" 4 │four")).toBe(true);
@@ -351,10 +382,18 @@ describe("SPEC-423 F1-5: both renderers draw a face", () => {
     expect(codesAt(captured, 7)).not.toContain(LINK);
     executeTlisp(editor, "(buffer-face-clear)");
     setFace(editor, '0 0 0 3 "help-link"');
-    expect(editorStateToJson(editor.getState(), 40, 6).faceSpans).toEqual([[{ start: 0, end: 3, style: { fg: "#61afef" } }]]);
+    expect(editorStateToJson(editor.getState(), 40, 6).faceSpans).toEqual({ 0: [{ start: 0, end: 3, style: { fg: "#61afef" }, face: "help-link" }] });
     const before = repaintSnapshot({ ...editor.getState(), faceSpans: undefined }, 1, 1);
-    const after = repaintSnapshot(editor.getState(), 1, 1);
-    expect(shouldRepaint(before, after)).toBe(true);
+    expect(shouldRepaint(before, repaintSnapshot(editor.getState(), 1, 1))).toBe(true); // a change of face asks for a frame
+    // the name of the face rides with its span: an underlined face is underlined after the wire too,
+    // in the frame the terminal client draws
+    executeTlisp(editor, '(progn (buffer-face-clear) (buffer-set-face 2 0 2 5 "help-path"))');
+    const backPath = jsonToEditorState(JSON.parse(JSON.stringify(editorStateToJson(editor.getState(), 40, 6))));
+    const pathRow = clientWrites(backPath, 40, 6).map(rowOf).find((row) => plainText(row).includes("three"))!;
+    const at = plainText(pathRow).indexOf("three");
+    expect(codesAt(pathRow, at)).toEqual([UNDERLINE, LINK]);
+    expect(codesAt(pathRow, at + 4)).toEqual([UNDERLINE, LINK]);
+    expect(codesAt(pathRow, at + 5)).not.toContain(UNDERLINE);
   });
 });
 
@@ -428,21 +467,160 @@ describe("SPEC-423 F1-8: a face changes no key", () => {
 });
 
 describe("SPEC-423 F1-9: nothing changes for a buffer with no face", () => {
-  const files: [string, string][] = [
-    ["x.tlisp", '(defun square (x)\n  "The square."\n  (* x x))\n(square 5)  ; => 25\n'],
-    ["x.md", "# Title\n\nSome *bold* text and [a link](https://example.com).\n\n- one\n- two\n"],
-    ["x.ts", "const n: number = 1;\nfunction f(a: string): string {\n  return a;\n}\n"],
-  ];
-  for (const [name, content] of files) {
-    test(`F1-9 the frames of ${name} are the frames of main`, async () => {
-      const editor = await createStartedEditor(content);
-      const before = captureFrame(frame(editor, false, name), 40, 6);
-      const beforeWrapped = captureFrame(frame(editor, true, name), 24, 10);
-      expect(before.join("\n")).toContain("\x1b[38;2;"); // the file has the colours of its tokens
-      executeTlisp(editor, "(buffer-face-clear)");       // a buffer with no face
-      expect((editor.getState() as { faceSpans?: unknown }).faceSpans).toBeUndefined();
-      expect(captureFrame(frame(editor, false, name), 40, 6)).toEqual(before);
-      expect(captureFrame(frame(editor, true, name), 24, 10)).toEqual(beforeWrapped);
+  // The frames of main, recorded by test/fixtures/faces-423/record-frames.ts on the source of main
+  // (read by `git archive` into a private folder, never a checkout): the capture and the writes of
+  // the terminal client, for three sample files, wrap off at 80x10 and wrap on at 30x12.
+  const recorded = JSON.parse(readFileSync(new URL("../fixtures/faces-423/main-frames.json", import.meta.url), "utf8")) as {
+    main: string;
+    cases: { case: FrameCase; capture: string[]; client: string[] }[];
+  };
+
+  test("F1-9 the frames recorded on main are those of a T-Lisp file, a Markdown file and a TypeScript file, wrap off and on", () => {
+    expect(recorded.cases.map((c) => `${c.case.name} ${c.case.wrap}`)).toEqual(CASES.map((c) => `${c.name} ${c.wrap}`));
+    for (const c of recorded.cases) {
+      expect(c.capture.length).toBe(c.case.height);
+      expect(c.capture.join("\n")).toContain("\x1b[38;2;"); // the colours of the tokens are in the frames
+      expect(c.client.length).toBeGreaterThan(0);
+    }
+    // the theme gives an underline to the tokens `link` and `wiki-link`: a Markdown file has them
+    expect(defaultDarkTheme.link?.underline).toBe(true);
+    for (const c of recorded.cases.filter((c) => c.case.name === "x.md")) {
+      expect(c.capture.join("\n")).not.toContain("\x1b[4m"); // main drew no underline
+      expect(c.client.join("")).not.toContain("\x1b[4m");
+    }
+  });
+
+  for (const c of recorded.cases) {
+    test(`F1-9 ${c.case.name}, wrap ${c.case.wrap ? "on" : "off"}: the capture and the rows of the terminal client are those recorded on main ${recorded.main}`, () => {
+      const state = stateFor(c.case, (text) => TextBufferImpl.create(text));
+      expect(state.faceSpans).toBeUndefined(); // a buffer with no range
+      expect(captureFrame(state, c.case.width, c.case.height)).toEqual(c.capture);
+      expect(clientWrites(state, c.case.width, c.case.height)).toEqual(c.client);
+    });
+  }
+});
+
+describe("SPEC-423 F1-5: the state of a frame carries the faces of the buffer the frame shows", () => {
+  test("F1-5 a frame on another buffer has the faces of that buffer, not those of the current buffer of the editor", async () => {
+    // A real server (no socket: render-state and capture are called by processRequest). A frame
+    // opens on the buffer "other"; then the EDITOR goes to another buffer, "second", which gets a
+    // face of its own. The frame shows "other" still.
+    const home = mkdtempSync(join(tmpdir(), "tmax-faces-home-"));
+    const oldHome = process.env.HOME;
+    process.env.HOME = home;
+    const server = new TmaxServer(testSocketPath("faces-frame"), true);
+    try {
+      await server.startEditor();
+    } finally {
+      process.env.HOME = oldHome;
+    }
+    const run = (code: string): void => {
+      const r = (server as unknown as { editor: { getInterpreter(): { execute(code: string): unknown } } }).editor.getInterpreter().execute(code);
+      if (r && typeof r === "object" && "_tag" in r && r._tag === "Left") throw new Error(`${code}: ${JSON.stringify(r)}`);
+    };
+    run('(buffer-create "other")');
+    run('(switch-to-buffer "other")');
+    run('(buffer-insert-at-position 0 0 "other text")');
+    run('(buffer-set-face 0 0 0 5 "help-link")');
+    run("(cursor-move 0 9)"); // the cursor of the frame leaves the cells this test reads
+    const frameId = server.createFrame("client-faces", "tui");
+    run('(buffer-create "second")');
+    run('(switch-to-buffer "second")');
+    run('(buffer-insert-at-position 0 0 "second text")');
+    run('(buffer-set-face 0 0 0 6 "help-heading")');
+    const send = async (method: string, params?: unknown): Promise<Record<string, unknown>> => {
+      const response = (await (server as unknown as { processRequest: (r: unknown) => Promise<unknown> }).processRequest({ jsonrpc: "2.0", id: 1, method, params })) as { result?: unknown; error?: { message: string } };
+      if (response.error) throw new Error(response.error.message);
+      return response.result as Record<string, unknown>;
+    };
+    try {
+      const LINK_FACE = [{ start: 0, end: 5, style: { fg: "#61afef" }, face: "help-link" }];
+      const HEADING_FACE = [{ start: 0, end: 6, style: { bold: true }, face: "help-heading" }];
+      const ofFrame = await send("render-state", { frameId });
+      expect(ofFrame.faceSpans).toEqual({ 0: LINK_FACE });               // the buffer of the frame
+      expect((await send("render-state")).faceSpans).toEqual({ 0: HEADING_FACE }); // the current buffer of the editor
+      // the same state draws the capture of the frame: its row shows the faces of "other"
+      const row = ((await send("capture", { frameId, width: 40, height: 4 })).lines as string[])[0]!;
+      const at = plainText(row).indexOf("other text"); // the state of the server shows line numbers: the text begins after the gutter
+      expect(at).toBeGreaterThan(0);
+      expect(codesAt(row, at)).toContain(LINK);
+      expect(codesAt(row, at + 4)).toContain(LINK);
+      expect(codesAt(row, at + 5)).not.toContain(LINK);
+      expect(codesAt(row, at)).not.toContain(BOLD); // not the face of the current buffer of the editor
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("SPEC-423 F1-5: a pane draws the faces of the buffer it shows", () => {
+  const TEXT = "Function: key-bind\n[key-bind] ()\nplain line";
+  const window = (id: string, buffer: TextBufferImpl, splitType: "vertical"): Window => ({ id, buffer, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType });
+  const bufferWithFaces = (): TextBufferImpl => (TextBufferImpl.create(TEXT).withFaces([
+    { start: { line: 0, column: 0 }, end: { line: 0, column: 18 }, face: "help-heading" },
+    { start: { line: 1, column: 0 }, end: { line: 1, column: 10 }, face: "help-link" },
+  ]) as TextBufferImpl);
+  /** Two panes side by side at 60 cells, the left one focused: `faceSpans` is what the frame carries. */
+  const split = (editor: Editor, left: TextBufferImpl, right: TextBufferImpl, faceSpans?: FaceSpans): EditorState =>
+    ({ ...frame(editor, false), currentBuffer: left, windows: [window("w-left", left, "vertical"), window("w-right", right, "vertical")], currentWindowIndex: 0, faceSpans });
+  /** Where each pane shows a text on a row: its first and its last occurrence on the row. */
+  const panesOf = (row: string, shown: string): { left: number; right: number } => {
+    const text = plainText(row);
+    const left = text.indexOf(shown);
+    const right = text.lastIndexOf(shown);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeGreaterThan(left); // two panes, both showing their buffer
+    return { left, right };
+  };
+  /** The codes on the first cell of the title and of the name in brackets, in each pane, by the capture. */
+  const captureCells = (state: EditorState): Record<"left" | "right", { title: string[]; link: string[] }> => {
+    const rows = captureFrame(state, 60, 5);
+    const title = panesOf(rows[0]!, "Function: key-bind");
+    const link = panesOf(rows[1]!, "[key-bind] ()");
+    return {
+      left: { title: codesAt(rows[0]!, title.left), link: codesAt(rows[1]!, link.left) },
+      right: { title: codesAt(rows[0]!, title.right), link: codesAt(rows[1]!, link.right) },
+    };
+  };
+  /** The same cells, by the writes of the terminal client (each row of the screen is one write). */
+  const clientCells = (state: EditorState): Record<"left" | "right", { title: string[]; link: string[] }> => {
+    const writes = clientWrites(state, 60, 5);
+    // the first two writes that hold a row of the buffer: its first and its second row
+    const bufferRows = writes.filter((w) => plainText(w).includes("Function: key-bind") || plainText(w).includes("[key-bind] ()"));
+    expect(bufferRows.length).toBeGreaterThanOrEqual(2);
+    const rows = [rowOf(bufferRows[0]!), rowOf(bufferRows[1]!)];
+    const title = panesOf(rows[0]!, "Function: key-bind");
+    const link = panesOf(rows[1]!, "[key-bind] ()");
+    return {
+      left: { title: codesAt(rows[0]!, title.left), link: codesAt(rows[1]!, link.left) },
+      right: { title: codesAt(rows[0]!, title.right), link: codesAt(rows[1]!, link.right) },
+    };
+  };
+  const NONE = { title: [] as string[], link: [] as string[] };
+  const FACED = { title: [BOLD], link: [LINK] };
+  const bothRenderers: [string, (state: EditorState) => Record<"left" | "right", { title: string[]; link: string[] }>][] = [["the capture", captureCells], ["the terminal client", clientCells]];
+
+  for (const [renderer, cells] of bothRenderers) {
+    test(`F1-5 ${renderer}: two panes on two buffers, one with a face: each pane has the faces of its own buffer`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 2 0)"); // the cursor leaves the cells this test reads
+      // the focused pane (the left one) has no face; the other pane has two
+      const right = bufferWithFaces();
+      expect(cells(split(editor, TextBufferImpl.create(TEXT), right))).toEqual({ left: NONE, right: FACED });
+    });
+
+    test(`F1-5 ${renderer}: the faces of the focused buffer stay in its pane`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 2 0)");
+      const left = bufferWithFaces();
+      expect(cells(split(editor, left, TextBufferImpl.create(TEXT), faceSpansOf(left)))).toEqual({ left: FACED, right: NONE }); // the frame carries the faces of the focused buffer
+    });
+
+    test(`F1-5 ${renderer}: the focused pane too takes nothing from the faces the frame carries when its own buffer has none`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 2 0)");
+      const elsewhere: FaceSpans = { 0: [{ start: 0, end: 18, style: { bold: true }, face: "help-heading" }] }; // the faces of a buffer that is in no pane
+      expect(cells(split(editor, TextBufferImpl.create(TEXT), TextBufferImpl.create(TEXT), elsewhere))).toEqual({ left: NONE, right: NONE });
     });
   }
 });

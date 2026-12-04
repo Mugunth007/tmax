@@ -12,7 +12,7 @@ import { renderTabBarAnsi } from "../frontend/render/tab-bar.ts";
 import { renderMinibuffer } from "../frontend/render/minibuffer.ts";
 import { renderWhichKeyOverlay } from "../frontend/render/which-key-overlay.ts";
 import { sliceToVisualWidth } from "../frontend/render/width.ts";
-import { mergeFlashSpans, mergeUnderSpans } from "./flash-merge.ts";
+import { mergeFlashSpans } from "./flash-merge.ts";
 import { computeHighlightSpans } from "../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../syntax/wiki-link-faces.ts";
 import { Either } from "../utils/task-either.ts";
@@ -57,7 +57,9 @@ export function captureFrame(state: EditorState, width: number, height: number):
     : undefined;
   // #231: merge the transient goggles flash on top of the syntax spans so
   // every capture-frame consumer (Steep embedded, capture RPC) shows it.
-  const spans = mergeUnderSpans(mergeFlashSpans(syntaxSpans, state.flashSpans), state.faceSpans);
+  // SPEC-423: the faces of the ranges are not merged here: each window merges
+  // the faces of ITS buffer (renderBufferLines).
+  const spans = mergeFlashSpans(syntaxSpans, state.flashSpans);
 
   const screen: string[] = [];
 
@@ -65,7 +67,7 @@ export function captureFrame(state: EditorState, width: number, height: number):
     screen.push(renderTabBarAnsi(state.tabs!, state.currentTabIndex ?? 0, width));
   }
 
-  const bufferLines = renderBufferLines(state, width, bufferHeight, spans);
+  const bufferLines = renderBufferLines(state, width, bufferHeight, spans, state.faceSpans);
   for (const line of bufferLines) {
     screen.push(line);
   }

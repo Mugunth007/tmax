@@ -7,20 +7,20 @@
 
 import { describe, expect, test } from "bun:test";
 import { Editor } from "../../src/editor/editor.ts";
-import type { EditorState, HighlightSpan } from "../../src/core/contracts/editor.ts";
+import type { EditorState, FaceSpans, HighlightSpan } from "../../src/core/contracts/editor.ts";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 
 const HEADING = { bold: true };
 const LINK = { fg: "#61afef" };
 const PATH = { fg: "#61afef", underline: true };
 
-const spansOf = (editor: Editor): HighlightSpan[][] => {
-  const spans = (editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans;
+const spansOf = (editor: Editor): FaceSpans => {
+  const spans = (editor.getState() as { faceSpans?: FaceSpans }).faceSpans;
   if (!spans) throw new Error("the state of the editor has no faceSpans");
   return spans;
 };
 /** The style a cell of a line of the page is drawn with: the style of the span that holds it, or undefined. */
-function styleAt(spans: HighlightSpan[][], line: number, column: number): unknown {
+function styleAt(spans: FaceSpans, line: number, column: number): unknown {
   return spans[line]?.find((s) => s.start <= column && column < s.end)?.style;
 }
 const line = (editor: Editor, n: number): string => String(executeTlisp(editor, `(buffer-line ${n})`).value);
@@ -68,7 +68,7 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     expect(styleAt(spans, source! + 1, path.length - 1)).toEqual(PATH);
   });
 
-  test("F1-10 every name in brackets is blue, brackets included, and nothing else is blue", async () => {
+  test("F1-10 every name in brackets has the colour of a link, brackets included, and no other cell of the page has it", async () => {
     const editor = await openHelp("key-bind");
     const spans = spansOf(editor);
     const names = bracketsOf(editor);
@@ -78,9 +78,62 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
       expect(styleAt(spans, n, column - 1)).not.toEqual(LINK);
       if (column + text.length < line(editor, n).length) expect(styleAt(spans, n, column + text.length)).not.toEqual(LINK);
     }
+    // the whole page: every cell whose span has the colour of a link is inside a name in brackets,
+    // and every name is covered cell by cell (the cells of a span that holds the colour of a link)
+    const covered = new Set<string>();
+    for (let n = 0; n < count(editor); n++) {
+      const text = line(editor, n);
+      for (const span of spans[n] ?? []) {
+        expect(text.length).toBeGreaterThanOrEqual(span.end); // a span is inside its line
+        for (let i = span.start; i < span.end; i++) {
+          const style = span.style;
+          const isLink = style.fg === "#61afef" && style.underline !== true;
+          const inName = names.some((x) => x.line === n && x.column <= i && i < x.column + x.text.length);
+          expect({ cell: `${n}:${i}`, isLink, inName }).toEqual({ cell: `${n}:${i}`, isLink: inName, inName });
+          if (isLink) covered.add(`${n}:${i}`);
+        }
+      }
+    }
+    expect(covered.size).toBe(names.reduce((sum, x) => sum + x.text.length, 0)); // every cell of every name
   });
 
-  test("F1-10 the body of the page has no face: the docstring, the module, the source, the keys", async () => {
+  const PAGES: [string, (editor: Editor) => void][] = [
+    ["a command of T-Lisp (help-follow)", () => { /* describe-function "help-follow" */ }],
+    ["a function of TypeScript (key-bind)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")')],
+    ["a variable", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-variable "help-buffer-name")')],
+    ["a special form (defun)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "defun")')],
+  ];
+  for (const [page, show] of PAGES) {
+  test(`F1-10 every span of the page of ${page} is a title, the path of the Source line or a name in brackets`, async () => {
+    const editor = await openHelp("help-follow");
+    show(editor);
+    const spans = spansOf(editor);
+    const titles = new Set([0]);
+    const paths = new Set<number>();
+    for (let n = 1; n < count(editor); n++) {
+      const text = line(editor, n);
+      if (/^— .*—$/.test(text)) titles.add(n);
+      if (/^— Source —$/.test(line(editor, n - 1))) paths.add(n);
+    }
+    expect(paths.size).toBeLessThanOrEqual(1);
+    const kinds: Record<"title" | "path" | "link", number> = { title: 0, path: 0, link: 0 };
+    for (let n = 0; n < count(editor); n++) {
+      const text = line(editor, n);
+      for (const span of spans[n] ?? []) {
+        const piece = text.slice(span.start, span.end);
+        if (titles.has(n) && span.start === 0 && span.end === text.length) { expect(span.style).toEqual(HEADING); kinds.title++; }
+        else if (paths.has(n) && span.start === 0 && span.end === text.length) { expect(span.style).toEqual(PATH); kinds.path++; }
+        else if (/^\[[a-zA-Z][-a-zA-Z0-9]*\]$/.test(piece)) { expect(span.style).toEqual(LINK); kinds.link++; }
+        else throw new Error(`a span of another kind at ${n}:${span.start}-${span.end}: ${JSON.stringify(piece)} ${JSON.stringify(span.style)}`);
+      }
+    }
+    expect(kinds.path).toBe(paths.size);
+    expect(kinds.title).toBe(titles.size); // the title of the page and of every section
+    expect(kinds.link).toBe(bracketsOf(editor).length); // every name in brackets, and no other span
+  });
+  }
+
+  test("F1-10 the checked lines of the body (the docstring, the module, the source, the keys) have no span, and the cell after the name in brackets has no face", async () => {
     const editor = await openHelp("help-follow");
     const spans = spansOf(editor);
     // line 3 is the signature: only the name in brackets is blue; the rest has no face
@@ -107,13 +160,13 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
 
   test("F1-10 a page written again has the faces of the new page only", async () => {
     const editor = await openHelp("key-bind");
-    const before = spansOf(editor).length;
+    const before = Object.keys(spansOf(editor)).length;
     executeTlisp(editor, '(buffer-set-face 10 0 10 3 "help-count")'); // by hand, on the old page (its line of related names)
-    expect((editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans?.[10]).toEqual([{ start: 0, end: 3, style: { dim: true } }]);
+    expect((editor.getState() as { faceSpans?: FaceSpans }).faceSpans?.[10]).toEqual([{ start: 0, end: 3, style: { dim: true }, face: "help-count" }]);
     executeTlisp(editor, '(editor/commands/describe/describe-function "help-follow")');
     const spans = spansOf(editor);
-    expect(spans.length).toBeLessThan(before + 100);
-    expect(spans[10] ?? []).not.toContainEqual({ start: 0, end: 3, style: { dim: true } }); // the range set by hand went with the text of the old page
+    expect(Object.keys(spans).length).toBeLessThanOrEqual(before); // one line more had a span: the new page has no more lines with one
+    expect(spans[10] ?? []).not.toContainEqual({ start: 0, end: 3, style: { dim: true }, face: "help-count" }); // the range set by hand went with the text of the old page
     for (let n = 0; n < count(editor); n++) {
       for (const s of spans[n] ?? []) {
         const text = line(editor, n);
@@ -146,13 +199,13 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: x" "a line that ends with a dash —\n\n— Source —\n/a/b.tlisp:3\nplain\n— K —\nlast\n— \nafter")');
     const spans = spansOf(editor);
     expect(line(editor, 2)).toBe("a line that ends with a dash —");
-    expect(spans[2]).toEqual([]);                           // ends with a dash, begins with no one: no title
+    expect(spans[2] ?? []).toEqual([]);                     // ends with a dash, begins with no one: no title
     expect(line(editor, 4)).toBe("— Source —");
     expect(styleAt(spans, 4, 0)).toEqual(HEADING);
     expect(line(editor, 5)).toBe("/a/b.tlisp:3");
     expect(styleAt(spans, 5, 0)).toEqual(PATH);             // the line after the title Source
     expect(line(editor, 6)).toBe("plain");
-    expect(spans[6]).toEqual([]);
+    expect(spans[6] ?? []).toEqual([]);
     expect(line(editor, 7)).toBe("— K —");
     expect(styleAt(spans, 7, 0)).toEqual(HEADING);          // a title of 4 cells
     expect(line(editor, 9)).toBe("— ");
@@ -163,7 +216,7 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     const editor = await createStartedEditor("plain text");
     const data = executeTlisp(editor, '(describe-function-data "key-bind")');
     expect(data.type).toBe("hashmap");
-    expect((editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans).toBeUndefined();
+    expect((editor.getState() as { faceSpans?: FaceSpans }).faceSpans).toBeUndefined();
     expect((executeTlisp(editor, "(buffer-faces)") as { value: unknown[] }).value).toEqual([]);
     expect((editor.getState() as EditorState).currentBufferName ?? "test").not.toContain("Help");
   });

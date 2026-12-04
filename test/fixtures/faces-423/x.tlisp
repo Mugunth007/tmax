@@ -1,0 +1,15 @@
+(defmodule sample
+  (defun square (x)
+    "The square of X."
+    (* x x))
+
+  (defvar count 0)
+
+  (defun tally (items)
+    (let ((n 0))
+      (dolist (it items)
+        (set! n (+ n 1)))
+      n)))
+
+(square 5)  ; => 25
+(tally (list "a" "b" [1 2 3]))

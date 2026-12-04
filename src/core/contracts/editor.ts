@@ -61,7 +61,19 @@ export interface HighlightSpan {
   start: number;
   end: number;
   style: ANSIStyle;
+  /** SPEC-423: the name of the face of a range of the buffer this span comes from. A span of a
+   * token or of the flash has none. The row draws an underline for a span of a face only: a
+   * token whose style has an underline was never drawn underlined. */
+  face?: string;
 }
+
+/**
+ * SPEC-423: the spans of the faces of a buffer, by the number of their line. Only a line that has
+ * a span has a key (unlike `flashSpans`, an array from line 0): the ranges of a buffer stay as
+ * long as the buffer is shown, and one far down a long buffer must not cost the lines before it
+ * at every poll of a client.
+ */
+export type FaceSpans = Record<number, HighlightSpan[]>;
 
 /**
  * Syntax token from tokenizer.
@@ -273,8 +285,9 @@ export interface EditorState {
   highlightSpans?: HighlightSpan[][];
   /** #231: transient vim-goggles flash spans (TTL-cleared, merged at render). */
   flashSpans?: HighlightSpan[][];
-  /** SPEC-423: the spans of the ranges of the buffer marked with a face, by line (merged at render, under the tokens and the flash). */
-  faceSpans?: HighlightSpan[][];
+  /** SPEC-423: the spans of the ranges of the buffer marked with a face, by the number of their
+   * line (merged at render, under the tokens and the flash). */
+  faceSpans?: FaceSpans;
   /** RFC-029 §8.8 ghost text: the dim inline completion at the cursor
    * (single line; rendered after the cursor column on the cursor row). */
   ghostText?: string;

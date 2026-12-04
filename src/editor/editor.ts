@@ -3568,10 +3568,7 @@ export class Editor {
       ...base,
       cursorFocus: this.model.cursorFocus ?? 'buffer',
       // SPEC-423: the ranges of the buffer marked with a face, as spans for a frame.
-      faceSpans: faceSpansOf(base.currentBuffer, (line) => {
-        const r = base.currentBuffer?.getLine(line);
-        return r && Either.isRight(r) ? r.right : "";
-      }),
+      faceSpans: faceSpansOf(base.currentBuffer),
       currentMajorMode: modeState.majorMode,
       activeMinorModes: [...modeState.activeMinorModes],
       activeMinorModeLighters: modeState.activeMinorModes

@@ -7,7 +7,7 @@
 
 import { RemoteEditor } from "../editor/remote-editor.ts";
 import { renderBufferLines, getVisibleViewportTop, getWrappedViewportTop, getWrappedCursorRow, getWrappedCursorColumn, getCursorScreenOffset, wordWrapActive } from "../frontend/render/buffer-lines.ts";
-import { mergeFlashSpans, mergeUnderSpans } from "../render/flash-merge.ts";
+import { mergeFlashSpans } from "../render/flash-merge.ts";
 export { mergeFlashSpans };
 import { renderStatusLine } from "../frontend/render/status-line.ts";
 import { renderCommandInput } from "../frontend/render/command-input.ts";
@@ -128,9 +128,9 @@ function render(state: EditorState, banner?: string) {
   }
   // #231: merge the transient goggles flash spans (from render-state) on top.
   spans = mergeFlashSpans(spans, state.flashSpans);
-  // SPEC-423: then the faces of the ranges of the buffer, under the tokens and the flash.
-  spans = mergeUnderSpans(spans, state.faceSpans);
-  const lines = renderBufferLines(state, width, bufferHeight, spans);
+  // SPEC-423: the faces of the ranges of the buffer go under the tokens and the flash, merged
+  // per window by renderBufferLines (a pane draws the faces of its own buffer).
+  const lines = renderBufferLines(state, width, bufferHeight, spans, state.faceSpans);
 
   clearScreen();
   if (hasTabBar) {

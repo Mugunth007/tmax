@@ -9,7 +9,7 @@
 
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
 import type { FaceRange, FacedBuffer, TextBuffer } from "./contracts/buffer.ts";
-import { moveFaces } from "./buffer-faces.ts";
+import { moveFaces, type EditZone } from "./buffer-faces.ts";
 import { Either } from "../utils/task-either.ts";
 import { unitEndAfter, unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
 
@@ -180,6 +180,16 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
   }
 
   /**
+   * SPEC-423: the ranges with a face after an edit of the text, moved by the rule of the zone
+   * (`moveFaces`), or the same list when the buffer has none. ONE door: an edit that changes
+   * no text (an insertion of no text, a deletion of nothing) goes through it too, with the
+   * point of the edit as its zone, so two roads never disagree about a range.
+   */
+  private facesMoved(zone: EditZone): readonly FaceRange[] {
+    return this.faces.length === 0 ? this.faces : moveFaces(this.faces, zone);
+  }
+
+  /**
    * Create a new text buffer
    */
   static create(content = ""): TextBufferImpl {
@@ -274,12 +284,16 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
 
     if (text.length === 0) {
       // No content change — keep offsets and lines identical, just hand back
-      // a buffer that shares them with this instance.
+      // a buffer that shares them with this instance. SPEC-423: the ranges
+      // with a face still go through the one door (the zone is the point asked).
       return Either.right(new TextBufferImpl(
         newGapBuffer.right,
         this.lines,
         this.cumulativeLineOffsets,
-        this.faces
+        this.facesMoved({
+          startLine: position.line, startCol: askedColumn, endLine: position.line, endCol: askedColumn,
+          newLineCount: 1, oldLastLineLength: lineText.length, newLastLineLength: lineText.length,
+        })
       ));
     }
 
@@ -316,7 +330,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     );
     // SPEC-423: the ranges with a face follow the text. The zone is the insertion point
     // (no text replaced), replaced by as many lines as the inserted text has.
-    const faces = this.faces.length === 0 ? this.faces : moveFaces(this.faces, {
+    const faces = this.facesMoved({
       startLine: position.line, startCol: clampedColumn, endLine: position.line, endCol: clampedColumn,
       newLineCount: segments.length, oldLastLineLength: originalLine.length, newLastLineLength: rebuilt[rebuilt.length - 1]!.length,
     });
@@ -346,6 +360,11 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
       return endOffsetResult;
     }
 
+    const startLineIdx = whole.right.start.line;
+    const endLineIdx = whole.right.end.line;
+    const startLineText = this.lines[startLineIdx] ?? "";
+    const startColumn = Math.min(whole.right.start.column, startLineText.length);
+
     const length = endOffsetResult.right - startOffsetResult.right;
     const newGapBuffer = this.gapBuffer.delete(startOffsetResult.right, length);
     if (Either.isLeft(newGapBuffer)) {
@@ -357,18 +376,18 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     // existing cache. `length <= 0` (negative length arises from invalid
     // ranges; the gap buffer already no-ops on those).
     if (length <= 0) {
+      // SPEC-423: the ranges with a face still go through the one door (the zone is the point
+      // where the range asked begins).
       return Either.right(new TextBufferImpl(
         newGapBuffer.right,
         this.lines,
         this.cumulativeLineOffsets,
-        this.faces
+        this.facesMoved({
+          startLine: startLineIdx, startCol: startColumn, endLine: startLineIdx, endCol: startColumn,
+          newLineCount: 1, oldLastLineLength: startLineText.length, newLastLineLength: startLineText.length,
+        })
       ));
     }
-
-    const startLineIdx = whole.right.start.line;
-    const endLineIdx = whole.right.end.line;
-    const startLineText = this.lines[startLineIdx] ?? "";
-    const startColumn = Math.min(whole.right.start.column, startLineText.length);
 
     // The last line of the zone, before the edit: the line itself when both ends are on
     // one line (SPEC-423: the ranges with a face are moved by the zone, both ends named).
@@ -397,7 +416,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     );
     // SPEC-423: the ranges with a face follow the text. The zone is the deleted range,
     // replaced by one line.
-    const faces = this.faces.length === 0 ? this.faces : moveFaces(this.faces, {
+    const faces = this.facesMoved({
       startLine: startLineIdx, startCol: startColumn, endLine: endLineIdx, endCol: endColumn,
       newLineCount: 1, oldLastLineLength: endLineText.length, newLastLineLength: rebuilt[0]!.length,
     });
