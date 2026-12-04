@@ -1,0 +1,98 @@
+# SPEC-420: a buffer that comes into a window by a switch is shown from its first line — the scroll of the buffer left is not its scroll
+
+**Status:** Proposed 2026-12-04. A bug, found by the user in the demo editor on 2026-12-04; the reproduction is the one of the issue. Issue: #420.
+
+Every file and line of section 2 is from `main` at `711a41bf`.
+
+## 1. Goal
+
+After a capture is filed from a long buffer, `j` in the next buffer moves the cursor and the view stays: the first line of that buffer stays on the first row of the window. And the same for every other way a buffer comes into a window: the scroll of the buffer that was there before (its first line, its first column) is never the scroll of the buffer shown next.
+
+## 2. What happens today
+
+### 2.1 The reproduction, measured
+
+A daemon and a real client in a pseudo-terminal of 93 by 41, on a private socket, a private temp folder and a private home (the binary of `711a41bf`; the script `GRADE/420/evidence/live-repro.ts`). `a.md` has 60 lines, each a wide row of a table.
+
+| Step | Buffer | Line of the cursor | Top of the view, as the daemon holds it | What the client shows |
+|---|---|---|---|---|
+| `a.md` opened | `a.md` | 1 | 0 | lines 1 to 39 |
+| The cursor is moved to the last line through the socket | `a.md` | 61 | 0 | lines 1 to 39 |
+| `SPC r d` | `*Capture*` | 2 | 0 | two panes |
+| a text, `C-c C-c` | `a.md` | 61 | 50 | lines 51 to 60 |
+| `SPC r t` | `daily/…md` | 1 | 50 | the numbers 1 to 39 and NO text |
+| `j` | `daily/…md` | 2 | 50 | the numbers 2 to 39 and no text |
+| `j` | `daily/…md` | 3 | 50 | the numbers 3 to 39 and no text |
+| `k` | `daily/…md` | 2 | 50 | the numbers 2 to 39 and no text |
+
+The log: `GRADE/420/debug-lenient.log` (the script `GRADE/420/evidence/live-repro.ts`; the line and the top are read through the daemon after each step, the rows are those of the last frame the client drew). The same keys in an editor of 80 by 24, the state after each step: `GRADE/420/probe-1c.log`.
+
+### 2.2 The cause: two facts
+
+**Fact 1 — the top of the view outlives the pane it was made for.** When the capture popup opens, the focus goes to the new pane. On the way out, the window of origin receives as its top the top clamped by the height of its pane in the NEW layout: `getVisibleViewportTop(model, paneHeight)`, where `paneHeight` is the cell of the window after the split (`src/editor/editor.ts:2991-3008`). The height is read from the terminal of the editor (`this.terminal.getSize()`), which for a daemon is the default of 24 rows: the two panes are 11 rows high. The cursor is on line 60 and the pane is 11 rows high: the record of the window receives 59 − 11 + 1 = 50. The view of that window had never shown 50: its first line was line 1. When the popup closes, the record gives 50 back to the model (`src/editor/editor.ts:3042`).
+
+**Fact 2 — the top of the view outlives the buffer.** The buffer of the daily note is opened by `find-file-open` (`src/tlisp/core/commands/find-file.tlisp:29-53`): `buffer-create`, `buffer-switch`, `cursor-move 0 0`. `buffer-switch` puts the cursor on the first line of the new buffer (#127: "the new buffer may have fewer lines than the previous one"), and leaves the top and the left of the view as they were (`src/editor/api/buffer-ops.ts:133-158`). So the daily note is shown with the cursor on line 1 and the top at 50.
+
+Every renderer chooses its first row by one clamp, `getVisibleViewportTop` (`src/core/viewport.ts:21-34`): a cursor above the top puts the cursor's line at the top. The terminal client (`src/client/tui-client.ts:101`), the capture of the daemon (`src/render/capture-frame.ts:42`) and each pane (`src/frontend/render/buffer-lines.ts:1296`) all read it. With the top at 50:
+
+- the cursor is on the first row, and `j` and `k` move the top with it — the page scrolls under the cursor;
+- the rows a client receives are counted from the top the daemon holds (`src/server/serialize.ts:165`, `:245-253`): lines 51 and beyond of a note of a few lines — nothing. So the real client draws the note without its text.
+
+`zz` ends it because it sets the top (`src/tlisp/core/commands/motions.tlisp:125-129`). `:e` of the same file does not end it: the same `buffer-switch`, the same top kept. From a buffer of 2 lines the fault does not come: the clamp of fact 1 gives 0.
+
+Fact 1 alone is not the fault: a top of 50 is a valid view of `a.md` (the cursor is on the screen). The fault is fact 2: that top is applied to another buffer.
+
+### 2.3 The other doors of the same class
+
+Fact 2 is not only in `buffer-switch`. Every way another buffer comes into a window keeps the top and the left of the buffer that was there:
+
+| The door | Where | The cursor today | The top and the left today |
+|---|---|---|---|
+| `buffer-switch` (under `switch-to-buffer`, `:e`, `find-file-open`, the daily note, the help page) | `src/editor/api/buffer-ops.ts:133-158` | first line, first column | kept |
+| `buffer-switch-silent` (under `next-buffer`, `previous-buffer`) | `src/editor/editor.ts:4037-4062` | kept | kept |
+| `buffer-kill` of the buffer that is in the window: the survivor is shown | `src/editor/editor.ts:3905-3939` | kept | kept |
+| A tab: `tab-next`, `tab-prev`, `tab-switch`, `tab-close`, `tab-new` | `src/editor/api/tab-ops.ts`, `src/editor/editor.ts:2214-2227` | kept | kept |
+| `createBuffer` while a window exists (a file opened by `openFile`; `tab-new`) | `src/editor/editor.ts:3050-3088` | kept | the record of the window copies the top of the model |
+
+Measured by the red run of the tests of section 4 on the code of `main` (`GRADE/420/red-on-main.log`: 8 fail, 6 pass), with the view left as `zt` and `zl` leave it (top 36, left 20): after each of the five doors the top is still 36 and the left still 20, and the first row a client receives is empty (line 37 of a buffer of 10 lines). For `buffer-switch` the top every renderer shows is 0, because the cursor is on line 1 — the cursor on the first row, and the rows on the wire start where no line is.
+
+One door already has the rule of this spec: the `open` request of the daemon resets the cursor, the top and the left before and after `createBuffer` (`src/server/rpc/handlers/editing.ts:102-123`).
+
+## 3. The rule
+
+**When another buffer comes into a window, the view of that window starts at the first line and the first column of the buffer shown.** The top and the left of the view belong to the buffer that was shown; they do not follow into the next one.
+
+What each door does with the cursor does not change: `buffer-switch` puts it on the first line and the first column, as today; the other doors keep it, as today.
+
+The rule does not touch:
+
+- a change of the TEXT of the buffer shown (a swap of the buffer object by an edit): the scroll stays;
+- a door asked for the buffer that is already in the window (the four doors of `editor.ts`): the scroll stays. So `buffer-kill` of a buffer that is not in the window (the capture kills `*Capture*` while `a.md` is shown) does not scroll the buffer shown;
+- a scroll asked by a command after the switch: the last word is to the command (`viewport-top-set`, `viewport-left-set`);
+- a pane that takes the focus back: it shows the top and the cursor of its own record (`switchWindow`, `src/editor/editor.ts:2972-3044`), as today.
+
+### 3.1 The change
+
+- `buffer-switch` (`src/editor/api/buffer-ops.ts`): with the cursor on the first line and the first column, the top and the left go to 0. It is not guarded by the name of the buffer: the cursor goes to the origin even when the buffer is the same (`:e` of the same file), and the view goes with it.
+- One private method of `Editor`, called by the four doors of `editor.ts` with the name of the buffer that was in the window before: it puts the top and the left to 0 when the buffer shown is another buffer than that one, and does nothing when it is the same.
+
+No T-Lisp changes. No reader changes: the three renderers, the wire, `viewport-top-get` and the commands that read it (`H`, `M`, `L`, `C-e`, `C-y`) read a top that is now right for the buffer shown.
+
+### 3.2 What this spec does not change
+
+- The view of the buffer of origin after the popup of a capture: fact 1 stays. After `C-c C-c` the long buffer is shown from the top its record received at the split (50 above), with the cursor on the screen. Whether the view should be restored to what it was before the popup is a question for the user; it is not the fault of #420.
+- The cursor kept by the four doors of `editor.ts` when the next buffer is shorter: a cursor beyond the last line of that buffer is an old state of things (#127 named it for `buffer-switch`), not of this spec.
+- A real client shows no text in a pane whose buffer is not the one focused: the rows of one buffer are on the wire (`src/server/serialize.ts:257`). Seen during this work in the pseudo-terminal (`GRADE/420/debug-lenient.log`, step `2-SPC-r-d`); not of #420.
+- #418 (a command through the daemon changes the state of the daemon's editor and not the frame of the client): the state of step 1 of the reproduction is made that way, as the lead made it.
+
+## 4. Completion Criteria
+
+Each numbered, each with a test in `test/unit/view-of-next-buffer-420.test.ts` unless said.
+
+- **V-1 — the reproduction, on the real path.** A real client in a pseudo-terminal of 93 by 41, on a daemon of this process and a private socket. `a.md` of 60 wide lines; the cursor to its last line through the daemon; `SPC r d`, a text, `C-c C-c` ("Captured to …" on the screen); `SPC r t`. Then `j`: the cursor is on line 2 and the first line of the daily note is on the first row of the window. `j` again: line 3, the first line still on the first row. `k`: line 2, the same.
+- **V-2 — the reproduction in an editor, at the state.** The same keys in an editor of 80 by 24. After `SPC r t`: the top the daemon holds (`viewport-top-get`) is 0, and the first row a client receives is the first line of the note. After `j`, `j`, `k`: line 2, 3, 2, the top 0, the same first row. The entry is in the note.
+- **V-3 — the rule at every door.** For each of the five doors of section 2.3, from a view left as `zt` and `zl` leave it (top 36, left 20) on a buffer of 60 lines, with a buffer of 10 lines to be shown next (`tab-new` makes it): after the door the top and the left are 0, the first row a client receives is the first line of the buffer shown, and the top every renderer shows is 0.
+- **V-4 — `:e` of the same file ends the fault.** `buffer-switch` to the buffer already in the window: the cursor on line 1, the top and the left 0.
+- **V-5 — what the rule does not touch.** (a) An insertion in a scrolled buffer keeps its top and its left. (b) Each of the four doors of `editor.ts`, asked for the buffer already in the window, keeps the top and the left. (c) `buffer-kill` of a buffer that is not in the window keeps the top and the left of the buffer shown. (d) A scroll asked after a switch is kept. (e) A pane that takes the focus back shows the top of its own record.
+- **V-6 — the live proof, recorded.** The steps of the reproduction with keys only through the daemon, in pictures through the daemon (`tmax --capture-html --size 93x41`) and the screen of a real client in a pseudo-terminal, before (the binary of `711a41bf`) and after (the build of this branch): `GRADE/420/evidence/`. On the pictures before, the daily note has no text and its first row moves with `j`; after, the first line of the note is on the first row and stays there.
+- **V-7 — the gates.** The typecheck of the four projects; the tests of the branch; the full unit suite and the sweep once, on the final code, clean against the known failures.
