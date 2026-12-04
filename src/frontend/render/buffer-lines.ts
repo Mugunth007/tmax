@@ -417,6 +417,65 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   return { row, col };
 }
 
+/** SPEC-421: the background of the selection of the visual mode. The editor does not know the
+ * background of the terminal, so it is a fixed colour: `#3e4451`. */
+const SELECTION_BG = "#3e4451" as const;
+
+/** SPEC-421: the cells of line NUMBER that the selection covers, as ONE span under the tokens of
+ * the line, in the string indexes of its text (as the spans of the tokens are). The ranges are
+ * those of the operators of the visual mode (`visual-yank`): the character mode from the anchor
+ * to the cursor, the cursor's cell included; the line mode the whole line; the block mode the
+ * two columns on every line between the two. Nothing outside the text of the line (the padding
+ * of a row has none). None when the selection covers no cell of the line. */
+function selectionSpanOf(
+  selection: NonNullable<EditorState["visualSelection"]>,
+  lineNumber: number,
+  lineLength: number,
+): HighlightSpan | undefined {
+  const { start, end, mode } = selection;
+  const earlier = start.line < end.line || (start.line === end.line && start.column <= end.column) ? start : end;
+  const later = earlier === start ? end : start;
+  if (lineNumber < earlier.line || lineNumber > later.line) return undefined;
+  let from = 0;
+  let to = lineLength;
+  if (mode === "block") {
+    from = Math.min(earlier.column, later.column);
+    to = Math.max(earlier.column, later.column) + 1;
+  } else if (mode === "char") {
+    if (lineNumber === earlier.line) from = earlier.column;
+    if (lineNumber === later.line) to = later.column + 1;
+  }
+  to = Math.min(to, lineLength);
+  return from < to ? { start: from, end: to, style: { bg: SELECTION_BG }, under: true } : undefined;
+}
+
+/** The spans of a line, with the span of its selected cells under them. */
+function withSelectionSpan(
+  spans: HighlightSpan[] | undefined,
+  selection: EditorState["visualSelection"],
+  lineNumber: number,
+  lineLength: number,
+): HighlightSpan[] | undefined {
+  if (!selection) return spans;
+  const selected = selectionSpanOf(selection, lineNumber, lineLength);
+  return selected ? [...(spans ?? []), selected] : spans;
+}
+
+/** The SGR a span opens on a cell: its style; BG is the background drawn UNDER it when the style
+ * has none of its own (SPEC-421). An underline is drawn for a span of a face only (the path of a
+ * Source line); the theme gives an underline to the tokens `link` and `wiki-link`, and no token
+ * was ever drawn underlined (SPEC-423). */
+function spanStyle(span: HighlightSpan, bgUnder?: AnsiColor): { fg?: AnsiColor; bg?: AnsiColor; bold?: boolean; dim?: boolean; underline?: boolean } {
+  const opts: { fg?: AnsiColor; bg?: AnsiColor; bold?: boolean; dim?: boolean; underline?: boolean } = {};
+  if (span.style.fg) opts.fg = span.style.fg as AnsiColor;
+  const bg = (span.style.bg as AnsiColor | undefined) ?? bgUnder;
+  if (bg) opts.bg = bg;
+  if (span.style.bold) opts.bold = true;
+  if (span.style.dim) opts.dim = true;
+  if (span.style.underline && span.face !== undefined) opts.underline = true;
+  return opts;
+}
+
 function applyHighlights(rawLine: string, spans: HighlightSpan[]): string {
   if (spans.length === 0) return rawLine;
 
@@ -429,35 +488,40 @@ function applyHighlights(rawLine: string, spans: HighlightSpan[]): string {
   const sorted = [...spans]
     .map(span => ({ ...span, start: unitEndOf(rawLine, span.start), end: unitEndOf(rawLine, span.end) }))
     .sort((a, b) => a.start - b.start);
+  // SPEC-421: the spans under the others never style a cell themselves (they would take it from a
+  // token that starts later): they give the background of every cell of their range.
+  const under = sorted.filter(span => span.under);
   const parts: string[] = [];
   let pos = 0;
 
+  /** TEXT from AT to TO in the style of SPAN (none: as it is). A cell takes the first span under
+   * that holds it, by the order of the sort: its background goes under the style of SPAN. With
+   * no span under, the text is written as it was before SPEC-421. */
+  const emit = (at: number, to: number, span?: HighlightSpan): void => {
+    while (at < to) {
+      const holding = under.find(s => s.start <= at && at < s.end);
+      const until = Math.min(to, holding ? holding.end : (under.find(s => s.start > at)?.start ?? to));
+      const segment = rawLine.slice(at, until);
+      const bg = holding?.style.bg as AnsiColor | undefined;
+      parts.push(span ? style(segment, spanStyle(span, bg)) : bg ? style(segment, { bg }) : segment);
+      at = until;
+    }
+  };
+
   for (const span of sorted) {
+    if (span.under) continue;
     const start = Math.max(span.start, pos);
     const end = Math.min(span.end, rawLine.length);
     if (start >= end) continue;
 
-    if (pos < start) {
-      parts.push(rawLine.slice(pos, start));
-    }
-
-    const segment = rawLine.slice(start, end);
-    const opts: { fg?: AnsiColor; bg?: AnsiColor; bold?: boolean; dim?: boolean; underline?: boolean } = {};
-    if (span.style.fg) opts.fg = span.style.fg as AnsiColor;
-    if (span.style.bg) opts.bg = span.style.bg as AnsiColor;
-    if (span.style.bold) opts.bold = true;
-    if (span.style.dim) opts.dim = true;
-    // SPEC-423: an underline is drawn for a span of a face only (the path of a Source line); the
-    // theme gives an underline to the tokens `link` and `wiki-link`, and no token was ever drawn
-    // underlined.
-    if (span.style.underline && span.face !== undefined) opts.underline = true;
-    parts.push(style(segment, opts));
+    emit(pos, start);
+    emit(start, end, span);
 
     pos = end;
   }
 
   if (pos < rawLine.length) {
-    parts.push(rawLine.slice(pos));
+    emit(pos, rawLine.length);
   }
 
   return parts.join("");
@@ -684,6 +748,8 @@ function renderSingleWindow(
   highlightSpans?: HighlightSpan[][],
   foldRanges?: Map<number, number>,
   wikiDisplay?: boolean,
+  // SPEC-421: the selection of the visual mode; its cells take a background under the tokens.
+  selection?: EditorState["visualSelection"],
 ): string[] {
   const gw = gutterDisplayWidth(totalLines, gutterCfg);
   const cw = Math.max(1, contentWidth - gw);
@@ -740,7 +806,7 @@ function renderSingleWindow(
 
     const gutter = renderGutterLine(lineNumber, cursorLine, totalLines, gutterCfg, isCurrentLine, foldState);
 
-    const lineSpans = highlightSpans?.[lineNumber];
+    const lineSpans = withSelectionSpan(highlightSpans?.[lineNumber], selection, lineNumber, rawLine.length);
 
     // SPEC-119: display-only [[wiki-link]] transform. Skipped when
     // horizontally scrolled (the viewportLeft slicing operates on raw
@@ -1041,6 +1107,8 @@ function renderSingleWindowWrapped(
   highlightSpans?: HighlightSpan[][],
   foldRanges?: Map<number, number>,
   wikiDisplay?: boolean,
+  // SPEC-421: the selection of the visual mode; its cells take a background under the tokens.
+  selection?: EditorState["visualSelection"],
 ): string[] {
   const gw = gutterDisplayWidth(totalLines, gutterCfg);
   const cw = Math.max(1, contentWidth - gw);
@@ -1114,10 +1182,13 @@ function renderSingleWindowWrapped(
     // (renderSingleWindow, below its wiki transform): the spans the rows are
     // coloured from are the line's, or the ones the transform mapped onto the
     // display text when it changed the line.
+    // SPEC-421: the selected cells of the line go under its tokens; each wrapped row cuts its own
+    // part of the span, as it does of a token (SPEC-416).
+    const lineSpans = withSelectionSpan(highlightSpans?.[logicalLine], selection, logicalLine, rawLine.length);
     let displayLine = rawLine;
-    let displaySpans: HighlightSpan[] | undefined = highlightSpans?.[logicalLine];
+    let displaySpans: HighlightSpan[] | undefined = lineSpans;
     let displayCursorCol = cursorColumn;
-    const display = wikiDisplay ? transformWikiLine(rawLine, highlightSpans?.[logicalLine]) : undefined;
+    const display = wikiDisplay ? transformWikiLine(rawLine, lineSpans) : undefined;
     if (display?.changed) {
       displayLine = display.text;
       displaySpans = displaySpans ? display.spans : undefined;
@@ -1245,6 +1316,7 @@ export function renderBufferLines(
         spans,
         state.foldRanges,
         wikiDisp,
+        state.visualSelection,
       );
       spliceGhost(rows, state, width, getWrappedCursorRow(state, height, width));
       return rows;
@@ -1264,6 +1336,7 @@ export function renderBufferLines(
       spans,
       state.foldRanges,
       wikiDisp,
+      state.visualSelection,
     );
     spliceGhost(rows, state, width, state.cursorPosition.line - getVisibleViewportTop(state, height));
     return rows;
@@ -1306,16 +1379,18 @@ export function renderBufferLines(
     // no file name of its buffer, so a pane cannot make the tokens of its own buffer today.)
     const ownSpans = buf === state.currentBuffer ? highlightSpans : undefined;
     const paneSpans = mergeUnderSpans(ownSpans, faceSpansOf(win.buffer));
+    // SPEC-421: the selection is the focused pane's, on the buffer the editor shows; every other pane is drawn without it.
+    const paneSelection = isFocused && buf === state.currentBuffer ? state.visualSelection : undefined;
     const cellLines = winWrap
       ? renderSingleWindowWrapped(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
           cell.width, cell.height, gutterCfg, isFocused, paneSpans,
-          undefined, isFocused && wikiDisp,
+          undefined, isFocused && wikiDisp, paneSelection,
         )
       : renderSingleWindow(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
           winViewportLeft, cell.width, cell.height, gutterCfg, isFocused, paneSpans,
-          undefined, isFocused && wikiDisp,
+          undefined, isFocused && wikiDisp, paneSelection,
         );
 
     for (let row = 0; row < cell.height && row < cellLines.length; row++) {

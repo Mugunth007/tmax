@@ -65,6 +65,11 @@ export interface HighlightSpan {
    * token or of the flash has none. The row draws an underline for a span of a face only: a
    * token whose style has an underline was never drawn underlined. */
   face?: string;
+  /** SPEC-421: a span UNDER the others. Its background is drawn on every cell of its range: alone
+   * on a cell that no other span styles, and under a token, which keeps its colour and takes the
+   * background. A token or a face that has a background of its own keeps it. Never on the wire:
+   * the renderer makes these spans. */
+  under?: boolean;
 }
 
 /**
@@ -288,6 +293,10 @@ export interface EditorState {
   /** SPEC-423: the spans of the ranges of the buffer marked with a face, by the number of their
    * line (merged at render, under the tokens and the flash). */
   faceSpans?: FaceSpans;
+  /** SPEC-421: the selection of the visual mode, as the editor holds it (`session.visual`): its
+   * cells have a background of their own, under the tokens. Present only while the mode is
+   * `visual`; `start` and `end` are the anchor and the cursor (zero-based), in either order. */
+  visualSelection?: { mode: "char" | "line" | "block"; start: Position; end: Position };
   /** RFC-029 §8.8 ghost text: the dim inline completion at the cursor
    * (single line; rendered after the cursor column on the cursor row). */
   ghostText?: string;

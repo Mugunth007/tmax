@@ -214,6 +214,8 @@ export interface SerializedEditorState {
   /** SPEC-423: the spans of the ranges of the buffer marked with a face, by the number of their
    * line (the keys are strings on the wire, as every key of a JSON object is). */
   faceSpans?: EditorState["faceSpans"];
+  /** SPEC-421: the selection of the visual mode (absent outside that mode). */
+  visualSelection?: EditorState["visualSelection"];
   config: EditorConfig;
   commandLine: string;
   mxCommand: string;

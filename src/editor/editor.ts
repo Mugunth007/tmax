@@ -166,6 +166,16 @@ const SINGLE_OWNER = "editor";
 /**
  * Core editor implementation
  */
+/**
+ * SPEC-421: the selection of the visual mode as a frame carries it — a copy, or nothing when the
+ * editor holds none. The state never hands out the selection the editor keeps: a reader could move it.
+ */
+function selectionForFrame(
+  selection: { mode: "char" | "line" | "block"; start: { line: number; column: number }; end: { line: number; column: number } } | null,
+): EditorState["visualSelection"] {
+  return selection ? { mode: selection.mode, start: { ...selection.start }, end: { ...selection.end } } : undefined;
+}
+
 export class Editor {
   private model: EditorModel;
   // #201 (BUG-84): the EditorAPIContext this editor created — getEditorState
@@ -3585,6 +3595,9 @@ export class Editor {
       cursorFocus: this.model.cursorFocus ?? 'buffer',
       // SPEC-423: the ranges of the buffer marked with a face, as spans for a frame.
       faceSpans: faceSpansOf(base.currentBuffer),
+      // SPEC-421: the selection of the visual mode, for a frame: only while the mode is visual,
+      // and as a copy (the state must not hand out the live selection).
+      visualSelection: base.mode === "visual" ? selectionForFrame(this.getSelection()) : undefined,
       currentMajorMode: modeState.majorMode,
       activeMinorModes: [...modeState.activeMinorModes],
       activeMinorModeLighters: modeState.activeMinorModes

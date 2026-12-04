@@ -1018,6 +1018,11 @@ export class TmaxServer {
 		      // SPEC-423: the spans of the faces of the buffer THIS frame shows (not those of the
 		      // current buffer of the editor: an inactive frame shows another buffer).
 		      faceSpans: faceSpansOf(frameBuffer),
+		      // SPEC-421: the selection of the editor, for THIS frame while ITS mode is visual and while
+		      // it shows the buffer the editor's selection is in (the current buffer of the editor): an
+		      // inactive frame that stayed in the visual mode shows none once the editor left it or
+		      // went to another buffer.
+		      visualSelection: frame.mode === "visual" && frameBuffer === shared.currentBuffer ? shared.visualSelection : undefined,
 	    };
 	  }
 

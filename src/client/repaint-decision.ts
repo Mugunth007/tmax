@@ -25,6 +25,9 @@ export interface RepaintSnapshot {
   faceJson: string;
   /** §8.8: ghost onset/clear/supersede. */
   ghostText: string | undefined;
+  /** SPEC-421: the selection of the visual mode, compared by value — `C-v` inside the character
+   * mode changes the selection and neither the cursor nor the mode. */
+  selectionJson: string | undefined;
   /** #319: the transient segment STRING — frozen onset, clear, and any
    * served change repaint (a frozen frame the client never displays
    * must not slip through on an unchanged counter pair). */
@@ -47,6 +50,7 @@ export function repaintSnapshot(
     flashJson: JSON.stringify(state.flashSpans),
     faceJson: JSON.stringify(state.faceSpans),
     ghostText: state.ghostText,
+    selectionJson: JSON.stringify(state.visualSelection),
     transientSegment: state.transientSegment,
   };
 }
@@ -66,6 +70,7 @@ export function shouldRepaint(prev: RepaintSnapshot, next: RepaintSnapshot): boo
     prev.flashJson !== next.flashJson ||
     prev.faceJson !== next.faceJson ||
     prev.ghostText !== next.ghostText ||
+    prev.selectionJson !== next.selectionJson ||
     // #319: segment onset (undefined → frozen string), clear (→
     // undefined), and any served change.
     prev.transientSegment !== next.transientSegment
