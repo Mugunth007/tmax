@@ -157,6 +157,20 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(languagesOf(editor)).toEqual([]);
   });
 
+  test("F2-4 a source of one line is a declared range of one line; a source that ends the page runs to its last line that is not blank", async () => {
+    // pages written by hand through describe-to-help, as the test of the titles of piece 1 does
+    const editor = await createStartedEditor("");
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: x" "sig\\n\\n— Source —\\n/a/b.tlisp:3\\n\\n(defun one () \\"doc\\")\\n\\n— Key bindings —\\nx")');
+    expect(line(editor, 7)).toBe('(defun one () "doc")');
+    expect(languagesOf(editor)).toEqual([[7, 7, "tlisp"]]);
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: y" "sig\\n\\n— Source —\\n/a/b.tlisp:3\\n\\n(a)\\n(b)\\n\\n")');
+    expect(line(editor, 6)).toBe(""); // the blank between the path and the source
+    expect(line(editor, 7)).toBe("(a)");
+    expect(line(editor, 8)).toBe("(b)");
+    expect(line(editor, count(editor) - 1)).toBe(""); // the page ends with a blank line
+    expect(languagesOf(editor)).toEqual([[7, 8, "tlisp"]]);
+  });
+
   test("F2-4 a page for a program sets no language, as it sets no face", async () => {
     const editor = await createStartedEditor("plain text");
     executeTlisp(editor, '(describe-function-data "help-follow")');

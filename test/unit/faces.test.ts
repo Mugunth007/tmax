@@ -526,6 +526,7 @@ describe("SPEC-423 F1-5: the state of a frame carries the faces of the buffer th
     run('(switch-to-buffer "other")');
     run('(buffer-insert-at-position 0 0 "other text")');
     run('(buffer-set-face 0 0 0 5 "help-link")');
+    run('(buffer-set-languages (list (list 0 0 "tlisp")))'); // SPEC-423, piece 2: the frame says too what its buffer declares
     run("(cursor-move 0 9)"); // the cursor of the frame leaves the cells this test reads
     const frameId = server.createFrame("client-faces", "tui");
     run('(buffer-create "second")');
@@ -543,6 +544,9 @@ describe("SPEC-423 F1-5: the state of a frame carries the faces of the buffer th
       const ofFrame = await send("render-state", { frameId });
       expect(ofFrame.faceSpans).toEqual({ 0: LINK_FACE });               // the buffer of the frame
       expect((await send("render-state")).faceSpans).toEqual({ 0: HEADING_FACE }); // the current buffer of the editor
+      // SPEC-423, piece 2: the declared ranges of the buffer of the frame, and none for a buffer that declares none
+      expect(ofFrame.bufferLanguages).toEqual([{ start: { line: 0, column: 0 }, end: { line: 1, column: 0 }, language: "tlisp" }]);
+      expect((await send("render-state")).bufferLanguages).toEqual([]);
       // the same state draws the capture of the frame: its row shows the faces of "other"
       const row = ((await send("capture", { frameId, width: 40, height: 4 })).lines as string[])[0]!;
       const at = plainText(row).indexOf("other text"); // the state of the server shows line numbers: the text begins after the gutter

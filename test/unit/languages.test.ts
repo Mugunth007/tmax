@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Editor } from "../../src/editor/editor.ts";
 import { Either } from "../../src/utils/task-either.ts";
-import type { EditorState } from "../../src/core/contracts/editor.ts";
+import type { EditorState, Window } from "../../src/core/contracts/editor.ts";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 import { captureFrame } from "../../src/render/capture-frame.ts";
@@ -155,6 +155,18 @@ describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
     executeTlisp(editor, "(buffer-delete-range 0 0 5 5)");
     expect(languagesOf(editor)).toEqual([]);
   });
+
+  test("F2-1 the ranges with a face and the declared ranges do not touch each other", async () => {
+    const editor = await createStartedEditor(TEXT);
+    declare(editor, 1, 2);
+    executeTlisp(editor, '(buffer-set-face 0 0 0 2 "help-link")');
+    expect(languagesOf(editor)).toEqual([[1, 2, "tlisp"]]); // a face set after leaves the declared ranges
+    executeTlisp(editor, "(buffer-face-clear)");
+    expect(languagesOf(editor)).toEqual([[1, 2, "tlisp"]]);
+    executeTlisp(editor, '(buffer-set-face 0 0 0 2 "help-link")');
+    executeTlisp(editor, "(buffer-set-languages (list))");
+    expect((executeTlisp(editor, "(buffer-faces)") as unknown as { value: unknown[] }).value.length).toBe(1); // a list given again leaves the faces
+  });
 });
 
 describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that language", () => {
@@ -211,6 +223,35 @@ describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that la
       expect(codesAt(after[2]!, 3)).toEqual([STRING]);
     });
 
+    test(`F2-2 ${renderer}: a line before the range changes nothing: an open string there does not reach the declared lines`, async () => {
+      // line 0 opens a string and never closes it: in a file, line 1 would be inside that string
+      const text = '"opened on the line before\n  (defun c (y) "two")\nplain';
+      const editor = await createStartedEditor(text);
+      executeTlisp(editor, "(cursor-move 2 4)");
+      declare(editor, 1, 1);
+      const after = rows(frame(editor, false), 40, 6);
+      const file = await createStartedEditor('  (defun c (y) "two")\nplain');
+      executeTlisp(file, "(cursor-move 1 4)");
+      const fileRows = rows(frame(file, false, "x.tlisp"), 40, 6);
+      // the premise: in a file whose line 0 opens a string, line 1 is a string from its start
+      const opened = await createStartedEditor(text);
+      executeTlisp(opened, "(cursor-move 2 4)");
+      expect(codesAt(rows(frame(opened, false, "x.tlisp"), 40, 6)[1]!, 1)).toContain(STRING);
+      expect(codesAt(after[1]!, 3)).toContain(KEYWORD); // `defun`: read as the first line of an excerpt, not inside the string
+      for (let c = 0; c < line(editor, 1).length; c++) expect({ c, codes: codesAt(after[1]!, c) }).toEqual({ c, codes: codesAt(fileRows[0]!, c) });
+      expect(after[0]).toBe(rows(frame(editor, false), 40, 6)[0]);
+    });
+
+    test(`F2-2 ${renderer}: a token of a declared line is drawn over a face on the same cells, as a token of a file is`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 3 5)");
+      declare(editor, 1, 1);
+      executeTlisp(editor, '(buffer-set-face 1 0 1 7 "help-link")');
+      const row = rows(frame(editor, false), 40, 6)[1]!;
+      expect(codesAt(row, 1)).toEqual(["\x1b[38;2;97;175;239m"]); // a blank: the face of the range
+      expect(codesAt(row, 5)).toEqual([NUMBER]);                   // `1`: the token, and not the face over it
+    });
+
     test(`F2-2 ${renderer}: under a wrapped line the tokens are on every row of the line`, async () => {
       const long = '(defun long-name (argument) "a string long enough to wrap over rows and rows of a narrow window" 42)';
       const editor = await createStartedEditor(`${long}\nplain`);
@@ -229,6 +270,29 @@ describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that la
         const text = plainText(pageRows[r]!).trimEnd();
         for (let c = 0; c < text.length; c++) expect({ r, c, codes: codesAt(pageRows[r]!, c) }).toEqual({ r, c, codes: codesAt(fileRows[r]!, c) });
       }
+    });
+  }
+});
+
+describe("SPEC-423 F2-2: a pane draws the declared lines of the buffer it shows", () => {
+  const window = (id: string, buffer: TextBufferImpl): Window => ({ id, buffer, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" });
+  /** Two panes side by side at 60 cells: the left one is focused and on `left`; the right one shows `right`. */
+  const split = (editor: Editor, left: TextBufferImpl, right: TextBufferImpl): EditorState =>
+    ({ ...frame(editor, false), currentBuffer: left, windows: [window("w-left", left), window("w-right", right)], currentWindowIndex: 0, faceSpans: undefined, bufferLanguages: undefined });
+  for (const [renderer, rows] of RENDERERS) {
+    test(`F2-2 ${renderer}: a pane that is not focused shows the declared lines of its own buffer; the focused pane shows none when its buffer declares none`, async () => {
+      const editor = await createStartedEditor('(defun left (x) "L")');
+      executeTlisp(editor, "(cursor-move 0 19)");
+      const right = TextBufferImpl.create(TEXT).withLanguages([{ start: { line: 2, column: 0 }, end: { line: 3, column: 0 }, language: "tlisp" }]) as TextBufferImpl;
+      const screen = rows(split(editor, editor.getState().currentBuffer as TextBufferImpl, right), 60, 5);
+      const row = screen[2]!; // the third row of the screen: line 2 in each pane
+      const leftAt = plainText(row).indexOf("(defun left");
+      const rightAt = plainText(row).lastIndexOf("(defun c (y)");
+      expect(rightAt).toBeGreaterThan(leftAt);
+      expect(codesAt(row, rightAt + 1)).toEqual([BOLD, KEYWORD]);   // the right pane: line 2 of its buffer is declared
+      expect(codesAt(row, rightAt + 14)).toEqual([STRING]);
+      expect(codesAt(row, leftAt + 1)).toEqual([]);                  // the left pane (focused): its buffer declares nothing
+      expect(codesAt(screen[1]!, plainText(screen[1]!).indexOf("(b 1)") + 3)).toEqual([]); // the right pane: line 1 is not declared
     });
   }
 });
@@ -255,6 +319,15 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       const ofAComment = codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15); // the cell of `not`
       expect(ofAComment.length).toBeGreaterThan(0);                 // the premise: a comment has a colour in a file of Python
       expect(codesAt(after[0]!, 15)).toEqual(ofAComment);           // and the same colour on the declared line
+      // a cell where both have a token: `def` of `// def` is a keyword to Python and a comment to
+      // TypeScript; the token of the file is drawn
+      const both = await createStartedEditor("lambda x: 1 // def\nplain");
+      executeTlisp(both, "(cursor-move 1 0)");
+      declare(both, 0, 0, "python");
+      const row = rows(frame(both, false, "x.ts"), 40, 4)[0]!;
+      expect(codesAt(row, 0)).toContain(KEYWORD);                    // `lambda`: a keyword of Python only
+      expect(codesAt(row, 12)).toEqual(codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15)); // `def`: the comment of the file
+      expect(codesAt(row, 12)).not.toContain(KEYWORD);
       expect(after[1]).toBe(before[1]);                              // outside the range
     });
   }
