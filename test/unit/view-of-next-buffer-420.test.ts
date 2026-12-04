@@ -86,6 +86,18 @@ const keptOfFocusedWindow = (ed: Editor): { bufferName?: string; top: number; le
   const window = ed.exportWorkspace().windows[ed.getModel().currentWindowIndex ?? 0];
   return { bufferName: window?.bufferName, top: window?.viewportTop ?? -1, left: window?.viewportLeft ?? -1 };
 };
+/** The cursor of the model, zero-based (line, column). The rule moves the view and never the
+ *  cursor: `buffer-switch` puts the cursor on the first line and the first column, as it did;
+ *  the four other doors keep it where it was. */
+type Place = { line: number; column: number };
+const cursor = (ed: Editor): Place => {
+  const { line, column } = ed.getModel().cursorPosition;
+  return { line, column };
+};
+/** The cursor where `scrollAsTheKeysLeaveIt` leaves it (line 5, column 26: zero-based 4, 25). */
+const SCROLLED_CURSOR: Place = { line: 4, column: 25 };
+/** The cursor on the first line and the first column. */
+const ORIGIN: Place = { line: 0, column: 0 };
 
 /** A started editor on the buffer LONG of 60 lines, with the buffer SHORT of 10 lines beside it. */
 const editorOnLong = async (): Promise<EditorFixture> => {
@@ -126,21 +138,21 @@ describe("#420 V-2: the reproduction in an editor — SPC r d, C-c C-c, SPC r t,
       for (const key of [" ", "r", "t"]) await ed.handleKey(key);
       const note = tl(ed, "(buffer-current)");
       expect(note).toMatch(/^daily\/\d{4}-\d\d-\d\d\.md$/);
-      expect(tl(ed, "(+ (cursor-line) 1)")).toBe("1");
       const first = firstLine(ed);
       expect(first).toMatch(/^# \d{4}-\d\d-\d\d$/);
       expect(tl(ed, "(buffer-text)")).toContain("- [");
+      expect(cursor(ed)).toEqual(ORIGIN);
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
 
-      // Steps 4 and 5: j moves the cursor; the view stays.
+      // Steps 4 and 5: j moves the cursor (line 2, column 1 — zero-based 1, 0); the view stays.
       await ed.handleKey("j");
-      expect(tl(ed, "(+ (cursor-line) 1)")).toBe("2");
+      expect(cursor(ed)).toEqual({ line: 1, column: 0 });
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
       await ed.handleKey("j");
-      expect(tl(ed, "(+ (cursor-line) 1)")).toBe("3");
+      expect(cursor(ed)).toEqual({ line: 2, column: 0 });
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
       await ed.handleKey("k");
-      expect(tl(ed, "(+ (cursor-line) 1)")).toBe("2");
+      expect(cursor(ed)).toEqual({ line: 1, column: 0 });
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
     } finally {
       fixture.dispose();
@@ -160,6 +172,10 @@ type Door = {
   readonly open: (ed: Editor) => void;
   /** The name of the buffer shown next. */
   readonly shown: string;
+  /** Where the door leaves the cursor: the rule moves the view and never the cursor. */
+  readonly cursorAfter: Place;
+  /** The same, for the title of the row. */
+  readonly cursorSaid: string;
 };
 
 const DOORS: readonly Door[] = [
@@ -167,11 +183,15 @@ const DOORS: readonly Door[] = [
     door: "buffer-switch, the primitive under switch-to-buffer, :e and find-file-open",
     open: (ed) => { executeTlisp(ed, '(switch-to-buffer "short")'); },
     shown: "short",
+    cursorAfter: ORIGIN,
+    cursorSaid: "puts the cursor on line 1",
   },
   {
     door: "buffer-switch-silent, the primitive under next-buffer and previous-buffer",
     open: (ed) => { executeTlisp(ed, '(buffer-switch-silent "short")'); },
     shown: "short",
+    cursorAfter: SCROLLED_CURSOR,
+    cursorSaid: "keeps the cursor where it was",
   },
   {
     // The survivor of a kill is the most recent other buffer that is not special: short was
@@ -180,6 +200,8 @@ const DOORS: readonly Door[] = [
     prepare: (ed) => { executeTlisp(ed, '(progn (switch-to-buffer "short") (switch-to-buffer "long"))'); },
     open: (ed) => { executeTlisp(ed, '(buffer-kill "long")'); },
     shown: "short",
+    cursorAfter: SCROLLED_CURSOR,
+    cursorSaid: "keeps the cursor where it was",
   },
   {
     // A tab holds a buffer of its own: tab-new makes it (an empty buffer under the name), the
@@ -190,25 +212,30 @@ const DOORS: readonly Door[] = [
     },
     open: (ed) => { executeTlisp(ed, "(tab-next)"); },
     shown: "tabshort",
+    cursorAfter: SCROLLED_CURSOR,
+    cursorSaid: "keeps the cursor where it was",
   },
   {
     door: "createBuffer while a window exists: the method under openFile and tab-new",
     open: (ed) => { ed.createBuffer("made", lines("made", 10)); },
     shown: "made",
+    cursorAfter: SCROLLED_CURSOR,
+    cursorSaid: "keeps the cursor where it was",
   },
 ];
 
 describe("#420 V-3: the rule at every door — another buffer in the window is shown from its first line and its first column", () => {
-  for (const { door, prepare, open, shown } of DOORS) {
-    test(`${door}: the top and the left are 0 and the first row is the first line of the buffer shown`, async () => {
+  for (const { door, prepare, open, shown, cursorAfter, cursorSaid } of DOORS) {
+    test(`${door}: the view of the buffer shown starts at its first line and its first column, the door ${cursorSaid}, and a pane split off afterwards takes that view`, async () => {
       const fixture = await editorOnLong();
       const { editor: ed } = fixture;
       try {
         prepare?.(ed);
         scrollAsTheKeysLeaveIt(ed);
         expect(tl(ed, "(buffer-current)")).toBe("long");
-        // The setup made the scrolled view: held, shown and on the wire.
+        // The setup made the scrolled view: held, shown and on the wire; the cursor is in it.
         expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
+        expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
         // The record of the focused pane holds the scroll too (a record is written when the
         // focus leaves its pane: a split, the focus down and back up), so that a workspace
         // that kept the record instead of the model could not pass for one that keeps the model.
@@ -221,9 +248,16 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
         expect(tl(ed, "(buffer-current)")).toBe(shown);
         expect(firstLine(ed)).toBe(line(shown, 1));
         expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line(shown, 1) });
+        expect(cursor(ed)).toEqual(cursorAfter);
         // What a workspace keeps of the focused window: the buffer shown and its new view.
-        const kept = keptOfFocusedWindow(ed);
-        expect(kept).toEqual({ bufferName: shown, top: 0, left: 0 });
+        expect(keptOfFocusedWindow(ed)).toEqual({ bufferName: shown, top: 0, left: 0 });
+        // A pane split off after the door takes the view of the buffer shown now, not the one
+        // the record of the pane held: the focus goes to the new pane.
+        executeTlisp(ed, "(split-window-below)");
+        executeTlisp(ed, '(window-move-focus "down")');
+        expect(tl(ed, "(window-current)")).toBe("1");
+        expect(tl(ed, "(buffer-current)")).toBe(shown);
+        expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line(shown, 1) });
       } finally {
         fixture.dispose();
       }
@@ -239,12 +273,13 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
       executeTlisp(ed, '(window-move-focus "down")');
       expect(tl(ed, "(window-current)")).toBe("1");
       // The record of the pane below holds a scroll of its own (written when the focus
-      // leaves it): long, from its seventh line.
+      // leaves it): long, from its seventh line and its twenty-first column — the pane
+      // was split off a view scrolled to the right.
       executeTlisp(ed, '(progn (cursor-move 8 10) (viewport-top-set 6))');
       executeTlisp(ed, "(window-next)");
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("1");
-      expect(held(ed)).toEqual({ top: 6, left: 0 });
+      expect(held(ed)).toEqual({ top: 6, left: 20 });
       // Another buffer comes into the pane: buffer-switch.
       executeTlisp(ed, '(switch-to-buffer "short")');
       expect(keptOfFocusedWindow(ed)).toEqual({ bufferName: "short", top: 0, left: 0 });
@@ -254,6 +289,8 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("1");
       expect(tl(ed, "(buffer-current)")).toBe("short");
+      // The cursor is not read here: a record keeps the cursor it had, and the cursor is not
+      // of this spec (section 3 of the spec).
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line("short", 1) });
     } finally {
       fixture.dispose();
@@ -266,9 +303,9 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
     try {
       scrollAsTheKeysLeaveIt(ed);
       expect(held(ed)).toEqual(SCROLLED);
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       executeTlisp(ed, '(switch-to-buffer "long")');
-      expect(tl(ed, "(+ (cursor-line) 1)")).toBe("1");
-      expect(tl(ed, "(+ (cursor-column) 1)")).toBe("1");
+      expect(cursor(ed)).toEqual(ORIGIN);
       expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line("long", 1) });
     } finally {
       fixture.dispose();
@@ -287,6 +324,7 @@ describe("#420 V-5: what the rule does not touch", () => {
       executeTlisp(ed, '(buffer-insert "x")');
       const after = `${before.slice(0, 25)}x${before.slice(25)}`;
       expect(tl(ed, `(buffer-get-line ${SCROLLED_LINE - 1})`)).toBe(after);
+      expect(cursor(ed)).toEqual({ line: 4, column: 26 }); // one letter further
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: after });
     } finally {
       fixture.dispose();
@@ -301,6 +339,7 @@ describe("#420 V-5: what the rule does not touch", () => {
       expect(held(ed)).toEqual(SCROLLED);
       executeTlisp(ed, '(buffer-switch-silent "long")');
       expect(tl(ed, "(buffer-current)")).toBe("long");
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
     } finally {
       fixture.dispose();
@@ -318,6 +357,7 @@ describe("#420 V-5: what the rule does not touch", () => {
       expect(held(ed)).toEqual(SCROLLED);
       executeTlisp(ed, "(tab-next)");
       expect(tl(ed, "(buffer-current)")).toBe("long");
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
     } finally {
       fixture.dispose();
@@ -332,6 +372,7 @@ describe("#420 V-5: what the rule does not touch", () => {
       expect(held(ed)).toEqual(SCROLLED);
       executeTlisp(ed, '(buffer-kill "short")');
       expect(tl(ed, "(buffer-current)")).toBe("long");
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
     } finally {
       fixture.dispose();
@@ -344,6 +385,7 @@ describe("#420 V-5: what the rule does not touch", () => {
     try {
       executeTlisp(ed, '(progn (switch-to-buffer "short") (viewport-top-set 3) (viewport-left-set 4) (cursor-move 5 10))');
       expect(tl(ed, "(buffer-current)")).toBe("short");
+      expect(cursor(ed)).toEqual({ line: 5, column: 10 });
       expect(view(ed)).toEqual({ top: 3, left: 4, shownTop: 3, shownLeft: 4, firstWireRow: line("short", 4) });
     } finally {
       fixture.dispose();
@@ -367,12 +409,14 @@ describe("#420 V-5: what the rule does not touch", () => {
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("0");
       expect(tl(ed, "(buffer-current)")).toBe("long");
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
       // And back: short, from its seventh line.
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("1");
       expect(tl(ed, "(buffer-current)")).toBe("short");
       expect(firstLine(ed)).toBe(line("short", 1));
+      expect(cursor(ed)).toEqual({ line: 8, column: 10 });
       expect(view(ed)).toEqual({ top: 6, left: 0, shownTop: 6, shownLeft: 0, firstWireRow: line("short", 7) });
     } finally {
       fixture.dispose();

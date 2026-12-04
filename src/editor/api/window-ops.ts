@@ -137,6 +137,15 @@ export function createWindowOps(
 
     const windows = getWindows();
     const currentWindow = windows[getCurrentWindowIndex()]!;
+    // SPEC-420: the view of the focused pane is read from the MODEL, not from its record. The
+    // record is written when the focus leaves the pane, so after another buffer came into the
+    // pane it still holds the top and the left of the buffer shown before. Both copies below
+    // (the pane that stays and the new pane) take the view of the buffer shown now.
+    const focused: Window = {
+      ...currentWindow,
+      viewportTop: runModel(access, readModelField("viewportTop")) ?? currentWindow.viewportTop,
+      viewportLeft: runModel(access, readModelField("viewportLeft")) ?? currentWindow.viewportLeft ?? 0,
+    };
     const currentBuffer = getCurrentBuffer();
 
     if (!currentBuffer) {
@@ -173,8 +182,8 @@ export function createWindowOps(
       bufferName: currentWindow.bufferName,
       cursorLine: currentWindow.cursorLine,
       cursorColumn: currentWindow.cursorColumn,
-      viewportTop: currentWindow.viewportTop,
-      viewportLeft: currentWindow.viewportLeft ?? 0,
+      viewportTop: focused.viewportTop,
+      viewportLeft: focused.viewportLeft ?? 0,
       splitType: type,
       height: Math.floor(currentHeight / 2),
       width: Math.floor(currentWidth / 2),
@@ -184,7 +193,7 @@ export function createWindowOps(
     // dims stay advisory.
     const newWindows = [...windows];
     const originIndex = getCurrentWindowIndex();
-    newWindows[originIndex] = { ...currentWindow };
+    newWindows[originIndex] = { ...focused };
     newWindows.splice(originIndex + 1, 0, newWindow);
     setWindows(newWindows);
 
