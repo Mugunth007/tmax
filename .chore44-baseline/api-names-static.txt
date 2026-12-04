@@ -60,6 +60,7 @@ buffer-delete
 buffer-delete-range
 buffer-face-clear
 buffer-faces
+buffer-languages
 buffer-filename
 buffer-get-char-at-position
 buffer-get-line
@@ -84,6 +85,7 @@ buffer-scan-backward-from
 buffer-scan-forward-from
 buffer-set-face
 buffer-set-line-indent
+buffer-set-languages
 buffer-set-read-only
 buffer-sexp-before-point
 buffer-switch

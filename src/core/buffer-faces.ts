@@ -17,7 +17,6 @@
  */
 
 import type { Position } from "./contracts/primitives.ts";
-import type { FaceRange } from "./contracts/buffer.ts";
 
 /** The zone of an edit of a buffer. Lines and columns are those of the OLD buffer. */
 export interface EditZone {
@@ -49,10 +48,16 @@ function movedAfter(p: Position, zone: EditZone): Position {
   return p.line === zone.endLine ? { line: p.line + shift, column: p.column + (zone.newLastLineLength - zone.oldLastLineLength) } : { line: p.line + shift, column: p.column };
 }
 
+/** A range of a buffer: the two ends every kind of range has (SPEC-423: a face, a language). */
+interface BufferRangeEnds {
+  readonly start: Position;
+  readonly end: Position;
+}
+
 /** The ranges of a buffer after an edit of its text: each range moved by the rule of the file, in its order. */
-export function moveFaces(faces: readonly FaceRange[], zone: EditZone): FaceRange[] {
+export function moveFaces<T extends BufferRangeEnds>(faces: readonly T[], zone: EditZone): T[] {
   if (faces.length === 0) return [];
-  const out: FaceRange[] = [];
+  const out: T[] = [];
   for (const range of faces) {
     const { start, end } = range;
     let newStart: Position;
@@ -71,7 +76,7 @@ export function moveFaces(faces: readonly FaceRange[], zone: EditZone): FaceRang
     else if (before(start, zone.startLine, zone.startCol)) newEnd = { line: zone.startLine, column: zone.startCol };
     else continue;
     if (newStart.line > newEnd.line || (newStart.line === newEnd.line && newStart.column >= newEnd.column)) continue; // left with no cell
-    out.push({ start: newStart, end: newEnd, face: range.face });
+    out.push({ ...range, start: newStart, end: newEnd });
   }
   return out;
 }

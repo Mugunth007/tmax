@@ -4,6 +4,7 @@
  */
 
 import type { HighlightSpan } from "../core/contracts/editor.ts";
+import type { LanguageRange } from "../core/contracts/buffer.ts";
 import { tokenize } from "./tokenizer.ts";
 import { ParseState } from "./parse-state.ts";
 import type { SyntaxToken } from "../core/contracts/editor.ts";
@@ -26,6 +27,40 @@ export function languageFromFilename(filename: string | undefined): string | und
   const dot = filename.lastIndexOf(".");
   if (dot < 0) return undefined;
   return extToLang.get(filename.slice(dot).toLowerCase());
+}
+
+/** The languages a file can have, by name (the values of the map of the extensions), in its order. */
+export const LANGUAGE_NAMES: readonly string[] = [...new Set(extToLang.values())];
+
+/** The name of a file without a folder whose language is LANGUAGE, or undefined for a word that is not a language the editor knows. */
+export function languageFilename(language: string): string | undefined {
+  if (!LANGUAGE_NAMES.includes(language)) return undefined;
+  for (const [ext, lang] of extToLang) if (lang === language) return `source${ext}`;
+  return undefined;
+}
+
+/**
+ * SPEC-423, piece 2: the tokens of the lines a buffer declares to be written in a language
+ * (`LanguageRange`), as spans by the line of the buffer: undefined when there is none. Each
+ * declared range is tokenized as an excerpt of a file of that language is, from its first line
+ * on, by the same function as for a file (`computeHighlightSpans` on the lines of the range
+ * numbered from 0). The lines before a declared range are not its language, so nothing is primed
+ * from them. The whole range is tokenized at each call: a page declares the lines of one
+ * definition.
+ */
+export function declaredLanguageSpans(
+  languages: readonly LanguageRange[] | undefined,
+  getLine: (line: number) => string,
+): HighlightSpan[][] | undefined {
+  if (!languages || languages.length === 0) return undefined;
+  const out: HighlightSpan[][] = [];
+  for (const range of languages) {
+    const count = range.end.line - range.start.line; // the end is the line after the last one
+    if (count <= 0) continue; // left with no line by an edit
+    const spans = computeHighlightSpans((n) => getLine(range.start.line + n), 0, count, languageFilename(range.language));
+    for (let n = 0; n < count; n++) if (spans[n] && spans[n]!.length > 0) (out[range.start.line + n] ??= []).push(...spans[n]!);
+  }
+  return out.length === 0 ? undefined : out;
 }
 
 export function computeHighlightSpans(

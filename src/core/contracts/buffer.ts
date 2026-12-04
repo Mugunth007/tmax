@@ -64,13 +64,30 @@ export interface FaceRange {
 }
 
 /**
- * SPEC-423: a buffer that can hold ranges with a face. `TextBuffer` itself does not
- * change: a buffer that does not implement this holds no range. `withFaces` returns a
- * new buffer with the same text and these ranges, in the order given.
+ * SPEC-423, piece 2: a range of a buffer whose lines are declared to be written in a language.
+ * The end is the line after the last one (the lines are whole). It follows the text as a range
+ * with a face does.
+ */
+export interface LanguageRange {
+  readonly start: Position;
+  readonly end: Position;
+  readonly language: string;
+}
+
+/** SPEC-423: a range a buffer holds: with a face, or declared in a language. */
+export type BufferRange = FaceRange | LanguageRange;
+
+/**
+ * SPEC-423: a buffer that can hold ranges with a face and ranges declared in a language.
+ * `TextBuffer` itself does not change: a buffer that does not implement this holds no range.
+ * `withFaces` returns a new buffer with the same text, these ranges with a face (in the order
+ * given) and the ranges in a language it has; `withLanguages` the other way round.
  */
 export interface FacedBuffer extends TextBuffer {
   getFaces(): readonly FaceRange[];
   withFaces(faces: readonly FaceRange[]): TextBuffer;
+  getLanguages(): readonly LanguageRange[];
+  withLanguages(languages: readonly LanguageRange[]): TextBuffer;
 }
 
 /** Whether a buffer can hold ranges with a face (SPEC-423). */
@@ -80,3 +97,7 @@ export const isFacedBuffer = (buffer: TextBuffer | null | undefined): buffer is 
 /** The ranges with a face of a buffer: its own when it can hold them, none otherwise. */
 export const facesOf = (buffer: TextBuffer | null | undefined): readonly FaceRange[] =>
   isFacedBuffer(buffer) ? buffer.getFaces() : [];
+
+/** The ranges declared in a language of a buffer (SPEC-423, piece 2): its own, none otherwise. */
+export const languagesOf = (buffer: TextBuffer | null | undefined): readonly LanguageRange[] =>
+  isFacedBuffer(buffer) ? buffer.getLanguages() : [];

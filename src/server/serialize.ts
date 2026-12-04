@@ -273,6 +273,8 @@ export function editorStateToJson(
     // SPEC-423: the spans of the faces ride the wire by the number of their line (only the lines
     // that have one). A span keeps the name of its face: the client draws an underline for a span
     // of a face only.
+    // SPEC-423, piece 2: the ranges of lines declared in a language ride the wire as plain objects.
+    bufferLanguages: state.bufferLanguages ? state.bufferLanguages.map((r) => ({ start: { ...r.start }, end: { ...r.end }, language: r.language })) : undefined,
     faceSpans: state.faceSpans
       ? Object.fromEntries(Object.entries(state.faceSpans).map(([line, spans]) => [line, spans.map((s) => ({ start: s.start, end: s.end, style: s.style, face: s.face }))]))
       : undefined,
@@ -448,6 +450,7 @@ export function jsonToEditorState(json: SerializedEditorState | Record<string, u
     // TUI client's render merge + poll edge-check are dead code (verify-gate B).
     flashSpans: (record.flashSpans as EditorState["flashSpans"]) ?? undefined,
     faceSpans: (record.faceSpans as EditorState["faceSpans"]) ?? undefined,
+    bufferLanguages: (record.bufferLanguages as EditorState["bufferLanguages"] | undefined) ?? undefined,
     ghostText: (record.ghostText as string | undefined) ?? undefined,
     ghostAnchor: (record.ghostAnchor as EditorState["ghostAnchor"]) ?? undefined,
     // SPEC-422: the matches of the search must survive the round-trip or the client never draws them.

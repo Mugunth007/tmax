@@ -1,7 +1,8 @@
 /**
  * @file face-ops.ts
  * @description SPEC-423 — the primitives of a face on a range of a buffer:
- * `buffer-set-face`, `buffer-faces` and `buffer-face-clear`.
+ * `buffer-set-face`, `buffer-faces` and `buffer-face-clear`; and, in piece 2, of the lines a
+ * buffer declares to be written in a language: `buffer-set-languages` and `buffer-languages`.
  *
  * A range lives on the buffer as its text does (`src/core/buffer-faces.ts`): the primitive
  * gives the editor a new buffer with the ranges, through the one closure every edit goes
@@ -13,8 +14,9 @@ import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createList, createNil, createNumber, createString } from "../../tlisp/values.ts";
 import { Either } from "../../utils/task-either.ts";
 import { createValidationError, type AppError } from "../../error/types.ts";
-import { isFacedBuffer, type FaceRange, type FacedBuffer, type TextBuffer } from "../../core/contracts/buffer.ts";
+import { isFacedBuffer, type FaceRange, type FacedBuffer, type LanguageRange, type TextBuffer } from "../../core/contracts/buffer.ts";
 import { faceStyle, FACE_NAMES } from "../../syntax/faces.ts";
+import { LANGUAGE_NAMES, languageFilename } from "../../syntax/highlight-buffer.ts";
 
 export interface FaceOpsContext {
   getCurrentBuffer: () => TextBuffer | null;
@@ -102,6 +104,52 @@ export function createFaceOps(ctx: FaceOpsContext): Map<string, TLispFunctionImp
     if (Either.isLeft(buffer)) return buffer;
     ctx.setCurrentBuffer(buffer.right.withFaces([]));
     return Either.right(createNil());
+  });
+
+  // (buffer-set-languages ((FIRST LAST "LANGUAGE") ...)) — the whole list, in place of the one the buffer had
+  api.set("buffer-set-languages", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    if (args.length !== 1) return arity("buffer-set-languages", args, "1 argument: the list of (first last \"language\")");
+    if (args[0]!.type !== "list") return Either.left(createValidationError('TypeError', 'buffer-set-languages argument 1 must be a list of (first last "language")', 'args', args[0]!.type, 'list'));
+    const buffer = facedCurrent(ctx, "buffer-set-languages");
+    if (Either.isLeft(buffer)) return buffer;
+    const ranges: LanguageRange[] = [];
+    const items = args[0]!.value as TLispValue[];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      const where = `buffer-set-languages, range ${i + 1}`;
+      if (item.type !== "list" || (item.value as TLispValue[]).length !== 3) {
+        return Either.left(createValidationError('TypeError', `${where} must be (first last "language"): three elements`, 'args', item.type, 'a list of three'));
+      }
+      const [first, last, name] = item.value as TLispValue[];
+      if (first!.type !== "number" || last!.type !== "number" || name!.type !== "string") {
+        return Either.left(createValidationError('TypeError', `${where} must be (first last "language"): a number, a number and a string`, 'args', `${first!.type}, ${last!.type}, ${name!.type}`, 'number, number, string'));
+      }
+      const a = first!.value as number;
+      const b = last!.value as number;
+      const language = name!.value as string;
+      if (languageFilename(language) === undefined) {
+        return Either.left(createValidationError('ConstraintViolation', `${where}: "${language}" is not a language the editor knows. The languages are: ${LANGUAGE_NAMES.join(", ")}`, 'language', language, LANGUAGE_NAMES.join(", ")));
+      }
+      // whole numbers, the first not after the last, and both lines of the buffer (getLine refuses the others)
+      const firstLine = Number.isInteger(a) ? buffer.right.getLine(a) : Either.left("not a whole number");
+      const lastLine = Number.isInteger(b) ? buffer.right.getLine(b) : Either.left("not a whole number");
+      if (Either.isLeft(firstLine) || Either.isLeft(lastLine) || a > b) {
+        const why = a > b ? "the first line is after the last" : "a line is not a whole number or is outside the buffer";
+        return Either.left(createValidationError('ConstraintViolation', `${where}: the lines ${a} to ${b} are not lines of the buffer: ${why}`, 'range', `${a}-${b}`, 'two lines of the buffer, the first not after the last'));
+      }
+      // the end of the range is the line after the last one, as the end of a range with a face is the first cell after it
+      ranges.push({ start: { line: a, column: 0 }, end: { line: b + 1, column: 0 }, language });
+    }
+    ctx.setCurrentBuffer(buffer.right.withLanguages(ranges));
+    return Either.right(createNil());
+  });
+
+  // (buffer-languages)
+  api.set("buffer-languages", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    if (args.length !== 0) return arity("buffer-languages", args, "no arguments");
+    const buffer = ctx.getCurrentBuffer();
+    return Either.right(createList((buffer && isFacedBuffer(buffer) ? buffer.getLanguages() : []).map((r) =>
+      createList([createNumber(r.start.line), createNumber(r.end.line - 1), createString(r.language)]))));
   });
 
   return api;

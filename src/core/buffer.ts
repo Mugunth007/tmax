@@ -8,7 +8,7 @@
  */
 
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
-import type { FaceRange, FacedBuffer, TextBuffer } from "./contracts/buffer.ts";
+import type { BufferRange, FaceRange, FacedBuffer, LanguageRange, TextBuffer } from "./contracts/buffer.ts";
 import { moveFaces, type EditZone } from "./buffer-faces.ts";
 import { Either } from "../utils/task-either.ts";
 import { unitEndAfter, unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
@@ -165,28 +165,40 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     // is the byte offset of the start of line L in the flattened buffer text.
     // Makes `positionToOffset` O(1) instead of O(L).
     private readonly cumulativeLineOffsets: ReadonlyArray<number>,
-    // SPEC-423: the ranges of this buffer marked with a face, in the order they were set.
-    private readonly faces: readonly FaceRange[] = []
+    // SPEC-423: the ranges of this buffer, in the order they were set: marked with a face, or
+    // declared in a language (piece 2).
+    private readonly ranges: readonly BufferRange[] = []
   ) {}
 
   /** SPEC-423: the ranges of this buffer marked with a face, in the order they were set. */
   getFaces(): readonly FaceRange[] {
-    return this.faces;
+    return this.ranges.filter((range): range is FaceRange => "face" in range);
   }
 
-  /** SPEC-423: a new buffer with the text of this one and these ranges. */
+  /** SPEC-423, piece 2: the ranges of this buffer declared in a language, in the order they were set. */
+  getLanguages(): readonly LanguageRange[] {
+    return this.ranges.filter((range): range is LanguageRange => "language" in range);
+  }
+
+  /** SPEC-423: a new buffer with the text of this one, these ranges with a face, and the ranges in a language it has. */
   withFaces(faces: readonly FaceRange[]): TextBuffer {
-    return new TextBufferImpl(this.gapBuffer, this.lines, this.cumulativeLineOffsets, faces);
+    return new TextBufferImpl(this.gapBuffer, this.lines, this.cumulativeLineOffsets, [...faces, ...this.getLanguages()]);
+  }
+
+  /** SPEC-423, piece 2: a new buffer with the text of this one, these ranges in a language, and the ranges with a face it has. */
+  withLanguages(languages: readonly LanguageRange[]): TextBuffer {
+    return new TextBufferImpl(this.gapBuffer, this.lines, this.cumulativeLineOffsets, [...this.getFaces(), ...languages]);
   }
 
   /**
-   * SPEC-423: the ranges with a face after an edit of the text, moved by the rule of the zone
-   * (`moveFaces`), or the same list when the buffer has none. ONE door: an edit that changes
-   * no text (an insertion of no text, a deletion of nothing) goes through it too, with the
-   * point of the edit as its zone, so two roads never disagree about a range.
+   * SPEC-423: the ranges of the buffer (with a face, or in a language) after an edit of the text,
+   * moved by the rule of the zone (`moveFaces`), or the same list when the buffer has none. ONE
+   * door: an edit that changes no text (an insertion of no text, a deletion of nothing) goes
+   * through it too, with the point of the edit as its zone, so two roads never disagree about a
+   * range.
    */
-  private facesMoved(zone: EditZone): readonly FaceRange[] {
-    return this.faces.length === 0 ? this.faces : moveFaces(this.faces, zone);
+  private rangesMoved(zone: EditZone): readonly BufferRange[] {
+    return this.ranges.length === 0 ? this.ranges : moveFaces(this.ranges, zone);
   }
 
   /**
@@ -290,7 +302,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
         newGapBuffer.right,
         this.lines,
         this.cumulativeLineOffsets,
-        this.facesMoved({
+        this.rangesMoved({
           startLine: position.line, startCol: askedColumn, endLine: position.line, endCol: askedColumn,
           newLineCount: 1, oldLastLineLength: lineText.length, newLastLineLength: lineText.length,
         })
@@ -330,7 +342,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     );
     // SPEC-423: the ranges with a face follow the text. The zone is the insertion point
     // (no text replaced), replaced by as many lines as the inserted text has.
-    const faces = this.facesMoved({
+    const faces = this.rangesMoved({
       startLine: position.line, startCol: clampedColumn, endLine: position.line, endCol: clampedColumn,
       newLineCount: segments.length, oldLastLineLength: originalLine.length, newLastLineLength: rebuilt[rebuilt.length - 1]!.length,
     });
@@ -382,7 +394,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
         newGapBuffer.right,
         this.lines,
         this.cumulativeLineOffsets,
-        this.facesMoved({
+        this.rangesMoved({
           startLine: startLineIdx, startCol: startColumn, endLine: startLineIdx, endCol: startColumn,
           newLineCount: 1, oldLastLineLength: startLineText.length, newLastLineLength: startLineText.length,
         })
@@ -416,7 +428,7 @@ export class TextBufferImpl implements TextBuffer, FacedBuffer {
     );
     // SPEC-423: the ranges with a face follow the text. The zone is the deleted range,
     // replaced by one line.
-    const faces = this.facesMoved({
+    const faces = this.rangesMoved({
       startLine: startLineIdx, startCol: startColumn, endLine: endLineIdx, endCol: endColumn,
       newLineCount: 1, oldLastLineLength: endLineText.length, newLastLineLength: rebuilt[0]!.length,
     });

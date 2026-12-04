@@ -12,7 +12,7 @@ import type { TaskEither } from "../../utils/task-either.ts";
 import { MAX_UNDO_LEVELS } from "../../constants/buffer.ts";
 import { Either } from "../../utils/task-either.ts";
 import type { Position, Range, TerminalError, BufferError } from "./primitives.ts";
-import type { TextBuffer } from "./buffer.ts";
+import type { LanguageRange, TextBuffer } from "./buffer.ts";
 
 /**
  * Editor operation result type alias used at effect-composition boundaries.
@@ -297,6 +297,9 @@ export interface EditorState {
    * cells have a background of their own, under the tokens. Present only while the mode is
    * `visual`; `start` and `end` are the anchor and the cursor (zero-based), in either order. */
   visualSelection?: { mode: "char" | "line" | "block"; start: Position; end: Position };
+  /** SPEC-423, piece 2: the ranges of lines of the buffer marked with a language (the renderers
+   * give their lines the tokens of that language). */
+  bufferLanguages?: readonly LanguageRange[];
   /** RFC-029 §8.8 ghost text: the dim inline completion at the cursor
    * (single line; rendered after the cursor column on the cursor row). */
   ghostText?: string;

@@ -9,6 +9,7 @@ import { normalize } from "node:path";
 import { TLispInterpreterImpl } from "../tlisp/interpreter.ts";
 import { FileSystemImpl } from "../core/filesystem.ts";
 import { faceSpansOf } from "../syntax/faces.ts";
+import { languagesOf } from "../core/contracts/buffer.ts";
 import { createEditorAPI } from "./tlisp-api.ts";
 import { docstringOf } from "./api/documentation.ts";
 import type { EditorAPIContext } from "./runtime/editor-api-context.ts";
@@ -3550,6 +3551,8 @@ export class Editor {
       // SPEC-421: the selection of the visual mode, for a frame: only while the mode is visual,
       // and as a copy (the state must not hand out the live selection).
       visualSelection: base.mode === "visual" ? selectionForFrame(this.getSelection()) : undefined,
+      // SPEC-423, piece 2: the lines the buffer declares in a language.
+      bufferLanguages: languagesOf(base.currentBuffer),
       currentMajorMode: modeState.majorMode,
       activeMinorModes: [...modeState.activeMinorModes],
       activeMinorModeLighters: modeState.activeMinorModes

@@ -64,6 +64,7 @@ describe-* command so the surface is consistent."
           (buffer-delete-range 0 0 last-line 100000))))
     (buffer-insert-at-position 0 0 (concat title "\n\n" body))
     (help-set-faces)
+    (help-set-languages)
     (buffer-set-read-only t help-buffer-name)
     (major-mode-set "help")
     (help-detect-references)
@@ -147,6 +148,48 @@ form). nil when the line is not one."
 (defun help-set-faces ()
   "Set the faces of the page of the help buffer (SPEC-423)."
   (help-set-faces-from 0 (- (buffer-line-count) 1)))
+
+;; ── the languages of the page (SPEC-423, piece 2) ──────────────────────
+;; The lines of the source of a definition, when the page has a Source section, are declared
+;; T-Lisp: from the first line after the blank that follows the path, to the last line before
+;; the next title of a section (or the last line that is not blank). The tokenizer gives them
+;; the colours of a T-Lisp file. A page with no source declares none.
+(defun help-page-title-p (text)
+  "Whether TEXT is the title of a section of the page (SPEC-423)."
+  (and (> (length text) 3) (string-prefix-p "— " text) (string-suffix-p "—" text)))
+
+(defun help-source-path-line (line last)
+  "The line of the path under the title Source, from LINE on, or nil."
+  (if (> line last) nil
+    (if (and (> line 0) (string= (buffer-line (- line 1)) "— Source —"))
+      line
+      (help-source-path-line (+ line 1) last))))
+
+(defun help-source-last-line (line last)
+  "The last line of the source from LINE on: the line before the blank that precedes the next
+title of a section, or the last line that is not blank."
+  (if (> line last) nil
+    (if (help-page-title-p (buffer-line line))
+      (- line 2)
+      (help-source-last-line (+ line 1) last))))
+
+(defun help-last-text-line (line)
+  "The last line at or before LINE that is not blank."
+  (if (or (< line 0) (not (string= (buffer-line line) ""))) line
+    (help-last-text-line (- line 1))))
+
+(defun help-set-languages ()
+  "Declare T-Lisp the lines of the source of the page of the help buffer (SPEC-423, piece 2)."
+  (let* ((last (- (buffer-line-count) 1))
+         (path (help-source-path-line 1 last)))
+    (if (nilp path)
+      (buffer-set-languages (list))
+      (let* ((first (+ path 2))
+             (end (help-source-last-line first last))
+             (finish (if (nilp end) (help-last-text-line last) end)))
+        (if (>= finish first)
+          (buffer-set-languages (list (list first finish "tlisp")))
+          (buffer-set-languages (list)))))))
 
 ;; ── describe-function ─────────────────────────────────────────────────
 ;; helpful-style section formatters (SPEC-113 / #180).
@@ -614,6 +657,7 @@ its value was on one line, so that l and r give the key v the page it shows."
           (buffer-delete-range 0 0 last 100000))))
     (buffer-insert-at-position 0 0 (concat title "\n\n" body))
     (help-set-faces)
+    (help-set-languages)
     (buffer-set-read-only t help-buffer-name)
     (major-mode-set "help")
     (help-detect-references)

@@ -218,6 +218,8 @@ export interface SerializedEditorState {
   visualSelection?: EditorState["visualSelection"];
   /** SPEC-422: the matches of the search, on the rows the wire carries only (absent when there is none). */
   searchMatches?: EditorState["searchMatches"];
+  /** SPEC-423, piece 2: the ranges of lines of the buffer declared in a language. */
+  bufferLanguages?: EditorState["bufferLanguages"];
   config: EditorConfig;
   commandLine: string;
   mxCommand: string;
