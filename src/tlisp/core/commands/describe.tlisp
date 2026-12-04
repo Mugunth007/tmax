@@ -178,18 +178,20 @@ title of a section, or the last line that is not blank."
   (if (or (< line 0) (not (string= (buffer-line line) ""))) line
     (help-last-text-line (- line 1))))
 
+;; A page with no source declares nothing: the declared ranges of the old page went with its
+;; text when the buffer was emptied, so there is none to remove.
 (defun help-set-languages ()
   "Declare T-Lisp the lines of the source of the page of the help buffer (SPEC-423, piece 2)."
   (let* ((last (- (buffer-line-count) 1))
          (path (help-source-path-line 1 last)))
     (if (nilp path)
-      (buffer-set-languages (list))
+      nil
       (let* ((first (+ path 2))
              (end (help-source-last-line first last))
              (finish (if (nilp end) (help-last-text-line last) end)))
         (if (>= finish first)
           (buffer-set-languages (list (list first finish "tlisp")))
-          (buffer-set-languages (list)))))))
+          nil)))))
 
 ;; ── describe-function ─────────────────────────────────────────────────
 ;; helpful-style section formatters (SPEC-113 / #180).

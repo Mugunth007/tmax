@@ -150,6 +150,20 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(last - first + 1).toBe(6);
   });
 
+  test("F2-4 a page shown again from the history (l and r) declares its source lines too", async () => {
+    const editor = await createStartedEditor("");
+    executeTlisp(editor, '(editor/commands/describe/describe-function "help-follow")');
+    executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")');
+    expect(languagesOf(editor)).toEqual([]);
+    executeTlisp(editor, "(cursor-move 0 0)");
+    await editor.handleKey("l");
+    expect(line(editor, 0)).toBe("Function: help-follow");
+    expect(languagesOf(editor)).toEqual([[12, 17, "tlisp"]]);
+    await editor.handleKey("r");
+    expect(line(editor, 0)).toBe("Function: key-bind");
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
   test("F2-4 the page of a variable declares none: it has no Source section today (the location of a source is looked up for functions)", async () => {
     const editor = await openHelp("describe-variable", "vim-replace-char-count");
     expect(line(editor, 0)).toBe("Variable: vim-replace-char-count");

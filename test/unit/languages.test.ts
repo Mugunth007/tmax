@@ -298,6 +298,24 @@ describe("SPEC-423 F2-2: a pane draws the declared lines of the buffer it shows"
 });
 
 describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name; the declared ranges add to them", () => {
+  test("F2-3 the capture: in each pane of a split on one buffer of Markdown, the title keeps the colour of the file over the comment of a range declared Python", async () => {
+    const editor = await createStartedEditor("# x\nplain");
+    executeTlisp(editor, "(cursor-move 1 0)");
+    declare(editor, 0, 0, "python");
+    const buffer = editor.getState().currentBuffer as TextBufferImpl;
+    const pane = (id: string): Window => ({ id, buffer, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" });
+    const row = captureFrame({ ...frame(editor, false, "x.md"), windows: [pane("w-left"), pane("w-right")], currentWindowIndex: 0 }, 60, 5)[0]!;
+    const alone = await createStartedEditor("# x\nplain");
+    executeTlisp(alone, "(cursor-move 1 0)");
+    const aloneRow = captureFrame(frame(alone, false, "x.md"), 60, 5)[0]!;
+    const first = plainText(row).indexOf("# x");
+    const second = plainText(row).lastIndexOf("# x");
+    expect(second).toBeGreaterThan(first);
+    const ofTheFile = [0, 1, 2].map((c) => codesAt(aloneRow, plainText(aloneRow).indexOf("# x") + c)); // the three cells of the title in the file alone
+    expect(ofTheFile[0]!.length).toBeGreaterThan(0);
+    for (const start of [first, second]) for (const c of [0, 1, 2]) expect({ start, c, codes: codesAt(row, start + c) }).toEqual({ start, c, codes: ofTheFile[c]! });
+  });
+
   // `const n = 1; # not typescript`: a file of TypeScript colours the keyword and the number and
   // gives the comment no colour (13 is the `#`); a range declared Python adds that of a comment.
   const LINE = "const n = 1; # not typescript";
@@ -320,7 +338,7 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       expect(ofAComment.length).toBeGreaterThan(0);                 // the premise: a comment has a colour in a file of Python
       expect(codesAt(after[0]!, 15)).toEqual(ofAComment);           // and the same colour on the declared line
       // a cell where both have a token: `def` of `// def` is a keyword to Python and a comment to
-      // TypeScript; the token of the file is drawn
+      // TypeScript; the token of the file is drawn (its token begins before, at `//`)
       const both = await createStartedEditor("lambda x: 1 // def\nplain");
       executeTlisp(both, "(cursor-move 1 0)");
       declare(both, 0, 0, "python");
@@ -328,21 +346,25 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       expect(codesAt(row, 0)).toContain(KEYWORD);                    // `lambda`: a keyword of Python only
       expect(codesAt(row, 12)).toEqual(codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15)); // `def`: the comment of the file
       expect(codesAt(row, 12)).not.toContain(KEYWORD);
-      // a cell where both tokens BEGIN: `/x/` is a regular expression to TypeScript and an operator
-      // to Python; the token of the file is drawn
-      const regexp = await createStartedEditor("/x/ and y\nplain");
-      executeTlisp(regexp, "(cursor-move 1 0)");
-      declare(regexp, 0, 0, "python");
-      const regexpRow = rows(frame(regexp, false, "x.ts"), 40, 4)[0]!;
-      const alone = await createStartedEditor("/x/ and y\nplain");
+      // a cell where both tokens BEGIN on it: `# x` is a title to Markdown and a comment to
+      // Python; the token of the file is drawn
+      const title = await createStartedEditor("# x\nplain");
+      executeTlisp(title, "(cursor-move 1 0)");
+      declare(title, 0, 0, "python");
+      // (the row of a file of Markdown begins with a mark of the fold: the title begins one cell later)
+      const titleRow = rows(frame(title, false, "x.md"), 40, 4)[0]!;
+      const alone = await createStartedEditor("# x\nplain");
       executeTlisp(alone, "(cursor-move 1 0)");
-      const aloneRow = rows(frame(alone, false, "x.ts"), 40, 4)[0]!;
-      expect(codesAt(aloneRow, 1).length).toBeGreaterThan(0);                 // the premise: TypeScript colours the regular expression
-      expect(codesAt(regexpRow, 0)).toEqual(codesAt(aloneRow, 0));           // the same codes with the declared range
-      expect(codesAt(regexpRow, 2)).toEqual(codesAt(aloneRow, 2));
-      const pythonFile = await createStartedEditor("/x/ and y\nplain");
-      executeTlisp(pythonFile, "(cursor-move 1 0)");
-      expect(codesAt(rows(frame(pythonFile, false, "x.py"), 40, 4)[0]!, 1)).not.toEqual(codesAt(aloneRow, 1)); // and Python does not colour the cell the same way
+      const aloneRow = rows(frame(alone, false, "x.md"), 40, 4)[0]!;
+      const at = plainText(titleRow).indexOf("# x");
+      expect(at).toBe(1);
+      expect(codesAt(aloneRow, at).length).toBeGreaterThan(0);             // the premise: a file of Markdown colours the title
+      for (const c of [at, at + 1, at + 2]) expect({ c, codes: codesAt(titleRow, c) }).toEqual({ c, codes: codesAt(aloneRow, c) }); // the same codes with the declared range
+      const py = await createStartedEditor("# x\nplain");
+      executeTlisp(py, "(cursor-move 1 0)");
+      const pyRow = rows(frame(py, false, "x.py"), 40, 4)[0]!;
+      expect(plainText(pyRow).indexOf("# x")).toBe(at);
+      expect(codesAt(pyRow, at)).not.toEqual(codesAt(titleRow, at));        // and not the comment of Python
       expect(after[1]).toBe(before[1]);                              // outside the range
     });
   }
