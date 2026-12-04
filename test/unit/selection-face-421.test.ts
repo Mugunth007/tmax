@@ -249,7 +249,7 @@ describe("SPEC-421 V-2: the three modes in an editor — the cells that have the
     } finally { p.done(); }
   });
 
-  test("V-2 block mode over a line shorter than the block (C-v at line 3 column 13, j, l): the block is the two columns on both lines, and a line with no cell in them shows no background", async () => {
+  test("V-2 block mode over a line shorter than the block (C-v at line 3 column 13, j, l): the block is columns 2 through 13 on both lines, and a line with no cell in them shows no background", async () => {
     const p = await pair((ed) => press(ed, CTRL_V, "j", "l"), [2, 12]);
     try {
       // on the line of one cell the cursor goes one past its end (column 2): the block runs from column 2 to column 13,
@@ -322,8 +322,15 @@ describe("SPEC-421 V-3: a token keeps its colour and takes the background — bo
     const row = html.split("\n").find((l) => l.includes("two words"))!;
     expect(row).toBeDefined();
     const style = row.match(/<span style="([^"]*)">"two words"/)?.[1];
-    // the page writes one style for the run: the colour of the string and the background of the selection
-    expect(style).toMatch(/^color:rgb\(\d+,\d+,\d+\);background:rgb\(62,68,81\)$/);
+    // the page writes one style for the run: the colour the string has with no selection, and the background of the selection
+    const plain = await open(PLAIN_CURSOR_LINE, 0);
+    try {
+      // eight rows: the cursor of that editor is on the last line, and the view follows it
+      const plainRow = ansiLinesToHtmlDocument(captureFrame(stateOf(plain.editor), 40, 8), undefined).split("\n").find((l) => l.includes("two words"))!;
+      const plainStyle = plainRow.match(/<span style="([^"]*)">"two words"/)?.[1];
+      expect(plainStyle).toMatch(/^color:rgb\(\d+,\d+,\d+\)$/); // the witness: the string has a colour of its own
+      expect(style).toBe(`${plainStyle};background:rgb(62,68,81)`);
+    } finally { plain.dispose(); }
   });
 });
 
@@ -348,7 +355,7 @@ describe("SPEC-421 V-4: the cursor block stays visible on the selection", () => 
     const text = "ab 界x cd";
     const fixture = await createEditorFixture({ initialContent: text });
     try {
-      await press(fixture.editor, "v", "l", "l", "l"); // the cursor on 界: columns 3 and 4 of the line
+      await press(fixture.editor, "v", "l", "l", "l"); // the cursor on 界, which takes columns 4 and 5 of the row
       const state = stateOf(fixture.editor);
       const row = rowsOf(state, 20)[0]!;
       expect(plainText(row).trimEnd()).toBe(text);
@@ -429,8 +436,8 @@ describe("SPEC-421 V-6: the ways a row is drawn", () => {
       const { with: rows, without: plain } = p.rows(9);
       expect(plainText(rows[0]!).trimEnd()).toBe("(defun");
       expect(plainText(rows[1]!).trimEnd()).toBe("one ()");
-      expectCells(rows[0]!, plain[0]!, 9, range(6, 6), "wrapped row 1"); // the space of column 6; the two cells after it are padding
-      expectCells(rows[1]!, plain[1]!, 6, range(-1, -1, 0), "wrapped row 2"); // the `o` of column 7 is the cursor's cell
+      expectCells(rows[0]!, plain[0]!, 9, range(6, 6), "wrapped row 1"); // the space at the end of the text of the first wrapped row; the two cells after it are padding
+      expectCells(rows[1]!, plain[1]!, 6, range(-1, -1, 0), "wrapped row 2"); // the `o` at the start of the next wrapped row is the cursor's cell
     } finally { p.done(); }
   });
 
@@ -524,6 +531,51 @@ describe("SPEC-421 V-6: the ways a row is drawn", () => {
       expect(ownCells.slice(2, 7).map((c) => [c.codes.includes(OWN), c.codes.includes(SEL)])).toEqual([[true, false], [true, false], [true, false], [true, false], [true, false]]);
       expect(ownCells.slice(7).map((c) => [c.codes.includes(OWN), c.codes.includes(SEL)])).toEqual([[false, true], [false, true], [false, true], [false, true], [false, true], [false, true], [false, true], [false, true], [false, true]]);
     } finally { selected.dispose(); plain.dispose(); }
+  });
+
+  test("V-6 two panes as the wire carries them (three buffer objects, the names telling which is which): the focused pane that carries the name of the buffer of the editor has the background; a pane of another name has none, focused or not; a pane without a name is asked by its buffer object", async () => {
+    const selected = await open(0, 0);
+    try {
+      await press(selected.editor, "V", "j");
+      const state = stateOf(selected.editor);
+      // After the wire every window has a buffer object of its own (src/server/serialize.ts): an empty one on the
+      // real wire (no pane shows text then); here the same shape with the text in it. The names are what tells.
+      const pane = (id: string, bufferName: string): Window => ({ id, buffer: TextBufferImpl.create(FILE) as Window["buffer"], bufferName, cursorLine: 1, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" });
+      const left = pane("w-left", "x.tlisp");
+      const right = pane("w-right", "other");
+      expect(left.buffer).not.toBe(state.currentBuffer); // the witness of the shape: no pane holds the buffer of the state
+      const split: EditorState = { ...state, windows: [left, right], currentWindowIndex: 0 };
+      expect(split.currentBufferName).toBe("x.tlisp");
+      const row = rowsOf(split, 60, 5)[0]!;
+      const text = plainText(row);
+      const at = text.indexOf("(defun");
+      const other = text.lastIndexOf("(defun");
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(other).toBeGreaterThan(at); // two panes, both showing their text
+      const rowCells = cells(row);
+      expect(rowCells.slice(at, at + LINES[0]!.length).every((c) => c.codes.includes(SEL))).toBe(true); // the focused pane: the name of the buffer of the editor
+      expect(rowCells.slice(other, other + LINES[0]!.length).some((c) => c.codes.includes(SEL))).toBe(false); // the other pane: another buffer
+      // the other pane takes the focus: it shows another buffer, so no pane has the background
+      const focusedOther = rowsOf({ ...split, currentWindowIndex: 1 }, 60, 5)[0]!;
+      expect(cells(focusedOther).some((c) => c.codes.includes(SEL))).toBe(false);
+      // a window with no name is asked by its buffer object: one the state does not hold shows no background
+      const unnamed: Window = { ...left, bufferName: undefined };
+      const byObject = rowsOf({ ...split, windows: [unnamed, right], currentWindowIndex: 0 }, 60, 5)[0]!;
+      expect(cells(byObject).slice(at, at + LINES[0]!.length).some((c) => c.codes.includes(SEL))).toBe(false);
+    } finally { selected.dispose(); }
+  });
+
+  test("V-6 a tab inside a selected line: the editor writes the tab as it is, in the run with the background; the cells the terminal skips over it are not drawn by the editor", async () => {
+    const text = "a\tb cd";
+    const fixture = await createEditorFixture({ initialContent: text, bufferName: "plain.txt" });
+    try {
+      await press(fixture.editor, "V");
+      const row = rowsOf(stateOf(fixture.editor), 20)[0]!;
+      const rowCells = cells(row);
+      expect(rowCells.slice(0, text.length).map((c) => c.text).join("")).toBe(text); // the tab is not expanded
+      expect(rowCells[0]!.codes.slice(-2)).toEqual([CURSOR_FG, CURSOR_BG]); // the cursor stays on the first cell
+      expect(rowCells.slice(1, text.length).every((c) => c.codes.includes(SEL))).toBe(true); // every other character of the line, the tab among them
+    } finally { fixture.dispose(); }
   });
 
   test("V-6 the gutter of line numbers and the padding of a row never take the background", async () => {
@@ -853,13 +905,13 @@ describe("#421 V-1: the real path — the terminal client in a pseudo-terminal o
     const afterEscape = await waitForFrame((f) => f.text.includes("--NORMAL--"), "visual mode to be left", since);
     for (const line of LINES) expect(kinds(cellsOfText(afterEscape, line))).not.toContain("selection");
 
-    // Character mode: k (to line 1), v, l, l: the cells 1 to 2 of line 1.
+    // Character mode: k (to line 1), v, l, l: columns 1 to 3 of line 1 — the background on columns 1 and 2, the cursor on column 3.
     since = raw.length;
     tuiHandle.write("kvll");
     const afterChar = await waitForFrame((f) => f.text.includes("--VISUAL--") && f.text.includes("L1 C3"), "character mode, the cursor on line 1 column 3", since);
     expect(kinds(cellsOfText(afterChar, LINES[0]!))).toEqual(["selection", "selection", "cursor", ...LINES[0]!.split("").slice(3).map(() => "none")]);
 
-    // Block mode: Escape, C-v, j, l: the cells 1 to 2 of lines 1 and 2.
+    // Block mode: Escape, C-v, j, l: columns 3 and 4 of lines 1 and 2; the cursor on line 2, column 4.
     since = raw.length;
     tuiHandle.write("\x1b\x16jl");
     const afterBlock = await waitForFrame((f) => f.text.includes("--VISUAL--") && f.text.includes("L2 C4"), "block mode, the cursor on line 2 column 4", since);

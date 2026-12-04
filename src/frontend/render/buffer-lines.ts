@@ -1379,8 +1379,11 @@ export function renderBufferLines(
     // no file name of its buffer, so a pane cannot make the tokens of its own buffer today.)
     const ownSpans = buf === state.currentBuffer ? highlightSpans : undefined;
     const paneSpans = mergeUnderSpans(ownSpans, faceSpansOf(win.buffer));
-    // SPEC-421: the selection is the focused pane's, on the buffer the editor shows; every other pane is drawn without it.
-    const paneSelection = isFocused && buf === state.currentBuffer ? state.visualSelection : undefined;
+    // SPEC-421: the selection is the focused pane's, on the buffer the editor shows; every other pane is drawn
+    // without it. Compared by NAME when the window carries the name of its buffer (a window on the wire does,
+    // with an empty buffer), else by the buffer object.
+    const showsTheEditorBuffer = win.bufferName !== undefined ? win.bufferName === state.currentBufferName : buf === state.currentBuffer;
+    const paneSelection = isFocused && showsTheEditorBuffer ? state.visualSelection : undefined;
     const cellLines = winWrap
       ? renderSingleWindowWrapped(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
