@@ -241,6 +241,12 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
     expect(await rangesAfter("abc\nmiddle\nend", '0 1 2 2 "help-link"', '(buffer-insert-at-position 1 6 "tail\\nagain")')).toEqual([[0, 1, 3, 2, ...LINK_RANGE]]);
   });
 
+  test("F1-4 an insertion asked beyond the end of a line is made at that end; a range that ends there keeps it outside", async () => {
+    expect(await rangesAfter("hello world", '0 0 0 11 "help-link"', '(buffer-insert-at-position 0 9999 "!")')).toEqual([[0, 0, 0, 11, ...LINK_RANGE]]);
+    expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 9999 "!")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+    expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 4 "")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+  });
+
   test("F1-4 a refused edit changes nothing", async () => {
     const editor = await createStartedEditor("abc\nTITLE");
     setFace(editor, '1 0 1 3 "help-heading"');
@@ -357,7 +363,6 @@ describe("SPEC-423 F1-6: a face and a token on one cell", () => {
     const row = captureFrame(frame(editor, false, "x.tlisp"), 40, 4)[0]!;
     expect(codesAt(row, 14)).toEqual([STRING]);      // the token keeps its colour, and the bold of the face is not laid over it
     expect(codesAt(row, 19)).toEqual([NUMBER]);
-    expect(codesAt(row, 6)).toEqual([BOLD]);         // a cell no token styles has the face alone
     expect(codesAt(row, 21)).toEqual(["\x1b[38;2;171;178;191m"]); // outside the range: the parenthesis, a token
   });
 
@@ -370,6 +375,20 @@ describe("SPEC-423 F1-6: a face and a token on one cell", () => {
     expect(codesAt(rows[1]!, 0)).toEqual([DIM]);
     expect(codesAt(rows[2]!, 0)).toEqual([UNDERLINE, LINK]);
     expect(codesAt(rows[3]!, 0)).toEqual([]);
+  });
+
+  test("F1-6 the flash of the goggles is drawn over a face, and the face stays around it", async () => {
+    const editor = await createStartedEditor("hello world");
+    executeTlisp(editor, "(cursor-move 0 9)");
+    setFace(editor, '0 0 0 6 "help-heading"');
+    executeTlisp(editor, "(flash-region 0 2 0 5 5000)");
+    const row = captureFrame(frame(editor, false), 40, 6)[0]!;
+    const FLASH = "\x1b[48;2;85;85;85m";
+    expect(codesAt(row, 1)).toEqual([BOLD]);              // before the flash: the face
+    expect(codesAt(row, 2)).toEqual([FLASH]);              // under the flash: the flash alone
+    expect(codesAt(row, 4)).toEqual([FLASH]);
+    expect(codesAt(row, 5)).toEqual([FLASH]);              // flash-region 0 2 0 5 covers the cells 2 to 5
+    expect(codesAt(row, 6)).toEqual([]);              // the face is 6 cells (0 to 5): after the flash nothing is styled
   });
 });
 

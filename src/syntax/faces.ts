@@ -41,7 +41,7 @@ export function faceSpansOf(buffer: TextBuffer | null | undefined, getLine: (lin
       const length = getLine(line).length;
       const from = line === range.start.line ? range.start.column : 0;
       const to = line === range.end.line ? range.end.column : length;
-      const start = Math.max(0, Math.min(from, length));
+      const start = from; // a start is a cell of its line (the primitive refuses any other); past the end, the span is left out below
       const end = Math.max(start, Math.min(to, length));
       if (start >= end) continue;
       out ??= [];
