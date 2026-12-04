@@ -247,6 +247,11 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
     expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 4 "")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
   });
 
+  test("F1-4 a range left with no cell is not listed", async () => {
+    expect(await rangesAfter("hello world", '0 2 0 3 "help-link"', '(buffer-delete-range 0 2 0 3)')).toEqual([]);
+    expect(await rangesAfter("hello world", '0 3 0 3 "help-link"', '(buffer-insert-at-position 0 3 "XX")')).toEqual([]);
+  });
+
   test("F1-4 a refused edit changes nothing", async () => {
     const editor = await createStartedEditor("abc\nTITLE");
     setFace(editor, '1 0 1 3 "help-heading"');

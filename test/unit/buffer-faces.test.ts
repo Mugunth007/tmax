@@ -63,6 +63,14 @@ describe("SPEC-423 F1-4: moveFaces, the rule by which a range follows the text",
     expect(asArrays(moveFaces([R(0, 1, 2, 2)], deletion(1, 1, 2, 1, 3, 3)))).toEqual([A(0, 1, 1, 2)]);
   });
 
+  test("F1-4 a range left with no cell is removed: its one cell deleted, or an insertion where an empty range stood", () => {
+    expect(asArrays(moveFaces([R(0, 2, 0, 3)], deletion(0, 2, 0, 3, 11, 10)))).toEqual([]);
+    expect(asArrays(moveFaces([R(0, 2, 0, 4)], deletion(0, 1, 0, 5, 11, 7)))).toEqual([]);
+    expect(asArrays(moveFaces([R(0, 3, 0, 3)], insertion(0, 3, 1, 11, 13)))).toEqual([]);
+    // the ranges around the one that is emptied stay, in their order
+    expect(asArrays(moveFaces([R(0, 0, 0, 1), R(0, 2, 0, 3), R(0, 5, 0, 6)], deletion(0, 2, 0, 3, 11, 10)))).toEqual([A(0, 0, 0, 1), A(0, 4, 0, 5)]);
+  });
+
   test("F1-4 no range, no work: the list stays empty, and the order of the ranges is kept", () => {
     expect(moveFaces([], insertion(0, 0, 1, 0, 1))).toEqual([]);
     expect(asArrays(moveFaces([R(3, 0, 3, 1, "help-count"), R(0, 0, 0, 1, "help-heading")], insertion(1, 0, 1, 5, 6))).map((r) => r[4])).toEqual(["help-count", "help-heading"]);
