@@ -54,14 +54,15 @@ function stateAfter(lines: readonly string[], language = "tlisp", rules?: Syntax
 }
 const tokenNamed = (tokens: SyntaxToken[], value: string): SyntaxToken | undefined => tokens.find(token => token.value === value);
 
-/** The eight lines of `help-follow` in the source of the editor. */
+/** The eight lines of `help-follow` in the source of the editor, found by the text of its first line:
+ *  #423 added lines to the module above it, and a definition found by a number moves with them. */
 const DESCRIBE = readFileSync(new URL("../../src/tlisp/core/commands/describe.tlisp", import.meta.url), "utf8").split("\n");
-const HELP_FOLLOW = DESCRIBE.slice(367, 375);
-/** The first line of `help-follow` in the buffer (0-based): the renderer numbers the spans by the buffer's line. */
-const AT = 367;
-/** The spans of the lines of `help-follow` (its eight lines, 368 to 375 of the buffer). */
+const AT = DESCRIBE.indexOf("(defun help-follow ()");
+/** AT is the first line of `help-follow` in the buffer (0-based): the renderer numbers the spans by the buffer's line. */
+const HELP_FOLLOW = DESCRIBE.slice(AT, AT + 8);
+/** The spans of the lines of `help-follow` (its eight lines). */
 const HELP_FOLLOW_SPANS = (): HighlightSpan[][] =>
-  computeHighlightSpans(ln => DESCRIBE[ln] ?? "", 367, 375, "describe.tlisp");
+  computeHighlightSpans(ln => DESCRIBE[ln] ?? "", AT, AT + 8, "describe.tlisp");
 
 // ── C1 ────────────────────────────────────────────────────────────────────
 
@@ -112,15 +113,15 @@ describe("SPEC-415 C1 — the reproduction: help-follow", () => {
     expect(typesOf(HELP_FOLLOW)[3]).toEqual(["punctuation:(", "function:interactive", "punctuation:)"]);
   });
 
-  test("the same lines seen through the window's warm-up: a capture of lines 369 to 371 only colours the docstring the same", () => {
+  test("the same lines seen through the window's warm-up: a capture of the second line of the docstring and the two lines after it only colours the docstring the same", () => {
     // The renderer computes the spans of the lines of the window and primes
     // the state over the lines above: a window that begins inside the
     // docstring must colour it as a string too.
-    const spans = computeHighlightSpans(ln => DESCRIBE[ln] ?? "", 369, 372, "describe.tlisp");
-    // 369 is the second line of the docstring; 370 and 371 the code after it
-    expect(spans[369]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: "#98c379" } }]);
-    expect(spans[370]!.some(span => span.style.fg === "#98c379")).toBe(false);
-    expect(spans[371]!.some(span => span.style.fg === "#98c379")).toBe(false);
+    const spans = computeHighlightSpans(ln => DESCRIBE[ln] ?? "", AT + 2, AT + 5, "describe.tlisp");
+    // AT + 2 is the second line of the docstring; AT + 3 and AT + 4 the code after it
+    expect(spans[AT + 2]).toEqual([{ start: 0, end: HELP_FOLLOW[2]!.length, style: { fg: "#98c379" } }]);
+    expect(spans[AT + 3]!.some(span => span.style.fg === "#98c379")).toBe(false);
+    expect(spans[AT + 4]!.some(span => span.style.fg === "#98c379")).toBe(false);
   });
 });
 
