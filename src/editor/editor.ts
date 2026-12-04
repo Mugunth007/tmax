@@ -486,6 +486,11 @@ export class Editor {
         // of showing the previously opened file (fikra modeline, codex
         // r25-r31). Content swaps (same buffer, immutable rebuild) keep it.
         if (v && bufferName && bufferName !== previousName) {
+          // SPEC-420: another buffer is in the window now (observability-buffer and
+          // buffer-switch come through here): its view starts at its first line and
+          // its first column. A content swap keeps its scroll. The cursor is not
+          // touched.
+          editor.viewToOrigin();
           const targetFilename = editor.bufferMetadata.get(bufferName)?.filename;
           if ((targetFilename ?? undefined) !== (editor.model.currentFilename ?? undefined)) {
             editor.applyUpdate({ type: "SetCurrentFilename", filename: targetFilename });

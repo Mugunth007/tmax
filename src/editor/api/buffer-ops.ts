@@ -160,9 +160,11 @@ export function createBufferOps(
     setCursorColumn(0);
     // SPEC-420: the view goes with the cursor. The top and the left belong to
     // the buffer shown before; kept, they put the cursor on the first row of
-    // the next buffer and the page follows each j and k. Not guarded by the
-    // name: the cursor goes to the origin for the same buffer too (:e of the
-    // file already open), and the view with it.
+    // the next buffer and the page follows each j and k. For another buffer
+    // the editor has put the view to its origin already (its setter does it
+    // when the buffer changes); this is for the buffer that stays the same
+    // (:e of the file already open): the cursor goes to the origin, and the
+    // view with it. So it is not guarded by the name.
     viewToOrigin?.();
     return Either.right(createString(name));
   });

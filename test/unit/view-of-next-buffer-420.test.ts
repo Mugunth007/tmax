@@ -55,11 +55,9 @@ const tl = (ed: Editor, form: string): string => {
   return String(value && typeof value === "object" && "value" in value ? value.value : value);
 };
 
-/** Where the editor is left before a door: the cursor on line 5, column 26, and the view as
- *  `zt` and `k` leave it — the first row is line 4 and its first column is column 21. The
- *  cursor is on the fifth line of the buffer of 60 lines and inside the view, so that it is
- *  also a line of the buffer of 10 lines shown next (four doors keep the cursor where it is).
- *  Asserted, so that a row cannot pass because its setup made nothing. */
+/** The scrolled setup of the rows: the cursor is inside the view and is a line of both buffers
+ *  of the fixture (the buffer of 60 lines and the buffer of 10 lines shown next). The constants
+ *  and the assertions below give the place; each row asserts it before its door opens. */
 const SCROLLED = { top: 4, left: 20 };
 const SCROLLED_LINE = 5;
 /** The scrolled view as the four readers see it: held, shown, and the first row on the wire. */
@@ -118,8 +116,7 @@ describe("#420 V-2: the reproduction in an editor — SPC r d, C-c C-c, SPC r t,
     const fixture = await createEditorFixture({ initialContent: table, bufferName: "a.md" });
     const { editor: ed } = fixture;
     try {
-      // Step 1: the cursor near the end of the long buffer, the view still at the top (the text
-      // was inserted through the socket, which leaves the cursor at the end).
+      // Step 1: the cursor near the end of the long buffer, the view still at the top.
       executeTlisp(ed, "(progn (cursor-move (- (buffer-line-count) 1) 100000))");
       expect(tl(ed, "(+ (cursor-line) 1)")).toBe("61");
       expect(held(ed).top).toBe(0);
@@ -176,6 +173,9 @@ type Door = {
   readonly cursorAfter: Place;
   /** The same, for the title of the row. */
   readonly cursorSaid: string;
+  /** The first line of the buffer shown, when it is a line of the fixture; absent, the row
+   *  takes the first line of the buffer as it is (a buffer of log lines). */
+  readonly firstShown?: string;
 };
 
 const DOORS: readonly Door[] = [
@@ -222,10 +222,25 @@ const DOORS: readonly Door[] = [
     cursorAfter: SCROLLED_CURSOR,
     cursorSaid: "keeps the cursor where it was",
   },
+  // observability-buffer puts a buffer of log lines in the window through the setter of the
+  // editor (the door of buffer-switch too): one row for each category it knows.
+  ...([
+    ["messages", "*Messages*"],
+    ["daemon", "*daemon*"],
+    ["shell", "*Shell Output*"],
+    ["process", "*Async Output*"],
+    ["test", "*Tests*"],
+  ] as const).map(([category, buffer]): Door => ({
+    door: `observability-buffer, the primitive that shows a buffer of log lines (${buffer})`,
+    open: (ed) => { executeTlisp(ed, `(observability-buffer "${category}")`); },
+    shown: buffer,
+    cursorAfter: SCROLLED_CURSOR,
+    cursorSaid: "keeps the cursor where it was",
+  })),
 ];
 
 describe("#420 V-3: the rule at every door — another buffer in the window is shown from its first line and its first column", () => {
-  for (const { door, prepare, open, shown, cursorAfter, cursorSaid } of DOORS) {
+  for (const { door, prepare, open, shown, cursorAfter, cursorSaid, firstShown } of DOORS) {
     test(`${door}: the view of the buffer shown starts at its first line and its first column, the door ${cursorSaid}, and a pane split off afterwards takes that view`, async () => {
       const fixture = await editorOnLong();
       const { editor: ed } = fixture;
@@ -246,8 +261,10 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
         open(ed);
 
         expect(tl(ed, "(buffer-current)")).toBe(shown);
-        expect(firstLine(ed)).toBe(line(shown, 1));
-        expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line(shown, 1) });
+        // The first line of the buffer shown: a line of the fixture, or the first log line.
+        const first = firstLine(ed);
+        if (firstShown !== undefined) expect(first).toBe(firstShown);
+        expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
         expect(cursor(ed)).toEqual(cursorAfter);
         // What a workspace keeps of the focused window: the buffer shown and its new view.
         expect(keptOfFocusedWindow(ed)).toEqual({ bufferName: shown, top: 0, left: 0 });
@@ -257,7 +274,7 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
         executeTlisp(ed, '(window-move-focus "down")');
         expect(tl(ed, "(window-current)")).toBe("1");
         expect(tl(ed, "(buffer-current)")).toBe(shown);
-        expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line(shown, 1) });
+        expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: first });
       } finally {
         fixture.dispose();
       }
@@ -364,7 +381,7 @@ describe("#420 V-5: what the rule does not touch", () => {
     }
   });
 
-  test("V-5c: buffer-kill of a buffer that is not in the window keeps the top and the left of the buffer shown", async () => {
+  test("V-5c: buffer-kill of a buffer that is not in the window, when its survivor is the buffer shown, keeps the top, the left and the cursor", async () => {
     const fixture = await editorOnLong();
     const { editor: ed } = fixture;
     try {
@@ -374,6 +391,26 @@ describe("#420 V-5: what the rule does not touch", () => {
       expect(tl(ed, "(buffer-current)")).toBe("long");
       expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  test("V-5c: buffer-kill of a buffer that is not in the window, when its survivor is another buffer, shows that buffer from its first line and its first column", async () => {
+    const fixture = await editorOnLong();
+    const { editor: ed } = fixture;
+    try {
+      // The survivor of a kill is the most recent other buffer that is not special. short is
+      // made the most recent, then long is shown again without a change of recency (the
+      // rotation of next-buffer switches that way), and a third buffer is there to be killed.
+      executeTlisp(ed, '(progn (switch-to-buffer "short") (buffer-switch-silent "long") (buffer-create "third"))');
+      expect(tl(ed, "(buffer-current)")).toBe("long");
+      scrollAsTheKeysLeaveIt(ed);
+      expect(held(ed)).toEqual(SCROLLED);
+      executeTlisp(ed, '(buffer-kill "third")');
+      expect(tl(ed, "(buffer-current)")).toBe("short");
+      expect(cursor(ed)).toEqual(SCROLLED_CURSOR);
+      expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line("short", 1) });
     } finally {
       fixture.dispose();
     }
