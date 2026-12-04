@@ -328,6 +328,21 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       expect(codesAt(row, 0)).toContain(KEYWORD);                    // `lambda`: a keyword of Python only
       expect(codesAt(row, 12)).toEqual(codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15)); // `def`: the comment of the file
       expect(codesAt(row, 12)).not.toContain(KEYWORD);
+      // a cell where both tokens BEGIN: `/x/` is a regular expression to TypeScript and an operator
+      // to Python; the token of the file is drawn
+      const regexp = await createStartedEditor("/x/ and y\nplain");
+      executeTlisp(regexp, "(cursor-move 1 0)");
+      declare(regexp, 0, 0, "python");
+      const regexpRow = rows(frame(regexp, false, "x.ts"), 40, 4)[0]!;
+      const alone = await createStartedEditor("/x/ and y\nplain");
+      executeTlisp(alone, "(cursor-move 1 0)");
+      const aloneRow = rows(frame(alone, false, "x.ts"), 40, 4)[0]!;
+      expect(codesAt(aloneRow, 1).length).toBeGreaterThan(0);                 // the premise: TypeScript colours the regular expression
+      expect(codesAt(regexpRow, 0)).toEqual(codesAt(aloneRow, 0));           // the same codes with the declared range
+      expect(codesAt(regexpRow, 2)).toEqual(codesAt(aloneRow, 2));
+      const pythonFile = await createStartedEditor("/x/ and y\nplain");
+      executeTlisp(pythonFile, "(cursor-move 1 0)");
+      expect(codesAt(rows(frame(pythonFile, false, "x.py"), 40, 4)[0]!, 1)).not.toEqual(codesAt(aloneRow, 1)); // and Python does not colour the cell the same way
       expect(after[1]).toBe(before[1]);                              // outside the range
     });
   }
