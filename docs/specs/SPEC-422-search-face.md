@@ -24,6 +24,8 @@ The issue says: press `/`, type `defun`, press Enter; the cursor is on a match a
 
 So no key of the editor puts a match on the model today. The matches come only from the primitives, which the playbook and the tests drive: `search-incremental-start`, then `search-incremental-update` a character at a time.
 
+The reproduction, measured with the binary of `0756d405` on a real client in a pseudo-terminal of 110 by 30, the search run as section 4, S-8 runs it (`GRADE/422/evidence/before/report.txt`): the cursor goes to the matches (after `d` it is on line 1, column 2; it stays there to the end of the pattern), and after every step the screen of the client has no cell with a background but the block cursor; the wire carries no `searchMatches`; the picture through the daemon and its page have none.
+
 ### 2.2 The cause of the missing colour: two facts
 
 **Fact 1 — the matches are held and never sent.** The search puts its matches on the model (`src/editor/api/search-ops.ts:764-780`, by `SetSearchMatches`, `src/editor/functional/update.ts:131-132`; the field `src/editor/functional/model.ts:128`). The state of the editor carries them (`src/core/contracts/editor.ts:305`). The wire does not: `searchMatches` is in no file under `src/server/` on `main` — not in `editorStateToJson`, not in `jsonToEditorState`, not in the state of a frame. So the terminal client never receives them. (The issue says they are "sent to a client" by `workspace.ts:156` and `editor.ts:281`: the first is the record of a workspace, the second the type of the state; neither reaches a client.)
@@ -71,7 +73,19 @@ Each numbered, each with tests in `test/unit/search-face-422.test.ts` unless sai
 - **S-5 — the ways a row is drawn.** A wrapped line: a match cut by a break has its background on both rows, and the match the cursor is on the second. A scrolled row: the marker has nothing; the cells of a match behind it have the background; the block one cell right of the marker. Two panes on one buffer: the focused pane has the backgrounds, the other none. The gutter and the padding never have one.
 - **S-6 — the cursor block stays visible on the match it is on.** Its code is that of #378 and #379, unchanged; it is painted over the spans under. It has no row of its own: S-1, S-2, S-3 and S-5 read, each in its rows, the block on the first cell of the match the cursor is on and the second background on its other cells.
 - **S-7 — the wire.** The matches ride the wire and come back whole. A buffer of a hundred lines with a match on each: the wire carries those of its rows only. A change of the matches alone asks the client for a frame. A frame of the daemon: the letters pressed in it carry their matches to its state and the capture of the frame draws the second background on the match the cursor is on; when the search ends the frame carries none.
-- **S-8 — the live proof, recorded.** The steps of S-1 with the keys written to the terminal of a real client (110 by 30) on a private daemon: the state through the daemon and the wire, the codes of the screen of the client cell by cell, and a picture through the daemon after each step. Before (the binary of `0756d405`) and after, in `GRADE/422/evidence/before/` and `GRADE/422/evidence/after/`.
+- **S-8 — the live proof, recorded.** The steps of S-1 with the keys written to the terminal of a real client (110 by 30) on a private daemon: the state through the daemon and the wire, the codes of the screen of the client cell by cell, and a picture through the daemon after each step. Before (the binary of `0756d405`) and after (the binary of this change), in `GRADE/422/evidence/before/` and `GRADE/422/evidence/after/`. Measured (`report.txt` of each; a cell of the text of each line: `M` a match, `U` the match the cursor is on, `C` the block cursor, `.` nothing):
+
+| The key | The matches on the wire | Before | After |
+|---|---|---|---|
+| `/` | none | no cell | no cell |
+| `d` | four | no cell | line 1 `.C...........` ; line 2 `..........M...` ; line 3 `...M............` ; line 4 `.M............` |
+| `de` | three | no cell | line 1 `.CU..........` ; line 3 `...MM...........` ; line 4 `.MM...........` |
+| `def` | three | no cell | line 1 `.CUU.........` ; line 3 `...MMM..........` ; line 4 `.MMM..........` |
+| `defu` | three | no cell | line 1 `.CUUU........` ; line 3 `...MMMM.........` ; line 4 `.MMMM.........` |
+| `defun` | three, of five cells | no cell | line 1 `.CUUUU.......` ; line 3 `...MMMMM........` ; line 4 `.MMMMM........` |
+| Enter | none | no cell | no cell but the block |
+
+After `defun`, the picture through the daemon and its page show the same cells: on the page the keyword `defun` of line 4 is bold and coloured on `background:rgb(62,68,81)` and the comment of line 3 dim and coloured on it (two runs), the four cells of the match the cursor is on, after its first cell (the block cursor), on line 1, are bold and coloured on `background:rgb(75,82,99)`, and the string `"two words"` keeps its colour with no match on it (`7-defun.html`). The lines `x` and `z` have no background at any step, before and after.
 - **S-9 — the gates.** The typecheck of the four projects; the tests of the branch (those of SPEC-421 with them); the attack on the tests by mutation; the test files that read what the change touches; the full unit suite and the sweep once, on the final code, clean against the known failures.
 
 ## 5. PROPOSALS to the user (each one can be changed)
