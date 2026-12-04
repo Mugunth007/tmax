@@ -1,0 +1,171 @@
+/**
+ * @file help-page-languages.test.ts
+ * @description SPEC-423, piece 2, criterion F2-4: the Source section of the help page of TODAY
+ * declares its lines T-Lisp, so they are coloured as a T-Lisp file is on main (#415: a string
+ * across lines, a called function, a defined name). The oracle is the tokenizer itself: the
+ * same lines in a file `x.tlisp`, drawn by the same renderer.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { Editor } from "../../src/editor/editor.ts";
+import type { EditorState } from "../../src/core/contracts/editor.ts";
+import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
+import { captureFrame } from "../../src/render/capture-frame.ts";
+import { codesAt, plainText } from "../helpers/ansi-cells.ts";
+import * as tui from "../../src/client/tui-client.ts";
+
+const CONFIG_NO_NUMBERS = { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false };
+/** A state on the buffer of the editor, without line numbers, wrap on or off, with FILE as the name of its file. */
+const frame = (editor: Editor, wrap: boolean, file?: string): EditorState => {
+  const s = editor.getState();
+  return { ...s, config: { ...s.config, ...CONFIG_NO_NUMBERS }, activeMinorModes: wrap ? ["visual-line"] : [], currentFilename: file };
+};
+function clientWrites(state: EditorState, width: number, height: number): string[] {
+  const render = (tui as unknown as { renderFrame?: (state: EditorState) => void }).renderFrame;
+  if (!render) throw new Error("the terminal client does not export its render as renderFrame");
+  const written: string[] = [];
+  const out = process.stdout as unknown as { write: (chunk: string) => boolean; columns?: number; rows?: number };
+  const original = out.write;
+  const { columns, rows } = out;
+  out.write = (chunk: string) => { written.push(chunk); return true; };
+  out.columns = width;
+  out.rows = height;
+  try {
+    render(state);
+  } finally {
+    out.write = original;
+    out.columns = columns;
+    out.rows = rows;
+  }
+  return written;
+}
+const rowOf = (write: string): string => write.slice(write.indexOf("H") + 1);
+/** The rows of the buffer area, by each renderer: the capture, and the writes of the terminal client (each row of the screen is one write). */
+const RENDERERS: [string, (state: EditorState, width: number, height: number) => string[]][] = [
+  ["the capture", (state, width, height) => captureFrame(state, width, height)],
+  // the terminal client writes the buffer rows first, each as `ESC[row;colH` and the row; the status line and the rest follow
+  ["the terminal client", (state, width, height) => clientWrites(state, width, height).filter((w) => /^\x1b\[\d+;\d+H/.test(w)).map(rowOf).slice(0, height - 1)],
+];
+
+const line = (editor: Editor, n: number): string => String(executeTlisp(editor, `(buffer-line ${n})`).value);
+const count = (editor: Editor): number => Number(executeTlisp(editor, "(buffer-line-count)").value);
+/** `(buffer-languages)` as `[[first, last, "language"], …]`. */
+const languagesOf = (editor: Editor): (number | string)[][] =>
+  ((executeTlisp(editor, "(buffer-languages)") as unknown as { value: { value: { value: number | string }[] }[] }).value).map((l) => l.value.map((x) => x.value));
+const openHelp = async (kind: string, name: string): Promise<Editor> => {
+  const editor = await createStartedEditor("");
+  executeTlisp(editor, `(editor/commands/describe/${kind} "${name}")`);
+  return editor;
+};
+const STRING = "\x1b[38;2;152;195;121m";
+const FUNCTION = "\x1b[38;2;97;175;239m";
+const KEYWORD = "\x1b[38;2;198;120;221m";
+
+describe("SPEC-423 F2-4: the Source section of the help page declares its lines T-Lisp", () => {
+  test("F2-4 the page of a definition of T-Lisp declares its source lines: from the first line after the path to the last before the next section", async () => {
+    const editor = await openHelp("describe-function", "help-follow");
+    const [[first, last, language]] = [languagesOf(editor)[0] as [number, number, string]];
+    expect(language).toBe("tlisp");
+    expect(line(editor, first - 3)).toBe("— Source —");
+    expect(line(editor, first - 2)).toMatch(/describe\.tlisp:\d+$/);
+    expect(line(editor, first - 1)).toBe(""); // a blank between the path and the source
+    expect(line(editor, last)).toMatch(/^    \(if /);
+    expect(line(editor, last + 1)).toBe("");
+    expect(line(editor, last + 2)).toBe("— Key bindings —");
+    expect(last - first + 1).toBe(6); // the excerpt of the source is up to six lines
+  });
+
+  for (const [renderer, rows] of RENDERERS) {
+    for (const wrap of [false, true]) {
+      const [width, height] = wrap ? [30, 40] as const : [100, 30] as const;
+      test(`F2-4 ${renderer}, wrap ${wrap ? "on" : "off"}: the six source lines are coloured as a T-Lisp file colours the same lines, cell for cell`, async () => {
+        const editor = await openHelp("describe-function", "help-follow");
+        executeTlisp(editor, "(cursor-move 0 0)");
+        const [first, last] = languagesOf(editor)[0] as [number, number];
+        const source = Array.from({ length: last - first + 1 }, (_, i) => line(editor, first + i));
+        // the oracle: the same six lines as a file of T-Lisp, through the same renderer; a seventh
+        // line holds the cursor of the file (the cursor of the page is on its title)
+        const file = await createStartedEditor(`${source.join("\n")}\nplain`);
+        executeTlisp(file, "(cursor-move 6 0)");
+        const pageRows = rows(frame(editor, wrap), width, height);
+        const fileRows = rows(frame(file, wrap, "x.tlisp"), width, height);
+        /** The text of a row: its filler rows (`~`) read as empty. */
+        const text = (r: string): string => plainText(r).trimEnd().replace(/^~+$/, "");
+        /** The rows of the source on a screen: from its first row to the row before what follows (the next section on the page, the line `plain` in the file); a row of spaces at the end is not a row of the source. */
+        const sourceRows = (screen: string[], firstRow: number, ends: (t: string) => boolean): string[] => {
+          const out: string[] = [];
+          for (const row of screen.slice(firstRow)) {
+            if (ends(text(row))) break;
+            out.push(row);
+          }
+          while (out.length > 0 && text(out[out.length - 1]!) === "") out.pop();
+          return out;
+        };
+        const firstRow = pageRows.findIndex((r) => text(r) === source[0]!.slice(0, width - 1).trimEnd());
+        expect(firstRow).toBeGreaterThan(0);            // under the title, the signature, the docstring and the Source title
+        expect(text(pageRows[firstRow - 1]!)).toBe(""); // the blank between the path and the source
+        const onPage = sourceRows(pageRows, firstRow, (t) => t.startsWith("— Key bindings"));
+        const inFile = sourceRows(fileRows, 0, (t) => t === "plain"); // the seventh line of the file holds its cursor
+        expect(onPage.length).toBeGreaterThanOrEqual(6); // six lines, more under wrap
+        expect(onPage.length).toBe(inFile.length);
+        // the rows of the source: the same text and the same codes, cell for cell
+        for (let r = 0; r < onPage.length; r++) {
+          expect({ r, text: text(onPage[r]!) }).toEqual({ r, text: text(inFile[r]!) });
+          const len = text(inFile[r]!).length;
+          for (let c = 0; c < len; c++) expect({ r, c, codes: codesAt(onPage[r]!, c) }).toEqual({ r, c, codes: codesAt(inFile[r]!, c) });
+        }
+      });
+    }
+    test(`F2-4 ${renderer}: a string across two lines, a called function and a defined name have the colours of T-Lisp; the lines around have none`, async () => {
+      const editor = await openHelp("describe-function", "help-follow");
+      executeTlisp(editor, "(cursor-move 0 0)");
+      const [first] = languagesOf(editor)[0] as [number];
+      const page = rows(frame(editor, false), 100, 30);
+      // line 12 of the page: (defun help-follow ()  — `help-follow` is the defined name; `defun` the keyword
+      expect(line(editor, first)).toBe("(defun help-follow ()");
+      expect(codesAt(page[first]!, 1)).toContain(KEYWORD);
+      expect(codesAt(page[first]!, 7)).toContain(FUNCTION);
+      // lines 13 and 14: the docstring opens on one and closes on the other
+      expect(codesAt(page[first + 1]!, 4)).toContain(STRING);
+      expect(codesAt(page[first + 2]!, 10)).toContain(STRING);
+      // line 16: symbol-at-point is called
+      expect(codesAt(page[first + 4]!, 21)).toContain(FUNCTION);
+      expect(line(editor, first + 4)).toContain("symbol-at-point");
+      // the lines around the source: the title Source (bold by its face), the path (blue and underlined), the blank, the next section
+      // (the path is blue by its face, and `function` is blue too: only a string or a keyword tells a token here)
+      for (const n of [first - 3, first - 2, first - 1, lastOf(editor) + 1]) expect({ n, codes: codesAt(page[n]!, 0).filter((c) => c === STRING || c === KEYWORD) }).toEqual({ n, codes: [] });
+    });
+  }
+
+  test("F2-4 a page with no source declares none; a page written again declares the lines of the new page only", async () => {
+    const editor = await openHelp("describe-function", "key-bind"); // a function of TypeScript: no Source section
+    expect(line(editor, 0)).toBe("Function: key-bind");
+    expect(languagesOf(editor)).toEqual([]);
+    expect(count(editor)).toBeGreaterThan(10);
+    executeTlisp(editor, '(editor/commands/describe/describe-function "help-follow")');
+    expect(languagesOf(editor)).toEqual([[12, 17, "tlisp"]]);
+    executeTlisp(editor, '(editor/commands/describe/describe-function "cursor-move")'); // a page whose source is at other lines
+    const [first, last] = languagesOf(editor)[0] as [number, number];
+    expect(line(editor, first)).toMatch(/^\(defun cursor-move/);
+    expect(last - first + 1).toBe(6);
+  });
+
+  test("F2-4 the page of a variable declares none: it has no Source section today (the location of a source is looked up for functions)", async () => {
+    const editor = await openHelp("describe-variable", "vim-replace-char-count");
+    expect(line(editor, 0)).toBe("Variable: vim-replace-char-count");
+    expect(Array.from({ length: count(editor) }, (_, n) => line(editor, n)).includes("— Source —")).toBe(false);
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-4 a page for a program sets no language, as it sets no face", async () => {
+    const editor = await createStartedEditor("plain text");
+    executeTlisp(editor, '(describe-function-data "help-follow")');
+    expect(editor.getState().bufferLanguages).toEqual([]); // the buffer of the test never declared one
+    expect((executeTlisp(editor, "(buffer-languages)") as unknown as { value: unknown[] }).value).toEqual([]);
+  });
+});
+
+const lastOf = (editor: Editor): number => {
+  const [, last] = languagesOf(editor)[0] as [number, number];
+  return last;
+};

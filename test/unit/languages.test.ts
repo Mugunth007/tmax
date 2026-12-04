@@ -1,0 +1,294 @@
+/**
+ * @file languages.test.ts
+ * @description SPEC-423, piece 2: the lines a buffer declares to be written in a language get
+ * the tokens of that language. The criteria F2-1, F2-2, F2-3, F2-5 and F2-6 (F2-4, the help page,
+ * is in `test/unit/help-page-languages.test.ts`).
+ */
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { Editor } from "../../src/editor/editor.ts";
+import { Either } from "../../src/utils/task-either.ts";
+import type { EditorState } from "../../src/core/contracts/editor.ts";
+import { TextBufferImpl } from "../../src/core/buffer.ts";
+import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
+import { captureFrame } from "../../src/render/capture-frame.ts";
+import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
+import { codesAt, plainText } from "../helpers/ansi-cells.ts";
+// A namespace import: on a main without the export a test that needs it fails, not the file.
+import * as tui from "../../src/client/tui-client.ts";
+
+/** The codes of tokens in the theme (`keyword` is bold too: its cells read `[BOLD, KEYWORD]`). */
+const STRING = "\x1b[38;2;152;195;121m";
+const NUMBER = "\x1b[38;2;209;154;102m";
+const KEYWORD = "\x1b[38;2;198;120;221m";
+const BOLD = "\x1b[1m";
+
+const CONFIG_NO_NUMBERS = { theme: "dark", tabSize: 2, autoSave: false, keyBindings: {}, maxUndoLevels: 100, showLineNumbers: false, relativeLineNumbers: false, wordWrap: false };
+/** A state on the buffer of the editor, without line numbers, wrap on or off, with FILE as the name of its file. */
+const frame = (editor: Editor, wrap: boolean, file?: string): EditorState => {
+  const s = editor.getState();
+  return { ...s, config: { ...s.config, ...CONFIG_NO_NUMBERS }, activeMinorModes: wrap ? ["visual-line"] : [], currentFilename: file };
+};
+/** The writes of the terminal client for one frame on a terminal of WIDTH x HEIGHT (the function of the client itself). */
+function clientWrites(state: EditorState, width: number, height: number): string[] {
+  const render = (tui as unknown as { renderFrame?: (state: EditorState) => void }).renderFrame;
+  if (!render) throw new Error("the terminal client does not export its render as renderFrame");
+  const written: string[] = [];
+  const out = process.stdout as unknown as { write: (chunk: string) => boolean; columns?: number; rows?: number };
+  const original = out.write;
+  const { columns, rows } = out;
+  out.write = (chunk: string) => { written.push(chunk); return true; };
+  out.columns = width;
+  out.rows = height;
+  try {
+    render(state);
+  } finally {
+    out.write = original;
+    out.columns = columns;
+    out.rows = rows;
+  }
+  return written;
+}
+/** The row of the buffer a write of the client holds: what follows its `ESC[row;1H`. */
+const rowOf = (write: string): string => write.slice(write.indexOf("H") + 1);
+/** The rows of the buffer, by each renderer: the capture, and the writes of the terminal client (each row of the screen is one write). */
+const RENDERERS: [string, (state: EditorState, width: number, height: number) => string[]][] = [
+  ["the capture", (state, width, height) => captureFrame(state, width, height)],
+  // the terminal client writes the buffer rows first, each as `ESC[row;colH` and the row; the status line and the rest follow
+  ["the terminal client", (state, width, height) => clientWrites(state, width, height).filter((w) => /^\x1b\[\d+;\d+H/.test(w)).map(rowOf).slice(0, height - 1)],
+];
+
+const errorOf = (editor: Editor, expression: string): string => {
+  const r = editor.getInterpreter().execute(expression);
+  if (Either.isRight(r)) throw new Error(`it did not fail: ${expression}`);
+  return String((r.left as { message?: string }).message ?? r.left);
+};
+/** `(buffer-languages)` as `[[first, last, "language"], …]`. */
+const languagesOf = (editor: Editor): (number | string)[][] =>
+  ((executeTlisp(editor, "(buffer-languages)") as unknown as { value: { value: { value: number | string }[] }[] }).value).map((l) => l.value.map((x) => x.value));
+const line = (editor: Editor, n: number): string => String(executeTlisp(editor, `(buffer-line ${n})`).value);
+const declare = (editor: Editor, first: number, last: number, language = "tlisp"): void => { executeTlisp(editor, `(buffer-set-languages (list (list ${first} ${last} "${language}")))`); };
+
+/** Three definitions and a line that is no Lisp: one definition per line, so that a line tokenized from its own start reads as in a file. */
+const TEXT = '(defun a (x) "one")\n  (b 1)\n(defun c (y) "two")\nplain';
+
+describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
+  test("F2-1 buffer-set-languages takes the list of (FIRST LAST \"tlisp\"), both ends in, and buffer-languages returns it", async () => {
+    const editor = await createStartedEditor(TEXT);
+    expect(languagesOf(editor)).toEqual([]); // a buffer that never declared one
+    declare(editor, 1, 2);
+    expect(languagesOf(editor)).toEqual([[1, 2, "tlisp"]]);
+    executeTlisp(editor, '(buffer-set-languages (list (list 0 0 "tlisp") (list 2 3 "lisp")))');
+    expect(languagesOf(editor)).toEqual([[0, 0, "tlisp"], [2, 3, "lisp"]]); // several ranges, in the order given
+    // a list given again replaces the whole list; the empty list declares none
+    declare(editor, 3, 3);
+    expect(languagesOf(editor)).toEqual([[3, 3, "tlisp"]]);
+    executeTlisp(editor, "(buffer-set-languages (list))");
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-1 the lines are numbered from 0 and both ends are in: the declared range is the state of the frame and rides the wire", async () => {
+    const editor = await createStartedEditor(TEXT);
+    declare(editor, 1, 2);
+    const expected = [{ start: { line: 1, column: 0 }, end: { line: 3, column: 0 }, language: "tlisp" }]; // the end is the line after the last one
+    expect(editor.getState().bufferLanguages).toEqual(expected);
+    const back = jsonToEditorState(JSON.parse(JSON.stringify(editorStateToJson(editor.getState(), 40, 10))));
+    expect(back.bufferLanguages).toEqual(expected);
+    expect(back.currentBuffer?.getLine(1)).toMatchObject({ _tag: "Right", right: "  (b 1)" }); // the lines came with it
+  });
+
+  test("F2-1 a language the editor does not know is an error that names the word given", async () => {
+    const editor = await createStartedEditor(TEXT);
+    const message = errorOf(editor, '(buffer-set-languages (list (list 1 2 "no-such-language")))');
+    expect(message).toContain("no-such-language");
+    expect(message).toContain("tlisp");
+    expect(languagesOf(editor)).toEqual([]);
+    // a word of the registry of the rules is not a language of a file: a file cannot have it
+    expect(errorOf(editor, '(buffer-set-languages (list (list 1 2 "clj")))')).toContain("clj");
+    declare(editor, 1, 1, "python");
+    expect(languagesOf(editor)).toEqual([[1, 1, "python"]]); // a language another than T-Lisp is accepted
+  });
+
+  test("F2-1 a range that is not two lines of the buffer is refused and named", async () => {
+    const editor = await createStartedEditor(TEXT); // four lines: 0 to 3
+    for (const [expression, named] of [
+      ["(list (list 2 1 \"tlisp\"))", "2 to 1"],      // the first line after the last
+      ["(list (list 0 4 \"tlisp\"))", "0 to 4"],      // a line beyond the last
+      ["(list (list -1 1 \"tlisp\"))", "-1 to 1"],    // a line before the first
+      ["(list (list 0.5 1 \"tlisp\"))", "0.5 to 1"],  // not a whole number
+    ] as const) {
+      const message = errorOf(editor, `(buffer-set-languages ${expression})`);
+      expect(message).toContain(named);
+      expect(message).toContain("lines");
+    }
+    expect(languagesOf(editor)).toEqual([]); // none of them declared anything
+  });
+
+  test("F2-1 a list of another shape is refused", async () => {
+    const editor = await createStartedEditor(TEXT);
+    expect(errorOf(editor, "(buffer-set-languages (list (list 1 2)))")).toContain("three elements");
+    expect(errorOf(editor, '(buffer-set-languages (list (list 1 2 "tlisp" 1)))')).toContain("three elements");
+    expect(errorOf(editor, '(buffer-set-languages (list (list "1" 2 "tlisp")))')).toContain("a number, a number and a string");
+    expect(errorOf(editor, '(buffer-set-languages (list 1))')).toContain("three elements");
+    expect(errorOf(editor, '(buffer-set-languages "tlisp")')).toContain("must be a list");
+    expect(errorOf(editor, "(buffer-set-languages)")).toContain("1 argument");
+    expect(errorOf(editor, '(buffer-set-languages (list) (list))')).toContain("1 argument");
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-1 another buffer is not touched, and a declared range follows the text", async () => {
+    const editor = await createStartedEditor(TEXT);
+    executeTlisp(editor, '(buffer-create "other")');
+    executeTlisp(editor, '(switch-to-buffer "other")');
+    executeTlisp(editor, '(buffer-insert-at-position 0 0 "x\\ny")');
+    executeTlisp(editor, '(switch-to-buffer "test")');
+    declare(editor, 1, 2);
+    executeTlisp(editor, '(switch-to-buffer "other")');
+    expect(languagesOf(editor)).toEqual([]);
+    executeTlisp(editor, '(switch-to-buffer "test")');
+    // a line inserted above moves the range down; one inserted inside makes it one line longer; the text deleted removes it
+    executeTlisp(editor, '(buffer-insert-at-position 0 0 "new\\n")');
+    expect(languagesOf(editor)).toEqual([[2, 3, "tlisp"]]);
+    executeTlisp(editor, '(buffer-insert-at-position 3 0 "more\\n")');
+    expect(languagesOf(editor)).toEqual([[2, 4, "tlisp"]]);
+    executeTlisp(editor, "(buffer-delete-range 0 0 5 5)");
+    expect(languagesOf(editor)).toEqual([]);
+  });
+});
+
+describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that language", () => {
+  for (const [renderer, rows] of RENDERERS) {
+    test(`F2-2 ${renderer}: the declared lines have the colours a file of that language gives them, and the other lines are as they were`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 3 5)"); // the block cursor leaves the cells this test reads
+      const before = rows(frame(editor, false), 40, 6);
+      declare(editor, 1, 2);
+      const after = rows(frame(editor, false), 40, 6);
+      // the premise: without a declared range a buffer with no file has one colour on these lines
+      expect(codesAt(before[1]!, 3)).toEqual([]);
+      // line 1 and line 2: the tokens of T-Lisp (the number, the string, the keyword)
+      expect(codesAt(after[1]!, 5)).toEqual([NUMBER]);                 // `1` of `(b 1)`
+      expect(codesAt(after[2]!, 1)).toEqual([BOLD, KEYWORD]);          // `defun`
+      expect(codesAt(after[2]!, 14)).toEqual([STRING]);                // `two`
+      // the same text in a file of T-Lisp: cell for cell the same codes on those two lines
+      const file = await createStartedEditor(TEXT);
+      executeTlisp(file, "(cursor-move 3 5)");
+      const fileRows = rows(frame(file, false, "x.tlisp"), 40, 6);
+      for (const n of [1, 2]) for (let c = 0; c < line(editor, n).length; c++) expect({ n, c, codes: codesAt(after[n]!, c) }).toEqual({ n, c, codes: codesAt(fileRows[n]!, c) });
+      // the lines outside the range are as they were: line 0 has a definition too, and keeps no colour
+      expect(after[0]).toBe(before[0]);
+      expect(after[3]).toBe(before[3]);
+      expect(codesAt(after[0]!, 1)).toEqual([]);
+    });
+
+    test(`F2-2 ${renderer}: only the declared lines: a range of one line colours that line and not its neighbours`, async () => {
+      const editor = await createStartedEditor(TEXT);
+      executeTlisp(editor, "(cursor-move 3 5)");
+      const before = rows(frame(editor, false), 40, 6);
+      declare(editor, 2, 2);
+      const after = rows(frame(editor, false), 40, 6);
+      expect(codesAt(after[2]!, 1)).toEqual([BOLD, KEYWORD]);
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).toBe(before[1]);
+      expect(after[3]).toBe(before[3]);
+    });
+
+    test(`F2-2 ${renderer}: a declared line is read from the first line of its range, as an excerpt of a file is`, async () => {
+      // the first line of the range opens a string and the next closes it: the tokens are those of
+      // the same two lines as a T-Lisp file whose first line they are
+      const text = 'x\n  "a string across\ntwo lines"\nplain';
+      const editor = await createStartedEditor(text);
+      executeTlisp(editor, "(cursor-move 3 4)");
+      declare(editor, 1, 2);
+      const after = rows(frame(editor, false), 40, 6);
+      const file = await createStartedEditor('  "a string across\ntwo lines"\nplain');
+      executeTlisp(file, "(cursor-move 2 3)"); // the cursor of the block leaves the two rows this test reads
+      const fileRows = rows(frame(file, false, "x.tlisp"), 40, 6);
+      expect(codesAt(fileRows[0]!, 4)).toEqual([STRING]); // the premise: a file colours the string on both lines
+      for (const [n, m] of [[1, 0], [2, 1]] as const) for (let c = 0; c < line(editor, n).length; c++) expect({ n, c, codes: codesAt(after[n]!, c) }).toEqual({ n, c, codes: codesAt(fileRows[m]!, c) });
+      expect(codesAt(after[1]!, 4)).toEqual([STRING]);
+      expect(codesAt(after[2]!, 3)).toEqual([STRING]);
+    });
+
+    test(`F2-2 ${renderer}: under a wrapped line the tokens are on every row of the line`, async () => {
+      const long = '(defun long-name (argument) "a string long enough to wrap over rows and rows of a narrow window" 42)';
+      const editor = await createStartedEditor(`${long}\nplain`);
+      executeTlisp(editor, "(cursor-move 1 0)"); // the cursor of the block leaves the rows this test reads
+      declare(editor, 0, 0);
+      const wrapped = rows(frame(editor, true), 24, 8);
+      const file = await createStartedEditor(`${long}\nplain`);
+      executeTlisp(file, "(cursor-move 1 0)");
+      const fileWrapped = rows(frame(file, true, "x.tlisp"), 24, 8);
+      const pageRows = wrapped.filter((r) => plainText(r).includes("defun") || plainText(r).includes("string") || plainText(r).includes("42"));
+      const fileRows = fileWrapped.filter((r) => plainText(r).includes("defun") || plainText(r).includes("string") || plainText(r).includes("42"));
+      expect(pageRows.length).toBeGreaterThanOrEqual(3);
+      expect(pageRows.length).toBe(fileRows.length);
+      // the rows of the line, cell for cell
+      for (let r = 0; r < pageRows.length; r++) {
+        const text = plainText(pageRows[r]!).trimEnd();
+        for (let c = 0; c < text.length; c++) expect({ r, c, codes: codesAt(pageRows[r]!, c) }).toEqual({ r, c, codes: codesAt(fileRows[r]!, c) });
+      }
+    });
+  }
+});
+
+describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name; the declared ranges add to them", () => {
+  // `const n = 1; # not typescript`: a file of TypeScript colours the keyword and the number and
+  // gives the comment no colour (13 is the `#`); a range declared Python adds that of a comment.
+  const LINE = "const n = 1; # not typescript";
+  for (const [renderer, rows] of RENDERERS) {
+    test(`F2-3 ${renderer}: the tokens of the file stay, and the declared language adds its own`, async () => {
+      const editor = await createStartedEditor(`${LINE}\nsecond`);
+      executeTlisp(editor, "(cursor-move 1 3)");
+      const before = rows(frame(editor, false, "x.ts"), 40, 6);
+      declare(editor, 0, 0, "python");
+      const after = rows(frame(editor, false, "x.ts"), 40, 6);
+      expect(codesAt(after[0]!, 0)).toEqual(codesAt(before[0]!, 0)); // `const`: the token of the file
+      expect(codesAt(after[0]!, 0)).toContain(KEYWORD);
+      expect(codesAt(after[0]!, 9)).toEqual(codesAt(before[0]!, 9)); // `1`: the token of the file
+      expect(LINE.indexOf("#")).toBe(13);
+      expect(codesAt(before[0]!, 13)).toEqual([]);                   // the comment: no colour from the file
+      // the colour of a comment (the theme gives a comment one colour, whatever the language): that of `# x` in a file of Python
+      const comment = await createStartedEditor("# not typescript\nplain");
+      executeTlisp(comment, "(cursor-move 1 0)");
+      const ofAComment = codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15); // the cell of `not`
+      expect(ofAComment.length).toBeGreaterThan(0);                 // the premise: a comment has a colour in a file of Python
+      expect(codesAt(after[0]!, 15)).toEqual(ofAComment);           // and the same colour on the declared line
+      expect(after[1]).toBe(before[1]);                              // outside the range
+    });
+  }
+});
+
+describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text for a program", () => {
+  test("F2-5 a buffer with no declared range draws as on main: the frames of the three sample files are those recorded on main", () => {
+    // the six tests of F1-9 (test/unit/faces.test.ts) compare the frames with those of main; here
+    // the field itself: absent or empty, it changes no row
+    const recorded = JSON.parse(readFileSync(new URL("../fixtures/faces-423/main-frames.json", import.meta.url), "utf8")) as { main: string; cases: { case: { name: string; wrap: boolean; width: number; height: number }; capture: string[]; client: string[] }[] };
+    expect(recorded.cases.length).toBe(6);
+    expect(recorded.main).toBe("ffb9fd03");
+    const buffer = TextBufferImpl.create("(defun a (x) \"one\")\nplain");
+    const state = {
+      currentBuffer: buffer, cursorPosition: { line: 1, column: 2 }, mode: "normal", statusMessage: "", viewportTop: 0, viewportLeft: 0,
+      config: { ...CONFIG_NO_NUMBERS, wordWrap: false }, commandLine: "", mxCommand: "", activeMinorModes: [],
+    } as EditorState;
+    const none = captureFrame(state, 40, 4);
+    expect(captureFrame({ ...state, bufferLanguages: [] }, 40, 4)).toEqual(none);
+    expect(captureFrame({ ...state, bufferLanguages: undefined }, 40, 4)).toEqual(none);
+    // a buffer that declares a range is the one case that differs (F2-2 proves what it draws)
+    const range = { start: { line: 0, column: 0 }, end: { line: 1, column: 0 }, language: "tlisp" };
+    expect(captureFrame({ ...state, currentBuffer: buffer.withLanguages([range]), bufferLanguages: [range] }, 40, 4)).not.toEqual(none);
+  });
+
+  test("F2-6 the text for a program is the same text: no colour code and no marker goes into buffer-text or buffer-line", async () => {
+    const editor = await createStartedEditor(TEXT);
+    const before = String(executeTlisp(editor, "(buffer-text)").value);
+    const linesBefore = [0, 1, 2, 3].map((n) => line(editor, n));
+    declare(editor, 0, 3);
+    expect(String(executeTlisp(editor, "(buffer-text)").value)).toBe(before);
+    expect([0, 1, 2, 3].map((n) => line(editor, n))).toEqual(linesBefore);
+    for (const n of [0, 1, 2, 3]) expect(line(editor, n)).not.toContain("\x1b");
+    expect(before).toBe(TEXT);
+    expect(Number(executeTlisp(editor, "(buffer-line-count)").value)).toBe(4);
+  });
+});

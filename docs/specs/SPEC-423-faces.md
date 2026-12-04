@@ -109,16 +109,34 @@ Each is a test in `test/unit/faces.test.ts` or `test/unit/help-page-faces.test.t
 
 ## 4. Piece 2 — the colours of the code in the page
 
-The design of piece 2 is written in full when piece 2 begins; the criteria are those of the order.
+### 4.1 The design
 
-| # | The criterion |
-|---|---|
-| F2-1 | `buffer-set-languages` takes a list of `(FIRST LAST "tlisp")` for the current buffer, lines numbered from 0, both ends in; `buffer-languages` returns the list. A language the editor does not know is an error. |
-| F2-2 | The lines of a declared range get the colours of that language's tokens in both renderers, and only those lines; the other lines of the buffer are as they were. Word wrap on and off. |
-| F2-3 | A buffer with a file keeps its colours by its file name; the declared ranges add to them. |
-| F2-4 | The Source section of the help page of today declares its lines T-Lisp, so its six lines are coloured as a T-Lisp file is on main. |
-| F2-5 | A buffer with no declared range draws as on main. |
-| F2-6 | The text for a program is the same text as before: no colour code and no marker goes into `buffer-text`. |
+**Where a declared range lives.** On the buffer, beside a range with a face: the buffer holds one list of ranges (`BufferRange`: a range with a face, or one declared in a language), and both follow the text by the same rule and through the one door of 3.1. A range declared in a language is `{ start: Position, end: Position, language: string }`: whole lines, from the first to the last; its end is the line after the last one, as the end of a range with a face is the first cell after it. `buffer-set-languages` gives the WHOLE list (a list given again replaces the one the buffer had); `buffer-set-face` and `buffer-face-clear` never touch the declared ranges, and `buffer-set-languages` never touches the ranges with a face.
+
+**The primitives.** In `src/editor/api/face-ops.ts`, beside the three of piece 1:
+
+- `buffer-set-languages LIST` takes one argument, a list of `(FIRST LAST "LANGUAGE")`: the first and the last line of a range, numbered from 0, both in; the name of a language. A list of another shape (not a list; an element that is not a list of exactly three; a first or a last that is not a number; a name that is not a string), a first line after the last, a line that is not a whole number or not a line of the buffer, and a word that is not a language the editor knows are each refused with an error that names what is wrong; a refused call declares nothing. A language the editor knows is one a file can have (the values of the map of the extensions, `src/syntax/highlight-buffer.ts`): `tlisp`, `lisp`, `typescript`, `python`, `markdown`, …; the error names the word given and the languages.
+- `buffer-languages` takes no argument and answers `((FIRST LAST "LANGUAGE") …)`, in the order they were given.
+
+**The way to the two renderers.** The declared ranges of the buffer a frame shows are on the state of a frame (`EditorState.bufferLanguages`), made from THAT buffer by the two places that say which buffer a frame shows (the editor and `frameToEditorState`), and they ride the wire as plain objects. The renderers do not run the tokenizer in their entry points: `renderBufferLines` gives the declared lines their tokens for the window it draws (one window: the ranges of the frame; several windows: those of the buffer of each pane, whoever is focused), by `declaredLanguageSpans` (`src/syntax/highlight-buffer.ts`): each declared range is tokenized by the same function as a file (`computeHighlightSpans`), with the lines of the range numbered from 0 and the name of a file of that language — so the range reads as an excerpt of a file whose first line its first line is: nothing is primed from the lines before it, which are not in that language. The tokens of the declared ranges go with the tokens of the file of the buffer (`mergeFlashSpans`: on a cell where both have a token, the token of the file is drawn), and the faces go under both, as in piece 1. A range with no line left (an edit removed its lines) gives no token.
+
+**What does not change.** A buffer with no declared range: the field is an empty list or absent, `declaredLanguageSpans` answers undefined, and no row differs from main (the frames of F1-9 are compared again by the tests of piece 1, which run with those of piece 2). No colour code and no marker goes into the text: the declared ranges are a list beside the text, and `buffer-text`, `buffer-line` and the file that is saved are what they were.
+
+**The help page declares its source.** In `describe.tlisp`, `help-set-languages` is called by `describe-to-help` and by `help-history-render`, after `help-set-faces`. When the page has a Source section (the line `— Source —`, then the path), the lines of the source are declared T-Lisp: from the first line after the blank that follows the path, to the last line that is not blank before the next title of a section, or before the end of the page. A page written again declares the lines of the new page only (the whole list is given again). A page with no Source section — a function of TypeScript, a page of the hand-written table, the page of a variable today (`help-source-location` looks for definitions of functions) — declares none: `(list)`.
+
+**What it costs.** At each frame, the tokenizer runs on every declared range of each window shown, whole (not only the lines on the screen): a range of six lines of T-Lisp. The tokenizer of a file primes the state from line 0 to the first line shown at each frame; a declared range does not, it starts at its own first line. The list rides the wire at every poll: three small objects for one range. No bound of time is set for a buffer that declares thousands of lines: the help page declares one definition of at most six lines.
+
+### 4.2 The criteria of piece 2
+
+Each is a test in `test/unit/languages.test.ts` or `test/unit/help-page-languages.test.ts`, and each fails on the code of main (`711a41bf`: 0 pass, 28 fail, `GRADE/423/p2-red-on-main.log`).
+
+| # | The criterion | The test |
+|---|---|---|| F2-1 | `buffer-set-languages` takes a list of `(FIRST LAST "tlisp")` for the current buffer, lines numbered from 0, both ends in; `buffer-languages` returns the list. A language the editor does not know is an error.  the tests `F2-1 …` (the list given and answered, several ranges, the whole list replaced; the state of a frame and the wire; a language not known, named; a range that is not two lines of the buffer, named; a list of another shape; another buffer untouched, and the range follows the text) |
+| F2-2 | The lines of a declared range get the colours of that language's tokens in both renderers, and only those lines; the other lines of the buffer are as they were. Word wrap on and off.  `F2-2 the capture: …` and `F2-2 the terminal client: …` (the declared lines coloured as the same lines in a file of that language, cell for cell; only the declared lines; a range read from its first line, a string across two of its lines; a wrapped line, its tokens on every row) |
+| F2-3 | A buffer with a file keeps its colours by its file name; the declared ranges add to them.  `F2-3 the capture: …` and `F2-3 the terminal client: …` (a file of TypeScript: its tokens stay, and a range declared Python adds the colour of a comment) |
+| F2-4 | The Source section of the help page of today declares its lines T-Lisp, so its six lines are coloured as a T-Lisp file is on main.  `F2-4 …` in `test/unit/help-page-languages.test.ts` (the six lines declared; the capture and the terminal client, wrap off and on: the rows of the source against those of a file of T-Lisp with the same six lines, cell for cell; a string across two lines, a called function and a defined name; a page with no source; a page written again; a page for a program) |
+| F2-5 | A buffer with no declared range draws as on main.  `F2-5 a buffer with no declared range draws as on main …`, and the six tests of F1-9 again |
+| F2-6 | The text for a program is the same text as before: no colour code and no marker goes into `buffer-text`.  `F2-6 the text for a program is the same text …` |
 
 ## 5. What is out of it
 
