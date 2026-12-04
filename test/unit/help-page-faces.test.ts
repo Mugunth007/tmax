@@ -60,9 +60,9 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
   test("F1-10 the path of the Source line is blue and underlined", async () => {
     const editor = await openHelp("help-follow");
     const spans = spansOf(editor);
-    const source = line(editor, 0) && spans && Array.from({ length: count(editor) }).find((_, n) => line(editor, n) === "— Source —")!;
+    const source = Array.from({ length: count(editor) }, (_, n) => n).find((n) => line(editor, n) === "— Source —");
     expect(source).toBeDefined();
-    const path = line(editor, source!);
+    const path = line(editor, source! + 1);
     expect(path).toMatch(/describe\.tlisp:\d+$/);
     expect(styleAt(spans, source! + 1, 0)).toEqual(PATH);
     expect(styleAt(spans, source! + 1, path.length - 1)).toEqual(PATH);
@@ -86,9 +86,11 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     // line 3 is the signature: only the name in brackets is blue; the rest has no face
     const signature = line(editor, 2);
     expect(signature.startsWith("[help-follow] ()")).toBe(true);
-    expect(styleAt(spans, 2, 12)).toBeUndefined();
+    expect(styleAt(spans, 2, 12)).toEqual(LINK);         // the closing bracket
+    expect(styleAt(spans, 2, 13)).toBeUndefined();       // the blank after it
     // the docstring lines (4 and 5), the module line (7) and the source lines have no face
-    for (const n of [4, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16]) {
+    expect(line(editor, 9)).toBe("— Source —");
+    for (const n of [1, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16]) {
       expect(spans[n] ?? []).toEqual([]);
     }
   });
@@ -123,7 +125,7 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     const data = executeTlisp(editor, '(describe-function-data "key-bind")');
     expect(data.type).toBe("hashmap");
     expect((editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans).toBeUndefined();
-    expect(executeTlisp(editor, "(buffer-faces)").type).toBe("nil");
+    expect((executeTlisp(editor, "(buffer-faces)") as { value: unknown[] }).value).toEqual([]);
     expect((editor.getState() as EditorState).currentBufferName ?? "test").not.toContain("Help");
   });
 });

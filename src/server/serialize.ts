@@ -270,6 +270,10 @@ export function editorStateToJson(
     flashSpans: state.flashSpans
       ? state.flashSpans.map((line) => line.map((s) => ({ start: s.start, end: s.end, style: s.style })))
       : undefined,
+    // SPEC-423: the spans of the faces ride the wire as the flash does.
+    faceSpans: state.faceSpans
+      ? state.faceSpans.map((line) => line.map((s) => ({ start: s.start, end: s.end, style: s.style })))
+      : undefined,
     ghostText: state.ghostText,
     ghostAnchor: state.ghostAnchor,
     config: state.config,
@@ -430,6 +434,7 @@ export function jsonToEditorState(json: SerializedEditorState | Record<string, u
     // #231: transient goggles flash spans must survive the round-trip or the
     // TUI client's render merge + poll edge-check are dead code (verify-gate B).
     flashSpans: (record.flashSpans as EditorState["flashSpans"]) ?? undefined,
+    faceSpans: (record.faceSpans as EditorState["faceSpans"]) ?? undefined,
     ghostText: (record.ghostText as string | undefined) ?? undefined,
     ghostAnchor: (record.ghostAnchor as EditorState["ghostAnchor"]) ?? undefined,
     // #318 (gate r2 CRITICAL): the transient spinner row must survive the

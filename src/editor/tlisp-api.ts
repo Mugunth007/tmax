@@ -48,6 +48,7 @@ import { createUndoRedoOps } from "./api/undo-redo-ops.ts";
 import { createCountOps } from "./api/count-ops.ts";
 import { createVisualOps } from "./api/visual-ops.ts";
 import { createFlashOps } from "./api/flash-ops.ts";
+import { createFaceOps } from "./api/face-ops.ts";
 import { createGrepOps } from "./api/grep-ops.ts";
 import { createGhostOps } from "./api/ghost-ops.ts";
 import { createTextObjectsOps } from "./api/text-objects-ops.ts";
@@ -561,6 +562,36 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
         const write = (msg: Msg): void => { ctx.applyUpdate(msg); };
         return createFlashOps(write);
       },
+    },
+
+    // ── faces on a range of a buffer (SPEC-423) ────────────────────────
+    {
+      name: "faces",
+      factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> =>
+        createFaceOps({
+          getCurrentBuffer: () => ctx.access.getModel().currentBuffer ?? null,
+          setCurrentBuffer: (buffer) => ctx.setCurrentBuffer(buffer),
+        }),
+    },
+
+    // ── faces on a range of a buffer (SPEC-423) ────────────────────────
+    {
+      name: "faces",
+      factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> =>
+        createFaceOps({
+          getCurrentBuffer: () => ctx.access.getModel().currentBuffer ?? null,
+          setCurrentBuffer: (buffer) => ctx.setCurrentBuffer(buffer),
+        }),
+    },
+
+    // ── faces on a range of a buffer (SPEC-423) ────────────────────────
+    {
+      name: "faces",
+      factory: (ctx: EditorAPIContext): Map<string, TLispFunctionImpl> =>
+        createFaceOps({
+          getCurrentBuffer: () => ctx.access.getModel().currentBuffer ?? null,
+          setCurrentBuffer: (buffer) => ctx.setCurrentBuffer(buffer),
+        }),
     },
 
     // ── ghost text (RFC-029 §8.8) ──────────────────────────────────────

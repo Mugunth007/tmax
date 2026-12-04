@@ -8,6 +8,7 @@ import * as fs from "fs";
 import { normalize } from "node:path";
 import { TLispInterpreterImpl } from "../tlisp/interpreter.ts";
 import { FileSystemImpl } from "../core/filesystem.ts";
+import { faceSpansOf } from "../syntax/faces.ts";
 import { createEditorAPI } from "./tlisp-api.ts";
 import type { EditorAPIContext } from "./runtime/editor-api-context.ts";
 import type { TerminalManager } from "../core/terminal-manager.ts"; // #201: terminal-mode state injection
@@ -3566,6 +3567,11 @@ export class Editor {
     return {
       ...base,
       cursorFocus: this.model.cursorFocus ?? 'buffer',
+      // SPEC-423: the ranges of the buffer marked with a face, as spans for a frame.
+      faceSpans: faceSpansOf(base.currentBuffer, (line) => {
+        const r = base.currentBuffer?.getLine(line);
+        return r && Either.isRight(r) ? r.right : "";
+      }),
       currentMajorMode: modeState.majorMode,
       activeMinorModes: [...modeState.activeMinorModes],
       activeMinorModeLighters: modeState.activeMinorModes

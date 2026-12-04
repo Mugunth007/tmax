@@ -18,3 +18,34 @@ export function mergeFlashSpans(
   }
   return out;
 }
+
+/** SPEC-423: merge the spans of the faces UNDER the base spans (the tokens and the flash). A row
+ * styles a cell with the first span that holds it (`applyHighlights` sorts by the start), so a
+ * wide face would hide the tokens inside it. Each span under is cut around the cells a base span
+ * styles: what is under is drawn on the cells nothing else styles. Lines merge as in
+ * `mergeFlashSpans`; with no span under, the base is returned as it is. */
+export function mergeUnderSpans(
+  base: HighlightSpan[][] | undefined,
+  under: HighlightSpan[][] | undefined,
+): HighlightSpan[][] | undefined {
+  if (!under) return base;
+  const b = base ?? [];
+  const len = Math.max(b.length, under.length);
+  const out: HighlightSpan[][] = [];
+  for (let i = 0; i < len; i++) {
+    const taken = [...(b[i] ?? [])].map((s) => [s.start, s.end] as [number, number]).sort((x, y) => x[0] - y[0]);
+    const pieces: HighlightSpan[] = [];
+    for (const span of under[i] ?? []) {
+      let from = span.start;
+      for (const [start, end] of taken) {
+        if (end <= from || start >= span.end) continue;
+        if (start > from) pieces.push({ ...span, start: from, end: start });
+        from = Math.max(from, end);
+        if (from >= span.end) break;
+      }
+      if (from < span.end) pieces.push({ ...span, start: from });
+    }
+    out.push([...(b[i] ?? []), ...pieces]);
+  }
+  return out;
+}

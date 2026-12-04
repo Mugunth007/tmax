@@ -273,6 +273,8 @@ export interface EditorState {
   highlightSpans?: HighlightSpan[][];
   /** #231: transient vim-goggles flash spans (TTL-cleared, merged at render). */
   flashSpans?: HighlightSpan[][];
+  /** SPEC-423: the spans of the ranges of the buffer marked with a face, by line (merged at render, under the tokens and the flash). */
+  faceSpans?: HighlightSpan[][];
   /** RFC-029 §8.8 ghost text: the dim inline completion at the cursor
    * (single line; rendered after the cursor column on the cursor row). */
   ghostText?: string;

@@ -7,7 +7,7 @@
 
 import { RemoteEditor } from "../editor/remote-editor.ts";
 import { renderBufferLines, getVisibleViewportTop, getWrappedViewportTop, getWrappedCursorRow, getWrappedCursorColumn, getCursorScreenOffset, wordWrapActive } from "../frontend/render/buffer-lines.ts";
-import { mergeFlashSpans } from "../render/flash-merge.ts";
+import { mergeFlashSpans, mergeUnderSpans } from "../render/flash-merge.ts";
 export { mergeFlashSpans };
 import { renderStatusLine } from "../frontend/render/status-line.ts";
 import { renderCommandInput } from "../frontend/render/command-input.ts";
@@ -128,6 +128,8 @@ function render(state: EditorState, banner?: string) {
   }
   // #231: merge the transient goggles flash spans (from render-state) on top.
   spans = mergeFlashSpans(spans, state.flashSpans);
+  // SPEC-423: then the faces of the ranges of the buffer, under the tokens and the flash.
+  spans = mergeUnderSpans(spans, state.faceSpans);
   const lines = renderBufferLines(state, width, bufferHeight, spans);
 
   clearScreen();
@@ -469,3 +471,7 @@ if (import.meta.main) {
     process.exit(1);
   });
 }
+
+// SPEC-423: the drawing of one frame, for the tests of a face (the terminal client draws a
+// face). It is the function of the client itself; nothing else calls it.
+export { render as renderFrame };

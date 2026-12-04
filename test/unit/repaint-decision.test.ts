@@ -19,6 +19,7 @@ const base: RepaintSnapshot = {
   cursorLine: 0,
   cursorColumn: 0,
   flashJson: "undefined",
+  faceJson: "undefined", // SPEC-423: the spans of the faces
   ghostText: undefined,
   transientSegment: undefined,
 };

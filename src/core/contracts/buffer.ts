@@ -51,3 +51,32 @@ export interface TextBuffer {
   /** Get buffer statistics. */
   getStats(): Either<BufferError, { lines: number; characters: number; words: number }>;
 }
+
+/**
+ * SPEC-423: a range of a buffer marked with the name of a face. The end is the first cell
+ * after the range. A range lives on the buffer as its text does: it is moved by the edits
+ * of the buffer and it is not kept by a buffer made anew from a text.
+ */
+export interface FaceRange {
+  readonly start: Position;
+  readonly end: Position;
+  readonly face: string;
+}
+
+/**
+ * SPEC-423: a buffer that can hold ranges with a face. `TextBuffer` itself does not
+ * change: a buffer that does not implement this holds no range. `withFaces` returns a
+ * new buffer with the same text and these ranges, in the order given.
+ */
+export interface FacedBuffer extends TextBuffer {
+  getFaces(): readonly FaceRange[];
+  withFaces(faces: readonly FaceRange[]): TextBuffer;
+}
+
+/** Whether a buffer can hold ranges with a face (SPEC-423). */
+export const isFacedBuffer = (buffer: TextBuffer | null | undefined): buffer is FacedBuffer =>
+  !!buffer && typeof (buffer as Partial<FacedBuffer>).getFaces === "function" && typeof (buffer as Partial<FacedBuffer>).withFaces === "function";
+
+/** The ranges with a face of a buffer: its own when it can hold them, none otherwise. */
+export const facesOf = (buffer: TextBuffer | null | undefined): readonly FaceRange[] =>
+  isFacedBuffer(buffer) ? buffer.getFaces() : [];

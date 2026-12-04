@@ -8,7 +8,8 @@
  */
 
 import type { Position, Range, BufferError } from "./contracts/primitives.ts";
-import type { TextBuffer } from "./contracts/buffer.ts";
+import type { FaceRange, FacedBuffer, TextBuffer } from "./contracts/buffer.ts";
+import { moveFaces } from "./buffer-faces.ts";
 import { Either } from "../utils/task-either.ts";
 import { unitEndAfter, unitEndOf, unitStartOf, withoutLoneHalves } from "./character-units.ts";
 
@@ -135,7 +136,7 @@ class GapBufferEngine {
 /**
  * Functional text buffer implementation using gap buffer
  */
-export class TextBufferImpl implements TextBuffer {
+export class TextBufferImpl implements TextBuffer, FacedBuffer {
   /**
    * Splash text shown in *scratch* when the editor opens with no file.
    * Similar to vim's intro screen. Cleared on first keystroke (insert-handler
@@ -163,8 +164,20 @@ export class TextBufferImpl implements TextBuffer {
     // §1.2 (RFC-019): prefix sums of line offsets. `cumulativeLineOffsets[L]`
     // is the byte offset of the start of line L in the flattened buffer text.
     // Makes `positionToOffset` O(1) instead of O(L).
-    private readonly cumulativeLineOffsets: ReadonlyArray<number>
+    private readonly cumulativeLineOffsets: ReadonlyArray<number>,
+    // SPEC-423: the ranges of this buffer marked with a face, in the order they were set.
+    private readonly faces: readonly FaceRange[] = []
   ) {}
+
+  /** SPEC-423: the ranges of this buffer marked with a face, in the order they were set. */
+  getFaces(): readonly FaceRange[] {
+    return this.faces;
+  }
+
+  /** SPEC-423: a new buffer with the text of this one and these ranges. */
+  withFaces(faces: readonly FaceRange[]): TextBuffer {
+    return new TextBufferImpl(this.gapBuffer, this.lines, this.cumulativeLineOffsets, faces);
+  }
 
   /**
    * Create a new text buffer
@@ -265,7 +278,8 @@ export class TextBufferImpl implements TextBuffer {
       return Either.right(new TextBufferImpl(
         newGapBuffer.right,
         this.lines,
-        this.cumulativeLineOffsets
+        this.cumulativeLineOffsets,
+        this.faces
       ));
     }
 
@@ -300,7 +314,13 @@ export class TextBufferImpl implements TextBuffer {
       position.line,
       rebuilt
     );
-    return Either.right(new TextBufferImpl(newGapBuffer.right, newLines, newOffsets));
+    // SPEC-423: the ranges with a face follow the text. The zone is the insertion point
+    // (no text replaced), replaced by as many lines as the inserted text has.
+    const faces = this.faces.length === 0 ? this.faces : moveFaces(this.faces, {
+      startLine: position.line, startCol: clampedColumn, endLine: position.line, endCol: clampedColumn,
+      newLineCount: segments.length, oldLastLineLength: originalLine.length, newLastLineLength: rebuilt[rebuilt.length - 1]!.length,
+    });
+    return Either.right(new TextBufferImpl(newGapBuffer.right, newLines, newOffsets, faces));
   }
 
   /**
@@ -340,7 +360,8 @@ export class TextBufferImpl implements TextBuffer {
       return Either.right(new TextBufferImpl(
         newGapBuffer.right,
         this.lines,
-        this.cumulativeLineOffsets
+        this.cumulativeLineOffsets,
+        this.faces
       ));
     }
 
@@ -349,17 +370,19 @@ export class TextBufferImpl implements TextBuffer {
     const startLineText = this.lines[startLineIdx] ?? "";
     const startColumn = Math.min(whole.right.start.column, startLineText.length);
 
+    // The last line of the zone, before the edit: the line itself when both ends are on
+    // one line (SPEC-423: the ranges with a face are moved by the zone, both ends named).
+    const endLineText = this.lines[endLineIdx] ?? startLineText;
+    const endColumn = Math.min(whole.right.end.column, endLineText.length);
+
     let rebuilt: string[];
     if (startLineIdx === endLineIdx) {
       // Same-line delete: drop [startColumn, endColumn) from the line.
-      const endColumn = Math.min(whole.right.end.column, startLineText.length);
       rebuilt = [startLineText.slice(0, startColumn) + startLineText.slice(endColumn)];
     } else {
       // Multi-line delete: collapse lines [startLineIdx, endLineIdx] into a
       // single line formed by joining the start-line prefix with the end-line
       // suffix. Intermediate lines are dropped entirely.
-      const endLineText = this.lines[endLineIdx] ?? "";
-      const endColumn = Math.min(whole.right.end.column, endLineText.length);
       const prefix = startLineText.slice(0, startColumn);
       const suffix = endLineText.slice(endColumn);
       rebuilt = [prefix + suffix];
@@ -372,7 +395,13 @@ export class TextBufferImpl implements TextBuffer {
       endLineIdx,
       rebuilt
     );
-    return Either.right(new TextBufferImpl(newGapBuffer.right, newLines, newOffsets));
+    // SPEC-423: the ranges with a face follow the text. The zone is the deleted range,
+    // replaced by one line.
+    const faces = this.faces.length === 0 ? this.faces : moveFaces(this.faces, {
+      startLine: startLineIdx, startCol: startColumn, endLine: endLineIdx, endCol: endColumn,
+      newLineCount: 1, oldLastLineLength: endLineText.length, newLastLineLength: rebuilt[0]!.length,
+    });
+    return Either.right(new TextBufferImpl(newGapBuffer.right, newLines, newOffsets, faces));
   }
 
   /**

@@ -57,12 +57,44 @@ consistent."
         (let ((last-line (- lines 1)))
           (buffer-delete-range 0 0 last-line 100000))))
     (buffer-insert-at-position 0 0 (concat title "\n\n" body))
+    (help-set-faces)
     (buffer-set-read-only t help-buffer-name)
     (major-mode-set "help")
     (help-detect-references)
     (cursor-move 0 0)
     (editor-set-mode "normal")
     help-buffer-name))
+
+;; ── the faces of the page (SPEC-423) ───────────────────────────────────
+;; A page sets its faces each time it is written: the title of the page (its first line)
+;; and the titles of the sections are bold, the path under the title “Source” is blue
+;; and underlined, and every name in brackets (the names Enter follows: the same pattern
+;; of a name as help-scan-references) is blue. A buffer made anew from its text keeps no
+;; face, and a page begins by clearing the faces of the buffer.
+(defun help-set-link-faces-on (line matches)
+  "Give the face of a link to every match of MATCHES (a start and an end) on LINE."
+  (mapcar (lambda (m)
+            (buffer-set-face line (hashmap-get m "start") line (hashmap-get m "end") "help-link"))
+          matches))
+
+(defun help-set-faces-from (line last)
+  "Set the faces of the lines LINE to LAST of the current buffer."
+  (if (> line last)
+    nil
+    (let ((text (buffer-line line)))
+      (if (= line 0) (buffer-set-face 0 0 0 (length text) "help-heading"))
+      (if (and (> (length text) 3) (string-prefix-p "— " text) (string-suffix-p "—" text))
+        (buffer-set-face line 0 line (length text) "help-heading"))
+      (if (and (> line 0) (string= (buffer-line (- line 1)) "— Source —"))
+        (buffer-set-face line 0 line (length text) "help-path"))
+      (let ((found (string-match-spans-all "\\[[a-zA-Z][-a-zA-Z0-9]*\\]" text)))
+        (if (hashmap-get found "ok") (help-set-link-faces-on line (hashmap-get found "matches"))))
+      (help-set-faces-from (+ line 1) last))))
+
+(defun help-set-faces ()
+  "Set the faces of the page of the help buffer (SPEC-423)."
+  (buffer-face-clear)
+  (help-set-faces-from 0 (- (buffer-line-count) 1)))
 
 ;; ── describe-function ─────────────────────────────────────────────────
 ;; helpful-style section formatters (SPEC-113 / #180).
@@ -358,6 +390,7 @@ Searches docstring BODIES. M-x discoverable via this docstring."
         (let ((last (- lines 1)))
           (buffer-delete-range 0 0 last 100000))))
     (buffer-insert-at-position 0 0 (concat title "\n\n" body))
+    (help-set-faces)
     (buffer-set-read-only t help-buffer-name)
     (major-mode-set "help")
     (help-detect-references)

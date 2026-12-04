@@ -21,6 +21,8 @@ export interface RepaintSnapshot {
   /** #231: flash spans compared by value (JSON) — onset, clear, AND
    * supersede re-render (two flashes within one poll window). */
   flashJson: string;
+  /** SPEC-423: the spans of the faces: a page that sets its face changes no text. */
+  faceJson: string;
   /** §8.8: ghost onset/clear/supersede. */
   ghostText: string | undefined;
   /** #319: the transient segment STRING — frozen onset, clear, and any
@@ -43,6 +45,7 @@ export function repaintSnapshot(
     cursorLine: state.cursorPosition.line,
     cursorColumn: state.cursorPosition.column,
     flashJson: JSON.stringify(state.flashSpans),
+    faceJson: JSON.stringify(state.faceSpans),
     ghostText: state.ghostText,
     transientSegment: state.transientSegment,
   };
@@ -61,6 +64,7 @@ export function shouldRepaint(prev: RepaintSnapshot, next: RepaintSnapshot): boo
     prev.cursorLine !== next.cursorLine ||
     prev.cursorColumn !== next.cursorColumn ||
     prev.flashJson !== next.flashJson ||
+    prev.faceJson !== next.faceJson ||
     prev.ghostText !== next.ghostText ||
     // #319: segment onset (undefined → frozen string), clear (→
     // undefined), and any served change.

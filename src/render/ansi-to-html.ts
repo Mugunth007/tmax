@@ -10,6 +10,7 @@ interface StyleState {
   bg: string | null;
   bold: boolean;
   dim: boolean;
+  underline: boolean; // SGR 4 (SPEC-423)
   inverse: boolean; // SGR 7: the foreground and the background of the cell are swapped
 }
 
@@ -59,6 +60,7 @@ function styleToCss(s: StyleState): string | null {
   if (bg) parts.push(`background:${bg}`);
   if (s.bold) parts.push("font-weight:bold");
   if (s.dim) parts.push("opacity:0.6");
+  if (s.underline) parts.push("text-decoration:underline");
   return parts.length > 0 ? parts.join(";") : null;
 }
 
@@ -67,7 +69,7 @@ function styleToCss(s: StyleState): string | null {
  */
 export function ansiToHtml(text: string): string {
   const parts: string[] = [];
-  const state: StyleState = { fg: null, bg: null, bold: false, dim: false, inverse: false };
+  const state: StyleState = { fg: null, bg: null, bold: false, dim: false, underline: false, inverse: false };
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -106,6 +108,7 @@ export function ansiToHtml(text: string): string {
         state.bold = false;
         state.dim = false;
         state.inverse = false;
+        state.underline = false;
       } else if (code === 1) {
         state.bold = true;
       } else if (code === 2) {
@@ -117,6 +120,10 @@ export function ansiToHtml(text: string): string {
         state.inverse = true;
       } else if (code === 27) {
         state.inverse = false;
+      } else if (code === 4) {
+        state.underline = true;
+      } else if (code === 24) {
+        state.underline = false;
       } else if (code === 39) {
         // the default foreground: the colour of the page's text
         state.fg = null;

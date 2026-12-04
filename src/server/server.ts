@@ -1014,6 +1014,8 @@ export class TmaxServer {
 		      whichKeyPopup: shared.whichKeyPopup,
 		      // #231: flash spans ride frame render-state too.
 		      flashSpans: shared.flashSpans,
+		      // SPEC-423: the spans of the faces ride with them.
+		      faceSpans: shared.faceSpans,
 	    };
 	  }
 

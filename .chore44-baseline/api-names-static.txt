@@ -58,6 +58,8 @@ buffer-create
 buffer-current
 buffer-delete
 buffer-delete-range
+buffer-face-clear
+buffer-faces
 buffer-filename
 buffer-get-char-at-position
 buffer-get-line
@@ -80,6 +82,7 @@ buffer-rename
 buffer-replace-range
 buffer-scan-backward-from
 buffer-scan-forward-from
+buffer-set-face
 buffer-set-line-indent
 buffer-set-read-only
 buffer-sexp-before-point

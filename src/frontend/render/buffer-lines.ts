@@ -440,11 +440,12 @@ function applyHighlights(rawLine: string, spans: HighlightSpan[]): string {
     }
 
     const segment = rawLine.slice(start, end);
-    const opts: { fg?: AnsiColor; bg?: AnsiColor; bold?: boolean; dim?: boolean } = {};
+    const opts: { fg?: AnsiColor; bg?: AnsiColor; bold?: boolean; dim?: boolean; underline?: boolean } = {};
     if (span.style.fg) opts.fg = span.style.fg as AnsiColor;
     if (span.style.bg) opts.bg = span.style.bg as AnsiColor;
     if (span.style.bold) opts.bold = true;
     if (span.style.dim) opts.dim = true;
+    if (span.style.underline) opts.underline = true; // SPEC-423: the face of a path
     parts.push(style(segment, opts));
 
     pos = end;
