@@ -226,6 +226,11 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
     expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-delete-range 0 3 0 5)')).toEqual([[0, 2, 0, 4, ...LINK_RANGE]]);
   });
 
+  test("F1-4 text deleted from before the start of a range up to inside it brings the start to where the zone began", async () => {
+    expect(await rangesAfter("hello world", '0 2 0 8 "help-link"', '(buffer-delete-range 0 1 0 3)')).toEqual([[0, 1, 0, 6, ...LINK_RANGE]]);
+    expect(await rangesAfter("hello world", '0 1 0 4 "help-link"', '(buffer-delete-range 0 2 0 6)')).toEqual([[0, 1, 0, 2, ...LINK_RANGE]]);
+  });
+
   test("F1-4 a range whose whole text is deleted is removed", async () => {
     expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-delete-range 0 0 0 11)')).toEqual([]);
     expect(await rangesAfter("keep\nTITLE\nmore", '1 0 1 5 "help-heading"', '(buffer-delete-range 0 0 2 0)')).toEqual([]);
@@ -322,11 +327,20 @@ describe("SPEC-423 F1-5: both renderers draw a face", () => {
   });
 
   test("F1-5 the face spans ride the wire, and a change of face asks for a frame", async () => {
-    const editor = await createStartedEditor("hello world");
-    setFace(editor, '0 0 0 5 "help-link"');
+    const editor = await createStartedEditor("one\ntwo\nthree\nfour");
+    setFace(editor, '3 1 3 3 "help-link"');
+    // the array is dense from line 0: a hole would become null on the wire
     const json = editorStateToJson(editor.getState(), 40, 6);
     const back = jsonToEditorState(JSON.parse(JSON.stringify(json)));
-    expect(back.faceSpans).toEqual([[{ start: 0, end: 5, style: { fg: "#61afef" } }]]);
+    expect(back.faceSpans).toEqual([[], [], [], [{ start: 1, end: 3, style: { fg: "#61afef" } }]]);
+    // the state keeps its line numbers: the text of the row begins after the gutter of 4 cells
+    const captured = captureFrame(back, 40, 6)[3]!;
+    expect(plainText(captured).startsWith(" 4 │four")).toBe(true);
+    expect(codesAt(captured, 5)).toContain(LINK);
+    expect(codesAt(captured, 7)).not.toContain(LINK);
+    executeTlisp(editor, "(buffer-face-clear)");
+    setFace(editor, '0 0 0 3 "help-link"');
+    expect(editorStateToJson(editor.getState(), 40, 6).faceSpans).toEqual([[{ start: 0, end: 3, style: { fg: "#61afef" } }]]);
     const before = repaintSnapshot({ ...editor.getState(), faceSpans: undefined }, 1, 1);
     const after = repaintSnapshot(editor.getState(), 1, 1);
     expect(shouldRepaint(before, after)).toBe(true);

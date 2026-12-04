@@ -108,9 +108,12 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
   test("F1-10 a page written again has the faces of the new page only", async () => {
     const editor = await openHelp("key-bind");
     const before = spansOf(editor).length;
+    executeTlisp(editor, '(buffer-set-face 10 0 10 3 "help-count")'); // by hand, on the old page (its line of related names)
+    expect((editor.getState() as { faceSpans?: HighlightSpan[][] }).faceSpans?.[10]).toEqual([{ start: 0, end: 3, style: { dim: true } }]);
     executeTlisp(editor, '(editor/commands/describe/describe-function "help-follow")');
     const spans = spansOf(editor);
     expect(spans.length).toBeLessThan(before + 100);
+    expect(spans[10] ?? []).not.toContainEqual({ start: 0, end: 3, style: { dim: true } }); // the range set by hand went with the text of the old page
     for (let n = 0; n < count(editor); n++) {
       for (const s of spans[n] ?? []) {
         const text = line(editor, n);
@@ -118,6 +121,24 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
         expect(n === 0 || /^— .*—$/.test(text) || /^\[[-a-zA-Z0-9]+\]$/.test(piece) || /:\d+$/.test(text)).toBe(true);
       }
     }
+  });
+
+  test("F1-10 a page shown again from the history (l and r) has its faces", async () => {
+    const editor = await createStartedEditor("");
+    executeTlisp(editor, '(editor/commands/describe/describe-function "help-follow")');
+    executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")');
+    expect(line(editor, 0)).toBe("Function: key-bind");
+    executeTlisp(editor, "(cursor-move 0 0)");
+    await editor.handleKey("l");
+    expect(line(editor, 0)).toBe("Function: help-follow");
+    const spans = spansOf(editor);
+    expect(styleAt(spans, 0, 0)).toEqual(HEADING);
+    expect(styleAt(spans, 2, 0)).toEqual(LINK);            // [help-follow] on the line of the signature
+    const source = Array.from({ length: count(editor) }, (_, n) => n).find((n) => line(editor, n) === "— Source —")!;
+    expect(styleAt(spans, source + 1, 0)).toEqual(PATH);
+    await editor.handleKey("r");
+    expect(line(editor, 0)).toBe("Function: key-bind");
+    expect(styleAt(spansOf(editor), 0, 0)).toEqual(HEADING);
   });
 
   test("F1-10 a page for a program sets no face", async () => {

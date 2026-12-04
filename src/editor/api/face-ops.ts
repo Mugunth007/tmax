@@ -38,9 +38,7 @@ const at = (line: number, col: number): string => `${line}:${col}`;
 export function checkRange(buffer: TextBuffer, sl: number, sc: number, el: number, ec: number): Either<string, FaceRange> {
   if (![sl, sc, el, ec].every(isWhole)) return Either.left(`the range ${at(sl, sc)} to ${at(el, ec)} has a number that is not a whole number`);
   if (sl > el || (sl === el && sc > ec)) return Either.left(`the range ${at(sl, sc)} to ${at(el, ec)} is backwards`);
-  const count = buffer.getLineCount();
-  if (Either.isLeft(count)) return Either.left(`the range ${at(sl, sc)} to ${at(el, ec)} is outside the buffer: ${count.left}`);
-  if (sl < 0 || el < 0 || sl >= count.right || el >= count.right) return Either.left(`the range ${at(sl, sc)} to ${at(el, ec)} is outside the buffer, which has ${count.right} lines`);
+  // A line beyond the last one (or a negative one) is refused by getLine just below, and the error names the range.
   const startLine = buffer.getLine(sl);
   const endLine = buffer.getLine(el);
   if (Either.isLeft(startLine)) return Either.left(`the range ${at(sl, sc)} to ${at(el, ec)} is outside the buffer: ${startLine.left}`);
