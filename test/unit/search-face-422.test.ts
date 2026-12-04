@@ -190,7 +190,7 @@ describe("SPEC-422 S-2: the search in an editor — the cells that have a backgr
     } finally { p.done(); }
   });
 
-  test("S-2 a letter at a time (d, e, f, u, n): the matches narrow with the pattern, every cell of each match", async () => {
+  test("S-2 the letters given one at a time (d, e, f, u, n): the last matches cover every cell of each match and no other", async () => {
     const p = await pair((ed) => search(ed, "d", "e", "f", "u", "n"));
     try {
       expect(matchesOf(p.found)).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
@@ -205,6 +205,33 @@ describe("SPEC-422 S-2: the search in an editor — the cells that have a backgr
       for (const i of [3, 4, 5, 6, 7]) expect({ cell: i, codes: cells(rows[2]!)[i]!.codes }).toEqual({ cell: i, codes: [...cells(plain[2]!)[i]!.codes, MATCH] });
       expect(cells(plain[2]!)[3]!.codes).toContain("\x1b[2m"); // the witness: the comment is dim
     } finally { p.done(); }
+  });
+
+  test("S-2 matches that overlap (aaa in aaaa): the match the cursor is on takes its whole range over the other", async () => {
+    const text = "aaaa\nzzzz"; // the matches are on the first line; the cursor of the plain editor on the second
+    const found = await createEditorFixture({ initialContent: text, bufferName: "plain.txt" });
+    const plain = await createEditorFixture({ initialContent: text, bufferName: "plain.txt" });
+    try {
+      search(found.editor, "a", "a", "a"); // from the first cell: the matches are columns 0 to 2 and 1 to 3; the cursor on the first
+      expect(matchesOf(found.editor)).toEqual([range(0, 0, 3), range(0, 1, 4)]);
+      expect(found.editor.getState().cursorPosition).toEqual({ line: 0, column: 0 });
+      const plainState: EditorState = { ...stateOf(plain.editor), cursorPosition: { line: 1, column: 0 } };
+      let row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+      expectCells(row, rowsOf(plainState, WIDTH)[0]!, 4, (c) => (c === 0 ? "cursor" : c <= 2 ? "current" : "match"), "the cursor on the first match");
+      // the cursor on the second cell: the match that starts there is the one the cursor is on, over the cells it shares with the first
+      executeTlisp(found.editor, "(cursor-move 0 1)");
+      row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+      expectCells(row, rowsOf(plainState, WIDTH)[0]!, 4, (c) => (c === 0 ? "match" : c === 1 ? "cursor" : "current"), "the cursor on the second match");
+      // the cursor on a cell where no match starts: every cell the first background
+      executeTlisp(found.editor, "(cursor-move 0 2)");
+      row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+      expectCells(row, rowsOf(plainState, WIDTH)[0]!, 4, (c) => (c === 2 ? "cursor" : "match"), "the cursor on no match"); // the block alone on its cell: no second background there
+      // a selection over the line does not take the cells of the match the cursor is on
+      executeTlisp(found.editor, "(progn (cursor-move 0 0) (visual-enter-line-mode) (cursor-move 0 1))");
+      expect(stateOf(found.editor).visualSelection?.mode).toBe("line");
+      row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+      expectCells(row, rowsOf(plainState, WIDTH)[0]!, 4, (c) => (c === 0 ? "match" : c === 1 ? "cursor" : "current"), "a selection over the line"); // the first cell keeps the colour of the selection, the same one
+    } finally { found.dispose(); plain.dispose(); }
   });
 
   test("S-2 a pattern with no match: nothing has a background, and the cursor stays where the last match left it", async () => {
@@ -278,6 +305,13 @@ describe("SPEC-422 S-2: the search in an editor — the cells that have a backgr
         if (!write) throw new Error(`no row of the client shows ${JSON.stringify(text)}`);
         return write.slice(write.indexOf("H") + 1);
       };
+      // the capture
+      const captureRows = rowsOf(state, WIDTH);
+      const plainCaptureRows = rowsOf(plainState, WIDTH);
+      expectCells(captureRows[1]!, plainCaptureRows[1]!, LINES[1]!.length, all("none"), "capture, line 2");
+      expectCells(captureRows[2]!, plainCaptureRows[2]!, LINES[2]!.length, span(3, 7), "capture, line 3");
+      expectCells(captureRows[0]!, plainCaptureRows[0]!, LINES[0]!.length, (c) => (c === 1 ? "cursor" : c >= 2 && c <= 5 ? "current" : "none"), "capture, line 1");
+      // the terminal client
       expectCells(rowOfClient(state, "two words"), rowOfClient(plainState, "two words"), LINES[1]!.length, all("none"), "client, line 2");
       expectCells(rowOfClient(state, "defun comment"), rowOfClient(plainState, "defun comment"), LINES[2]!.length, span(3, 7), "client, line 3", "client");
       // line 1: the cursor on the first cell of the current match; its background is in force under the block
@@ -441,7 +475,34 @@ describe("SPEC-422 S-7: the wire", () => {
     } finally { fixture.dispose(); }
   });
 
-  test("S-7 a frame of the daemon carries the matches of the editor, and its capture draws them", async () => {
+  test("S-7 the matches are cells of the buffer they were found in: shown on that buffer only, through the state of the editor", async () => {
+    const fixture = await open();
+    const other = await createEditorFixture({ initialContent: "defun xxxxx\ndefun again\n", bufferName: "second.txt" });
+    try {
+      // in one editor: a second buffer beside the first
+      executeTlisp(fixture.editor, '(progn (buffer-create "second") (switch-to-buffer "second"))');
+      executeTlisp(fixture.editor, '(buffer-insert "defun xxxxx\ndefun again\n")');
+      executeTlisp(fixture.editor, '(switch-to-buffer "x.tlisp")');
+      search(fixture.editor, "d", "e", "f", "u", "n");
+      expect(stateOf(fixture.editor).searchMatches?.length).toBe(3);
+      expect(rowsOf(stateOf(fixture.editor), 30)[2]).toContain(MATCH); // shown on its buffer
+      // the editor shows the other buffer: its text has `defun` where no match was found; nothing is drawn
+      executeTlisp(fixture.editor, '(switch-to-buffer "second")');
+      const away = stateOf(fixture.editor);
+      expect(away.currentBufferName).toBe("second");
+      expect(away.searchMatches).toBeUndefined(); // the state does not hand them to another buffer
+      const secondRows = rowsOf(away, 30);
+      expect(plainText(secondRows[0]!).startsWith("defun xxxxx")).toBe(true);
+      for (const row of secondRows.slice(0, 2)) expect(row.includes(MATCH) || row.includes(CURRENT)).toBe(false);
+      // back on the first buffer, they are shown again: the search still holds them
+      executeTlisp(fixture.editor, '(switch-to-buffer "x.tlisp")');
+      expect(stateOf(fixture.editor).searchMatches?.length).toBe(3);
+      expect(rowsOf(stateOf(fixture.editor), 30)[2]).toContain(MATCH);
+      void other;
+    } finally { fixture.dispose(); other.dispose(); }
+  });
+
+  test("S-7 a frame of the daemon carries the matches of the editor while it shows the buffer they are cells of, and its capture draws them; a frame on another buffer carries none", async () => {
     const home = mkdtempSync(join(tmpdir(), "tmax-422-home-"));
     const oldHome = process.env.HOME;
     process.env.HOME = home;
@@ -489,6 +550,21 @@ describe("SPEC-422 S-7: the wire", () => {
       const line4 = lines.find((r) => plainText(r).includes("(defun two"))!;
       const at4 = plainText(line4).indexOf("(defun two");
       expect(cells(line4).slice(at4 + 1, at4 + 6).every((c) => has(c, MATCH) && !has(c, CURRENT))).toBe(true);
+      // A second frame is left on ANOTHER buffer: it carries none of these matches, and its capture
+      // colours none of its cells (the ranges are cells of the first buffer).
+      run('(buffer-create "second")');
+      run('(switch-to-buffer "second")');
+      run('(buffer-insert-at-position 0 0 "defun xxxxx")');
+      run('(switch-to-buffer "other")');
+      // a frame opens with the state of the editor: open it while the editor shows the other buffer
+      const otherFrameId = (() => { run('(switch-to-buffer "second")'); const id = server.createFrame("client-422-other", "tui"); run('(switch-to-buffer "other")'); return id; })();
+      const ofOther = await send("render-state", { frameId: otherFrameId });
+      expect(ofOther.currentBufferName).toBe("second");
+      expect(ofOther.searchMatches).toBeUndefined();
+      const otherLines = (await send("capture", { frameId: otherFrameId, width: 40, height: 6 })).lines as string[];
+      expect(otherLines.some((r) => cells(r).some((c) => has(c, MATCH) || has(c, CURRENT)))).toBe(false);
+      // (the first frame still shows the buffer the matches are cells of: it carries them)
+      expect(((await send("render-state", { frameId })).searchMatches as unknown[] | undefined)?.length).toBe(3);
       // the search ends: the frame carries none
       run("(search-incremental-finish)");
       expect((await send("render-state", { frameId })).searchMatches).toBeUndefined();
@@ -678,11 +754,13 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
       if (i === 0) { // one letter: the d of each of the four lines
         expect(pattern(cellsOfText(frame, LINES[1]!))).toBe("..........M..."); // the d of the string
         expect(pattern(cellsOfText(frame, LINES[0]!))).toBe(".C..........."); // the block on the d of line 1
+        expect(pattern(cellsOfText(frame, LINES[3]!))).toBe(".M............"); // the d of line 4
       }
     }
     // the whole pattern: three matches; the match the cursor is on (line 1) has the second background on its four other cells
     expect(matchesHeld()).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
     expect(pattern(cellsOfText(frame, LINES[0]!))).toBe(".CUUUU......."); // C: the block; U: the match the cursor is on
+    expect(pattern(cellsOfText(frame, LINES[3]!))).toBe(".MMMMM........"); // five cells of line 4
     expect(pattern(cellsOfText(frame, LINES[1]!))).toBe(".".repeat(14)); // its d is no more a match
     expect(pattern(cellsOfText(frame, LINES[4]!))).toBe(".");
     expect(pattern(cellsOfText(frame, LINES[5]!))).toBe(".");

@@ -481,12 +481,29 @@ function underSpansOf(state: EditorState, cursor: { line: number; column: number
     const selected = selection ? selectionSpanOf(selection, lineNumber, lineLength) : undefined;
     const lineMatches = byLine.get(lineNumber);
     if (!lineMatches) return selected ? [selected] : undefined;
-    const under: HighlightSpan[] = selected ? [selected] : [];
+    // The match the cursor is on takes its whole range, over any other match and over the
+    // selection: matches overlap (the search finds `aaa` in `aaaa` twice), and a cell takes the
+    // first span under that holds it. So every other span under is cut around that match, as the
+    // faces are cut around the tokens (mergeUnderSpans). Several ranges may start at the cursor:
+    // together they are the match the cursor is on.
+    const startsAtCursor = (match: Range): boolean => match.start.line === cursor.line && match.start.column === cursor.column;
+    const currentFrom = lineMatches.find(startsAtCursor)?.start.column;
+    const currentTo = lineMatches.reduce((end, match) => (startsAtCursor(match) && match.end.column > end ? match.end.column : end), -1);
+    /** SPAN without the cells from FROM to TO (TO excluded): nothing, one piece, or two. */
+    const around = (span: HighlightSpan): HighlightSpan[] => {
+      if (currentFrom === undefined || span.end <= currentFrom || span.start >= currentTo) return [span];
+      const pieces: HighlightSpan[] = [];
+      if (span.start < currentFrom) pieces.push({ ...span, end: Math.min(span.end, currentFrom) });
+      if (span.end > currentTo) pieces.push({ ...span, start: Math.max(span.start, currentTo) });
+      return pieces;
+    };
+    // the cells of the line only: the row cuts every span to the text it shows
+    const under: HighlightSpan[] = selected ? around(selected) : [];
     for (const match of lineMatches) {
-      const atCursor = match.start.line === cursor.line && match.start.column === cursor.column;
-      // the cells of the line only: the row cuts every span to the text it shows
-      under.push({ start: match.start.column, end: match.end.column, style: { bg: atCursor ? CURRENT_MATCH_BG : MATCH_BG }, under: true });
+      if (startsAtCursor(match)) continue;
+      under.push(...around({ start: match.start.column, end: match.end.column, style: { bg: MATCH_BG }, under: true }));
     }
+    if (currentFrom !== undefined) under.push({ start: currentFrom, end: currentTo, style: { bg: CURRENT_MATCH_BG }, under: true });
     return under.length ? under : undefined;
   };
 }

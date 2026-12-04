@@ -1023,8 +1023,10 @@ export class TmaxServer {
 		      // inactive frame that stayed in the visual mode shows none once the editor left it or
 		      // went to another buffer.
 		      visualSelection: frame.mode === "visual" && frameBuffer === shared.currentBuffer ? shared.visualSelection : undefined,
-		      // SPEC-422: the matches of the search the editor holds, for every frame (they are the editor's).
-		      searchMatches: shared.searchMatches,
+		      // SPEC-422: the matches of the search the editor holds, for THIS frame while it shows the buffer
+		      // they are cells of — the current buffer of the editor (the matches of its state are those of
+		      // that buffer only): a frame left on another buffer carries none.
+		      searchMatches: (bufferName !== undefined ? bufferName === shared.currentBufferName : frameBuffer === shared.currentBuffer) ? shared.searchMatches : undefined,
 	    };
 	  }
 
