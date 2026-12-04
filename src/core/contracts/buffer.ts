@@ -76,6 +76,13 @@ export interface LanguageRange {
   readonly language: string;
 }
 
+/**
+ * SPEC-423, piece 2: the last line of a declared range. Its end is the cell after the last one of
+ * its last line; when an edit leaves that line empty the end is the start of the line, and then
+ * the line before is the last one of the range (an empty line has no cell to colour).
+ */
+export const lastLineOf = (range: LanguageRange): number => (range.end.column === 0 ? range.end.line - 1 : range.end.line);
+
 /** SPEC-423: a range a buffer holds: with a face, or declared in a language. */
 export type BufferRange = FaceRange | LanguageRange;
 

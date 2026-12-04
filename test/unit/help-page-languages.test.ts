@@ -137,7 +137,7 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     });
   }
 
-  test("F2-4 a page with no source declares none; after another page it declares none; after it a page with a source declares its first range", async () => {
+  test("F2-4 a fresh page without a source declares none; then a page with a source declares its range; then a page without a source declares none again", async () => {
     const editor = await openHelp("describe-function", "key-bind"); // a function of TypeScript: no Source section
     expect(line(editor, 0)).toBe("Function: key-bind");
     expect(languagesOf(editor)).toEqual([]);
@@ -148,6 +148,9 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     const [first, last] = languagesOf(editor)[0] as [number, number];
     expect(line(editor, first)).toMatch(/^\(defun cursor-move/);
     expect(last - first + 1).toBe(6);
+    executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")');
+    expect(line(editor, 0)).toBe("Function: key-bind");
+    expect(languagesOf(editor)).toEqual([]); // a page without a source, after two with one
   });
 
   test("F2-4 a page shown again from the history (l and r) declares its source lines too", async () => {
@@ -176,6 +179,31 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(languagesOf(editor)).toEqual([]);
   });
 
+  test("F2-4 the source ends at the last line that is not blank before the next title, whatever the number of blank lines between", async () => {
+    const editor = await createStartedEditor("");
+    // no blank line between the source and the next title
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: a" "sig\\n\\n— Source —\\n/a.tlisp:3\\n\\n(x)\\n(y)\\n— Keys —\\nk")');
+    expect(line(editor, 6)).toBe("");
+    expect(line(editor, 7)).toBe("(x)");
+    expect(line(editor, 8)).toBe("(y)");
+    expect(line(editor, 9)).toBe("— Keys —");
+    expect(languagesOf(editor)).toEqual([[7, 8, "tlisp"]]);
+    // two blank lines between the source and the next title
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: b" "sig\\n\\n— Source —\\n/a.tlisp:3\\n\\n(x)\\n\\n\\n— Keys —\\nk")');
+    expect(line(editor, 7)).toBe("(x)");
+    expect(line(editor, 8)).toBe("");
+    expect(line(editor, 9)).toBe("");
+    expect(line(editor, 10)).toBe("— Keys —");
+    expect(languagesOf(editor)).toEqual([[7, 7, "tlisp"]]);
+    // three lines of source and no blank before the title
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: c" "sig\\n\\n— Source —\\n/a.tlisp:3\\n\\n(x)\\n\\n(y)\\n(z)\\n— Keys —\\nk")');
+    expect(line(editor, 8)).toBe(""); // a blank INSIDE the source is part of it
+    expect(languagesOf(editor)).toEqual([[7, 10, "tlisp"]]);
+    // then a page without a source
+    executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")');
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
   test("F2-4 the page of a variable declares none: it has no Source section today (the location of a source is looked up for functions)", async () => {
     const editor = await openHelp("describe-variable", "vim-replace-char-count");
     expect(line(editor, 0)).toBe("Variable: vim-replace-char-count");
@@ -197,7 +225,7 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(languagesOf(editor)).toEqual([[7, 8, "tlisp"]]);
   });
 
-  test("F2-4 a page for a program sets no language, as it sets no face", async () => {
+  test("F2-4 a page for a program declares no language", async () => {
     const editor = await createStartedEditor("plain text");
     executeTlisp(editor, '(describe-function-data "help-follow")');
     expect(editor.getState().bufferLanguages).toEqual([]); // the buffer of the test never declared one

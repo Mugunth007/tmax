@@ -4,7 +4,7 @@
  */
 
 import type { HighlightSpan, SpansByLine } from "../core/contracts/editor.ts";
-import type { LanguageRange } from "../core/contracts/buffer.ts";
+import { lastLineOf, type LanguageRange } from "../core/contracts/buffer.ts";
 import { tokenize } from "./tokenizer.ts";
 import { ParseState } from "./parse-state.ts";
 import type { SyntaxToken } from "../core/contracts/editor.ts";
@@ -57,7 +57,7 @@ export function declaredLanguageSpans(
   const out: SpansByLine = {};
   let any = false;
   for (const range of languages) {
-    const count = range.end.line - range.start.line + 1; // both ends are lines of the range
+    const count = lastLineOf(range) - range.start.line + 1; // both ends are lines of the range
     if (count <= 0) continue; // left with no line by an edit
     const spans = computeHighlightSpans((n) => getLine(range.start.line + n), 0, count, languageFilename(range.language));
     for (let n = 0; n < count; n++) if (spans[n] && spans[n]!.length > 0) { (out[range.start.line + n] ??= []).push(...spans[n]!); any = true; }

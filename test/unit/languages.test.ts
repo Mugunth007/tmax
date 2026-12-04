@@ -9,11 +9,12 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Editor } from "../../src/editor/editor.ts";
 import { Either } from "../../src/utils/task-either.ts";
-import type { EditorState, Window } from "../../src/core/contracts/editor.ts";
+import type { EditorState, HighlightSpan, Window } from "../../src/core/contracts/editor.ts";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
 import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts";
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
+import { mergeUnderSpans } from "../../src/render/flash-merge.ts";
 import { codesAt, plainText } from "../helpers/ansi-cells.ts";
 // A namespace import: on a main without the export a test that needs it fails, not the file.
 import * as tui from "../../src/client/tui-client.ts";
@@ -68,6 +69,7 @@ const errorOf = (editor: Editor, expression: string): string => {
 const languagesOf = (editor: Editor): (number | string)[][] =>
   ((executeTlisp(editor, "(buffer-languages)") as unknown as { value: { value: { value: number | string }[] }[] }).value).map((l) => l.value.map((x) => x.value));
 const line = (editor: Editor, n: number): string => String(executeTlisp(editor, `(buffer-line ${n})`).value);
+const editorEnd = (editor: Editor): unknown => (editor.getState().bufferLanguages as unknown as { end: unknown }[])[0]!.end;
 const declare = (editor: Editor, first: number, last: number, language = "tlisp"): void => { executeTlisp(editor, `(buffer-set-languages (list (list ${first} ${last} "${language}")))`); };
 
 /** Three definitions and a line that is no Lisp: one definition per line, so that a line tokenized from its own start reads as in a file. */
@@ -156,7 +158,7 @@ describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
     expect(languagesOf(editor)).toEqual([]);
   });
 
-  test("F2-1 the end of a declared range is a position of the text: a line inserted at the start of its last line joins it, and the emptying of the buffer removes a range that reaches the last line", async () => {
+  test("F2-1 the end of a declared range is a position of the text: in a range of two lines whose last line is not empty, a line inserted at the start of that last line extends the range; a text inserted at the end of that last line is outside it; the emptying of the buffer removes a range that reaches the last line", async () => {
     const editor = await createStartedEditor("abc\ndef");
     declare(editor, 0, 1); // to the last line of the buffer
     expect(editor.getState().bufferLanguages).toEqual([{ start: { line: 0, column: 0 }, end: { line: 1, column: 3 }, language: "tlisp" }]);
@@ -170,6 +172,38 @@ describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
     expect(languagesOf(editor)).toEqual([]);
     executeTlisp(editor, '(buffer-insert-at-position 0 0 "another page\nwith lines")');
     expect(languagesOf(editor)).toEqual([]); // nothing of the old range colours the new text
+  });
+
+  test("F2-1 a text inserted exactly at the start of the first line of a declared range is outside it, as for a range with a face", async () => {
+    const editor = await createStartedEditor("abc\ndef");
+    declare(editor, 0, 1);
+    executeTlisp(editor, '(buffer-insert-at-position 0 0 "x\\n")'); // at the start of the first line: the range moves down, the new line is not in it
+    expect(languagesOf(editor)).toEqual([[1, 2, "tlisp"]]);
+    executeTlisp(editor, '(buffer-insert-at-position 1 0 "y\\n")'); // at the start of its first line again
+    expect(languagesOf(editor)).toEqual([[2, 3, "tlisp"]]);
+    executeTlisp(editor, '(buffer-insert-at-position 2 1 "z")'); // inside its first line: inside the range
+    expect(languagesOf(editor)).toEqual([[2, 3, "tlisp"]]);
+  });
+
+  test("F2-1 a range is not declared on an empty last line; a line inserted at the start of an empty line inside a declared range is inside it; when an edit leaves the last line of a range empty, that line is no longer in it", async () => {
+    const empty = await createStartedEditor("a\nb\n");
+    const message = errorOf(empty, '(buffer-set-languages (list (list 0 2 "tlisp")))');
+    expect(message).toContain("line 2");
+    expect(message).toContain("empty");
+    expect(languagesOf(empty)).toEqual([]);
+    const inside = await createStartedEditor("a\n\nb\nc");
+    declare(inside, 0, 3);
+    executeTlisp(inside, '(buffer-insert-at-position 1 0 "x\\n")'); // line 1 is empty and inside the range
+    expect(languagesOf(inside)).toEqual([[0, 4, "tlisp"]]);
+    // the text of the last line of a range is deleted: the range ends at the start of that line, now empty
+    const emptied = await createStartedEditor("a\nb\nc");
+    declare(emptied, 0, 1);
+    executeTlisp(emptied, "(buffer-delete-range 1 0 1 1)");
+    expect(line(emptied, 1)).toBe("");
+    expect(editorEnd(emptied)).toEqual({ line: 1, column: 0 });
+    expect(languagesOf(emptied)).toEqual([[0, 0, "tlisp"]]);
+    executeTlisp(emptied, '(buffer-insert-at-position 1 0 "x\\n")'); // at the end of the range: outside it
+    expect(languagesOf(emptied)).toEqual([[0, 0, "tlisp"]]);
   });
 
   test("F2-1 the ranges with a face and the declared ranges do not touch each other", async () => {
@@ -268,7 +302,7 @@ describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that la
       expect(codesAt(row, 5)).toEqual([NUMBER]);                   // `1`: the token, and not the face over it
     });
 
-    test(`F2-2 ${renderer}: a declared line under wrap: the rows that hold its words are those of the same line in a file, cell for cell`, async () => {
+    test(`F2-2 ${renderer}: a declared line under wrap: the selected rows (those that hold \`defun\`, \`string\` or \`42\`) have the codes of the same rows in a file`, async () => {
       const long = '(defun long-name (argument) "a string long enough to wrap over rows and rows of a narrow window" 42)';
       const editor = await createStartedEditor(`${long}\nplain`);
       executeTlisp(editor, "(cursor-move 1 0)"); // the cursor of the block leaves the rows this test reads
@@ -281,7 +315,7 @@ describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that la
       const fileRows = fileWrapped.filter((r) => plainText(r).includes("defun") || plainText(r).includes("string") || plainText(r).includes("42"));
       expect(pageRows.length).toBeGreaterThanOrEqual(3);
       expect(pageRows.length).toBe(fileRows.length);
-      // the rows of the line, cell for cell
+      // the selected rows, cell for cell
       for (let r = 0; r < pageRows.length; r++) {
         const text = plainText(pageRows[r]!).trimEnd();
         for (let c = 0; c < text.length; c++) expect({ r, c, codes: codesAt(pageRows[r]!, c) }).toEqual({ r, c, codes: codesAt(fileRows[r]!, c) });
@@ -424,7 +458,7 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       expect(codesAt(fileRow, keyword)).toContain(KEYWORD);               // the premise: the keyword of the file
       expect(codesAt(fileRow, number)).toContain(NUMBER);
       expect(codesAt(fileRow, name)).toEqual([]);                         // and nothing on the `n`
-      expect(codesAt(mdRow, name).length).toBeGreaterThan(0);              // the premise: a token of Markdown on every cell
+      expect(codesAt(mdRow, name).length).toBeGreaterThan(0);              // the premise: Markdown colours the cell of the name
       for (let c = keyword; c < keyword + 5; c++) expect({ c, codes: codesAt(coveringRow, c) }).toEqual({ c, codes: codesAt(fileRow, c) }); // the file wins
       expect(codesAt(coveringRow, number)).toEqual(codesAt(fileRow, number));
       expect(codesAt(coveringRow, name)).toEqual(codesAt(mdRow, name));    // the declared language adds
@@ -432,6 +466,28 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       expect(after[1]).toBe(before[1]);                              // outside the range
     });
   }
+});
+
+describe("SPEC-423 F2-2: what the composition of the spans costs", () => {
+  test("F2-2 the composition copies the lines of its base that have a span: it does not walk to the last index of a base whose lines with a span are far down a buffer", () => {
+    // the base: the result of a merge whose only line with a span is the line 500 000; a proxy
+    // counts the times a cell of it is READ (a copy that walks to the last index reads them all)
+    const span: HighlightSpan = { start: 0, end: 1, style: { bold: true } };
+    const sparse: HighlightSpan[][] = [];
+    sparse[500000] = [span];
+    let reads = 0;
+    const base = new Proxy(sparse, { get(target, key) { reads++; return target[key as unknown as number]; } });
+    const merged = mergeUnderSpans(base, { 1: [span] })!;
+    expect(Object.keys(merged)).toEqual(["1", "500000"]);
+    expect(merged[1]).toEqual([span]);
+    expect(merged[500000]).toEqual([span]); // the span under is cut around the cell the base styles
+    expect({ reads, limit: 1000, passed: reads < 1000 }).toEqual({ reads, limit: 1000, passed: true });
+    // a spread of the same base reads every index up to the last one: the measure tells the two apart
+    let spreadReads = 0;
+    const base2 = new Proxy(sparse, { get(target, key) { spreadReads++; return target[key as unknown as number]; } });
+    [...base2];
+    expect(spreadReads).toBeGreaterThan(500000);
+  });
 });
 
 describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text for a program", () => {

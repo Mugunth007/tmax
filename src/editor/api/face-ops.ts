@@ -14,7 +14,7 @@ import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
 import { createList, createNil, createNumber, createString } from "../../tlisp/values.ts";
 import { Either } from "../../utils/task-either.ts";
 import { createValidationError, type AppError } from "../../error/types.ts";
-import { isFacedBuffer, type FaceRange, type FacedBuffer, type LanguageRange, type TextBuffer } from "../../core/contracts/buffer.ts";
+import { isFacedBuffer, lastLineOf, type FaceRange, type FacedBuffer, type LanguageRange, type TextBuffer } from "../../core/contracts/buffer.ts";
 import { faceStyle, FACE_NAMES } from "../../syntax/faces.ts";
 import { LANGUAGE_NAMES, languageFilename } from "../../syntax/highlight-buffer.ts";
 
@@ -137,6 +137,10 @@ export function createFaceOps(ctx: FaceOpsContext): Map<string, TLispFunctionImp
         const why = a > b ? "the first line is after the last" : "a line is not a whole number or is outside the buffer";
         return Either.left(createValidationError('ConstraintViolation', `${where}: the lines ${a} to ${b} are not lines of the buffer: ${why}`, 'range', `${a}-${b}`, 'two lines of the buffer, the first not after the last'));
       }
+      // the last line has a cell: the end of the range is the cell after its last one
+      if (lastLineOf({ start: { line: a, column: 0 }, end: { line: b, column: (lastLine as { right: string }).right.length }, language }) !== b) {
+        return Either.left(createValidationError('ConstraintViolation', `${where}: the last line ${b} of the range is empty: a declared range ends on a line that has a cell`, 'range', `${a}-${b}`, 'a last line that has a cell'));
+      }
       // the end of the range is the cell after the last one of its last line, as the end of a range with a face is
       ranges.push({ start: { line: a, column: 0 }, end: { line: b, column: (lastLine as { right: string }).right.length }, language });
     }
@@ -149,7 +153,7 @@ export function createFaceOps(ctx: FaceOpsContext): Map<string, TLispFunctionImp
     if (args.length !== 0) return arity("buffer-languages", args, "no arguments");
     const buffer = ctx.getCurrentBuffer();
     return Either.right(createList((buffer && isFacedBuffer(buffer) ? buffer.getLanguages() : []).map((r) =>
-      createList([createNumber(r.start.line), createNumber(r.end.line), createString(r.language)]))));
+      createList([createNumber(r.start.line), createNumber(lastLineOf(r)), createString(r.language)]))));
   });
 
   return api;

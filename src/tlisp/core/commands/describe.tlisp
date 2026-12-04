@@ -151,8 +151,8 @@ form). nil when the line is not one."
 
 ;; ── the languages of the page (SPEC-423, piece 2) ──────────────────────
 ;; The lines of the source of a definition, when the page has a Source section, are declared
-;; T-Lisp: from the first line after the blank that follows the path, to the last line before
-;; the next title of a section (or the last line that is not blank). The tokenizer gives them
+;; T-Lisp: from the first line after the blank that follows the path, to the last line that is
+;; not blank before the next title of a section (or before the end of the page). The tokenizer gives them
 ;; the colours of a T-Lisp file. A page with no source declares none.
 (defun help-page-title-p (text)
   "Whether TEXT is the title of a section of the page (SPEC-423)."
@@ -165,13 +165,13 @@ form). nil when the line is not one."
       line
       (help-source-path-line (+ line 1) last))))
 
-(defun help-source-last-line (line last)
-  "The last line of the source from LINE on: the line before the blank that precedes the next
-title of a section, or the last line that is not blank."
+(defun help-source-title-line (line last)
+  "The line, from LINE on, of the next title of a section (the end of the source), or nil when
+no title follows to LAST."
   (if (> line last) nil
     (if (help-page-title-p (buffer-line line))
-      (- line 2)
-      (help-source-last-line (+ line 1) last))))
+      line
+      (help-source-title-line (+ line 1) last))))
 
 (defun help-last-text-line (line)
   "The last line at or before LINE that is not blank."
@@ -182,12 +182,15 @@ title of a section, or the last line that is not blank."
 ;; lines (the ranges of the old page go with its text when the buffer is emptied; the empty list
 ;; says so again, so that no page keeps what another declared).
 (defun help-set-languages ()
-  "Declare T-Lisp the lines of the source of the page of the help buffer (SPEC-423, piece 2)."
+  "Declare T-Lisp the lines of the source of the page of the help buffer (SPEC-423, piece 2):
+from the first line after the blank that follows the path to the last line that is not blank
+before the next title of a section, or before the end of the page."
   (let* ((last (- (buffer-line-count) 1))
          (path (help-source-path-line 1 last))
          (first (if (nilp path) nil (+ path 2)))
-         (end (if (nilp path) nil (help-source-last-line first last)))
-         (finish (if (nilp end) (help-last-text-line last) end)))
+         (title (if (nilp path) nil (help-source-title-line first last)))
+         ;; before the next title: the last line that is not blank (whatever the blank lines)
+         (finish (if (nilp title) (help-last-text-line last) (help-last-text-line (- title 1)))))
     (buffer-set-languages
       (if (and path (>= finish first))
         (list (list first finish "tlisp"))

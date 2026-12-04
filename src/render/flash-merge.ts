@@ -26,13 +26,17 @@ export function mergeFlashSpans(
  * wide face would hide the tokens inside it. Each span under is cut around the cells a base span
  * styles: what is under is drawn on the cells nothing else styles. The base is an array by line;
  * `under` has a key for each line that has a span only, and a line of it beyond the base makes
- * the result longer. With no span under, the base is returned as it is. */
+ * the result longer. The base is copied line by line, by the lines that have a span (never by
+ * walking to its last index): the base may be the result of a merge whose lines with a span are
+ * far down a buffer, and a copy that walked to its last index would cost the lines before them at
+ * every frame (SPEC-423). With no span under, the base is returned as it is. */
 export function mergeUnderSpans(
   base: HighlightSpan[][] | undefined,
   under: SpansByLine | undefined,
 ): HighlightSpan[][] | undefined {
   if (!under) return base;
-  const out: HighlightSpan[][] = [...(base ?? [])];
+  const out: HighlightSpan[][] = [];
+  for (const lineText of Object.keys(base ?? {})) out[Number(lineText)] = base![Number(lineText) as keyof typeof base]!;
   for (const lineText of Object.keys(under)) {
     const i = Number(lineText);
     const taken = [...(out[i] ?? [])].map((s) => [s.start, s.end] as [number, number]).sort((x, y) => x[0] - y[0]);
