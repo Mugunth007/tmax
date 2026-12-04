@@ -216,6 +216,8 @@ export interface SerializedEditorState {
   faceSpans?: EditorState["faceSpans"];
   /** SPEC-421: the selection of the visual mode (absent outside that mode). */
   visualSelection?: EditorState["visualSelection"];
+  /** SPEC-422: the matches of the search, on the rows the wire carries only (absent when there is none). */
+  searchMatches?: EditorState["searchMatches"];
   config: EditorConfig;
   commandLine: string;
   mxCommand: string;

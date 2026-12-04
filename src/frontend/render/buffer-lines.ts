@@ -1,4 +1,5 @@
 import type { EditorState, FaceSpans, FoldState, HighlightSpan, Window } from "../../core/contracts/editor.ts";
+import type { Range } from "../../core/contracts/primitives.ts";
 import { getVisibleViewportTop } from "../../core/viewport.ts";
 import { Either } from "../../utils/task-either.ts";
 import { style, type AnsiColor } from "../../steep/matcha.ts";
@@ -449,16 +450,57 @@ function selectionSpanOf(
   return from < to ? { start: from, end: to, style: { bg: SELECTION_BG }, under: true } : undefined;
 }
 
-/** The spans of a line, with the span of its selected cells under them. */
-function withSelectionSpan(
+/** SPEC-422: the background of a match of the search: `#3e4451`, the colour of the selection. The
+ * match the cursor is on has a second one, `#4b5263`: one step lighter, as the match of the
+ * incremental search of Emacs is told from the other matches. */
+const MATCH_BG = SELECTION_BG;
+const CURRENT_MATCH_BG = "#4b5263" as const;
+
+/** SPEC-421, SPEC-422: the spans UNDER the tokens of one line — the cells of the selection of the
+ * visual mode and the matches of the search — made for the line NUMBER of a line of LINELENGTH
+ * cells. None when the line has none. */
+type UnderSpans = (lineNumber: number, lineLength: number) => HighlightSpan[] | undefined;
+
+/** The spans under for the rows of the buffer the editor shows, with the cursor at CURSOR: the
+ * selection and the matches of the state. None when the state has neither: a buffer with no
+ * selection and no search makes no span, and its rows are drawn as before. */
+function underSpansOf(state: EditorState, cursor: { line: number; column: number }): UnderSpans | undefined {
+  const selection = state.visualSelection;
+  const matches = state.searchMatches;
+  if (!selection && (matches === undefined || matches.length === 0)) return undefined;
+  // the matches of each line together: a row asks for its own line only (SPEC-423: a line far
+  // down a long buffer must not cost the lines before it at every render)
+  const byLine = new Map<number, Range[]>();
+  for (const match of matches ?? []) {
+    if (match.start.line !== match.end.line) continue; // the search makes no match across lines
+    const lineMatches = byLine.get(match.start.line);
+    if (lineMatches) lineMatches.push(match);
+    else byLine.set(match.start.line, [match]);
+  }
+  return (lineNumber, lineLength): HighlightSpan[] | undefined => {
+    const selected = selection ? selectionSpanOf(selection, lineNumber, lineLength) : undefined;
+    const lineMatches = byLine.get(lineNumber);
+    if (!lineMatches) return selected ? [selected] : undefined;
+    const under: HighlightSpan[] = selected ? [selected] : [];
+    for (const match of lineMatches) {
+      const atCursor = match.start.line === cursor.line && match.start.column === cursor.column;
+      // the cells of the line only: the row cuts every span to the text it shows
+      under.push({ start: match.start.column, end: match.end.column, style: { bg: atCursor ? CURRENT_MATCH_BG : MATCH_BG }, under: true });
+    }
+    return under.length ? under : undefined;
+  };
+}
+
+/** The spans of a line, with its spans under (the selected cells and the matches) after them. */
+function withUnderSpans(
   spans: HighlightSpan[] | undefined,
-  selection: EditorState["visualSelection"],
+  under: UnderSpans | undefined,
   lineNumber: number,
   lineLength: number,
 ): HighlightSpan[] | undefined {
-  if (!selection) return spans;
-  const selected = selectionSpanOf(selection, lineNumber, lineLength);
-  return selected ? [...(spans ?? []), selected] : spans;
+  if (!under) return spans;
+  const added = under(lineNumber, lineLength);
+  return added ? [...(spans ?? []), ...added] : spans;
 }
 
 /** The SGR a span opens on a cell: its style; BG is the background drawn UNDER it when the style
@@ -748,8 +790,9 @@ function renderSingleWindow(
   highlightSpans?: HighlightSpan[][],
   foldRanges?: Map<number, number>,
   wikiDisplay?: boolean,
-  // SPEC-421: the selection of the visual mode; its cells take a background under the tokens.
-  selection?: EditorState["visualSelection"],
+  // SPEC-421, SPEC-422: the spans under the tokens of each line: the selected cells of the visual
+  // mode and the matches of the search.
+  under?: UnderSpans,
 ): string[] {
   const gw = gutterDisplayWidth(totalLines, gutterCfg);
   const cw = Math.max(1, contentWidth - gw);
@@ -806,7 +849,7 @@ function renderSingleWindow(
 
     const gutter = renderGutterLine(lineNumber, cursorLine, totalLines, gutterCfg, isCurrentLine, foldState);
 
-    const lineSpans = withSelectionSpan(highlightSpans?.[lineNumber], selection, lineNumber, rawLine.length);
+    const lineSpans = withUnderSpans(highlightSpans?.[lineNumber], under, lineNumber, rawLine.length);
 
     // SPEC-119: display-only [[wiki-link]] transform. Skipped when
     // horizontally scrolled (the viewportLeft slicing operates on raw
@@ -1107,8 +1150,9 @@ function renderSingleWindowWrapped(
   highlightSpans?: HighlightSpan[][],
   foldRanges?: Map<number, number>,
   wikiDisplay?: boolean,
-  // SPEC-421: the selection of the visual mode; its cells take a background under the tokens.
-  selection?: EditorState["visualSelection"],
+  // SPEC-421, SPEC-422: the spans under the tokens of each line: the selected cells of the visual
+  // mode and the matches of the search.
+  under?: UnderSpans,
 ): string[] {
   const gw = gutterDisplayWidth(totalLines, gutterCfg);
   const cw = Math.max(1, contentWidth - gw);
@@ -1182,9 +1226,9 @@ function renderSingleWindowWrapped(
     // (renderSingleWindow, below its wiki transform): the spans the rows are
     // coloured from are the line's, or the ones the transform mapped onto the
     // display text when it changed the line.
-    // SPEC-421: the selected cells of the line go under its tokens; each wrapped row cuts its own
-    // part of the span, as it does of a token (SPEC-416).
-    const lineSpans = withSelectionSpan(highlightSpans?.[logicalLine], selection, logicalLine, rawLine.length);
+    // SPEC-421, SPEC-422: the selected cells and the matches of the line go under its tokens; each
+    // wrapped row cuts its own part of a span, as it does of a token (SPEC-416).
+    const lineSpans = withUnderSpans(highlightSpans?.[logicalLine], under, logicalLine, rawLine.length);
     let displayLine = rawLine;
     let displaySpans: HighlightSpan[] | undefined = lineSpans;
     let displayCursorCol = cursorColumn;
@@ -1316,7 +1360,7 @@ export function renderBufferLines(
         spans,
         state.foldRanges,
         wikiDisp,
-        state.visualSelection,
+        underSpansOf(state, state.cursorPosition),
       );
       spliceGhost(rows, state, width, getWrappedCursorRow(state, height, width));
       return rows;
@@ -1336,7 +1380,7 @@ export function renderBufferLines(
       spans,
       state.foldRanges,
       wikiDisp,
-      state.visualSelection,
+      underSpansOf(state, state.cursorPosition),
     );
     spliceGhost(rows, state, width, state.cursorPosition.line - getVisibleViewportTop(state, height));
     return rows;
@@ -1383,17 +1427,18 @@ export function renderBufferLines(
     // without it. Compared by NAME when the window carries the name of its buffer (a window on the wire does,
     // with an empty buffer), else by the buffer object.
     const showsTheEditorBuffer = win.bufferName !== undefined ? win.bufferName === state.currentBufferName : buf === state.currentBuffer;
-    const paneSelection = isFocused && showsTheEditorBuffer ? state.visualSelection : undefined;
+    // SPEC-422: the matches of the search follow the same rule as the selection.
+    const paneUnder = isFocused && showsTheEditorBuffer ? underSpansOf(state, { line: cursorLine, column: cursorColumn }) : undefined;
     const cellLines = winWrap
       ? renderSingleWindowWrapped(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
           cell.width, cell.height, gutterCfg, isFocused, paneSpans,
-          undefined, isFocused && wikiDisp, paneSelection,
+          undefined, isFocused && wikiDisp, paneUnder,
         )
       : renderSingleWindow(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,
           winViewportLeft, cell.width, cell.height, gutterCfg, isFocused, paneSpans,
-          undefined, isFocused && wikiDisp, paneSelection,
+          undefined, isFocused && wikiDisp, paneUnder,
         );
 
     for (let row = 0; row < cell.height && row < cellLines.length; row++) {

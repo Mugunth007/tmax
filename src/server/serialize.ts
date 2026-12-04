@@ -276,6 +276,13 @@ export function editorStateToJson(
     faceSpans: state.faceSpans
       ? Object.fromEntries(Object.entries(state.faceSpans).map(([line, spans]) => [line, spans.map((s) => ({ start: s.start, end: s.end, style: s.style, face: s.face }))]))
       : undefined,
+    // SPEC-422: the matches of the search on the rows the wire carries, never those of the whole
+    // buffer (a letter of a pattern can have a match on every line). None when there is no match.
+    searchMatches: state.searchMatches && state.searchMatches.length > 0
+      ? state.searchMatches
+        .filter(match => match.start.line >= viewportTop && match.start.line < viewportTop + neededRows)
+        .map(match => ({ start: { ...match.start }, end: { ...match.end } }))
+      : undefined,
     // SPEC-421: the selection of the visual mode, a copy on the wire.
     visualSelection: state.visualSelection
       ? { mode: state.visualSelection.mode, start: { ...state.visualSelection.start }, end: { ...state.visualSelection.end } }
@@ -443,6 +450,8 @@ export function jsonToEditorState(json: SerializedEditorState | Record<string, u
     faceSpans: (record.faceSpans as EditorState["faceSpans"]) ?? undefined,
     ghostText: (record.ghostText as string | undefined) ?? undefined,
     ghostAnchor: (record.ghostAnchor as EditorState["ghostAnchor"]) ?? undefined,
+    // SPEC-422: the matches of the search must survive the round-trip or the client never draws them.
+    searchMatches: Array.isArray(record.searchMatches) ? (record.searchMatches as EditorState["searchMatches"]) : undefined,
     // SPEC-421: the selection must survive the round-trip or the client never draws it.
     visualSelection: (record.visualSelection as EditorState["visualSelection"]) ?? undefined,
     // #318 (gate r2 CRITICAL): the transient spinner row must survive the

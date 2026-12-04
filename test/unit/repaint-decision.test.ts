@@ -22,6 +22,7 @@ const base: RepaintSnapshot = {
   faceJson: "undefined", // SPEC-423: the spans of the faces
   ghostText: undefined,
   selectionJson: undefined, // SPEC-421: the selection of the visual mode
+  searchJson: undefined, // SPEC-422: the matches of the search
   transientSegment: undefined,
 };
 const snap = (over: Partial<RepaintSnapshot> = {}): RepaintSnapshot => ({ ...base, ...over });
