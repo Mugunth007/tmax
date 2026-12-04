@@ -27,6 +27,7 @@ import { renderBufferLines } from "../../src/frontend/render/buffer-lines.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
 import { repaintSnapshot, shouldRepaint } from "../../src/client/repaint-decision.ts";
 import { TextBufferImpl } from "../../src/core/buffer.ts";
+import { modelToEditorState } from "../../src/editor/functional/model.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 // A namespace import: on a main without the export the one test that needs it fails, not the file.
@@ -233,6 +234,27 @@ describe("SPEC-422 S-2: the search in an editor — the cells that have a backgr
       expectCells(row, rowsOf(plainState, WIDTH)[0]!, 4, (c) => (c === 0 ? "match" : c === 1 ? "cursor" : "current"), "a selection over the line"); // the first cell keeps the colour of the selection, the same one
     } finally { found.dispose(); plain.dispose(); }
   });
+
+  const BOTH_ORDERS: [string, Range[]][] = [["the longer range last", [range(0, 0, 2), range(0, 0, 4)]], ["the longer range first", [range(0, 0, 4), range(0, 0, 2)]]];
+  for (const [order, ranges] of BOTH_ORDERS) {
+    test(`S-2 several ranges that start at the cursor are together the match the cursor is on (${order})`, async () => {
+      const found = await createEditorFixture({ initialContent: "abcdef\nzzzzzz", bufferName: "plain.txt" }); // the cursor of the plain editor is on the second line
+      const plain = await createEditorFixture({ initialContent: "abcdef\nzzzzzz", bufferName: "plain.txt" });
+      try {
+        executeTlisp(found.editor, `(search-set-highlight-ranges (quote (${ranges.map((r) => `(0 ${r.start.column} ${r.end.column - r.start.column})`).join(" ")})))`);
+        expect(matchesOf(found.editor)).toEqual(ranges);
+        expect(found.editor.getState().cursorPosition).toEqual({ line: 0, column: 0 }); // the cursor on the cell where both start
+        // without a selection: the cursor on the first cell, the second background to the END OF THE LONGER RANGE
+        let row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+        expectCells(row, rowsOf(stateOf(plain.editor), WIDTH)[0]!, 6, (c) => (c === 0 ? "cursor" : c <= 3 ? "current" : "none"), order);
+        // with a selection of the line: the same four cells; the selection keeps the two cells after them
+        await found.editor.handleKey("V"); // line mode: the whole line is selected, the cursor on its first cell
+        expect(stateOf(found.editor).visualSelection?.mode).toBe("line");
+        row = rowsOf(stateOf(found.editor), WIDTH)[0]!;
+        expectCells(row, rowsOf(stateOf(plain.editor), WIDTH)[0]!, 6, (c) => (c === 0 ? "cursor" : c <= 3 ? "current" : "match"), `${order}, with a selection`); // the colour of the selection is that of a match
+      } finally { found.dispose(); plain.dispose(); }
+    });
+  }
 
   test("S-2 a pattern with no match: nothing has a background, and the cursor stays where the last match left it", async () => {
     const p = await pair((ed) => search(ed, "d"));
@@ -494,12 +516,77 @@ describe("SPEC-422 S-7: the wire", () => {
       const secondRows = rowsOf(away, 30);
       expect(plainText(secondRows[0]!).startsWith("defun xxxxx")).toBe(true);
       for (const row of secondRows.slice(0, 2)) expect(row.includes(MATCH) || row.includes(CURRENT)).toBe(false);
+      // a model that shows no buffer owns nothing: the same function that builds the state, asked by hand
+      const bare = modelToEditorState({ ...fixture.editor.getModel(), currentBuffer: undefined, searchMatchesBuffer: undefined });
+      expect(bare.searchMatches).toBeUndefined();
       // back on the first buffer, they are shown again: the search still holds them
       executeTlisp(fixture.editor, '(switch-to-buffer "x.tlisp")');
       expect(stateOf(fixture.editor).searchMatches?.length).toBe(3);
       expect(rowsOf(stateOf(fixture.editor), 30)[2]).toContain(MATCH);
       void other;
     } finally { fixture.dispose(); other.dispose(); }
+  });
+
+  test("S-7 a buffer of another workspace that carries the same name is another buffer: its frame carries none of the matches, and the editor shown on another workspace carries none", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tmax-422-home-"));
+    const oldHome = process.env.HOME;
+    process.env.HOME = home;
+    const server = new TmaxServer(testSocketPath("search-422-workspaces"), true);
+    try {
+      await server.startEditor();
+    } finally {
+      process.env.HOME = oldHome;
+    }
+    const editor = (server as unknown as { editor: { getInterpreter(): { execute(code: string): unknown }; getModel: () => { searchMatches?: Range[] } } }).editor;
+    const run = (code: string): void => {
+      const r = editor.getInterpreter().execute(code);
+      if (r && typeof r === "object" && "_tag" in r && r._tag === "Left") throw new Error(`${code}: ${JSON.stringify(r)}`);
+    };
+    const send = async (method: string, params?: unknown): Promise<Record<string, unknown>> => {
+      const response = (await (server as unknown as { processRequest: (r: unknown) => Promise<unknown> }).processRequest({ jsonrpc: "2.0", id: 1, method, params })) as { result?: unknown; error?: { message: string } };
+      if (response.error) throw new Error(response.error.message);
+      return response.result as Record<string, unknown>;
+    };
+    const matchesOfFrame = async (frameId: string): Promise<unknown[] | undefined> => (await send("render-state", { frameId })).searchMatches as unknown[] | undefined;
+    const search = (): void => { run("(cursor-move 0 0)"); run('(search-incremental-start "forward")'); run('(search-incremental-update "defun")'); };
+    try {
+      // the first workspace: a buffer `dup` with the file in it, and a frame on it
+      run('(buffer-create "dup")');
+      run('(switch-to-buffer "dup")');
+      run(`(buffer-insert-at-position 0 0 ${JSON.stringify(FILE)})`);
+      const frameId = server.createFrame("client-422", "tui");
+      search();
+      expect(await matchesOfFrame(frameId)).toHaveLength(3);
+      // a second workspace is made and the editor is switched to it: the model still holds the three
+      // ranges (cells of the buffer that was shown), and the state of the editor carries none
+      await send("workspace-new", { name: "second" });
+      await send("workspace-switch", { name: "second" });
+      expect((await send("render-state")).searchMatches).toBeUndefined();
+      expect(editor.getModel().searchMatches?.length).toBe(3);
+      // in the second workspace: a buffer that carries the SAME NAME, with a text of its own
+      run('(buffer-create "dup")');
+      run('(switch-to-buffer "dup")');
+      run('(buffer-insert-at-position 0 0 "defun xxxxx")');
+      // back to the first workspace: its buffers are made anew at the switch, so the old ranges are cells of no buffer shown
+      await send("workspace-switch", { name: "default" });
+      expect((await send("render-state")).searchMatches).toBeUndefined();
+      expect((await send("render-state")).currentBufferName).toBe("dup");
+      search(); // a search on the buffer as it is now
+      expect(((await send("render-state")).searchMatches as unknown[] | undefined)?.length).toBe(3);
+      // a frame of the SECOND workspace, on ITS buffer `dup`: another buffer, the same name. It carries none of
+      // the matches, and its capture colours no cell of its text.
+      const frameOfSecond = (server as unknown as { createFrameForWorkspace: (clientId: string, clientType: string, workspaceId: string) => string }).createFrameForWorkspace("client-422-second", "tui", "second");
+      const ofSecond = await send("render-state", { frameId: frameOfSecond });
+      expect(ofSecond.currentBufferName).toBe("dup");
+      expect(ofSecond.searchMatches).toBeUndefined();
+      const linesOfSecond = (await send("capture", { frameId: frameOfSecond, width: 40, height: 6 })).lines as string[];
+      expect(linesOfSecond.some((r) => plainText(r).includes("defun xxxxx"))).toBe(true); // the witness: the frame shows the other buffer's text
+      expect(linesOfSecond.some((r) => cells(r).some((c) => has(c, MATCH) || has(c, CURRENT)))).toBe(false);
+      // the frame of the first workspace still carries the matches: it shows the buffer of the editor as it is now
+      expect(await matchesOfFrame(frameId)).toHaveLength(3);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("S-7 a frame of the daemon carries the matches of the editor while it shows the buffer they are cells of, and its capture draws them; a frame on another buffer carries none", async () => {

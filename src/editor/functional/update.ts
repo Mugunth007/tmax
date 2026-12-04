@@ -12,7 +12,7 @@
 
 import type { Window, Tab, HighlightSpan } from "../../core/contracts/editor.ts";
 import { State } from "../../utils/state.ts";
-import { cursorOnCharacterBoundary, currentBufferNameOf } from "./model.ts";
+import { cursorOnCharacterBoundary } from "./model.ts";
 import type { EditorModel } from "./model.ts";
 import type { Msg } from "./messages.ts";
 import type { Cmd } from "./cmd.ts";
@@ -129,8 +129,8 @@ export function update(model: EditorModel, msg: Msg): UpdateResult {
     case "SetGhostAnchor":
       return { model: patch(model, { ghostAnchor: { line: msg.line, column: msg.column } }), cmds: noCmds };
     case "SetSearchMatches":
-      // SPEC-422: the ranges are cells of the buffer the search ran on: the name of that buffer goes with them.
-      return { model: patch(model, { searchMatches: msg.matches ? [...msg.matches] : undefined, searchMatchesBuffer: currentBufferNameOf(model) }), cmds: noCmds };
+      // SPEC-422: the ranges are cells of the buffer the search ran on: that buffer itself goes with them.
+      return { model: patch(model, { searchMatches: msg.matches ? [...msg.matches] : undefined, searchMatchesBuffer: model.currentBuffer ?? undefined }), cmds: noCmds };
     case "SetFoldRanges":
       return { model: patch(model, { foldRanges: new Map(msg.ranges) }), cmds: noCmds };
 

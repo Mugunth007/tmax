@@ -126,9 +126,9 @@ export interface EditorModel {
   readonly ghostAnchor?: { readonly line: number; readonly column: number };
   /** Current search match ranges (immutable array). */
   readonly searchMatches?: readonly Range[];
-  /** SPEC-422: the name of the buffer the search matches are cells of. The search runs on the
-   * buffer it finds them in; on any other buffer they would be cells of another text. */
-  readonly searchMatchesBuffer?: string;
+  /** SPEC-422: the buffer the search matches are cells of — the one the search ran on. Compared
+   * as the buffer ITSELF, never by name: two buffers of two workspaces can carry one name. */
+  readonly searchMatchesBuffer?: TextBuffer;
   /** Collapsed fold ranges keyed by start line (immutable map). */
   readonly foldRanges?: ReadonlyMap<number, number>;
 
@@ -240,14 +240,7 @@ export function cursorOnCharacterBoundary(model: EditorModel, position: Position
  * internal model state by retaining references. Used by `getEditorState()` /
  * `getState()` and the render path.
  */
-/** The name of the buffer the model shows: the key of `buffers` for its `currentBuffer` (none
- * when the buffer is in no map). */
-export function currentBufferNameOf(model: EditorModel): string | undefined {
-  return model.currentBuffer ? [...(model.buffers ?? new Map())].find(([, b]) => b === model.currentBuffer)?.[0] : undefined;
-}
-
 export function modelToEditorState(model: EditorModel): EditorState {
-  const bufferName = currentBufferNameOf(model);
   return {
     currentBuffer: model.currentBuffer,
     cursorPosition: { ...model.cursorPosition },
@@ -263,7 +256,9 @@ export function modelToEditorState(model: EditorModel): EditorState {
     // #253: reverse-lookup name for the status line — special buffers
     // (*Help*, …) carry no filename, and the renderer must still name the
     // buffer the user is looking at.
-    currentBufferName: bufferName,
+    currentBufferName: model.currentBuffer
+      ? [...(model.buffers ?? new Map())].find(([, b]) => b === model.currentBuffer)?.[0]
+      : undefined,
     buffers: new Map(model.buffers ?? new Map()),
     cursorFocus: model.cursorFocus,
     whichKeyActive: model.whichKeyActive,
@@ -285,8 +280,11 @@ export function modelToEditorState(model: EditorModel): EditorState {
     flashSpans: model.flashSpans ? model.flashSpans.map(spans => [...spans]) : undefined,
     ghostText: model.ghostText,
     ghostAnchor: model.ghostAnchor,
-    // SPEC-422: the matches are shown with the buffer they are cells of, and with no other.
-    searchMatches: model.searchMatches && model.searchMatchesBuffer === bufferName ? [...model.searchMatches] : undefined,
+    // SPEC-422: the matches are shown with the buffer they are cells of, and with no other. A
+    // buffer that is not known (no buffer shown, or none recorded) owns nothing.
+    searchMatches: model.currentBuffer && model.searchMatchesBuffer === model.currentBuffer && model.searchMatches
+      ? [...model.searchMatches]
+      : undefined,
     currentMajorMode: model.currentMajorMode,
     activeMinorModes: model.activeMinorModes ? [...model.activeMinorModes] : undefined,
     activeMinorModeLighters: model.activeMinorModeLighters ? [...model.activeMinorModeLighters] : undefined,
@@ -337,7 +335,7 @@ export function editorStateToModelPatch(external: EditorState): Partial<EditorMo
   if (external.activeMinorModeLighters !== undefined) patch.activeMinorModeLighters = [...external.activeMinorModeLighters];
   if (external.searchMatches !== undefined) {
     patch.searchMatches = [...external.searchMatches];
-    patch.searchMatchesBuffer = external.currentBufferName; // SPEC-422: cells of the buffer the state shows
+    patch.searchMatchesBuffer = external.currentBuffer ?? undefined; // SPEC-422: cells of the buffer the state shows
   }
   if (external.foldRanges !== undefined) patch.foldRanges = new Map(external.foldRanges);
   if (external.whichKeyBindings !== undefined) patch.whichKeyBindings = [...external.whichKeyBindings];

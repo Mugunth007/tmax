@@ -966,7 +966,9 @@ export class TmaxServer {
 	    const workspace = workspaceId === this.activeWorkspaceId
 	      ? undefined
 	      : this.workspaces.get(workspaceId);
-	    const workspaceBuffers = workspace?.buffers;
+	    // SPEC-422: the buffers of the frame's OWN workspace — of the editor itself when that is the
+	    // active one, so that a frame is shown the buffer as it is now, not an instance it kept.
+	    const workspaceBuffers = workspaceId === this.activeWorkspaceId ? shared.buffers : workspace?.buffers;
 	    const bufferName = frame.currentBufferName ?? workspace?.currentBufferName;
 	    const frameBuffer = bufferName && workspaceBuffers?.has(bufferName)
 	      ? workspaceBuffers.get(bufferName)
@@ -1024,9 +1026,10 @@ export class TmaxServer {
 		      // went to another buffer.
 		      visualSelection: frame.mode === "visual" && frameBuffer === shared.currentBuffer ? shared.visualSelection : undefined,
 		      // SPEC-422: the matches of the search the editor holds, for THIS frame while it shows the buffer
-		      // they are cells of — the current buffer of the editor (the matches of its state are those of
-		      // that buffer only): a frame left on another buffer carries none.
-		      searchMatches: (bufferName !== undefined ? bufferName === shared.currentBufferName : frameBuffer === shared.currentBuffer) ? shared.searchMatches : undefined,
+		      // they are cells of — compared as the buffer ITSELF with the current buffer of the editor (the
+		      // matches of its state are those of that buffer only): a frame left on another buffer carries
+		      // none, a buffer of another workspace that carries the same name included.
+		      searchMatches: frameBuffer !== undefined && frameBuffer === shared.currentBuffer ? shared.searchMatches : undefined,
 	    };
 	  }
 
