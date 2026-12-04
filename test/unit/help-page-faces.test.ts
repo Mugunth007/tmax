@@ -194,7 +194,7 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     expect(styleAt(spansOf(editor), 0, 0)).toEqual(HEADING);
   });
 
-  test("F1-10 a line that ends with a dash but does not begin with one is no title; a title of 4 cells is", async () => {
+  test("F1-10 a line that ends with a dash but does not begin with one is no title; a line of 5 cells that begins and ends with one is", async () => {
     const editor = await createStartedEditor("");
     executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: x" "a line that ends with a dash —\n\n— Source —\n/a/b.tlisp:3\nplain\n— K —\nlast\n— \nafter")');
     const spans = spansOf(editor);
@@ -207,7 +207,8 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     expect(line(editor, 6)).toBe("plain");
     expect(spans[6] ?? []).toEqual([]);
     expect(line(editor, 7)).toBe("— K —");
-    expect(styleAt(spans, 7, 0)).toEqual(HEADING);          // a title of 4 cells
+    expect(line(editor, 7).length).toBe(5);
+    expect(styleAt(spans, 7, 0)).toEqual(HEADING);          // a title of 5 cells
     expect(line(editor, 9)).toBe("— ");
     expect(spans[9] ?? []).toEqual([]);                           // "— " alone is no title
   });
