@@ -137,8 +137,8 @@ export function createFaceOps(ctx: FaceOpsContext): Map<string, TLispFunctionImp
         const why = a > b ? "the first line is after the last" : "a line is not a whole number or is outside the buffer";
         return Either.left(createValidationError('ConstraintViolation', `${where}: the lines ${a} to ${b} are not lines of the buffer: ${why}`, 'range', `${a}-${b}`, 'two lines of the buffer, the first not after the last'));
       }
-      // the end of the range is the line after the last one, as the end of a range with a face is the first cell after it
-      ranges.push({ start: { line: a, column: 0 }, end: { line: b + 1, column: 0 }, language });
+      // the end of the range is the cell after the last one of its last line, as the end of a range with a face is
+      ranges.push({ start: { line: a, column: 0 }, end: { line: b, column: (lastLine as { right: string }).right.length }, language });
     }
     ctx.setCurrentBuffer(buffer.right.withLanguages(ranges));
     return Either.right(createNil());
@@ -149,7 +149,7 @@ export function createFaceOps(ctx: FaceOpsContext): Map<string, TLispFunctionImp
     if (args.length !== 0) return arity("buffer-languages", args, "no arguments");
     const buffer = ctx.getCurrentBuffer();
     return Either.right(createList((buffer && isFacedBuffer(buffer) ? buffer.getLanguages() : []).map((r) =>
-      createList([createNumber(r.start.line), createNumber(r.end.line - 1), createString(r.language)]))));
+      createList([createNumber(r.start.line), createNumber(r.end.line), createString(r.language)]))));
   });
 
   return api;

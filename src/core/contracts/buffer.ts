@@ -64,9 +64,11 @@ export interface FaceRange {
 }
 
 /**
- * SPEC-423, piece 2: a range of a buffer whose lines are declared to be written in a language.
- * The end is the line after the last one (the lines are whole). It follows the text as a range
- * with a face does.
+ * SPEC-423, piece 2: a range of a buffer whose lines are declared to be written in a language:
+ * whole lines, from the first to the last. Its end is the cell after the last one of the last
+ * line, a position of the text (never a line beyond the buffer): so the emptying of the buffer
+ * removes it as it removes any range, and no declared range outlives its text. It follows the
+ * text as a range with a face does.
  */
 export interface LanguageRange {
   readonly start: Position;

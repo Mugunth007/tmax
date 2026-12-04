@@ -1,7 +1,7 @@
 /** #231: merge transient goggles flash spans over base (syntax) spans.
  * Shared by the capture-frame render path and the TUI client so the merge
  * logic (and its no-truncation guarantee) exists exactly once. */
-import type { FaceSpans, HighlightSpan } from "../core/contracts/editor.ts";
+import type { HighlightSpan, SpansByLine } from "../core/contracts/editor.ts";
 
 /** Merge to max(base, flash) length — truncating to the flash's length would
  * drop syntax spans on every line below the flash region for its TTL. */
@@ -19,7 +19,9 @@ export function mergeFlashSpans(
   return out;
 }
 
-/** SPEC-423: merge the spans of the faces UNDER the base spans (the tokens and the flash). A row
+/** SPEC-423: merge the spans UNDER the base spans: the spans of the faces (under the tokens and the
+ * flash), or the tokens of the lines a buffer declares in a language (under the tokens of its
+ * file, so that on every cell where both have one the token of the file is drawn). A row
  * styles a cell with the first span that holds it (`applyHighlights` sorts by the start), so a
  * wide face would hide the tokens inside it. Each span under is cut around the cells a base span
  * styles: what is under is drawn on the cells nothing else styles. The base is an array by line;
@@ -27,7 +29,7 @@ export function mergeFlashSpans(
  * the result longer. With no span under, the base is returned as it is. */
 export function mergeUnderSpans(
   base: HighlightSpan[][] | undefined,
-  under: FaceSpans | undefined,
+  under: SpansByLine | undefined,
 ): HighlightSpan[][] | undefined {
   if (!under) return base;
   const out: HighlightSpan[][] = [...(base ?? [])];

@@ -116,7 +116,7 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
         }
       });
     }
-    test(`F2-4 ${renderer}: a string across two lines, a called function and a defined name have the colours of T-Lisp; the lines around have none`, async () => {
+    test(`F2-4 ${renderer}: on the source lines some cells have the colours of T-Lisp (a string across two lines, a called function, a defined name); on the first cell of four lines around, neither a string nor a keyword`, async () => {
       const editor = await openHelp("describe-function", "help-follow");
       executeTlisp(editor, "(cursor-move 0 0)");
       const [first] = languagesOf(editor)[0] as [number];
@@ -137,7 +137,7 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     });
   }
 
-  test("F2-4 a page with no source declares none; a page written again declares the lines of the new page only", async () => {
+  test("F2-4 a page with no source declares none; after another page it declares none; after it a page with a source declares its first range", async () => {
     const editor = await openHelp("describe-function", "key-bind"); // a function of TypeScript: no Source section
     expect(line(editor, 0)).toBe("Function: key-bind");
     expect(languagesOf(editor)).toEqual([]);
@@ -161,6 +161,18 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(languagesOf(editor)).toEqual([[12, 17, "tlisp"]]);
     await editor.handleKey("r");
     expect(line(editor, 0)).toBe("Function: key-bind");
+    expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-4 a page whose source runs to the last line, then a page without a source: the second declares nothing", async () => {
+    const editor = await createStartedEditor("");
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: y" "sig\\n\\n— Source —\\n/a/b.tlisp:3\\n\\n(a)\\n(b)")'); // no blank line at the end
+    expect(count(editor)).toBe(9);
+    expect(languagesOf(editor)).toEqual([[7, 8, "tlisp"]]);
+    executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")');
+    expect(languagesOf(editor)).toEqual([]);
+    expect(count(editor)).toBeGreaterThan(20);
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: z" "sig\\n\\n— Source —\\n/a/b.tlisp:3\\n\\n\\n— Keys —\\nx")'); // a Source section with no line of source
     expect(languagesOf(editor)).toEqual([]);
   });
 

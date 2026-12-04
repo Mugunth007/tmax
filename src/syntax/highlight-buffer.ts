@@ -3,7 +3,7 @@
  * @description Bridge from tokenizer/highlighter to HighlightSpan[][] for the render pipeline.
  */
 
-import type { HighlightSpan } from "../core/contracts/editor.ts";
+import type { HighlightSpan, SpansByLine } from "../core/contracts/editor.ts";
 import type { LanguageRange } from "../core/contracts/buffer.ts";
 import { tokenize } from "./tokenizer.ts";
 import { ParseState } from "./parse-state.ts";
@@ -41,7 +41,8 @@ export function languageFilename(language: string): string | undefined {
 
 /**
  * SPEC-423, piece 2: the tokens of the lines a buffer declares to be written in a language
- * (`LanguageRange`), as spans by the line of the buffer: undefined when there is none. Each
+ * (`LanguageRange`), as spans by the number of their line (`SpansByLine`: a line with no token has
+ * no key, so nothing is allocated for the lines before a range): undefined when there is none. Each
  * declared range is tokenized as an excerpt of a file of that language is, from its first line
  * on, by the same function as for a file (`computeHighlightSpans` on the lines of the range
  * numbered from 0). The lines before a declared range are not its language, so nothing is primed
@@ -51,16 +52,17 @@ export function languageFilename(language: string): string | undefined {
 export function declaredLanguageSpans(
   languages: readonly LanguageRange[] | undefined,
   getLine: (line: number) => string,
-): HighlightSpan[][] | undefined {
+): SpansByLine | undefined {
   if (!languages || languages.length === 0) return undefined;
-  const out: HighlightSpan[][] = [];
+  const out: SpansByLine = {};
+  let any = false;
   for (const range of languages) {
-    const count = range.end.line - range.start.line; // the end is the line after the last one
+    const count = range.end.line - range.start.line + 1; // both ends are lines of the range
     if (count <= 0) continue; // left with no line by an edit
     const spans = computeHighlightSpans((n) => getLine(range.start.line + n), 0, count, languageFilename(range.language));
-    for (let n = 0; n < count; n++) if (spans[n] && spans[n]!.length > 0) (out[range.start.line + n] ??= []).push(...spans[n]!);
+    for (let n = 0; n < count; n++) if (spans[n] && spans[n]!.length > 0) { (out[range.start.line + n] ??= []).push(...spans[n]!); any = true; }
   }
-  return out.length === 0 ? undefined : out;
+  return any ? out : undefined;
 }
 
 export function computeHighlightSpans(

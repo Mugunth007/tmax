@@ -78,7 +78,9 @@ export interface HighlightSpan {
  * long as the buffer is shown, and one far down a long buffer must not cost the lines before it
  * at every poll of a client.
  */
-export type FaceSpans = Record<number, HighlightSpan[]>;
+export type SpansByLine = Record<number, HighlightSpan[]>;
+/** SPEC-423: the spans of the faces of a buffer, by the number of their line. */
+export type FaceSpans = SpansByLine;
 
 /**
  * Syntax token from tokenizer.

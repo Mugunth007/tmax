@@ -91,7 +91,7 @@ describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
   test("F2-1 the lines are numbered from 0 and both ends are in: the declared range is the state of the frame and rides the wire", async () => {
     const editor = await createStartedEditor(TEXT);
     declare(editor, 1, 2);
-    const expected = [{ start: { line: 1, column: 0 }, end: { line: 3, column: 0 }, language: "tlisp" }]; // the end is the line after the last one
+    const expected = [{ start: { line: 1, column: 0 }, end: { line: 2, column: TEXT.split("\n")[2]!.length }, language: "tlisp" }]; // the end is the cell after the last one of line 2
     expect(editor.getState().bufferLanguages).toEqual(expected);
     const back = jsonToEditorState(JSON.parse(JSON.stringify(editorStateToJson(editor.getState(), 40, 10))));
     expect(back.bufferLanguages).toEqual(expected);
@@ -154,6 +154,22 @@ describe("SPEC-423 F2-1: buffer-set-languages and buffer-languages", () => {
     expect(languagesOf(editor)).toEqual([[2, 4, "tlisp"]]);
     executeTlisp(editor, "(buffer-delete-range 0 0 5 5)");
     expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-1 the end of a declared range is a position of the text: a line inserted at the start of its last line joins it, and the emptying of the buffer removes a range that reaches the last line", async () => {
+    const editor = await createStartedEditor("abc\ndef");
+    declare(editor, 0, 1); // to the last line of the buffer
+    expect(editor.getState().bufferLanguages).toEqual([{ start: { line: 0, column: 0 }, end: { line: 1, column: 3 }, language: "tlisp" }]);
+    executeTlisp(editor, '(buffer-insert-at-position 1 0 "new\n")'); // inside the range: the old last line moves down and stays in it
+    expect(languagesOf(editor)).toEqual([[0, 2, "tlisp"]]);
+    executeTlisp(editor, '(buffer-insert-at-position 2 3 "\nlast")'); // at the end of the last line of the range: outside it
+    expect(languagesOf(editor)).toEqual([[0, 2, "tlisp"]]);
+    // the page of the help is rewritten so: every line but the first is deleted, then the new page
+    executeTlisp(editor, "(buffer-delete-range 0 0 3 100000)");
+    expect(line(editor, 0)).toBe("");
+    expect(languagesOf(editor)).toEqual([]);
+    executeTlisp(editor, '(buffer-insert-at-position 0 0 "another page\nwith lines")');
+    expect(languagesOf(editor)).toEqual([]); // nothing of the old range colours the new text
   });
 
   test("F2-1 the ranges with a face and the declared ranges do not touch each other", async () => {
@@ -252,7 +268,7 @@ describe("SPEC-423 F2-2: the lines of a declared range get the tokens of that la
       expect(codesAt(row, 5)).toEqual([NUMBER]);                   // `1`: the token, and not the face over it
     });
 
-    test(`F2-2 ${renderer}: under a wrapped line the tokens are on every row of the line`, async () => {
+    test(`F2-2 ${renderer}: a declared line under wrap: the rows that hold its words are those of the same line in a file, cell for cell`, async () => {
       const long = '(defun long-name (argument) "a string long enough to wrap over rows and rows of a narrow window" 42)';
       const editor = await createStartedEditor(`${long}\nplain`);
       executeTlisp(editor, "(cursor-move 1 0)"); // the cursor of the block leaves the rows this test reads
@@ -283,7 +299,7 @@ describe("SPEC-423 F2-2: a pane draws the declared lines of the buffer it shows"
     test(`F2-2 ${renderer}: a pane that is not focused shows the declared lines of its own buffer; the focused pane shows none when its buffer declares none`, async () => {
       const editor = await createStartedEditor('(defun left (x) "L")');
       executeTlisp(editor, "(cursor-move 0 19)");
-      const right = TextBufferImpl.create(TEXT).withLanguages([{ start: { line: 2, column: 0 }, end: { line: 3, column: 0 }, language: "tlisp" }]) as TextBufferImpl;
+      const right = TextBufferImpl.create(TEXT).withLanguages([{ start: { line: 2, column: 0 }, end: { line: 2, column: TEXT.split("\n")[2]!.length }, language: "tlisp" }]) as TextBufferImpl;
       const screen = rows(split(editor, editor.getState().currentBuffer as TextBufferImpl, right), 60, 5);
       const row = screen[2]!; // the third row of the screen: line 2 in each pane
       const leftAt = plainText(row).indexOf("(defun left");
@@ -298,6 +314,30 @@ describe("SPEC-423 F2-2: a pane draws the declared lines of the buffer it shows"
 });
 
 describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name; the declared ranges add to them", () => {
+  test("F2-3 the capture: in each pane of a split on a buffer of TypeScript with a range declared Markdown, the keyword and the number of the file win over the token of Markdown that covers them", async () => {
+    const editor = await createStartedEditor("**const n = 1**\nplain");
+    executeTlisp(editor, "(cursor-move 1 0)");
+    declare(editor, 0, 0, "markdown");
+    const buffer = editor.getState().currentBuffer as TextBufferImpl;
+    const pane = (id: string): Window => ({ id, buffer, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" });
+    const row = captureFrame({ ...frame(editor, false, "x.ts"), windows: [pane("w-left"), pane("w-right")], currentWindowIndex: 0 }, 60, 5)[0]!;
+    const alone = await createStartedEditor("**const n = 1**\nplain");
+    executeTlisp(alone, "(cursor-move 1 0)");
+    const aloneRow = captureFrame(frame(alone, false, "x.ts"), 60, 5)[0]!;
+    const md = await createStartedEditor("**const n = 1**\nplain");
+    executeTlisp(md, "(cursor-move 1 0)");
+    const mdRow = captureFrame(frame(md, false, "x.md"), 60, 5)[0]!;
+    const first = plainText(row).indexOf("**const");
+    const second = plainText(row).lastIndexOf("**const");
+    expect(second).toBeGreaterThan(first);
+    const keyword = plainText(aloneRow).indexOf("const"), name = plainText(aloneRow).indexOf(" n ") + 1;
+    for (const start of [first, second]) {
+      for (const c of [keyword, keyword + 4, keyword + 10]) expect({ start, c, codes: codesAt(row, start + c) }).toEqual({ start, c, codes: codesAt(aloneRow, c) }); // the keyword and the number of the file
+      expect(codesAt(aloneRow, name)).toEqual([]);                        // the `n`: nothing from the file
+      expect(codesAt(row, start + name)).toEqual(codesAt(mdRow, name));
+    }
+  });
+
   test("F2-3 the capture: in each pane of a split on one buffer of Markdown, the title keeps the colour of the file over the comment of a range declared Python", async () => {
     const editor = await createStartedEditor("# x\nplain");
     executeTlisp(editor, "(cursor-move 1 0)");
@@ -365,15 +405,39 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       const pyRow = rows(frame(py, false, "x.py"), 40, 4)[0]!;
       expect(plainText(pyRow).indexOf("# x")).toBe(at);
       expect(codesAt(pyRow, at)).not.toEqual(codesAt(titleRow, at));        // and not the comment of Python
+      // a declared token that BEGINS BEFORE tokens of the file and covers them: `**const n = 1**`
+      // is one token (bold) to Markdown; the keyword and the number of TypeScript keep their
+      // colours on their cells, and a cell the file does not colour (the `n`) has the colour of
+      // the token of Markdown, as in a file of Markdown
+      const quoted = "**const n = 1**";
+      const covering = await createStartedEditor(`${quoted}\nplain`);
+      executeTlisp(covering, "(cursor-move 1 0)");
+      declare(covering, 0, 0, "markdown");
+      const coveringRow = rows(frame(covering, false, "x.ts"), 40, 4)[0]!;
+      const fileAlone = await createStartedEditor(`${quoted}\nplain`);
+      executeTlisp(fileAlone, "(cursor-move 1 0)");
+      const fileRow = rows(frame(fileAlone, false, "x.ts"), 40, 4)[0]!;
+      const mdAlone = await createStartedEditor(`${quoted}\nplain`);
+      executeTlisp(mdAlone, "(cursor-move 1 0)");
+      const mdRow = rows(frame(mdAlone, false, "x.md"), 40, 4)[0]!;
+      const keyword = quoted.indexOf("const"), number = quoted.indexOf("1"), name = quoted.indexOf(" n ") + 1;
+      expect(codesAt(fileRow, keyword)).toContain(KEYWORD);               // the premise: the keyword of the file
+      expect(codesAt(fileRow, number)).toContain(NUMBER);
+      expect(codesAt(fileRow, name)).toEqual([]);                         // and nothing on the `n`
+      expect(codesAt(mdRow, name).length).toBeGreaterThan(0);              // the premise: a token of Markdown on every cell
+      for (let c = keyword; c < keyword + 5; c++) expect({ c, codes: codesAt(coveringRow, c) }).toEqual({ c, codes: codesAt(fileRow, c) }); // the file wins
+      expect(codesAt(coveringRow, number)).toEqual(codesAt(fileRow, number));
+      expect(codesAt(coveringRow, name)).toEqual(codesAt(mdRow, name));    // the declared language adds
+      expect(codesAt(coveringRow, 0)).toEqual(codesAt(mdRow, 0));
       expect(after[1]).toBe(before[1]);                              // outside the range
     });
   }
 });
 
 describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text for a program", () => {
-  test("F2-5 a buffer with no declared range draws as on main: the frames of the three sample files are those recorded on main", () => {
-    // the six tests of F1-9 (test/unit/faces.test.ts) compare the frames with those of main; here
-    // the field itself: absent or empty, it changes no row
+  test("F2-5 the field absent and the field empty give the same capture; a declared range changes the capture", () => {
+    // (the six tests of F1-9 in test/unit/faces.test.ts compare the frames of the three sample
+    // files with those of main; they run with these tests)
     const recorded = JSON.parse(readFileSync(new URL("../fixtures/faces-423/main-frames.json", import.meta.url), "utf8")) as { main: string; cases: { case: { name: string; wrap: boolean; width: number; height: number }; capture: string[]; client: string[] }[] };
     expect(recorded.cases.length).toBe(6);
     expect(recorded.main).toBe("ffb9fd03");
@@ -386,7 +450,7 @@ describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text 
     expect(captureFrame({ ...state, bufferLanguages: [] }, 40, 4)).toEqual(none);
     expect(captureFrame({ ...state, bufferLanguages: undefined }, 40, 4)).toEqual(none);
     // a buffer that declares a range is the one case that differs (F2-2 proves what it draws)
-    const range = { start: { line: 0, column: 0 }, end: { line: 1, column: 0 }, language: "tlisp" };
+    const range = { start: { line: 0, column: 0 }, end: { line: 0, column: TEXT.split("\n")[0]!.length }, language: "tlisp" };
     expect(captureFrame({ ...state, currentBuffer: buffer.withLanguages([range]), bufferLanguages: [range] }, 40, 4)).not.toEqual(none);
   });
 
