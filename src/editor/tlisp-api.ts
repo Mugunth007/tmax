@@ -272,6 +272,8 @@ function buildEditorAPIContributions(): readonly EditorAPIContribution[] {
           ctx.buryBuffer,
           ctx.switchBufferSilent,
           ctx.associateBufferFilename,
+          // SPEC-420: buffer-switch starts the view of the buffer shown at its first line and column.
+          () => { ctx.applyUpdate({ type: "SetViewport", top: 0, left: 0 }); },
         );
         // Alias: buffer-get-line → buffer-line. Pre-refactor this was
         // `api.set('buffer-get-line', api.get('buffer-line')!)` registered

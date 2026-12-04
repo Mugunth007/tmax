@@ -55,16 +55,17 @@ const tl = (ed: Editor, form: string): string => {
   return String(value && typeof value === "object" && "value" in value ? value.value : value);
 };
 
-/** Where the editor is left before a door: the cursor on line 37, column 26, and the view as
- *  `zt` and `zl` leave it — the first row is line 37 and its first column is column 21. The
- *  cursor is inside that view, so the clamp of a renderer keeps it. Asserted, so that a row
- *  cannot pass because its setup made nothing. */
-const SCROLLED = { top: 36, left: 20 };
-const SCROLLED_LINE = 37;
+/** Where the editor is left before a door: the cursor on line 5, column 26, and the view as
+ *  `zt` and `k` leave it — the first row is line 4 and its first column is column 21. The
+ *  cursor is on the fifth line of the buffer of 60 lines and inside the view, so that it is
+ *  also a line of the buffer of 10 lines shown next (four doors keep the cursor where it is).
+ *  Asserted, so that a row cannot pass because its setup made nothing. */
+const SCROLLED = { top: 4, left: 20 };
+const SCROLLED_LINE = 5;
 /** The scrolled view as the four readers see it: held, shown, and the first row on the wire. */
-const SCROLLED_VIEW = { top: 36, left: 20, shownTop: 36, shownLeft: 20 };
+const SCROLLED_VIEW = { top: 4, left: 20, shownTop: 4, shownLeft: 20 };
 const scrollAsTheKeysLeaveIt = (ed: Editor): void => {
-  executeTlisp(ed, "(progn (cursor-move 36 25) (viewport-top-set 36) (viewport-left-set 20))");
+  executeTlisp(ed, "(progn (cursor-move 4 25) (viewport-top-set 4) (viewport-left-set 20))");
 };
 type View = { top: number; left: number };
 /** The top and the left the editor holds (what `viewport-top-get` and `viewport-left-get` read). */
@@ -80,6 +81,11 @@ const firstLine = (ed: Editor): string => tl(ed, "(buffer-get-line 0)");
 /** The whole view as the four readers above see it. */
 const view = (ed: Editor): View & { shownTop: number; shownLeft: number; firstWireRow: string } =>
   ({ ...held(ed), shownTop: shownTop(ed), shownLeft: shownLeft(ed), firstWireRow: firstWireRow(ed) });
+/** The top and the left in the record of the focused window, as a workspace keeps them. */
+const keptOfFocusedWindow = (ed: Editor): { bufferName?: string; top: number; left: number } => {
+  const window = ed.exportWorkspace().windows[ed.getModel().currentWindowIndex ?? 0];
+  return { bufferName: window?.bufferName, top: window?.viewportTop ?? -1, left: window?.viewportLeft ?? -1 };
+};
 
 /** A started editor on the buffer LONG of 60 lines, with the buffer SHORT of 10 lines beside it. */
 const editorOnLong = async (): Promise<EditorFixture> => {
@@ -203,17 +209,56 @@ describe("#420 V-3: the rule at every door — another buffer in the window is s
         expect(tl(ed, "(buffer-current)")).toBe("long");
         // The setup made the scrolled view: held, shown and on the wire.
         expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
+        // The record of the focused pane holds the scroll too (a record is written when the
+        // focus leaves its pane: a split, the focus down and back up), so that a workspace
+        // that kept the record instead of the model could not pass for one that keeps the model.
+        executeTlisp(ed, '(progn (split-window-below) (window-move-focus "down") (window-move-focus "up"))');
+        expect(tl(ed, "(window-current)")).toBe("0");
+        expect(keptOfFocusedWindow(ed)).toEqual({ bufferName: "long", top: SCROLLED.top, left: SCROLLED.left });
 
         open(ed);
 
         expect(tl(ed, "(buffer-current)")).toBe(shown);
         expect(firstLine(ed)).toBe(line(shown, 1));
         expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line(shown, 1) });
+        // What a workspace keeps of the focused window: the buffer shown and its new view.
+        const kept = keptOfFocusedWindow(ed);
+        expect(kept).toEqual({ bufferName: shown, top: 0, left: 0 });
       } finally {
         fixture.dispose();
       }
     });
   }
+
+  test("V-3: a workspace saved and loaded after a switch: the pane that takes the focus back shows the first line of its buffer", async () => {
+    const fixture = await editorOnLong();
+    const { editor: ed } = fixture;
+    try {
+      scrollAsTheKeysLeaveIt(ed);
+      executeTlisp(ed, "(split-window-below)");
+      executeTlisp(ed, '(window-move-focus "down")');
+      expect(tl(ed, "(window-current)")).toBe("1");
+      // The record of the pane below holds a scroll of its own (written when the focus
+      // leaves it): long, from its seventh line.
+      executeTlisp(ed, '(progn (cursor-move 8 10) (viewport-top-set 6))');
+      executeTlisp(ed, "(window-next)");
+      executeTlisp(ed, "(window-next)");
+      expect(tl(ed, "(window-current)")).toBe("1");
+      expect(held(ed)).toEqual({ top: 6, left: 0 });
+      // Another buffer comes into the pane: buffer-switch.
+      executeTlisp(ed, '(switch-to-buffer "short")');
+      expect(keptOfFocusedWindow(ed)).toEqual({ bufferName: "short", top: 0, left: 0 });
+      // Saved, loaded (the focus is on the first pane again), and the focus comes back.
+      ed.applyWorkspace(ed.exportWorkspace());
+      expect(tl(ed, "(window-current)")).toBe("0");
+      executeTlisp(ed, "(window-next)");
+      expect(tl(ed, "(window-current)")).toBe("1");
+      expect(tl(ed, "(buffer-current)")).toBe("short");
+      expect(view(ed)).toEqual({ top: 0, left: 0, shownTop: 0, shownLeft: 0, firstWireRow: line("short", 1) });
+    } finally {
+      fixture.dispose();
+    }
+  });
 
   test("V-4: buffer-switch to the buffer already in the window puts the cursor on line 1 and the view with it", async () => {
     const fixture = await editorOnLong();
@@ -241,7 +286,7 @@ describe("#420 V-5: what the rule does not touch", () => {
       const before = line("long", SCROLLED_LINE);
       executeTlisp(ed, '(buffer-insert "x")');
       const after = `${before.slice(0, 25)}x${before.slice(25)}`;
-      expect(tl(ed, "(buffer-get-line 36)")).toBe(after);
+      expect(tl(ed, `(buffer-get-line ${SCROLLED_LINE - 1})`)).toBe(after);
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: after });
     } finally {
       fixture.dispose();
@@ -314,20 +359,21 @@ describe("#420 V-5: what the rule does not touch", () => {
       executeTlisp(ed, "(split-window-below)");
       executeTlisp(ed, '(window-move-focus "down")');
       expect(tl(ed, "(window-current)")).toBe("1");
-      // The pane below shows short from its fourth line, the cursor on its seventh line.
-      executeTlisp(ed, '(progn (switch-to-buffer "short") (cursor-move 6 10) (viewport-top-set 4))');
-      expect(held(ed)).toEqual({ top: 4, left: 0 });
-      // To the pane above: long, from line 37, as its record holds it.
+      // The pane below shows short (buffer-switch starts it at its first line, then a
+      // scroll is asked), from its seventh line, the cursor on its ninth line.
+      executeTlisp(ed, '(progn (switch-to-buffer "short") (cursor-move 8 10) (viewport-top-set 6))');
+      expect(held(ed)).toEqual({ top: 6, left: 0 });
+      // To the pane above: long, from line 5, as its record holds it.
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("0");
       expect(tl(ed, "(buffer-current)")).toBe("long");
       expect(view(ed)).toEqual({ ...SCROLLED_VIEW, firstWireRow: line("long", SCROLLED_LINE) });
-      // And back: short, from its fourth line.
+      // And back: short, from its seventh line.
       executeTlisp(ed, "(window-next)");
       expect(tl(ed, "(window-current)")).toBe("1");
       expect(tl(ed, "(buffer-current)")).toBe("short");
       expect(firstLine(ed)).toBe(line("short", 1));
-      expect(view(ed)).toEqual({ top: 4, left: 0, shownTop: 4, shownLeft: 0, firstWireRow: line("short", 5) });
+      expect(view(ed)).toEqual({ top: 6, left: 0, shownTop: 6, shownLeft: 0, firstWireRow: line("short", 7) });
     } finally {
       fixture.dispose();
     }
@@ -500,7 +546,7 @@ describe("#420 V-1: the real path — the terminal client in a pseudo-terminal o
     // The first line of the note, read in the daemon: it must be on the first row of the window.
     const note = await evalIn(observer, "(buffer-current)");
     expect(note).toMatch(/^daily\/\d{4}-\d\d-\d\d\.md$/);
-    const first = (await bufferText()).split("\n")[0];
+    const first = (await bufferText()).split("\n")[0] ?? "";
     expect(first).toMatch(/^# \d{4}-\d\d-\d\d$/);
     expect(await bufferText()).toContain("a thought");
     /** The first row of the window: the gutter of line 1 and the text after it. */

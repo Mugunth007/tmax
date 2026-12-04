@@ -54,7 +54,10 @@ export function createBufferOps(
   switchBufferSilent?: (name: string) => string | null,
   // SPEC-105 (#172): persist filename in bufferMetadata so a T-Lisp
   // set-buffer-filename survives buffer-insert (BUG-58 re-derivation).
-  associateBufferFilename?: (filename: string) => void
+  associateBufferFilename?: (filename: string) => void,
+  // SPEC-420: puts the top and the left of the view to 0 (the first line and
+  // the first column of the buffer shown). Absent, the view is left as it is.
+  viewToOrigin?: () => void
 ): Map<string, TLispFunctionImpl> {
   // CHORE-39 Phase 4: cursor/buffer/filename/modified reads flow through the
   // State monad against EditorModel; writes stay on the supplied setters to
@@ -155,6 +158,12 @@ export function createBufferOps(
     // "Line N out of bounds" on the next insert.
     setCursorLine(0);
     setCursorColumn(0);
+    // SPEC-420: the view goes with the cursor. The top and the left belong to
+    // the buffer shown before; kept, they put the cursor on the first row of
+    // the next buffer and the page follows each j and k. Not guarded by the
+    // name: the cursor goes to the origin for the same buffer too (:e of the
+    // file already open), and the view with it.
+    viewToOrigin?.();
     return Either.right(createString(name));
   });
 

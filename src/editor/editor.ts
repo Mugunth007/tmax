@@ -2219,7 +2219,14 @@ export class Editor {
         return this.model.currentBuffer;
       },
       (tab) => {
+        // SPEC-420: the buffer in the window before the switch, by name; the
+        // tab's buffer is named by its record (its instance can be stale).
+        const shownBefore = this.findBufferName(this.model.currentBuffer);
         this.applyUpdate({ type: "SetCurrentBuffer", buffer: tab.buffer });
+        // SPEC-420: the buffer of another tab is another buffer in the
+        // window: its view starts at its first line. A tab that holds the
+        // buffer already in the window keeps its scroll.
+        if (shownBefore !== (tab.bufferName ?? tab.label)) this.viewToOrigin();
         this.applyUpdate({ type: "SetCurrentFilename", filename: tab.label });
         // Keep the focused window record bound to the tab's buffer (#262
         // record-sync invariant) — a later focus round-trip would otherwise
@@ -3076,6 +3083,10 @@ export class Editor {
       // #260: the layout tree starts as the single leaf.
       this.applyUpdate({ type: "SetWindowLayout", layout: { kind: "leaf", windowId: "window-main" } });
     } else {
+      // SPEC-420: another buffer is in the window (a buffer made anew is
+      // another buffer under a name already in use too). Its view starts at
+      // its first line and its first column; the record of the window takes it.
+      this.viewToOrigin();
       // Update current window's buffer
       const currentWindow = this.model.windows[this.model.currentWindowIndex ?? 0];
       if (currentWindow) {
@@ -3904,6 +3915,9 @@ export class Editor {
    */
   killBuffer(name: string): string | null {
     if (!this.buffers.has(name)) return null;
+    // SPEC-420: the buffer in the window before the kill, by name (records
+    // can hold stale TextBuffer instances).
+    const shownBefore = this.findBufferName(this.model.currentBuffer);
     // #334 audit r3: the killed buffer's mode state dies with it (keyed by
     // its filename, else its name) — no stale state for a future buffer
     // that reuses the key.
@@ -3921,6 +3935,10 @@ export class Editor {
       const buf = this.buffers.get(survivor);
       if (buf) {
         this.applyUpdate({ type: "SetCurrentBuffer", buffer: buf });
+        // SPEC-420: the survivor is another buffer in the window: its view
+        // starts at its first line. A kill of a buffer that was not in the
+        // window, whose survivor is the buffer shown, scrolls nothing.
+        if (shownBefore !== survivor) this.viewToOrigin();
         const meta = this.bufferMetadata.get(survivor);
         if (meta?.filename) {
           this.applyUpdate({ type: "SetCurrentFilename", filename: meta.filename });
@@ -4037,6 +4055,8 @@ export class Editor {
   switchBufferSilent(name: string): string | null {
     const buffer = this.buffers.get(name);
     if (!buffer) return null;
+    // SPEC-420: the buffer in the window before the switch, by name.
+    const shownBefore = this.findBufferName(this.model.currentBuffer);
     if (this.model.tabs && this.model.tabs.length > 0) {
       const currentTabIndex = this.model.currentTabIndex ?? 0;
       const currentTab = this.model.tabs[currentTabIndex];
@@ -4058,8 +4078,33 @@ export class Editor {
       }
     }
     this.applyUpdate({ type: "SetCurrentBuffer", buffer });
+    // SPEC-420: another buffer is in the window: its view starts at its first
+    // line. The rotation may name the buffer already in the window (one
+    // buffer, or a full turn): its scroll stays.
+    if (shownBefore !== name) this.viewToOrigin();
     this.applyUpdate({ type: "SetCurrentFilename", filename: this.bufferMetadata.get(name)?.filename });
     return name;
+  }
+
+  /**
+   * SPEC-420: another buffer is in the focused window. The top and the left
+   * of the view belong to the buffer that was shown before (they are what its
+   * keys and its commands left), and every renderer puts the cursor's line at
+   * the top when the cursor is above the top it holds: kept, the next buffer
+   * shows the cursor on its first row and the page follows each `j` and `k`.
+   * So the buffer shown now starts at its first line and its first column.
+   * The cursor is not touched: each door keeps or resets it as it did.
+   *
+   * A caller that can be asked for the buffer already in the window compares
+   * the names (before and after) and calls this only for another buffer: the
+   * scroll of a buffer is never lost by a switch that changes nothing.
+   *
+   * Only the model is written. The record of the focused window is older than
+   * the model by design (it is written when the focus leaves, and a workspace
+   * is written from the model for that window: `serializeWorkspace`).
+   */
+  private viewToOrigin(): void {
+    this.applyUpdate({ type: "SetViewport", top: 0, left: 0 });
   }
 
   /**

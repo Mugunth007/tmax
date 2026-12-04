@@ -4,6 +4,9 @@
 # Refrozen 109->110 (issue #318): +tlispInterpreter — the typed read-only
 # accessor the RPC wire stamp uses (replaces as-unknown-as casts; verify-gate
 # final finding).
+# Refrozen 110->111 (SPEC-420, issue #420): +viewToOrigin — another buffer comes
+# into the focused window: its view starts at its first line and column (the
+# scroll of the buffer shown before is not carried into it).
 activateMajorModeForFile
 activeTerminalId
 applyModel
@@ -114,3 +117,4 @@ trackCommand
 updateBufferMetadata
 updateTerminalSize
 updateViewport
+viewToOrigin

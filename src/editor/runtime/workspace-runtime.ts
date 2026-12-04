@@ -31,6 +31,8 @@ export interface WorkspaceSnapshot {
     /** #260: split tree carried into the workspace snapshot. */
     windowLayout?: LayoutNode;
     tabs?: readonly Tab[];
+    /** SPEC-420: the index of the focused window (0 when the model has none). */
+    currentWindowIndex?: number;
     viewportTop: number;
     viewportLeft?: number;
     currentFilename?: string;
@@ -147,7 +149,15 @@ export class WorkspaceRuntime {
       buffers,
       bufferMetadata,
       bufferModeStates,
-      windows: [...(snapshot.model.windows ?? [])],
+      // SPEC-420: the record of the FOCUSED window is written from the model, as the cursor
+      // of the active buffer is above. That record is older than the model by design (it is
+      // written when the focus leaves), and a record of another buffer that keeps the top and
+      // the left of the buffer shown before gives them back when the workspace is loaded and
+      // the focus comes back to the pane. The other records are kept as they are.
+      windows: (snapshot.model.windows ?? []).map((window, index) =>
+        index === (snapshot.model.currentWindowIndex ?? 0)
+          ? { ...window, viewportTop: snapshot.model.viewportTop, viewportLeft: snapshot.model.viewportLeft ?? 0 }
+          : window),
       // #260: the split tree is part of the workspace snapshot.
       windowLayout: snapshot.model.windowLayout,
       tabs: [...(snapshot.model.tabs ?? [])],
