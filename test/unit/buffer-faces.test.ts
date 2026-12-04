@@ -136,6 +136,18 @@ describe("SPEC-423 F1-5: faceSpansOf, the ranges of a buffer as the spans of a f
     expect(faceSpansOf(edited.right)?.[0]).toEqual([S(2, 7, "help-link")]); // moved with the text
   });
 
+  test("F1-5 the shared spans can be changed by no reader: the record, each line, each span and its style are frozen", () => {
+    const spans = faceSpansOf(bufferWith([R(0, 0, 0, 5, "help-path"), R(3, 6, 3, 16)]))!;
+    expect(Object.isFrozen(spans)).toBe(true);
+    for (const line of Object.keys(spans)) {
+      expect(Object.isFrozen(spans[Number(line)])).toBe(true);
+      for (const span of spans[Number(line)]!) {
+        expect(Object.isFrozen(span)).toBe(true);
+        expect(Object.isFrozen(span.style)).toBe(true);
+      }
+    }
+  });
+
   test("F1-5 a range far down a long buffer costs what one near the top costs: nothing on the wire for the lines before it", () => {
     const lines = 100000;
     const text = Array.from({ length: lines - 1 }, () => "a line of text").join("\n") + "\nlast line";
@@ -145,7 +157,7 @@ describe("SPEC-423 F1-5: faceSpansOf, the ranges of a buffer as the spans of a f
     expect(Object.keys(faceSpansOf(buffer)!)).toEqual([String(lines - 1)]);
     expect(far.length).toBe(near.length + 4); // the same span; four more bytes for the key "99999" against "0"
     // through the serializer, as a client receives it at every poll
-    const state = { faceSpans: faceSpansOf(buffer) } as Parameters<typeof editorStateToJson>[0];
+    const state = { faceSpans: faceSpansOf(buffer) } as unknown as Parameters<typeof editorStateToJson>[0];
     const json = JSON.parse(JSON.stringify(editorStateToJson(state)));
     expect(Object.keys(json.faceSpans)).toEqual([String(lines - 1)]);
     expect(json.faceSpans[String(lines - 1)]).toEqual([S(0, 4, "help-heading")]);

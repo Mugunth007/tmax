@@ -35,8 +35,8 @@ const spansOfBuffer = new WeakMap<FacedBuffer, FaceSpans>();
  * the line (`FaceSpans`). A range gives one span to each of its lines, its column slice on that
  * line cut to the length of the line. A line with no span has no key, so the spans cost what the
  * ranges cost, wherever in the buffer they are. undefined for a buffer with no span. Each span
- * carries the name of its face. The result is frozen: it is shared by every reader of the buffer
- * and must not be changed.
+ * carries the name of its face. The result is frozen, each span and its style included: it is
+ * shared by every reader of the buffer and none can change it.
  */
 export function faceSpansOf(buffer: TextBuffer | null | undefined): FaceSpans | undefined {
   if (!isFacedBuffer(buffer)) return undefined;
@@ -55,7 +55,7 @@ export function faceSpansOf(buffer: TextBuffer | null | undefined): FaceSpans | 
       const start = from; // a start is a cell of its line (the primitive refuses any other); past the end, the span is left out below
       const end = Math.max(start, Math.min(to, length));
       if (start >= end) continue;
-      (out[line] ??= []).push({ start, end, style: { ...style }, face: range.face });
+      (out[line] ??= []).push(Object.freeze({ start, end, style: Object.freeze({ ...style }), face: range.face }));
       any = true;
     }
   }

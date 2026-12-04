@@ -1300,7 +1300,12 @@ export function renderBufferLines(
 
     // SPEC-423: a pane draws the faces of the buffer IT shows (the window carries its buffer
     // here), never those of the focused buffer: `faceSpans` is for the single window above.
-    const paneSpans = mergeUnderSpans(highlightSpans, faceSpansOf(win.buffer));
+    // The tokens and the flash in `highlightSpans` were made for ONE buffer, the one the frame
+    // shows. A pane on another buffer is drawn without them: they are the colours of the words
+    // of another text, and over the faces of the pane they would hide them. (A window carries
+    // no file name of its buffer, so a pane cannot make the tokens of its own buffer today.)
+    const ownSpans = buf === state.currentBuffer ? highlightSpans : undefined;
+    const paneSpans = mergeUnderSpans(ownSpans, faceSpansOf(win.buffer));
     const cellLines = winWrap
       ? renderSingleWindowWrapped(
           buf, cursorLine, cursorColumn, totalLines, viewportTop,

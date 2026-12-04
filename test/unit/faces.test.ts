@@ -278,6 +278,10 @@ describe("SPEC-423 F1-4: a range follows the text", () => {
     expect(await rangesAfter("hello world", '0 0 0 11 "help-link"', '(buffer-insert-at-position 0 9999 "!")')).toEqual([[0, 0, 0, 11, ...LINK_RANGE]]);
     expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 9999 "!")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
     expect(await rangesAfter("hello world", '0 2 0 6 "help-link"', '(buffer-insert-at-position 0 4 "")')).toEqual([[0, 2, 0, 6, ...LINK_RANGE]]);
+    // a range that BEGINS at the end of that line: the text lands before it and is outside it,
+    // asked beyond the end or at the end itself
+    expect(await rangesAfter("abc\ndef", '0 3 1 2 "help-link"', '(buffer-insert-at-position 0 9999 "X")')).toEqual([[0, 4, 1, 2, ...LINK_RANGE]]);
+    expect(await rangesAfter("abc\ndef", '0 3 1 2 "help-link"', '(buffer-insert-at-position 0 3 "X")')).toEqual([[0, 4, 1, 2, ...LINK_RANGE]]);
   });
 
   test("F1-4 a range left with no cell is not listed", async () => {
@@ -621,6 +625,72 @@ describe("SPEC-423 F1-5: a pane draws the faces of the buffer it shows", () => {
       executeTlisp(editor, "(cursor-move 2 0)");
       const elsewhere: FaceSpans = { 0: [{ start: 0, end: 18, style: { bold: true }, face: "help-heading" }] }; // the faces of a buffer that is in no pane
       expect(cells(split(editor, TextBufferImpl.create(TEXT), TextBufferImpl.create(TEXT), elsewhere))).toEqual({ left: NONE, right: NONE });
+    });
+  }
+});
+
+describe("SPEC-423 F1-5: the tokens of the focused buffer are not laid over a pane on another buffer", () => {
+  // The tokens and the flash of a frame are made for the buffer the frame shows. A pane on
+  // another buffer is drawn without them: laid over that pane they hid its faces.
+  const SOURCE = '(defun square (x) "The square.")\n(square 5)';
+  const PAGE = "Function: key-bind\n[key-bind] ()";
+  const window = (id: string, buffer: TextBufferImpl): Window => ({ id, buffer, cursorLine: 0, cursorColumn: 0, viewportTop: 0, viewportLeft: 0, splitType: "vertical" });
+  /** Two panes side by side at 60 cells, the left one focused and on the file x.tlisp. */
+  const split = (editor: Editor, left: TextBufferImpl, right: TextBufferImpl): EditorState =>
+    ({ ...frame(editor, false, "x.tlisp"), currentBuffer: left, windows: [window("w-left", left), window("w-right", right)], currentWindowIndex: 0 });
+  /** The rows of the buffer area that hold a row of either pane, by each renderer. */
+  const rowsBy: Record<string, (state: EditorState) => string[]> = {
+    "the capture": (state) => captureFrame(state, 60, 6),
+    "the terminal client": (state) => clientWrites(state, 60, 6).map(rowOf),
+  };
+  const bufferRows = (rows: string[]): string[] => rows.filter((row) => plainText(row).includes("defun") || plainText(row).includes("[key-bind] ()"));
+  /** Where a text begins in each pane (its first and its last occurrence on the row). */
+  const at = (row: string, text: string): { left: number; right: number } => {
+    const plain = plainText(row);
+    const left = plain.indexOf(text);
+    const right = plain.lastIndexOf(text);
+    expect(left).toBeGreaterThanOrEqual(0);
+    return { left, right };
+  };
+  const PAGE_FACES = (): TextBufferImpl => (TextBufferImpl.create(PAGE).withFaces([
+    { start: { line: 0, column: 0 }, end: { line: 0, column: 18 }, face: "help-heading" },
+    { start: { line: 1, column: 0 }, end: { line: 1, column: 10 }, face: "help-link" },
+  ]) as TextBufferImpl);
+
+  for (const [renderer, rows] of Object.entries(rowsBy)) {
+    test(`F1-5 ${renderer}: a pane on another buffer keeps its faces whole; the tokens of the focused buffer stay in the pane of that buffer`, async () => {
+      const editor = await createStartedEditor(SOURCE);
+      executeTlisp(editor, "(cursor-move 1 8)"); // the block cursor leaves the cells this test reads
+      const source = editor.getState().currentBuffer as TextBufferImpl;
+      // the premise: the file x.tlisp has tokens, among them the string that begins at the cell 19
+      const alone = captureFrame(frame(editor, false, "x.tlisp"), 60, 4)[0]!;
+      expect(codesAt(alone, 19)).toContain(STRING);
+      // a help page in the other pane: its title is 18 cells, under the cells of the tokens of the source
+      const screen = bufferRows(rows(split(editor, source, PAGE_FACES())));
+      expect(screen.length).toBe(2);
+      const title = at(screen[0]!, "Function: key-bind");
+      const link = at(screen[1]!, "[key-bind] ()");
+      // the pane of the source: its tokens (the string begins at the cell 19 of the line)
+      expect(codesAt(screen[0]!, at(screen[0]!, "(defun square").left + 19)).toContain(STRING);
+      expect(title.left).toBe(at(screen[0]!, "(defun square").left + 30); // the page is in the other pane, to the right of the separator
+      // the pane of the page: every cell of the title is bold and nothing else; every cell of the
+      // name in brackets is blue and nothing else; the blank after it has no code
+      for (let i = 0; i < 18; i++) expect({ cell: i, codes: codesAt(screen[0]!, title.right + i) }).toEqual({ cell: i, codes: [BOLD] });
+      for (let i = 0; i < 10; i++) expect({ cell: i, codes: codesAt(screen[1]!, link.right + i) }).toEqual({ cell: i, codes: [LINK] });
+      expect(codesAt(screen[1]!, link.right + 10)).toEqual([]);
+    });
+
+    test(`F1-5 ${renderer}: a pane on the buffer of the frame has the tokens of that buffer, and its faces are under them`, async () => {
+      const editor = await createStartedEditor(SOURCE);
+      executeTlisp(editor, "(cursor-move 1 8)");
+      const faced = (editor.getState().currentBuffer as TextBufferImpl).withFaces([{ start: { line: 0, column: 0 }, end: { line: 0, column: 29 }, face: "help-heading" }]) as TextBufferImpl;
+      const screen = bufferRows(rows(split(editor, faced, faced)));
+      expect(screen.length).toBe(1);
+      const source = at(screen[0]!, "(defun square");
+      for (const pane of [source.left, source.right]) {
+        expect(codesAt(screen[0]!, pane + 19)).toEqual([STRING]); // the token is drawn, and the face is under it
+        expect(codesAt(screen[0]!, pane + 6)).toEqual([BOLD]);    // the blank after `defun`: no token, the face
+      }
     });
   }
 });
