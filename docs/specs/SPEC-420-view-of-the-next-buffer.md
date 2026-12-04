@@ -12,24 +12,24 @@ After a capture is filed from a long buffer, `j` in the next buffer moves the cu
 
 ### 2.1 The reproduction, measured
 
-A daemon and a real client in a pseudo-terminal of 93 by 41, on a private socket, a private temp folder and a private home (the binary of `711a41bf`; the script `GRADE/420/evidence/live-repro.ts`). `a.md` has 60 lines, each a wide row of a table.
+A daemon and a real client in a pseudo-terminal of 93 by 41, on a private socket, a private temp folder and a private home: the binary of `711a41bf`, the script `GRADE/420/evidence/live-repro.ts`, the record `GRADE/420/evidence/before/report.txt` (the state is read through the daemon after each step; the screen is the last frame the client drew). `a.md` has 60 lines, each a wide row of a table. A window of the client has 39 rows for the buffer.
 
-| Step | Buffer | Line of the cursor | Top of the view, as the daemon holds it | What the client shows |
+| Step | Buffer | Line of the cursor | Top of the view, as the daemon holds it | The screen of the client: its first row and what it holds |
 |---|---|---|---|---|
-| `a.md` opened | `a.md` | 1 | 0 | lines 1 to 39 |
-| The cursor is moved to the last line through the socket | `a.md` | 61 | 0 | lines 1 to 39 |
-| `SPC r d` | `*Capture*` | 2 | 0 | two panes |
-| a text, `C-c C-c` | `a.md` | 61 | 50 | lines 51 to 60 |
-| `SPC r t` | `daily/…md` | 1 | 50 | the numbers 1 to 39 and NO text |
-| `j` | `daily/…md` | 2 | 50 | the numbers 2 to 39 and no text |
-| `j` | `daily/…md` | 3 | 50 | the numbers 3 to 39 and no text |
-| `k` | `daily/…md` | 2 | 50 | the numbers 2 to 39 and no text |
+| `a.md` opened | `a.md` | 1 | 0 | line 1, and the text of lines 1 to 39 |
+| The cursor is moved to the last line through the socket | `a.md` | 61 | 0 | line 22, and the text of lines 22 to 60 |
+| `SPC r d` | `*Capture*` | 2 | 0 | the two panes of the popup, with no text in either (section 3.2) |
+| a text, `C-c C-c` | `a.md` | 61 | 50 | line 51, and the text of lines 51 to 60 |
+| `SPC r t` | `daily/…md` | 1 | 50 | line 1, and NO text: the numbers of lines 1 to 39 and nothing else |
+| `j` | `daily/…md` | 2 | 50 | line 2 and no text: the numbers of lines 2 to 39 |
+| `j` | `daily/…md` | 3 | 50 | line 3 and no text: the numbers of lines 3 to 39 |
+| `k` | `daily/…md` | 2 | 50 | line 2 and no text: the numbers of lines 2 to 39 |
 
-The log: `GRADE/420/debug-lenient.log` (the script `GRADE/420/evidence/live-repro.ts`; the line and the top are read through the daemon after each step, the rows are those of the last frame the client drew). The same keys in an editor of 80 by 24, the state after each step: `GRADE/420/probe-1c.log`.
+A picture through the daemon (`tmax --capture`, `GRADE/420/evidence/before/*.ansi.txt`) shows the note with its text, but from its line 2 after `j`, its line 3 after the second `j`: the first line of the note is gone. The same keys in an editor of 80 by 24, the state after each step: `GRADE/420/probe-1c.log` (the code of `main`).
 
 ### 2.2 The cause: two facts
 
-**Fact 1 — the top of the view outlives the pane it was made for.** When the capture popup opens, the focus goes to the new pane. On the way out, the window of origin receives as its top the top clamped by the height of its pane in the NEW layout: `getVisibleViewportTop(model, paneHeight)`, where `paneHeight` is the cell of the window after the split (`src/editor/editor.ts:2991-3008`). The height is read from the terminal of the editor (`this.terminal.getSize()`), which for a daemon is the default of 24 rows: the two panes are 11 rows high. The cursor is on line 60 and the pane is 11 rows high: the record of the window receives 59 − 11 + 1 = 50. The view of that window had never shown 50: its first line was line 1. When the popup closes, the record gives 50 back to the model (`src/editor/editor.ts:3042`).
+**Fact 1 — the top of the view outlives the pane it was made for.** When the capture popup opens, the focus goes to the new pane. On the way out, the window of origin receives as its top the top clamped by the height of its pane in the NEW layout: `getVisibleViewportTop(model, paneHeight)`, where `paneHeight` is the cell of the window after the split (`src/editor/editor.ts:2991-3008`). The height is read from the terminal of the editor (`this.terminal.getSize()`): the editor of a daemon reports a terminal of 24 by 80 (`GRADE/420/daemon-size.log`), whatever the size of the client, so the two panes are 11 rows high although the screen shows 19. The cursor is on line 60 and the pane is 11 rows high: the record of the window receives 59 − 11 + 1 = 50. The view of that window had never shown 50: its first line was line 1. When the popup closes, the record gives 50 back to the model (`src/editor/editor.ts:3042`).
 
 **Fact 2 — the top of the view outlives the buffer.** The buffer of the daily note is opened by `find-file-open` (`src/tlisp/core/commands/find-file.tlisp:29-53`): `buffer-create`, `buffer-switch`, `cursor-move 0 0`. `buffer-switch` puts the cursor on the first line of the new buffer (#127: "the new buffer may have fewer lines than the previous one"), and leaves the top and the left of the view as they were (`src/editor/api/buffer-ops.ts:133-158`). So the daily note is shown with the cursor on line 1 and the top at 50.
 
@@ -91,7 +91,7 @@ No T-Lisp changes. One reader changes, the workspace (above). The three renderer
 
 - The view of the buffer of origin after the popup of a capture: fact 1 stays. After `C-c C-c` the long buffer is shown from the top its record received at the split (50 above), with the cursor on the screen. Whether the view should be restored to what it was before the popup is a question for the user; it is not the fault of #420.
 - The cursor kept by the four doors of `editor.ts` when the next buffer is shorter: a cursor beyond the last line of that buffer is an old state of things (#127 named it for `buffer-switch`), not of this spec.
-- A real client shows no text in a pane whose buffer is not the one focused: the rows of one buffer are on the wire (`src/server/serialize.ts:257`). Seen during this work in the pseudo-terminal (`GRADE/420/debug-lenient.log`, step `2-SPC-r-d`); not of #420.
+- The popup of a capture in a real client: in the pseudo-terminal of this work the two panes of `SPC r d` show their line numbers and no text, before and after the change (`GRADE/420/evidence/before/report.txt` and `after/report.txt`, the steps `2-SPC-r-d` and `3-the-text`), while the picture through the daemon shows the text (`2-SPC-r-d.ansi.txt`). Only the rows of one buffer are on the wire (`src/server/serialize.ts:257`). Not seen in a terminal by hand, not of #420, and not changed by it: named here for the lead.
 - #418 (a command through the daemon changes the state of the daemon's editor and not the frame of the client): the state of step 1 of the reproduction is made that way, as the lead made it.
 
 ## 4. Completion Criteria
@@ -103,5 +103,5 @@ Each numbered, each with a test in `test/unit/view-of-next-buffer-420.test.ts` u
 - **V-3 — the rule at every door.** For each of the five doors of section 2.3, from a buffer of 60 lines with the cursor on line 5, column 26, and the view as `zt` and `zl` leave it (top 4, left 20), with a buffer of 10 lines to be shown next (`tab-new` makes it): after the door the top and the left are 0, the first row a client receives is the first line of the buffer shown, the top every renderer shows is 0, and what a workspace keeps of the focused window (`exportWorkspace`) is the buffer shown with top 0 and left 0. The record of that pane holds the old scroll when the door opens (it is written by a change of focus in the setup), so that a workspace keeping the record instead of the model cannot pass. And one row for the whole path of section 2.4: two panes, `buffer-switch` in the pane below, the workspace saved and loaded, the focus back in that pane: its first row is the first line of its buffer.
 - **V-4 — `:e` of the same file ends the fault.** `buffer-switch` to the buffer already in the window: the cursor on line 1, the top and the left 0.
 - **V-5 — what the rule does not touch.** (a) An insertion in a scrolled buffer keeps its top and its left. (b) `buffer-switch-silent` to the buffer in the window, and a tab that holds the buffer in the window, keep the top and the left. (c) `buffer-kill` of a buffer that is not in the window, when its survivor is the buffer shown, keeps the top and the left of that buffer. (d) A scroll asked after a switch is kept. (e) A pane that takes the focus back shows the top of its own record.
-- **V-6 — the live proof, recorded.** The steps of the reproduction with the keys written to the terminal of a real client (93 by 41) on a private daemon, the state read through the daemon after each step, a picture through the daemon after each step (`tmax --capture-html --size 93x41 --tab-bar`) and the screen of the client: before (the binary of `711a41bf`) and after (the build of this branch), in `GRADE/420/evidence/before/` and `GRADE/420/evidence/after/`. On the pictures before, the daily note has no text and its first row moves with `j`; after, the first line of the note is on the first row and stays there.
+- **V-6 — the live proof, recorded.** The steps of the reproduction with the keys written to the terminal of a real client (93 by 41) on a private daemon, the state read through the daemon after each step, a picture through the daemon after each step (`tmax --capture` and `tmax --capture-html --size 93x41 --tab-bar`) and the screen of the client: before (the binary of `711a41bf`) and after (the binary of `c3b0a693`), in `GRADE/420/evidence/before/` and `GRADE/420/evidence/after/` (`report.txt` of each). Before: the top of the note is 50, the screen of the client shows the note without its text, and its first row is its line 2 after `j`; after: the top is 0, the first row of the screen and of the picture is line 1 of the note after `SPC r t`, after `j`, after `j` again and after `k`, with the cursor on lines 1, 2, 3 and 2.
 - **V-7 — the gates.** The typecheck of the four projects; the tests of the branch; the full unit suite and the sweep once, on the final code, clean against the known failures.
