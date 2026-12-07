@@ -1,0 +1,57 @@
+{
+ "C-w s": [
+  {
+   "type": "string",
+   "value": "(split-window-below)"
+  },
+  {
+   "type": "string",
+   "value": "C-w s"
+  },
+  {
+   "type": "string",
+   "value": "normal"
+  },
+  {
+   "type": "string",
+   "value": "No documentation available"
+  }
+ ],
+ "q": [
+  {
+   "type": "string",
+   "value": "(macro-handle-q)"
+  },
+  {
+   "type": "string",
+   "value": "q"
+  },
+  {
+   "type": "string",
+   "value": "normal"
+  },
+  {
+   "type": "string",
+   "value": "No documentation available"
+  }
+ ],
+ "SPC h A": [
+  {
+   "type": "string",
+   "value": "(apropos-documentation)"
+  },
+  {
+   "type": "string",
+   "value": "SPC h A"
+  },
+  {
+   "type": "string",
+   "value": "normal"
+  },
+  {
+   "type": "string",
+   "value": "No documentation available"
+  }
+ ],
+ "C-x zzz": null
+}
