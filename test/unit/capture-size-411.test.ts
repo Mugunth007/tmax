@@ -14,6 +14,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { connectWithTimeout, sweepTestSockets, testSocketPath } from "../fixtures/server-test-helpers.ts";
 import { Either } from "../../src/utils/task-either.ts";
+import { gutterWidth } from "../../src/frontend/render/gutter.ts";
 
 // ── the daemon of this file ───────────────────────────────────────────────
 
@@ -89,9 +90,16 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 const cells = (row: string): string => row.replace(ANSI, "");
 /** The rows of text: every row but the status line. */
 const textRows = (rows: string[]): string[] => rows.slice(0, -1);
-/** The gutter the editor draws before a line: the line number right-aligned in 3, a bar, a space. */
-const gutter = (n: number): string => `${String(n).padStart(3)} │`;
-/** True when a row shows line `n` of the file from its start (the row keeps the line's leading spaces). */
+/** The gutter the editor draws before a line: the line number right-aligned in the width the renderer
+ *  gives the file, a bar, a space. The width (`gutterWidth`) is 3 cells, one more for each digit the
+ *  number of lines of the buffer has past 3: a file of 1000 lines and more draws its number in 4.
+ *  The fixture is a file of the source and grows: read the width, never write 3 (#424 took it past
+ *  1000 lines). The buffer counts the empty line after its last newline, as `split` does here. */
+const gutter = (n: number): string => `${String(n).padStart(gutterWidth(FILE_LINES.length) - 1)} │`;
+/** A line of the fixture that does not fit in 80 columns and fits in 160: the first line of 100 to 150
+ *  one-cell characters. The fixture is a file of the source and it changes: the line is chosen by what
+ *  it is, never by its number (#424 moved the line this test had). */
+const LONG_LINE = 1 + FILE_LINES.findIndex((l) => l.length >= 100 && l.length <= 150 && /^[\x20-\x7e]*$/.test(l));
 const showsLineFromStart = (row: string, n: number): boolean =>
   cells(row).trimEnd().startsWith(gutter(n) + FILE_LINES[n - 1]!.slice(0, 12));
 const divisions = (html: string): number => (html.match(/<div style="min-height:1\.2em">/g) ?? []).length;
@@ -708,22 +716,21 @@ describe("SPEC-411 piece 1: --size WIDTHxHEIGHT for a capture", () => {
     }
   });
 
-  test("P1-6 (c): at 160 columns every row has 160 cells and the row of line 5 shows more of it", async () => {
+  test("P1-6 (c): at 160 columns every row has 160 cells and the row of a long line shows more of it", async () => {
     await sendRpc(sock, "eval", { code: '(progn (cursor-move 0 0) (message ""))' });
     const narrow = lines(tmax(["--capture", "--size", "80x50"]).stdout);
     const wide = lines(tmax(["--capture", "--size", "160x50"]).stdout);
     expect(wide.length).toBe(50);
     for (const row of wide) expect(cells(row).length).toBe(160);
-    const at80 = cells(narrow[4]!).trimEnd();
-    const at160 = cells(wide[4]!).trimEnd();
-    expect(showsLineFromStart(at160, 5)).toBe(true);
-    expect(at160.length).toBeGreaterThan(at80.length);
-    // Line 5 is 108 characters; at 80 it is cut with "..." before info-forward, at 160 whole.
-    expect(at80).toContain("info...");
-    expect(at80).not.toContain("info-forward");
-    expect(at160).toContain("info-forward info-open-manual");
-    expect(at160).toContain(FILE_LINES[4]!.trimEnd());
-    expect(at160).not.toContain("info...");
+    const at80 = cells(narrow[LONG_LINE - 1]!).trimEnd();
+    const at160 = cells(wide[LONG_LINE - 1]!).trimEnd();
+    expect(showsLineFromStart(at160, LONG_LINE)).toBe(true);
+    // The line has 100 characters and more: at 80 it is cut with "...", at 160 it is whole.
+    const whole = FILE_LINES[LONG_LINE - 1]!.trimEnd();
+    expect(at160).toBe(gutter(LONG_LINE) + whole);
+    expect(at80).toContain("...");
+    expect(at80).not.toContain(whole);
+    expect(at160).not.toContain("...");
   });
 
   test("P1-6 (d): on a frame of a terminal client whose viewport top has been set (after zz), a taller capture keeps the first row of the frame and shows more rows below", async () => {
