@@ -180,6 +180,14 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       expect(ev(ed, "(format-value (list 0 (list 1 2)) 7)")).toBe("(0\n (1 2))");
       // and several brackets that would not fit: a row each, under their own opening brackets
       expect(ev(ed, "(format-value (list (list 0 (list 1 2))) 6)")).toBe(["((0", "  (1", "   2))", ")"].join("\n")); // one cell further right at each level, and the bracket of the outer list below
+      // a nested collection of one element: its one row begins one cell in, and its bracket is counted from there
+      expect(ev(ed, "(format-value (list (list 123)) 5)")).toBe("((123\n ))");
+      expect(ev(ed, "(format-value (list 0 (list 123)) 5)")).toBe("(0\n (123\n ))");
+      // two levels in: each row of five cells or less
+      expect(ev(ed, "(format-value (list (list (list 12))) 5)")).toBe("(((12\n  )))");
+      // a string, and an empty collection, as the single element
+      expect(ev(ed, '(format-value (list (list "a")) 5)')).toBe("((\"a\"\n ))");
+      expect(ev(ed, "(format-value (list (list (list))) 4)")).toBe("((()\n ))");
     } finally { fixture.dispose(); }
   });
 

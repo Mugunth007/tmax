@@ -122,8 +122,10 @@ export function formatValue(value: TLispValue, width: number, indent = 0, depth 
   });
   // the closing bracket goes on the last row when that row still ends before the edge; else it has
   // a row of its own, under the opening bracket (a word is never broken, a bracket never overflows)
+  // a block of one row begins at the column of its indent, which the caller writes (a bracket or
+  // spaces): that column is counted for that row; the other rows carry their own indentation
   const last = lines.length - 1;
-  if (width === 0 || stringWidth(lines[last]!) + 1 <= width) {
+  if (width === 0 || (last === 0 ? indent : 0) + stringWidth(lines[last]!) + 1 <= width) {
     lines[last] = lines[last]! + collection.close;
   } else {
     lines.push(" ".repeat(indent) + collection.close);
