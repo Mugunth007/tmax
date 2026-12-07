@@ -63,16 +63,26 @@ function valueWord(value: TLispValue): string {
   return String(value.value);
 }
 
-/** The parts a collection writes on one line, in order: its elements, or the keys and the values
- *  of a hashmap in the order it holds them. After the fiftieth, one part says how many are left out. */
-function collectionParts(value: TLispValue): { open: string; close: string; parts: TLispValue[] } | null {
-  if (value.type === "list") return { open: "(", close: ")", parts: value.value as TLispValue[] };
+function isCollection(value: TLispValue): boolean {
+  return value.type === "list" || value.type === "hashmap";
+}
+
+/** The parts a collection writes: the first fifty in order (its elements, or the keys and the values
+ *  of a hashmap in the order it holds them), and how many it has in all. A hashmap with more than
+ *  twenty-five pairs is not walked past its twenty-fifth pair: the count comes from its size. */
+function collectionParts(value: TLispValue): { open: string; close: string; parts: TLispValue[]; total: number } | null {
+  if (value.type === "list") {
+    const items = value.value as TLispValue[];
+    return { open: "(", close: ")", parts: items.slice(0, FORMAT_VALUE_ELEMENTS), total: items.length };
+  }
   if (value.type === "hashmap") {
+    const map = value.value as Map<string, TLispValue>;
     const parts: TLispValue[] = [];
-    for (const [key, item] of value.value as Map<string, TLispValue>) {
+    for (const [key, item] of map) {
+      if (parts.length >= FORMAT_VALUE_ELEMENTS) break;
       parts.push(createString(key), item);
     }
-    return { open: "{", close: "}", parts };
+    return { open: "{", close: "}", parts, total: map.size * 2 };
   }
   return null;
 }
@@ -82,24 +92,25 @@ function collectionParts(value: TLispValue): { open: string; close: string; part
  * 0 for one line however long. Returns the lines of the value: the first begins where the caller
  * puts it, every line after begins at column INDENT. A collection that fits is one line; one that
  * does not is broken before each element, an element one cell to the right of the opening bracket,
- * and an element that does not fit is broken the same way.
+ * and an element that does not fit is broken the same way. WIDTH is the same right edge at every
+ * level: a line is written when it ends before that edge, from the column it begins at. An empty
+ * collection is always written: `()` and `{}` cannot be broken.
  */
 export function formatValue(value: TLispValue, width: number, indent = 0, depth = 0): string[] {
-  // a collection at the last level is written as ...
-  if (depth >= FORMAT_VALUE_DEPTH && collectionParts(value)) return ["..."];
+  // a collection at the last level is written as ... , and is not opened
+  if (depth >= FORMAT_VALUE_DEPTH && isCollection(value)) return ["..."];
   const collection = collectionParts(value);
   if (!collection) return [valueWord(value)];
-  const all = collection.parts;
-  const parts = all.slice(0, FORMAT_VALUE_ELEMENTS);
-  const leftOut = all.length - parts.length;
+  const parts = collection.parts;
+  const leftOut = collection.total - parts.length;
   // a collection inside is written on one line too, as deep as the levels allow
   const words = parts.map((part) => formatValue(part, 0, indent + 1, depth + 1).join(""));
   if (leftOut > 0) words.push("... " + leftOut + " more");
   const oneLine = collection.open + words.join(" ") + collection.close;
-  if (width === 0 || indent + stringWidth(oneLine) <= width) return [oneLine];
+  if (parts.length === 0 || width === 0 || indent + stringWidth(oneLine) <= width) return [oneLine];
 
-  // broken: the blocks of the parts, each begun on its own line
-  const blocks = parts.map((part) => formatValue(part, Math.max(1, width - indent - 1), indent + 1, depth + 1));
+  // broken: the blocks of the parts, each begun on its own line; the edge of a part is the same edge
+  const blocks = parts.map((part) => formatValue(part, width, indent + 1, depth + 1));
   if (leftOut > 0) blocks.push(["... " + leftOut + " more"]);
   const lines: string[] = [];
   blocks.forEach((block, i) => {
@@ -335,7 +346,16 @@ export function createDescribeOps(
     if (Either.isLeft(typeValidation)) return Either.left(typeValidation.left);
 
     const name = nameArg.value as string;
-    const value = access.globalEnv.lookup(name);
+    // the nearest environment of the global chain that DEFINES the name: the global one, or the one of
+    // the builtins above it. The value and the docstring are read in that environment, never in two.
+    let owner: TLispEnvironment | undefined;
+    for (let env: TLispEnvironment | undefined = access.globalEnv; env !== undefined; env = env.parent) {
+      if (env.bindings.has(name)) {
+        owner = env;
+        break;
+      }
+    }
+    const value = owner?.bindings.get(name);
 
     // The page of a variable that only a module defines (RFC-052, 6.3, defect D2): the global
     // environment first, as before; then the modules that DEFINE the name in their own environment.
@@ -358,14 +378,15 @@ export function createDescribeOps(
       return Either.right(variableEntry(name, record.env, record.name));
     }
 
-    return Either.right(variableEntry(name, access.globalEnv, undefined) as TLispValue);
+    return Either.right(variableEntry(name, owner!, undefined) as TLispValue);
   });
 
   /** The record of one variable: its value, its docstring (the third argument of its defvar, when
    *  it has one), the text of the hand-written table when it has an entry, and the module that
-   *  defines it — nil for a variable of the global environment. */
+   *  defines it — nil for a variable of the global chain. ENV is the environment that owns the binding. */
   function variableEntry(name: string, env: TLispEnvironment, module: string | undefined): TLispValue {
     const value = env.bindings.get(name)!;
+    if (value === undefined) throw new Error(`describe-variable-data: ${name} is not defined in the environment given`);
     const entry: [string, TLispValue][] = [
       ["name", createString(name)],
       ["bound", createString("t")],

@@ -64,7 +64,25 @@ const withAnonymousDescribeLines = (text: string): string => text.replace(/descr
 /** A page of the mode without the docstring in the entries of the keys `SPC h A` and `C-h A`: since the
  *  search of the docstrings has a name of its own, those entries show the docstring of the command of
  *  T-Lisp where main showed none (H-5 has the row of that consequence). */
-const withoutSpchA = (text: string): string => text.replace(/^(SPC h A|C-h A)  →  \[\(apropos-documentation\)\]  ; [^\n]*\nSearches docstring BODIES[^\n]*\n/gm, "$1  →  [(apropos-documentation)]\n");
+/** The lines of a page without the docstring in the entries of the keys `SPC h A` and `C-h A`, which
+ *  this change made show the docstring of the command where main showed none (H-5 has the row of that
+ *  consequence). The lines are named exactly: on a page of this code (`documented`) the entry and the
+ *  line of its docstring; on the record of main the entry alone. */
+const withoutSpchA = (text: string, documented: boolean): string => withoutDocstringsOfSpchA(text.split("\n"), documented).join("\n");
+const withoutDocstringsOfSpchA = (lines: string[], documented: boolean): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const key = line.startsWith("SPC h A  →  ") ? "SPC h A" : line.startsWith("C-h A  →  ") ? "C-h A" : undefined;
+    if (key === undefined) { out.push(line); continue; }
+    const bare = `${key}  →  [(apropos-documentation)]`;
+    if (!documented) { expect({ key, line }).toEqual({ key, line: bare }); out.push(bare); continue; }
+    expect({ key, line, next: lines[i + 1] }).toEqual({ key, line: `${bare}  ; Prompt for a regex and list functions whose docstrings match in *Help*.`, next: "Searches docstring BODIES. M-x discoverable via this docstring." });
+    out.push(bare);
+    i++;
+  }
+  return out;
+};
 /** The state of the editor a call must not change: the buffer, the mode, the cursor, the buffers, the text and the faces of the buffer shown. */
 const state = (ed: Editor): Record<string, unknown> => ({
   buffer: evalRaw(ed, "(buffer-current)"),
@@ -226,7 +244,7 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
       for (const [name, form] of calls) {
         expect({ name, answer: evalRaw(fixture.editor, form) }).toEqual({ name, answer: name.startsWith("helpgrep-run") ? "helpgrep" : "*Help*" });
         if (VARIABLE_PAGES_OF_425.includes(name)) continue;
-        let text = withoutSpchA(withAnonymousDescribeLines(helpText(fixture.editor)));
+        let text = withoutSpchA(withAnonymousDescribeLines(helpText(fixture.editor)), true);
         if (name === "apropos-run window") {
           // the one row of the primitive SPEC-425 adds, `window-text-width`: its name, its docstring, an empty line
           const lines = text.split("\n");
@@ -234,15 +252,22 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
           expect({ name, row: row >= 0 && lines[row + 1] === "  No documentation available" }).toEqual({ name, row: true });
           text = lines.filter((_, i) => i < row || i > row + 2).join("\n");
         }
-        if (MODE_PAGES_OF_425.includes(name)) {
-          const lines = text.split("\n");
-          const at = lines.findIndex((l) => l.startsWith("v  →  [(help-value-toggle)]  ; "));
-          expect({ name, entry: at >= 0 }).toEqual({ name, entry: true });
-          // the page sorts its entries by the text of the command, so the entry took another place
-          expect({ name, rest: lines.filter((_, i) => i < at || i > at + 3).sort() }).toEqual({ name, rest: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!)).split("\n").sort() });
-          continue;
+          if (MODE_PAGES_OF_425.includes(name)) {
+            const lines = text.split("\n");
+            const at = lines.findIndex((l) => l.startsWith("v  →  [(help-value-toggle)]  ; "));
+            expect({ name, entry: at >= 0 }).toEqual({ name, entry: true });
+            // the entry is four lines: the key and the first line of its docstring, then three. The page
+            // lists the keys in the order of the editor's table, the two bindings of the key `v` one
+            // after the other: the binding that was there on main now follows the new entry
+            expect({ name, old: lines[at + 4] }).toEqual({ name, old: "v  →  [(visual-enter-char-mode)]" });
+            const golden = withoutDocstringsOfSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!).split("\n"), false);
+            const oldAt = golden.indexOf("v  →  [(visual-enter-char-mode)]");
+            expect(oldAt).toBeGreaterThan(at);
+            // without the five lines of the key `v`, the page is the record of main, in its order
+            expect(lines.filter((_, i) => i < at || i > at + 4)).toEqual(golden.filter((_, i) => i !== oldAt));
+            continue;
         }
-        expect({ name, page: text }).toEqual({ name, page: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!)) });
+        expect({ name, page: text }).toEqual({ name, page: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!), false) });
       }
     } finally { fixture.dispose(); }
   });

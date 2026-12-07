@@ -2189,7 +2189,9 @@ export class Editor {
       globalEnv: this.interpreter.globalEnv,
       getMode: () => this.model.mode,
       getCurrentMajorMode: () => this.getCurrentMajorMode(),
-      listModules: () => this.interpreter.moduleRegistry.listModules(),
+      // only the modules that finished loading: a module that failed may have defined some of its
+      // variables before it failed, and those do not belong to a loaded module (SPEC-425, 3.2)
+      listModules: () => this.interpreter.moduleRegistry.listModules().filter((record) => record.state === "loaded"),
     });
     for (const [name, fn] of describeOps) {
       this.interpreter.defineBuiltin(name, fn);

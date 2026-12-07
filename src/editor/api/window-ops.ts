@@ -716,17 +716,22 @@ export function createWindowOps(
    * The cells a row of text has in the CURRENT window (RFC-052, 6.3; the decision of the user
    * on how wide a value is written): the width of the window's cell less its gutter. The gutter
    * is read with the two functions the renderers use, on the buffer the editor shows.
-   * Usage: (window-text-width)
+   * Usage: (window-text-width &optional LINES). LINES is the number of lines of a page that is being
+   * composed for this window: its gutter is read for that count, not for the buffer shown now.
    */
-  ops.set("window-text-width", (_args: TLispValue[]) => {
+  ops.set("window-text-width", (args: TLispValue[]) => {
+    if (args.length > 1 || (args[0] !== undefined && args[0].type !== "number")) {
+      throw new Error("window-text-width takes no argument, or a number of lines");
+    }
     const current = getWindows()[getCurrentWindowIndex()];
     const cell = layoutCells().find((c) => c.windowId === current?.id);
     const width = cell?.width ?? getTerminalSize().width;
     const modes = runModel(access, readModelField("activeMinorModes"));
     const config = runModel(access, readModelField("config"));
     const gutterCfg = gutterConfigFromState([...(modes ?? [])], { showLineNumbers: config.showLineNumbers, relativeLineNumbers: config.relativeLineNumbers });
-    const lines = getCurrentBuffer()?.getLineCount();
-    const gutter = gutterDisplayWidth(lines && Either.isRight(lines) ? lines.right : 0, gutterCfg);
+    const shown = getCurrentBuffer()?.getLineCount();
+    const lines = args[0] !== undefined ? (args[0].value as number) : shown && Either.isRight(shown) ? shown.right : 0;
+    const gutter = gutterDisplayWidth(lines, gutterCfg);
     return Either.right(createNumber(Math.max(1, width - gutter)));
   });
 

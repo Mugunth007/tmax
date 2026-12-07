@@ -60,11 +60,34 @@ const helpLines = (ed: Editor): string[] => String(ev(ed, '(progn (buffer-switch
 /** The text of a page with the folder of the repository replaced by `<repo>` and the line a Source
  *  section names in describe.tlisp made anonymous (the two files of this change move its lines). */
 const normal = (text: string): string => text.split(REPO).join("<repo>").replace(/describe\.tlisp:\d+/g, "describe.tlisp:<line>");
-const page = (ed: Editor, call: string): string => { ev(ed, call); return normal(helpLines(ed).join("\n")); };
+/** The page a call shows. The call must answer as a page does (`*Help*`, or `helpgrep` for helpgrep):
+ *  a call that fails is not compared with the text of the page before it. */
+const page = (ed: Editor, call: string): string => {
+  const answer = ev(ed, call);
+  expect({ call, answer }).toEqual({ call, answer: call.includes("helpgrep-run") ? "helpgrep" : "*Help*" });
+  return normal(helpLines(ed).join("\n"));
+};
 const MAIN_PAGE = (label: string): string => normal(PAGES_OF_MAIN[label]!);
 /** A page of the mode `normal` without the docstring in the entries of the keys `SPC h A` and `C-h A`,
  *  which SPEC-424 made show the docstring of the command where main showed none. */
-const withoutSpchA = (text: string): string => text.replace(/^(SPC h A|C-h A)  →  \[\(apropos-documentation\)\]  ; [^\n]*\nSearches docstring BODIES[^\n]*\n/gm, "$1  →  [(apropos-documentation)]\n");
+/** The lines of a page of the mode `normal` without the docstring in the entries of the keys `SPC h A`
+ *  and `C-h A`, which SPEC-424 made show the docstring of the command where main showed none. The
+ *  lines are named exactly: on a page of this code (`documented`) the entry and the line of its
+ *  docstring; on the record of main the entry alone. Any other text is not a page this test knows. */
+const withoutDocstringsOfSpchA = (lines: string[], documented: boolean): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const key = line.startsWith("SPC h A  →  ") ? "SPC h A" : line.startsWith("C-h A  →  ") ? "C-h A" : undefined;
+    if (key === undefined) { out.push(line); continue; }
+    const bare = `${key}  →  [(apropos-documentation)]`;
+    if (!documented) { expect({ key, line }).toEqual({ key, line: bare }); out.push(bare); continue; }
+    expect({ key, line, next: lines[i + 1] }).toEqual({ key, line: `${bare}  ; Prompt for a regex and list functions whose docstrings match in *Help*.`, next: "Searches docstring BODIES. M-x discoverable via this docstring." });
+    out.push(bare);
+    i++;
+  }
+  return out;
+};
 const press = async (ed: Editor, ...keys: string[]): Promise<void> => { for (const key of keys) await ed.handleKey(key); };
 /** Six names whose list does not fit a window of 80 cells: 97 cells on one line. */
 const SIX = ['"first-long-name"', '"second-long-name"', '"third-long-name"', '"fourth-long-name"', '"fifth-long-name"', '"sixth-long-name"'];
@@ -126,6 +149,22 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
     } finally { fixture.dispose(); }
   });
 
+  test("V-4 at a nested level the edge is the same: a collection that fits exactly is one line; an empty collection is always written", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // 12 cells on one line; in 9 the list is broken, and its first element, 9 cells from its bracket, stays whole
+      expect(ev(ed, "(format-value (list (list 11 2 3) 0) 9)")).toBe("((11 2 3)\n 0)");
+      expect(ev(ed, "(format-value (list (list 11 2 3) 0) 8)")).toBe("((11 2 3)\n 0)".replace("((11 2 3)", "((11\n  2\n  3)"));
+      // a hashmap inside: 11 cells on one line; in 8 it is broken and the hashmap stays whole
+      expect(ev(ed, '(format-value (list (hashmap "a" 1) 0) 8)')).toBe('({"a" 1}\n 0)');
+      // an empty collection cannot be broken, whatever the width
+      expect(ev(ed, "(format-value (list) 1)")).toBe("()");
+      expect(ev(ed, "(format-value (hashmap) 1)")).toBe("{}");
+      expect(ev(ed, "(format-value (list (list) (list)) 3)")).toBe("(()\n ())");
+    } finally { fixture.dispose(); }
+  });
+
   test("V-4 at most 50 elements are written, then one part says how many are left out; nesting goes to 20 levels", async () => {
     const fixture = await open();
     try {
@@ -174,7 +213,7 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
       executeTlisp(ed, '(defvar zz-v425-doc 3 "The second docstring.")');
       expect(ev(ed, '(hashmap-get (describe-variable-data "zz-v425-doc") "docstring")')).toBe("The second docstring.");
       executeTlisp(ed, "(defvar zz-v425-nodoc 1)"); // a variable without one has no docstring on its page
-      expect(String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-nodoc\""))).not.toContain("Documentation:");
+      expect(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-nodoc\")")).toBe("Variable: zz-v425-nodoc\n\nzz-v425-nodoc is 1\n");
     } finally { fixture.dispose(); }
   });
 
@@ -269,9 +308,40 @@ describe("SPEC-425 V-2: a variable of a module has a page (D2)", () => {
       const ed = fixture.editor;
       executeTlisp(ed, "(defvar zz-v425-global 42)");
       expect(ev(ed, '(describe-variable-data "zz-v425-global")')).toEqual({ name: "zz-v425-global", bound: "t", value: 42 });
-      expect(String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-global\""))).not.toContain("From module:");
+      expect(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-global\")")).toBe("Variable: zz-v425-global\n\nzz-v425-global is 42\n");
       expect(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-nowhere\")")).toBe("Variable: zz-v425-nowhere\n\nzz-v425-nowhere is not defined.");
       expect(ev(ed, "(member \"zz-v425-nowhere\" (describe-variables-list))")).toBe(null);
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-2 a module that failed to load is not a loaded module: its variables have no page and are not in the list; it makes no other page ambiguous", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // the module defines two variables and then fails on a function that does not exist
+      expect(String(ev(ed, '(defmodule zz-v425/failed (defvar zz-v425-failed-var 1 "Defined before the failure.") (defvar zz-v425-shared "from the failed one") (zz-v425-not-a-function))')).startsWith("ERROR")).toBe(true);
+      const states = (ed.getInterpreter().moduleRegistry as unknown as { listModules(): { name: string; state: string }[] }).listModules();
+      expect(states.find((m) => m.name === "zz-v425/failed")?.state).toBe("failed");
+      expect(ev(ed, '(describe-variable-data "zz-v425-failed-var")')).toEqual({ name: "zz-v425-failed-var", bound: null });
+      expect(ev(ed, "(editor/commands/describe/help-variable-text \"zz-v425-failed-var\")")).toBe("Variable: zz-v425-failed-var\n\nzz-v425-failed-var is not defined.");
+      expect(ev(ed, "(member \"zz-v425-failed-var\" (describe-variables-list))")).toBe(null);
+      // a loaded module that defines a name the failed module defined too is the one module
+      executeTlisp(ed, '(defmodule zz-v425/loaded (defvar zz-v425-shared "from the loaded one" "The doc of the loaded one."))');
+      expect(ev(ed, '(describe-variable-data "zz-v425-shared")')).toEqual({ name: "zz-v425-shared", bound: "t", value: "from the loaded one", docstring: "The doc of the loaded one.", module: "zz-v425/loaded" });
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-2 a name that an environment above the global one defines (a builtin) keeps its value on its page", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      const data = ev(ed, '(describe-variable-data "+")') as Record<string, unknown>;
+      expect({ bound: data["bound"], isFunction: typeof data["value"] === "function" || (data["value"] as { type?: string } | null)?.type === "function" }).toEqual({ bound: "t", isFunction: true });
+      const page = String(ev(ed, "(editor/commands/describe/help-variable-text \"+\")"));
+      expect(page.startsWith("Variable: +\n\n+ is #<function +>\n")).toBe(true);
+      // and the global environment owns what it defines: a defvar of the user shadows nothing and is read there
+      executeTlisp(ed, '(defvar zz-v425-shadow 7 "The doc of the user.")');
+      expect(ev(ed, '(hashmap-get (describe-variable-data "zz-v425-shadow") "docstring")')).toBe("The doc of the user.");
     } finally { fixture.dispose(); }
   });
 
@@ -297,10 +367,14 @@ describe("SPEC-425 V-1: the prompt opens always (D1)", () => {
       const names = ev(ed, "(describe-variables-list)") as string[];
       const candidates = ev(ed, "(editor/commands/describe/describe-variable-table \"\" \"\")") as { value: string; display: string; annotation: string; metadata?: unknown }[];
       expect(names.length).toBeGreaterThan(200); // the names of the loaded modules are there
-      expect(candidates.map((c) => c.value)).toEqual(names);
-      expect(candidates[0]).toEqual({ value: names[0]!, display: names[0]!, annotation: "", metadata: {} });
+      const candidateList = (): unknown[] => {
+        const list = ev(ed, "(editor/commands/describe/describe-variable-table \"\" \"\")") as { value: string; display: string; annotation: string; metadata?: unknown }[];
+        return list.map((c) => ({ value: c.value, display: c.display, annotation: c.annotation, metadata: c.metadata }));
+      };
+      const candidatesOf = (): unknown[] => (ev(ed, "(describe-variables-list)") as string[]).map((name) => ({ value: name, display: name, annotation: "", metadata: {} }));
+      expect(candidateList()).toEqual(candidatesOf()); // every candidate, with every field
       executeTlisp(ed, "(defvar zz-v425-global 42)"); // and with a global variable of the user too
-      expect((ev(ed, "(editor/commands/describe/describe-variable-table \"\" \"\")") as { value: string }[]).map((c) => c.value) as unknown[]).toEqual(ev(ed, "(describe-variables-list)") as unknown[]);
+      expect(candidateList()).toEqual(candidatesOf()); // and with a global variable of the user too
       await press(ed, " ", "h", "v");
       expect(ev(ed, "(list (editor-mode) (minibuffer-active))")).toEqual(["mx", true]);
     } finally { fixture.dispose(); }
@@ -354,6 +428,34 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       const lines = show(17);
       expect(lines[2]).toBe('zz-edge is ("a"');
       expect(lines.slice(3, 19)).toEqual(Array(16).fill(' "a"').map((s, i) => (i === 15 ? ' "a")' : s)));
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-5 the gutter is that of the help page, not of the buffer the page is opened from; a page of a thousand lines and more has a wider one", async () => {
+    // a buffer of 1200 lines: its gutter has 6 cells (a number of four digits); the page shown in its
+    // place has 4
+    const fixture = await createEditorFixture({ initialContent: Array.from({ length: 1200 }, () => "line").join("\n"), bufferName: "long.txt" });
+    try {
+      const ed = fixture.editor;
+      expect(ev(ed, "(window-text-width)")).toBe(74); // the buffer shown: 80 less 6
+      expect(ev(ed, "(window-text-width 1)")).toBe(76); // a page of few lines: 80 less 4
+      expect(ev(ed, "(window-text-width 1100)")).toBe(74); // a page of a thousand lines and more: 80 less 6
+      expect(String(ev(ed, '(window-text-width "x")')).startsWith("ERROR")).toBe(true);
+      const edge = (docstring: string, n: number): string[] => {
+        executeTlisp(ed, `(defvar zz-edge (list ${Array(n).fill('"a"').join(" ")}) ${docstring})`);
+        executeTlisp(ed, `(${D}/describe-variable "zz-edge")`);
+        return helpLines(ed);
+      };
+      const long = JSON.stringify(Array.from({ length: 1100 }, (_, i) => `line ${i + 1} of a long docstring`).join("\n"));
+      // from the long buffer: the value has 76 - 11 = 65 cells on the line of its name, as from a short one
+      expect(edge('"A short docstring."', 16)[2]).toBe(`zz-edge is (${Array(16).fill('"a"').join(" ")})`);
+      expect(edge('"A short docstring."', 17).slice(2, 4)).toEqual(['zz-edge is ("a"', ' "a"']);
+      // a page of 1100 lines and more: its gutter has 6 cells, so the value has 64: 16 do not fit, 15 do
+      expect(edge(long, 16).slice(2, 4)).toEqual(['zz-edge is ("a"', ' "a"']);
+      expect(edge(long, 15)[2]).toBe(`zz-edge is (${Array(15).fill('"a"').join(" ")})`);
+      expect(helpLines(ed).length).toBeGreaterThan(1100);
+      // and the state of the editor is not changed by the reading of the width
+      expect(ev(ed, "(buffer-current)")).toBe("*Help*");
     } finally { fixture.dispose(); }
   });
 
@@ -478,24 +580,54 @@ describe("SPEC-425 V-7 and V-8: a program reads the page; the other pages do not
       // itself is still there: the page lists both.
       {
         const [label, call] = ["describe-mode (the current mode)", "(describe-mode)"] as const;
-        const lines = withoutSpchA(page(ed, call)).split("\n");
+        const lines = withoutDocstringsOfSpchA(page(ed, call).split("\n"), true);
         const at = lines.findIndex((l) => l.startsWith("v  →  [(help-value-toggle)]  ; In *Help*, on the page of a variable"));
         // the entry is four lines: the key with the first line of the docstring, then three
         expect({ label, found: at >= 0 }).toEqual({ label, found: true });
-        expect({ label, entry: lines.slice(at + 1, at + 4) }).toEqual({ label, entry: [
+        expect({ label, entry: lines.slice(at, at + 4) }).toEqual({ label, entry: [
+          "v  →  [(help-value-toggle)]  ; In *Help*, on the page of a variable: put its value on one line, however",
           "long, when it is broken where the window ends; and break it again. The page is",
           "written again in its place: nothing is added to the history. On another page, a",
           "message. Bound to v in help-mode.",
         ] });
-        // the page sorts its entries by the text of the command, so the entry took another place:
-        // the other lines are those of the record of main, and no other
-        expect({ label, rest: lines.filter((_, i) => i < at || i > at + 3).sort() }).toEqual({ label, rest: withoutSpchA(MAIN_PAGE(label)).split("\n").sort() });
+        // the page lists the keys in the order of the editor's table, and the two bindings of the key
+        // `v` one after the other: the binding that was there on main now follows the new entry
+        expect({ label, old: lines[at + 4] }).toEqual({ label, old: "v  →  [(visual-enter-char-mode)]" });
+        const golden = withoutDocstringsOfSpchA(MAIN_PAGE(label).split("\n"), false);
+        const oldAt = golden.indexOf("v  →  [(visual-enter-char-mode)]");
+        expect(oldAt).toBeGreaterThan(at);
+        // without the five lines of the key `v`, the page is the record of main in its order
+        expect(lines.filter((_, i) => i < at || i > at + 4)).toEqual(golden.filter((_, i) => i !== oldAt));
       }
-      // the two pages of a variable: the record of main said "not defined" and showed no docstring
-      expect(MAIN_PAGE("describe-variable help-buffer-name (a variable of a module)")).toContain("help-buffer-name is not defined.");
-      expect(page(ed, '(describe-variable "help-buffer-name")')).toContain('help-buffer-name is "*Help*"');
-      expect(MAIN_PAGE("describe-variable help-pages-probe-var (a defvar made for the record)")).not.toContain("The docstring of a variable made for the record.");
-      expect(page(ed, '(describe-variable "help-pages-probe-var")')).toContain("\nDocumentation:\nThe docstring of a variable made for the record.");
+      // the two pages of a variable, exactly
+      expect(MAIN_PAGE("describe-variable help-buffer-name (a variable of a module)")).toBe("Variable: help-buffer-name\n\nhelp-buffer-name is not defined.");
+      expect(page(ed, '(describe-variable "help-buffer-name")')).toBe([
+        "Variable: help-buffer-name",
+        "",
+        'help-buffer-name is "*Help*"',
+        "",
+        "Documentation:",
+        "Name of the reusable help buffer describe-* commands render into. Not a",
+        "reserved buffer (src/editor/CLAUDE.md reserves only *scratch*/*Messages*/*daemon*),",
+        "so it can be killed and is recreated on the next describe call.",
+        "From module: editor/commands/describe",
+        "",
+        "— Source —",
+        "<repo>/src/tlisp/core/commands/describe.tlisp:<line>",
+        "",
+        '(defvar help-buffer-name "*Help*"',
+        '  "Name of the reusable help buffer describe-* commands render into. Not a',
+        "reserved buffer (src/editor/CLAUDE.md reserves only *scratch*/*Messages*/*daemon*),",
+        "so it can be killed and is recreated on the next describe call.\")",
+        "",
+        "(defvar help-return-id nil",
+        "",
+        "— References —",
+        "editor/commands/describe",
+      ].join("\n"));
+      expect(MAIN_PAGE("describe-variable help-pages-probe-var (a defvar made for the record)")).toBe("Variable: help-pages-probe-var\n\nhelp-pages-probe-var is 42\n");
+      expect(page(ed, '(describe-variable "help-pages-probe-var")')).toBe("Variable: help-pages-probe-var\n\nhelp-pages-probe-var is 42\n\nDocumentation:\nThe docstring of a variable made for the record.");
+
     } finally { fixture.dispose(); }
   });
 });

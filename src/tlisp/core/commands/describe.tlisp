@@ -278,13 +278,31 @@ SPC h m. M-x discoverable via this docstring."
   (help-show-text (help-mode-text mode)))
 
 ;; ── describe-variable ─────────────────────────────────────────────────
+(defun help-variable-page (name value docstring doc module src refs width)
+  "Return the text of the page of ONE variable: its value written in WIDTH cells on
+the line of its name (WIDTH cells; 0: on one line, however long), its docstring, its
+documentation of the table, its module, its source location and its references."
+  (let ((prefix (concat name " is ")))
+    (help-page-text
+      (concat "Variable: " name)
+      (concat
+        prefix (format-value value width) "\n"
+        (if (nilp docstring) ""
+          (concat "\nDocumentation:\n" (help-linkify docstring)))
+        (if (nilp doc) ""
+          (concat "\n" (if (nilp docstring) "Documentation:" "From the table of the documentation:") "\n" (help-linkify doc)))
+        (if (nilp module) "" (concat "\nFrom module: " module))
+        (help-source-section src)
+        (help-list-section "References" ", " refs)))))
+
 (defun help-variable-text (name)
   "Return the text of the page of the variable NAME: its value, its docstring,
 its documentation of the table, its source location and its references; the
 modules that define it when more than one does; or that NAME is not defined.
-A value that does not fit the window is broken before each element. The text is
-what `describe-variable` shows in *Help*. Changes no buffer, no mode and no
-cursor."
+A value that does not fit the window is broken before each element: the window
+is the one that will show the page, with the gutter of a page of its own
+number of lines. The text is what `describe-variable` shows in *Help*. Changes
+no buffer, no mode and no cursor."
   (let ((result (describe-variable-data name)))
     (if (nilp (hashmap-get result "bound"))
       (help-page-text
@@ -296,24 +314,24 @@ cursor."
                  (docstring (hashmap-get result "docstring"))
                  (doc (hashmap-get result "documentation"))
                  (module (hashmap-get result "module"))
-                 (prefix (concat name " is "))
-                 ;; the value breaks where the window ends; on one line while
-                 ;; `help-value-one-line` is t
-                 (width (if help-value-one-line 0
-                          (max 1 (- (window-text-width) (length prefix)))))
                  (src (help-source-location name))
-                 (refs (help-symbol-references name)))
-            (help-page-text
-              (concat "Variable: " name)
-              (concat
-                prefix (format-value value width) "\n"
-                (if (nilp docstring) ""
-                  (concat "\nDocumentation:\n" (help-linkify docstring)))
-                (if (nilp doc) ""
-                  (concat "\n" (if (nilp docstring) "Documentation:" "From the table of the documentation:") "\n" (help-linkify doc)))
-                (if (nilp module) "" (concat "\nFrom module: " module))
-                (help-source-section src)
-                (help-list-section "References" ", " refs))))
+                 (refs (help-symbol-references name))
+                 (name-cells (length (concat name " is ")))
+                 ;; the value breaks where the window ends; on one line while
+                 ;; `help-value-one-line' is t
+                 (text (if help-value-one-line nil
+                         (help-variable-page name value docstring doc module src refs
+                           (max 1 (- (window-text-width 1) name-cells))))))
+            (if (nilp text)
+              (help-variable-page name value docstring doc module src refs 0)
+              ;; the gutter was read for a page of few lines. A page of a thousand
+              ;; lines and more has a wider one: then the page is written again for
+              ;; the number of lines it has
+              (let ((lines (length (string-split text "\n"))))
+                (if (= (window-text-width lines) (window-text-width 1))
+                  text
+                  (help-variable-page name value docstring doc module src refs
+                    (max 1 (- (window-text-width lines) name-cells)))))))
           ;; more than one loaded module defines the name: the page lists them and nothing else
           (help-page-text
             (concat "Variable: " name)
