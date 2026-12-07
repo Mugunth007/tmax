@@ -291,10 +291,10 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
       const registry = ed.getInterpreter().moduleRegistry as { listModules(): { name: string; env: { bindings: Map<string, unknown>; variableDocstrings?: Map<string, string> }; sourcePath: string }[] };
       const CORE = join(REPO, "src/tlisp/core");
       const files = readdirSync(CORE, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tlisp"));
-      /** The (name, text) of every defvar of a file that has a docstring: its third argument, a string. */
-      const defvarsOf = (file: string): [string, string][] => {
+      /** The (name, text or nil) of every defvar of a file: its third argument when it is a string. */
+      const defvarsOf = (file: string): [string, string | null][] => {
         const text = readFileSync(join(CORE, file), "utf8");
-        const out: [string, string][] = [];
+        const out: [string, string | null][] = [];
         // a loop of exec, not matchAll: the matches of matchAll carry no index here
         const pattern = /\(defvar\s+/g;
         for (let m = pattern.exec(text); m !== null; m = pattern.exec(text)) {
@@ -317,11 +317,12 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
             arg += c;
           }
           if (arg) args.push(arg);
-          if (args.length >= 3 && args[2]!.startsWith('"')) out.push([args[0]!, args[2]!]);
+          out.push([args[0]!, args.length >= 3 && args[2]!.startsWith('"') ? args[2]! : null]);
         }
         return out;
       };
       let checked = 0;
+      let withDoc = 0;
       const wrong: string[] = [];
       for (const record of registry.listModules()) {
         const file = files.find((f) => record.sourcePath.endsWith(f.split("/").slice(-2).join("/")));
@@ -330,6 +331,8 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
           // every defvar of the file of a loaded module is defined there (212 of 212 on the day of the build)
           expect({ module: record.name, name, bound: record.env.bindings.has(name) }).toEqual({ module: record.name, name, bound: true });
           checked++;
+          if (literal === null) continue; // a defvar of two arguments has no docstring to hold
+          withDoc++;
           // what the literal says: read by the parser of T-Lisp itself (its escapes, and the liberty of
           // a quote inside a docstring), and by no other step of the evaluator
           const parsed = (ed.getInterpreter() as unknown as { parser: { parse(text: string): unknown } }).parser.parse(literal) as { _tag: string; right?: { type: string; value?: unknown } };
@@ -338,7 +341,8 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
           if (record.env.variableDocstrings?.get(name) !== expected) wrong.push(`${record.name}:${name}`);
         }
       }
-      expect(checked).toBeGreaterThan(100); // 146 on the day of the build: every one in a loaded module
+      expect(checked).toBeGreaterThan(100); // 212 on the day of the build: every defvar in the file of a loaded module
+      expect(withDoc).toBeGreaterThan(100); // 146 on that day: every one of them that has a docstring
       expect(wrong).toEqual([]);
     } finally { fixture.dispose(); }
   });
@@ -713,7 +717,7 @@ describe("SPEC-425 V-7 and V-8: a program reads the page; the other pages do not
       // the page of apropos for a word of the new primitive: the record of main and one row more
       const apropos = page(ed, `(editor/commands/describe/apropos-run "window")`).split("\n");
       const row = apropos.indexOf("[window-text-width]");
-      expect(apropos[row! + 1]).toBe("  No documentation available");
+      expect(apropos.slice(row, row! + 3)).toEqual(["[window-text-width]", "  No documentation available", ""]); // a row is three lines: its name, its docstring, an empty line
       expect(apropos.filter((_, i) => i < row! || i > row! + 2).join("\n")).toBe(MAIN_PAGE("apropos-run window")); // a row is three lines: its name, its docstring, an empty line
       // the page of the current mode: the record of main and one entry more, that of the key v (it is
       // bound in the editor mode normal, for the major mode help). The key `v` of the normal mode

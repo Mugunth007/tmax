@@ -249,7 +249,8 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
           // the one row of the primitive SPEC-425 adds, `window-text-width`: its name, its docstring, an empty line
           const lines = text.split("\n");
           const row = lines.indexOf("[window-text-width]");
-          expect({ name, row: row >= 0 && lines[row + 1] === "  No documentation available" }).toEqual({ name, row: true });
+          // a row is three lines: its name, its docstring, an empty line — all three are named before they go
+          expect({ name, row: row >= 0 ? lines.slice(row, row + 3) : null }).toEqual({ name, row: ["[window-text-width]", "  No documentation available", ""] });
           text = lines.filter((_, i) => i < row || i > row + 2).join("\n");
         }
           if (MODE_PAGES_OF_425.includes(name)) {
