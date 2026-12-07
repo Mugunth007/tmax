@@ -1,5 +1,8 @@
 (defmodule editor/commands/describe
-  (export describe-to-help describe-function describe-mode describe-variable describe-key describe-function-at-point describe-variable-at-point describe-key-at-point describe-binding-line apropos apropos-documentation apropos-run apropos-documentation-run cheatsheet helpgrep helpgrep-run helpgrep-jump help-follow help-next-ref help-prev-ref help-back help-forward help-bury help-detect-references help-history-push describe-function-table describe-variable-table info info-next info-prev info-up info-top info-bury info-menu info-goto-node info--render-node info--menu-accept
+  (export describe-to-help
+          help-function-text help-variable-text help-key-text help-mode-text
+          apropos-text apropos-documentation-text helpgrep-text documentation
+          describe-function describe-mode describe-variable describe-key describe-function-at-point describe-variable-at-point describe-key-at-point describe-binding-line apropos apropos-documentation apropos-run apropos-documentation-run cheatsheet helpgrep helpgrep-run helpgrep-jump help-follow help-next-ref help-prev-ref help-back help-forward help-bury help-detect-references help-history-push describe-function-table describe-variable-table info info-next info-prev info-up info-top info-bury info-menu info-goto-node info--render-node info--menu-accept
           info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept
           info-manual-name info-history-length
           info-follow info-follow-target info-line-target info-back info-forward info-open-manual info--show
@@ -65,6 +68,27 @@ consistent."
     (editor-set-mode "normal")
     help-buffer-name))
 
+;; ── The text of a page for a program (RFC-052, section 7) ──────────────
+;; Each tool of the help is two functions: one returns the text of its page
+;; (`help-function-text` and the six others), and one shows it (the command,
+;; or the accept function of its prompt). The text is what the page puts in
+;; the buffer — the title, an empty line, the body — made by the same code
+;; for a person and for a program; it has no face (colour is a property of a
+;; buffer). A function that returns a text changes no buffer, no mode and no
+;; cursor: a program calls it, by its bare name from the daemon too, and
+;; never takes the screen away from a terminal (#401, #404, #405).
+
+(defun help-page-text (title body)
+  "Return the text of a page of the help: TITLE, an empty line, BODY."
+  (concat title "\n\n" body))
+
+(defun help-show-text (text)
+  "Show TEXT in the *Help* buffer. TEXT is what the function of a tool that
+returns a text answers (for example `help-function-text`): the page a person
+reads and the text a program reads are one composition."
+  (let ((parts (string-split text "\n\n")))
+    (describe-to-help (nth 0 parts) (string-join "\n\n" (cdr parts)))))
+
 ;; ── the faces of the page (SPEC-423) ───────────────────────────────────
 ;; A page sets its faces each time it is written: the title of the page (its first line)
 ;; and the titles of the sections are bold, the path under the title “Source” is blue
@@ -112,14 +136,15 @@ is nil or empty."
   (if (or (nilp items) (= (length items) 0)) ""
     (concat "\n\n— " title " —\n" (string-join sep items))))
 
-(defun describe-function (name)
-  "Show the signature, docstring, source location + excerpt, key bindings,
-references, related, and examples for the named T-Lisp function in *Help*
-(helpful-style rich layout, SPEC-113). NAME is a function-name string.
-Returns nil for an unknown name. M-x discoverable."
+(defun help-function-text (name)
+  "Return the text of the page of the function NAME: its signature, its
+docstring, its module, its source, its key bindings, its references, the
+related names and the examples; or that NAME is not defined. NAME is a
+function-name string. The text is what `describe-function` shows in *Help*.
+Changes no buffer, no mode and no cursor."
   (let ((resolved (describe-function-data name)))
     (if (nilp resolved)
-      (describe-to-help
+      (help-page-text
         (concat "Function: " name)
         (concat name " is not defined."))
       (let* ((rname (hashmap-get resolved "name"))
@@ -132,7 +157,7 @@ Returns nil for an unknown name. M-x discoverable."
              (examples (hashmap-get resolved "examples"))
              (src (help-source-location name))
              (refs (help-symbol-references name)))
-        (describe-to-help
+        (help-page-text
           (concat "Function: " rname)
           (concat
             (help-linkify sig) "\n\n"
@@ -144,6 +169,29 @@ Returns nil for an unknown name. M-x discoverable."
             (help-list-section "Related" ", " related)
             (help-list-section "Examples" "\n" examples)
             (if (nilp full) "" (concat "\n\n" (help-linkify full)))))))))
+
+(defun describe-function (name)
+  "Show the signature, docstring, source location + excerpt, key bindings,
+references, related, and examples for the named T-Lisp function in *Help*
+(helpful-style rich layout, SPEC-113). NAME is a function-name string.
+Returns nil for an unknown name. M-x discoverable."
+  ;; The page is the text `help-function-text` returns (RFC-052, section 7).
+  (help-show-text (help-function-text name)))
+
+(defun documentation (name)
+  "Return the first docstring the page of the function NAME shows — the
+docstring of its definition, else the text of the table of the functions of
+TypeScript — or nil when NAME is no function or has neither. NAME is a
+symbol or a string. A program calls it by this name. Changes no buffer."
+  (if (stringp name)
+    (let ((resolved (describe-function-data name)))
+      (if (nilp resolved)
+        nil
+        (let ((doc (hashmap-get resolved "docstring")))
+          (if (or (nilp doc) (string= doc "No documentation available")) nil doc))))
+    (if (symbolp name)
+      (documentation (symbol-name name))
+      nil)))
 
 (defun describe-function-candidate (name)
   "Completion candidate wrapping a callable-command-details entry into the
@@ -195,18 +243,17 @@ readable line for *Help*."
         ""
         (concat "  ; " doc)))))
 
-(defun describe-mode (&optional mode)
-  "Describe the current buffer's major mode and every key bound in the editor
-minor mode (default: the current editor mode). Renders the major mode, editor
-mode, and each binding (key → command ; docstring) into *Help*. Bound to
-SPC h m. M-x discoverable via this docstring."
-  (interactive)
+(defun help-mode-text (&optional mode)
+  "Return the text of the page of the editor mode MODE (the current one when
+none is given): the major mode of the buffer, the editor mode, and each key
+bound in that editor mode with its command and docstring. The text is what
+`describe-mode` shows in *Help*. Changes no buffer, no mode and no cursor."
   (let ((result (describe-mode-data (or mode (editor-mode)))))
     (let ((editor (hashmap-get result "editor-mode"))
           (major (hashmap-get result "major-mode"))
           (bindings (hashmap-get result "bindings")))
       (let ((desc (major-mode-description major)))
-        (describe-to-help
+        (help-page-text
           (concat "Mode: " editor)
           (concat
             "Major mode: " major
@@ -218,28 +265,42 @@ SPC h m. M-x discoverable via this docstring."
             ;; alone stringifies the LIST as [object Object],[object Object],…).
             (string-join "\n" (mapcar "describe-binding-line" bindings))))))))
 
+(defun describe-mode (&optional mode)
+  "Describe the current buffer's major mode and every key bound in the editor
+minor mode (default: the current editor mode). Renders the major mode, editor
+mode, and each binding (key → command ; docstring) into *Help*. Bound to
+SPC h m. M-x discoverable via this docstring."
+  (interactive)
+  (help-show-text (help-mode-text mode)))
+
 ;; ── describe-variable ─────────────────────────────────────────────────
-(defun describe-variable (name)
-  "Show the value, documentation, source location, and references of the named
-T-Lisp variable in *Help* (helpful-style, SPEC-113). Renders `NAME is <value>`
-for a bound variable, or `NAME is not defined` for an unbound one.
-Bound to SPC h v. M-x discoverable via this docstring."
+(defun help-variable-text (name)
+  "Return the text of the page of the variable NAME: its value, its
+documentation, its source location and its references, or that NAME is not
+defined. The text is what `describe-variable` shows in *Help*. Changes no
+buffer, no mode and no cursor."
   (let ((result (describe-variable-data name)))
     (if (nilp (hashmap-get result "bound"))
-      (describe-to-help
+      (help-page-text
         (concat "Variable: " name)
         (concat name " is not defined."))
       (let* ((value (hashmap-get result "value"))
              (doc (hashmap-get result "documentation"))
              (src (help-source-location name))
              (refs (help-symbol-references name)))
-        (describe-to-help
+        (help-page-text
           (concat "Variable: " name)
           (concat
             name " is " (format "%s" value) "\n"
             (if (nilp doc) "" (concat "\nDocumentation:\n" (help-linkify doc)))
             (help-source-section src)
             (help-list-section "References" ", " refs)))))))
+
+(defun describe-variable (name)
+  "Show the page of the named variable in *Help* (helpful-style, SPEC-113):
+what `help-variable-text` returns for NAME. Bound to SPC h v. Returns the name
+of the help buffer. M-x discoverable via this docstring."
+  (help-show-text (help-variable-text name)))
 
 (defun describe-variable-candidate (name)
   "Completion candidate wrapping a variable name for the describe-variable
@@ -271,23 +332,30 @@ Bound to SPC h v. M-x discoverable via this docstring."
     "describe-variable"))
 
 ;; ── describe-key ──────────────────────────────────────────────────────
-(defun describe-key (key)
-  "Show the command a key runs, plus that command's docstring, in *Help*.
-KEY is a key string (e.g. \"j\"). Uses the current editor mode when none is
-supplied. Bound to SPC h k. M-x discoverable via this docstring."
+(defun help-key-text (key)
+  "Return the text of the page of the key KEY: the command it runs in the
+current editor mode and that command's docstring, or that KEY is unbound in
+this mode. KEY is a key string (e.g. \"j\"). The text is what `describe-key`
+shows in *Help*. Changes no buffer, no mode and no cursor."
   (let ((result (describe-key-data key)))
     (if (nilp result)
-      (describe-to-help
+      (help-page-text
         (concat "Key: " key)
         (concat key " is unbound in this mode."))
       (let ((command (hashmap-get result "command"))
             (mode (hashmap-get result "mode"))
             (doc (hashmap-get result "docstring")))
-        (describe-to-help
+        (help-page-text
           (concat "Key: " key)
           (concat
             key " runs the command [" command "] (in " mode " mode).\n\n"
             (help-linkify doc)))))))
+
+(defun describe-key (key)
+  "Show the command a key runs, plus that command's docstring, in *Help*.
+KEY is a key string (e.g. \"j\"). Uses the current editor mode when none is
+supplied. Bound to SPC h k. M-x discoverable via this docstring."
+  (help-show-text (help-key-text key)))
 
 (defun describe-key-at-point ()
   "Prompt the user to press a key, then describe that key in *Help*. Sets the
@@ -304,22 +372,22 @@ docstring-correctness path does not depend on the interactive capture."
 ;; ── Apropos (SPEC-107 / #174) ─────────────────────────────────────────
 ;; Search the live symbol table. `apropos` matches command/function NAMES;
 ;; `apropos-documentation` matches docstring BODIES (the "I think there's a
-;; command for X" tool). Both render to *Help*. The TS primitives
-;; (`apropos-command`, `apropos-documentation` in editor.ts) enumerate visible
-;; global bindings + module exports; results are (name bindings doc) and
-;; (name type doc) respectively.
+;; command for X" tool). Both render to *Help*. The TS primitives answer the
+;; matches: `apropos-command` (names) and `apropos-documentation-search`
+;; (docstrings). The search has a name of its own: under the name of the
+;; command, a call inside this module reached the command, which takes no
+;; argument, before the primitive (RFC-052, defect D11). Results are
+;; (name bindings doc) and (name type doc) respectively.
 
-(defun apropos--render-empty (title)
-  "Render a no-matches *Help* page."
-  (describe-to-help title "No matches."))
-
-(defun apropos-run (pattern)
-  "Run the name-search (apropos-command) for PATTERN and render to *Help*.
-Accept-function for `apropos' (called by the minibuffer with the typed regex)."
+(defun apropos-text (pattern)
+  "Return the text of the page of apropos for PATTERN: every command or
+function whose name matches, with its keys and the first line of its
+docstring; or that there is no match. The text is what `apropos` shows in
+*Help*. Changes no buffer, no mode and no cursor."
   (let ((matches (apropos-command pattern)))
     (if (or (nilp matches) (= (length matches) 0))
-      (apropos--render-empty (concat "Apropos: " pattern))
-      (describe-to-help
+      (help-page-text (concat "Apropos: " pattern) "No matches.")
+      (help-page-text
         (concat "Apropos: " pattern)
         (string-join
           "\n\n"
@@ -334,13 +402,15 @@ Accept-function for `apropos' (called by the minibuffer with the typed regex)."
                   "\n  " doc)))
             matches))))))
 
-(defun apropos-documentation-run (pattern)
-  "Run the docstring-search (apropos-documentation) for PATTERN and render to *Help*.
-Accept-function for `apropos-documentation'."
-  (let ((matches (apropos-documentation pattern)))
+(defun apropos-documentation-text (pattern)
+  "Return the text of the page of apropos-documentation for PATTERN: every
+function whose docstring matches, with its kind and its docstring; or that
+there is no match. The text is what `apropos-documentation` shows in *Help*.
+Changes no buffer, no mode and no cursor."
+  (let ((matches (apropos-documentation-search pattern)))
     (if (or (nilp matches) (= (length matches) 0))
-      (apropos--render-empty (concat "Apropos doc: " pattern))
-      (describe-to-help
+      (help-page-text (concat "Apropos doc: " pattern) "No matches.")
+      (help-page-text
         (concat "Apropos doc: " pattern)
         (string-join
           "\n\n"
@@ -351,6 +421,17 @@ Accept-function for `apropos-documentation'."
                     (doc (nth 2 row)))
                 (concat "[" name "]  (" type ")\n  " doc)))
             matches))))))
+
+(defun apropos-run (pattern)
+  "Run the name-search (apropos-command) for PATTERN and render to *Help*.
+Accept-function for `apropos' (called by the minibuffer with the typed regex)."
+  (help-show-text (apropos-text pattern)))
+
+(defun apropos-documentation-run (pattern)
+  "Run the docstring-search (apropos-documentation-search) for PATTERN and
+render to *Help*. Takes its pattern as one argument, so a program can call it
+without a prompt. Accept-function for `apropos-documentation'."
+  (help-show-text (apropos-documentation-text pattern)))
 
 (defun apropos ()
   "Prompt for a regex and list matching command/function names in *Help*.
@@ -485,20 +566,27 @@ name."
 (key-bind "S-TAB" "(help-prev-ref)" "normal" "help")
 
 ;; ── Helpgrep: full-text search over the manual (SPEC-111, #178) ──────
-(defun helpgrep-run (pattern)
-  "Search the Texinfo manual corpus for PATTERN and render results in *Help*.
-Accept-function for `helpgrep'."
+(defun helpgrep-text (pattern)
+  "Return the text of the page of helpgrep for PATTERN: every line of the
+manuals of tmax and T-Lisp that matches, as file:line:text; or that there is
+no match. The text is what `helpgrep` shows in *Help*. Changes no buffer, no
+mode and no cursor."
   (let ((matches (helpgrep-search pattern)))
     (if (or (nilp matches) (= (length matches) 0))
-      (describe-to-help (concat "Helpgrep: " pattern) "No matches in the doc corpus.")
-      (describe-to-help
+      (help-page-text (concat "Helpgrep: " pattern) "No matches in the doc corpus.")
+      (help-page-text
         (concat "Helpgrep: " pattern "  (" (number-to-string (length matches)) " matches)")
         (string-join
           "\n"
           (mapcar
             (lambda (m)
               (concat (nth 0 m) ":" (number-to-string (nth 1 m)) ": " (nth 2 m)))
-            matches)))))
+            matches))))))
+
+(defun helpgrep-run (pattern)
+  "Search the Texinfo manual corpus for PATTERN and render results in *Help*.
+Takes its pattern as one argument. Accept-function for `helpgrep'."
+  (help-show-text (helpgrep-text pattern))
   (major-mode-set "helpgrep"))
 
 (defun helpgrep ()

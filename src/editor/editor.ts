@@ -39,14 +39,13 @@ const HIGHLIGHT_RECOMPUTE_VIEWPORT_LINES = 50;
  * cannot carry a declaration form, so command-hood for them is decided by
  * this set (consulted wherever `fn.interactive` is). A set — not mutating
  * the registered values — because registration order varies (tab-ops lands
- * ~1,600 lines after the main API loop). Includes three names where a TS
- * builtin SHADOWS a `(interactive)`-declaring defun (apropos-documentation,
- * split-window-below/right): the table collects the visible global — the
- * builtin — so the defun's marker never reaches the entry.
+ * ~1,600 lines after the main API loop). Includes two names where a TS
+ * builtin SHADOWS a `(interactive)`-declaring defun (split-window-below/right):
+ * the table collects the visible global — the builtin — so the defun's marker
+ * never reaches the entry (#419 has the record).
  * Key dispatch is unaffected — this list only decides M-x membership.
  */
 const TS_COMMAND_NAMES: ReadonlySet<string> = new Set([
-  "apropos-documentation",
   "editor-quit",
   "line-first-non-blank",
   "line-last-column",
@@ -884,58 +883,26 @@ export class Editor {
       return this.executeCommand(command) as TLispValue;
     });
 
-    // Add describe-key function (US-1.11.1)
+    // Add describe-key function (US-1.11.1).
+    // RFC-052 section 7 (defect D7): the old primitive answered one fixed
+    // sentence for every key. Its fourth slot is now the docstring of the
+    // command the key runs, as `describe-key-data` resolves it. The list of
+    // four is kept: programs read it under this name today, and the command
+    // of T-Lisp of the same name is reached by its module name only (the
+    // function of TypeScript is found first; the class of #419).
     defineRaw("describe-key", (args) => {
-      if (args.length < 1 || args.length > 2) {
-        throw new Error("describe-key requires 1 or 2 arguments: key, optional mode");
+      const data = this.interpreter.builtinsEnv.lookup("describe-key-data");
+      if (!data || data.type !== "function") {
+        throw new Error("describe-key-data is not registered");
       }
-
-      const keyArg = args[0]!;
-      const modeArg = args[1];
-
-      if (!keyArg || keyArg.type !== "string") {
-        throw new Error("describe-key requires a string key");
+      const answer = (data.value as TLispFunctionImpl)(args);
+      if (Either.isLeft(answer)) {
+        throw new Error(answer.left.message);
       }
-
-      const key = keyArg.value as string;
-      let mode: "normal" | "insert" | "visual" | "command" | "mx" | "replace" | "terminal" | undefined;
-
-      if (modeArg) {
-        if (modeArg.type !== "string") {
-          throw new Error("describe-key mode must be a string");
-        }
-        const modeStr = modeArg.value as string;
-        if (!["normal", "insert", "visual", "command", "mx", "terminal"].includes(modeStr)) {
-          throw new Error(`Invalid mode: ${modeStr}`);
-        }
-        mode = modeStr as "normal" | "insert" | "visual" | "command" | "mx" | "replace" | "terminal";
-      } else {
-        // Use current mode if not specified
-        mode = this.getMode() as "normal" | "insert" | "visual" | "command" | "mx" | "replace" | "terminal";
-      }
-
-      const mappings = this.keyMappings.get(key);
-      if (!mappings || mappings.length === 0) {
-        return createNil(); // Key is unbound
-      }
-
-      // Find the specific mode binding
-      let mapping = mappings.find(m => m.mode === mode);
-      if (!mapping && mode) {
-        // Try to find a binding without a mode (global binding)
-        mapping = mappings.find(m => !m.mode);
-      }
-      if (!mapping) {
-        mapping = mappings[0]!; // Fall back to first binding
-      }
-
-      // Return structured information: [command, key, mode, documentation]
-      return createList([
-        createString(mapping.command),
-        createString(key),
-        createString(mapping.mode || mode || "all"),
-        createString("No documentation available") // TODO: Implement function documentation lookup
-      ]);
+      if (answer.right.type === "nil") return createNil(); // the key is unbound
+      const fields = answer.right.value as Map<string, TLispValue>;
+      const slot = (name: string): TLispValue => fields.get(name) ?? createString("");
+      return createList([slot("command"), slot("key"), slot("mode"), slot("docstring")]);
     });
 
     // Add describe-key-prompt function (US-1.11.1)
@@ -1165,22 +1132,25 @@ export class Editor {
       return createString("waiting for search pattern");
     });
 
-    // SPEC-107 (#174): apropos-documentation — search the BODIES of docstrings
-    // (not names) for a regex; the "I think there's a command that does X" tool.
-    // Returns (name type docstring) for each function whose docstring matches.
-    // Mirrors apropos-command's enumeration; variables lack docstrings in tmax
-    // today, so only function docstrings are searched.
-    defineRaw("apropos-documentation", (args) => {
+    // SPEC-107 (#174): apropos-documentation-search — search the BODIES of
+    // docstrings (not names) for a regex; the "I think there's a command that
+    // does X" tool. Returns (name type docstring) for each function whose
+    // docstring matches. Mirrors apropos-command's enumeration; variables lack
+    // docstrings in tmax today, so only function docstrings are searched.
+    // The name is its own (RFC-052 section 7, defect D11): under the name of
+    // the command `apropos-documentation` a call inside its module reached the
+    // command, which takes no argument, before this primitive.
+    defineRaw("apropos-documentation-search", (args) => {
       if (args.length !== 1) {
-        throw new Error("apropos-documentation requires exactly 1 argument: pattern");
+        throw new Error("apropos-documentation-search requires exactly 1 argument: pattern");
       }
       const patternArg = args[0];
       if (!patternArg || patternArg.type !== "string") {
-        throw new Error("apropos-documentation requires a string pattern");
+        throw new Error("apropos-documentation-search requires a string pattern");
       }
       const pattern = (patternArg.value as string);
       // ReDoS hygiene: cap pattern length (same rationale as apropos-command).
-      if (pattern.length > 500) throw new Error("apropos-documentation pattern too long (max 500 chars)");
+      if (pattern.length > 500) throw new Error("apropos-documentation-search pattern too long (max 500 chars)");
 
       const matching: TLispValue[] = [];
       const seen = new Set<string>();

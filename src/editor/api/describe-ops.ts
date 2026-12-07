@@ -26,9 +26,10 @@
  *
  * The existing `describe-key` / `describe-function` on `editor.ts` are
  * `defineRaw` calls; this module provides the SPEC-083-shaped primitives the
- * T-Lisp command library composes. The coordinator decides whether to alias
- * the legacy names onto these or wire them under new names — either way the
- * signatures below are the source of truth for what the T-Lisp layer calls.
+ * T-Lisp command library composes. The legacy `describe-key` on `editor.ts`
+ * answers what `describe-key-data` answers, in its list of four (RFC-052
+ * section 7) — the signatures below are the source of truth for what the
+ * T-Lisp layer calls.
  */
 
 import type { TLispValue, TLispFunctionImpl, TLispFunction, TLispEnvironment } from "../../tlisp/types.ts";
@@ -301,8 +302,7 @@ export function createDescribeOps(
   // (resolved via resolveCallable, falling back to documentation.ts, then the
   // placeholder), not a hardcoded "No documentation available". Named `-data`
   // so the T-Lisp describe-key defun (the user-facing command) can wrap it
-  // without shadowing; the coordinator may also alias the legacy editor.ts
-  // describe-key onto this implementation.
+  // without shadowing; the legacy editor.ts describe-key answers from here.
   api.set("describe-key-data", (args: TLispValue[]): Either<AppError, TLispValue> => {
     if (args.length < 1 || args.length > 2) {
       return Either.left(createValidationError(

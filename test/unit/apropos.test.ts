@@ -3,7 +3,7 @@
  * @description SPEC-107 (#174) — in-editor apropos. `apropos` searches
  *   command/function NAMES; `apropos-documentation` searches docstring BODIES.
  *   Both render to *Help* and are bound under SPC h. Pins the TS primitives
- *   (apropos-command, apropos-documentation), the T-Lisp wrappers, the *Help*
+ *   (apropos-command, apropos-documentation-search), the T-Lisp wrappers, the *Help*
  *   rendering, and the SPC h a binding.
  */
 import { test, expect, beforeEach, afterEach } from 'bun:test';
@@ -62,7 +62,7 @@ test('apropos-documentation searches docstring BODIES (not names)', async () => 
   try {
     // describe-function's docstring contains "docstring"; it's not matched by
     // the NAME pattern "docstring", so a hit proves body search.
-    const result = evalRaw(editor, '(apropos-documentation "docstring")');
+    const result = evalRaw(editor, '(apropos-documentation-search "docstring")');
     expect(result.type).toBe('list');
     const names = (result.value as any[]).map((row) => row.value[0]?.value);
     expect(names.length).toBeGreaterThan(0);
