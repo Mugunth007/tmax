@@ -2228,6 +2228,17 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
 
     const nameArg = elements[1]; // Not evaluated
     const valueArg = elements[2]!; // Will be evaluated
+    // (defvar NAME VALUE DOCSTRING): a third argument is the docstring of the
+    // variable, kept beside its value (RFC-052, 6.3). It is read as written: a string.
+    const docArg = elements[3];
+    if (docArg !== undefined && docArg.type !== "string") {
+      return Either.left({
+        type: 'EvalError',
+        variant: 'TypeError',
+        message: "defvar third argument must be a string (the docstring of the variable)",
+        details: { argType: docArg.type }
+      });
+    }
 
     if (!nameArg || nameArg.type !== "symbol") {
       return Either.left({
@@ -2251,6 +2262,13 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     // For now, define in the current environment
     // TODO: Find the actual global environment
     env.define(varName, valueResult.right);
+
+    // The docstring lives in the environment that defines the name — the global one, or the
+    // environment of a module when the defvar is one of its forms. A defvar written again WITH
+    // a docstring replaces it; one written without keeps what was there.
+    if (docArg !== undefined) {
+      (env.variableDocstrings ??= new Map()).set(varName, docArg.value as string);
+    }
 
     return Either.right(valueResult.right);
   }

@@ -217,9 +217,32 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
         ["helpgrep-run zzzz-no-match", `(${D}/helpgrep-run "zzzz-no-match")`],
       ];
       expect(Object.keys(PAGES_OF_MAIN).length).toBe(calls.length + 1); // the page of SPC h A is another: see H-5
+      // Four pages are no longer those of main since SPEC-425 (the page of a variable: its value as a
+      // text and its docstring; the page of a mode: the key v it adds). A page of a mode is compared
+      // here without that one entry; a page of a variable is pinned by SPEC-425 (V-2, V-3, V-8).
+      // The entry of `v` is four lines: the key and the first line of its docstring, then three.
+      const MODE_PAGES_OF_425 = ["describe-mode (the current mode)"]; // the page of the mode `help` lists no key: it does not change
+      const VARIABLE_PAGES_OF_425 = ["describe-variable help-pages-probe-var (a defvar made for the record)", "describe-variable help-buffer-name (a variable of a module)"];
       for (const [name, form] of calls) {
         expect({ name, answer: evalRaw(fixture.editor, form) }).toEqual({ name, answer: name.startsWith("helpgrep-run") ? "helpgrep" : "*Help*" });
-        expect({ name, page: withoutSpchA(withAnonymousDescribeLines(helpText(fixture.editor))) }).toEqual({ name, page: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!)) });
+        if (VARIABLE_PAGES_OF_425.includes(name)) continue;
+        let text = withoutSpchA(withAnonymousDescribeLines(helpText(fixture.editor)));
+        if (name === "apropos-run window") {
+          // the one row of the primitive SPEC-425 adds, `window-text-width`: its name, its docstring, an empty line
+          const lines = text.split("\n");
+          const row = lines.indexOf("[window-text-width]");
+          expect({ name, row: row >= 0 && lines[row + 1] === "  No documentation available" }).toEqual({ name, row: true });
+          text = lines.filter((_, i) => i < row || i > row + 2).join("\n");
+        }
+        if (MODE_PAGES_OF_425.includes(name)) {
+          const lines = text.split("\n");
+          const at = lines.findIndex((l) => l.startsWith("v  →  [(help-value-toggle)]  ; "));
+          expect({ name, entry: at >= 0 }).toEqual({ name, entry: true });
+          // the page sorts its entries by the text of the command, so the entry took another place
+          expect({ name, rest: lines.filter((_, i) => i < at || i > at + 3).sort() }).toEqual({ name, rest: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!)).split("\n").sort() });
+          continue;
+        }
+        expect({ name, page: text }).toEqual({ name, page: withoutSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!)) });
       }
     } finally { fixture.dispose(); }
   });

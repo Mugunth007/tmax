@@ -2189,6 +2189,7 @@ export class Editor {
       globalEnv: this.interpreter.globalEnv,
       getMode: () => this.model.mode,
       getCurrentMajorMode: () => this.getCurrentMajorMode(),
+      listModules: () => this.interpreter.moduleRegistry.listModules(),
     });
     for (const [name, fn] of describeOps) {
       this.interpreter.defineBuiltin(name, fn);

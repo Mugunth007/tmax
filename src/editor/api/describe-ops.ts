@@ -39,6 +39,76 @@ import { validateArgsCount, validateArgType } from "../../utils/validation.ts";
 import { createValidationError, AppError } from "../../error/types.ts";
 import type { KeyMapping } from "../key-resolution.ts";
 import { getDocumentation, formatDocumentation } from "./documentation.ts";
+import type { ModuleRecord } from "../../tlisp/module-registry.ts";
+import { stringWidth } from "../../frontend/render/width.ts";
+
+/** The most elements of a list or a hashmap that `formatValue` writes, and the most levels it goes down. */
+const FORMAT_VALUE_ELEMENTS = 50;
+const FORMAT_VALUE_DEPTH = 20;
+
+/** A value as one word: a string with its quotes, a number, a symbol, t and nil as they are, a
+ *  function as #<function NAME>. A collection here is only reached at the limit of the levels. */
+function valueWord(value: TLispValue): string {
+  if (value.type === "string") {
+    return '"' + (value.value as string).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\t/g, "\\t").replace(/\r/g, "\\r") + '"';
+  }
+  if (value.type === "nil") return "nil";
+  if (value.type === "boolean") return value.value ? "t" : "nil";
+  if (value.type === "function" || value.type === "macro") {
+    // a defun carries its name on the function value; a lambda has none
+    const name = (value as { name?: string }).name ?? (value.value as { name?: string } | undefined)?.name;
+    return "#<function " + (name ? name : "anonymous") + ">";
+  }
+  if (value.type === "promise") return "#<promise>";
+  return String(value.value);
+}
+
+/** The parts a collection writes on one line, in order: its elements, or the keys and the values
+ *  of a hashmap in the order it holds them. After the fiftieth, one part says how many are left out. */
+function collectionParts(value: TLispValue): { open: string; close: string; parts: TLispValue[] } | null {
+  if (value.type === "list") return { open: "(", close: ")", parts: value.value as TLispValue[] };
+  if (value.type === "hashmap") {
+    const parts: TLispValue[] = [];
+    for (const [key, item] of value.value as Map<string, TLispValue>) {
+      parts.push(createString(key), item);
+    }
+    return { open: "{", close: "}", parts };
+  }
+  return null;
+}
+
+/**
+ * `format-value`: the text of a value (RFC-052, 6.3). WIDTH is the number of cells of the first line,
+ * 0 for one line however long. Returns the lines of the value: the first begins where the caller
+ * puts it, every line after begins at column INDENT. A collection that fits is one line; one that
+ * does not is broken before each element, an element one cell to the right of the opening bracket,
+ * and an element that does not fit is broken the same way.
+ */
+export function formatValue(value: TLispValue, width: number, indent = 0, depth = 0): string[] {
+  // a collection at the last level is written as ...
+  if (depth >= FORMAT_VALUE_DEPTH && collectionParts(value)) return ["..."];
+  const collection = collectionParts(value);
+  if (!collection) return [valueWord(value)];
+  const all = collection.parts;
+  const parts = all.slice(0, FORMAT_VALUE_ELEMENTS);
+  const leftOut = all.length - parts.length;
+  // a collection inside is written on one line too, as deep as the levels allow
+  const words = parts.map((part) => formatValue(part, 0, indent + 1, depth + 1).join(""));
+  if (leftOut > 0) words.push("... " + leftOut + " more");
+  const oneLine = collection.open + words.join(" ") + collection.close;
+  if (width === 0 || indent + stringWidth(oneLine) <= width) return [oneLine];
+
+  // broken: the blocks of the parts, each begun on its own line
+  const blocks = parts.map((part) => formatValue(part, Math.max(1, width - indent - 1), indent + 1, depth + 1));
+  if (leftOut > 0) blocks.push(["... " + leftOut + " more"]);
+  const lines: string[] = [];
+  blocks.forEach((block, i) => {
+    const head = i === 0 ? collection.open : " ".repeat(indent + 1);
+    lines.push(head + block[0], ...block.slice(1));
+  });
+  lines[lines.length - 1] = lines[lines.length - 1]! + collection.close;
+  return lines;
+}
 
 /**
  * The editor-side callable resolver result: a function value plus the module
@@ -67,6 +137,9 @@ export interface DescribeOpsAccess {
   getMode: () => string;
   /** Current buffer's major mode name (e.g. "fundamental"). */
   getCurrentMajorMode: () => string;
+  /** The loaded modules, each with the environment that holds the variables its defvar forms
+   *  define (RFC-052, 6.3). */
+  listModules: () => ModuleRecord[];
 }
 
 /** Regex matching a `^\(([^\s()]+)\)$` command cell, as used by callable-command-details. */
@@ -264,37 +337,97 @@ export function createDescribeOps(
     const name = nameArg.value as string;
     const value = access.globalEnv.lookup(name);
 
+    // The page of a variable that only a module defines (RFC-052, 6.3, defect D2): the global
+    // environment first, as before; then the modules that DEFINE the name in their own environment.
+    // The lookup of an environment walks up to its parents, so the bindings are read directly.
+    const notBound: TLispValue = createHashmap([
+      ["name", createString(name)],
+      ["bound", createNil()],
+    ]);
     if (value === undefined) {
-      return Either.right(createHashmap([
-        ["name", createString(name)],
-        ["bound", createNil()],
-      ]));
+      const defining = access.listModules().filter((record) => record.env.bindings.has(name));
+      if (defining.length === 0) return Either.right(notBound);
+      if (defining.length > 1) {
+        return Either.right(createHashmap([
+          ["name", createString(name)],
+          ["bound", createString("t")],
+          ["modules", createList(defining.map((record) => createString(record.name)))],
+        ]));
+      }
+      const record = defining[0]!;
+      return Either.right(variableEntry(name, record.env, record.name));
     }
 
+    return Either.right(variableEntry(name, access.globalEnv, undefined) as TLispValue);
+  });
+
+  /** The record of one variable: its value, its docstring (the third argument of its defvar, when
+   *  it has one), the text of the hand-written table when it has an entry, and the module that
+   *  defines it — nil for a variable of the global environment. */
+  function variableEntry(name: string, env: TLispEnvironment, module: string | undefined): TLispValue {
+    const value = env.bindings.get(name)!;
     const entry: [string, TLispValue][] = [
       ["name", createString(name)],
       ["bound", createString("t")],
       ["value", value],
     ];
-
+    const docstring = env.variableDocstrings?.get(name);
+    if (docstring !== undefined) {
+      entry.push(["docstring", createString(docstring)]);
+    }
     const doc = getDocumentation(name);
     if (doc) {
       entry.push(["documentation", createString(doc.description)]);
     }
-
-    return Either.right(createHashmap(entry));
-  });
+    if (module !== undefined) {
+      entry.push(["module", createString(module)]);
+    }
+    return createHashmap(entry);
+  }
 
   // ── describe-variables-list () → list of names ────────────────────────
   // Optional helper for the `describe-variable` minibuffer: returns the names
   // of every visible global binding whose value is NOT a function (i.e. the
-  // user variables), so completing-read can offer real variable names.
+  // user variables), so completing-read can offer real variable names — and
+  // the same of every loaded module (RFC-052, 6.3): a name appears once.
   api.set("describe-variables-list", (_args: TLispValue[]): Either<AppError, TLispValue> => {
     const names: TLispValue[] = [];
+    const seen = new Set<string>();
     for (const [name, value] of access.collectVisibleGlobalBindings()) {
-      if (value.type !== "function") names.push(createString(name));
+      if (value.type !== "function") {
+        seen.add(name);
+        names.push(createString(name));
+      }
+    }
+    for (const record of access.listModules()) {
+      for (const [name, value] of record.env.bindings) {
+        if (value.type !== "function" && !seen.has(name)) {
+          seen.add(name);
+          names.push(createString(name));
+        }
+      }
     }
     return Either.right(createList(names));
+  });
+
+  // ── format-value (VALUE &optional WIDTH) → string ─────────────────────
+  // The value of a variable as the help page writes it (RFC-052, 6.3; the
+  // decision of the user on how wide a value is). WIDTH is a number of cells:
+  // a collection that fits on one line is written on one line, one that does
+  // not is broken before each element. WIDTH nil (or 0) writes one line,
+  // however long. A string keeps its quotes; a function is #<function NAME>.
+  // At most 50 elements of a list or a hashmap are written, then the last line
+  // says how many are left out; nesting is written to 20 levels.
+  api.set("format-value", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    if (args.length < 1 || args.length > 2) {
+      throw new Error("format-value takes a value and optionally a width in cells");
+    }
+    const widthArg = args[1];
+    const width = widthArg === undefined || widthArg.type === "nil" ? 0 : widthArg.type === "number" ? (widthArg.value as number) : -1;
+    if (width < 0) {
+      throw new Error("format-value: the width must be a number of cells or nil");
+    }
+    return Either.right(createString(formatValue(args[0]!, width).join("\n")));
   });
 
   // ── describe-key-data (KEY &optional MODE) → hashmap | nil ────────────

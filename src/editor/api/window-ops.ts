@@ -9,6 +9,7 @@ import type { Window } from "../../core/contracts/editor.ts";
 import type { TextBuffer } from "../../core/contracts/buffer.ts";
 import { runModel, readModelField, type EditorModelAccess } from "./state-context.ts";
 import { computeLayout, flatTree, pruneTree, annotateLayout, type AnnotatedLayout } from "../../core/window-layout.ts";
+import { gutterConfigFromState, gutterDisplayWidth } from "../../frontend/render/gutter.ts";
 import type { LayoutNode } from "../../core/contracts/editor.ts";
 import { layoutSplit } from "../../core/contracts/editor.ts";
 import { AppError } from "../../error/types.ts";
@@ -711,6 +712,24 @@ export function createWindowOps(
    * window-width — read a window's width by index (#263: the symmetric
    * twin of window-height, absent before).
    */
+  /**
+   * The cells a row of text has in the CURRENT window (RFC-052, 6.3; the decision of the user
+   * on how wide a value is written): the width of the window's cell less its gutter. The gutter
+   * is read with the two functions the renderers use, on the buffer the editor shows.
+   * Usage: (window-text-width)
+   */
+  ops.set("window-text-width", (_args: TLispValue[]) => {
+    const current = getWindows()[getCurrentWindowIndex()];
+    const cell = layoutCells().find((c) => c.windowId === current?.id);
+    const width = cell?.width ?? getTerminalSize().width;
+    const modes = runModel(access, readModelField("activeMinorModes"));
+    const config = runModel(access, readModelField("config"));
+    const gutterCfg = gutterConfigFromState([...(modes ?? [])], { showLineNumbers: config.showLineNumbers, relativeLineNumbers: config.relativeLineNumbers });
+    const lines = getCurrentBuffer()?.getLineCount();
+    const gutter = gutterDisplayWidth(lines && Either.isRight(lines) ? lines.right : 0, gutterCfg);
+    return Either.right(createNumber(Math.max(1, width - gutter)));
+  });
+
   ops.set("window-width", (args: TLispValue[]) => {
     if (args.length !== 1) {
       throw new Error("window-width requires one argument: index");

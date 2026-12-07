@@ -6,7 +6,8 @@
           info-tlisp info-manual-nodes info-menu-links info-menu-table info-node-table info--goto-accept
           info-manual-name info-history-length
           info-follow info-follow-target info-line-target info-back info-forward info-open-manual info--show
-          info-manual-table info--manual-accept help-history-clear help-history-length)
+          info-manual-table info--manual-accept help-history-clear help-history-length
+          help-value-toggle)
 
 ;; describe.tlisp --- SPEC-083 Emacs-style self-documentation.
 ;;
@@ -38,11 +39,12 @@ new origin. nil until help was opened from another buffer.")
 session was opened (#375): q puts it back.")
 
 ;; ── Shared renderer ───────────────────────────────────────────────────
-(defun describe-to-help (title body)
+(defun describe-to-help (title body &optional variable)
   "Render TITLE + BODY into the reusable *Help* buffer in help-mode (read-only,
 cross-references, history). Creates *Help* if absent and clears it on each call.
-Returns the buffer name. Used by every describe-* command so the surface is
-consistent."
+VARIABLE is the name of the variable the page describes when it is the page of
+one: the key v of the help mode needs it. Returns the buffer name. Used by every
+describe-* command so the surface is consistent."
   (progn
     ;; #375: remember where this help session was opened from. A page opened
     ;; from *Help* itself keeps the FIRST buffer, so q leaves help entirely.
@@ -50,7 +52,8 @@ consistent."
       (setq help-return-id (buffer-id))
       (setq help-return-cursor (list (cursor-line) (cursor-column))))
     ;; Push current page onto help history before rendering the new one.
-    (help-history-push title body)
+    (help-history-push title body variable)
+    (setq help-page-variable variable)
     (unless (member help-buffer-name (buffer-list))
       (buffer-create help-buffer-name))
     (buffer-switch help-buffer-name)
@@ -82,12 +85,13 @@ consistent."
   "Return the text of a page of the help: TITLE, an empty line, BODY."
   (concat title "\n\n" body))
 
-(defun help-show-text (text)
+(defun help-show-text (text &optional variable)
   "Show TEXT in the *Help* buffer. TEXT is what the function of a tool that
 returns a text answers (for example `help-function-text`): the page a person
-reads and the text a program reads are one composition."
+reads and the text a program reads are one composition. VARIABLE is the name of
+the variable the page describes when it is the page of one."
   (let ((parts (string-split text "\n\n")))
-    (describe-to-help (nth 0 parts) (string-join "\n\n" (cdr parts)))))
+    (describe-to-help (nth 0 parts) (string-join "\n\n" (cdr parts)) variable)))
 
 ;; ── the faces of the page (SPEC-423) ───────────────────────────────────
 ;; A page sets its faces each time it is written: the title of the page (its first line)
@@ -275,32 +279,53 @@ SPC h m. M-x discoverable via this docstring."
 
 ;; ── describe-variable ─────────────────────────────────────────────────
 (defun help-variable-text (name)
-  "Return the text of the page of the variable NAME: its value, its
-documentation, its source location and its references, or that NAME is not
-defined. The text is what `describe-variable` shows in *Help*. Changes no
-buffer, no mode and no cursor."
+  "Return the text of the page of the variable NAME: its value, its docstring,
+its documentation of the table, its source location and its references; the
+modules that define it when more than one does; or that NAME is not defined.
+A value that does not fit the window is broken before each element. The text is
+what `describe-variable` shows in *Help*. Changes no buffer, no mode and no
+cursor."
   (let ((result (describe-variable-data name)))
     (if (nilp (hashmap-get result "bound"))
       (help-page-text
         (concat "Variable: " name)
         (concat name " is not defined."))
-      (let* ((value (hashmap-get result "value"))
-             (doc (hashmap-get result "documentation"))
-             (src (help-source-location name))
-             (refs (help-symbol-references name)))
-        (help-page-text
-          (concat "Variable: " name)
-          (concat
-            name " is " (format "%s" value) "\n"
-            (if (nilp doc) "" (concat "\nDocumentation:\n" (help-linkify doc)))
-            (help-source-section src)
-            (help-list-section "References" ", " refs)))))))
+      (let ((modules (hashmap-get result "modules")))
+        (if (nilp modules)
+          (let* ((value (hashmap-get result "value"))
+                 (docstring (hashmap-get result "docstring"))
+                 (doc (hashmap-get result "documentation"))
+                 (module (hashmap-get result "module"))
+                 (prefix (concat name " is "))
+                 ;; the value breaks where the window ends; on one line while
+                 ;; `help-value-one-line` is t
+                 (width (if help-value-one-line 0
+                          (max 1 (- (window-text-width) (length prefix)))))
+                 (src (help-source-location name))
+                 (refs (help-symbol-references name)))
+            (help-page-text
+              (concat "Variable: " name)
+              (concat
+                prefix (format-value value width) "\n"
+                (if (nilp docstring) ""
+                  (concat "\nDocumentation:\n" (help-linkify docstring)))
+                (if (nilp doc) ""
+                  (concat "\n" (if (nilp docstring) "Documentation:" "From the table of the documentation:") "\n" (help-linkify doc)))
+                (if (nilp module) "" (concat "\nFrom module: " module))
+                (help-source-section src)
+                (help-list-section "References" ", " refs))))
+          ;; more than one loaded module defines the name: the page lists them and nothing else
+          (help-page-text
+            (concat "Variable: " name)
+            (concat name " is defined by more than one loaded module:\n"
+                    (string-join "\n"
+                      (mapcar (lambda (m) (concat "  [" m "]")) modules)))))))))
 
 (defun describe-variable (name)
   "Show the page of the named variable in *Help* (helpful-style, SPEC-113):
 what `help-variable-text` returns for NAME. Bound to SPC h v. Returns the name
 of the help buffer. M-x discoverable via this docstring."
-  (help-show-text (help-variable-text name)))
+  (help-show-text (help-variable-text name) name))
 
 (defun describe-variable-candidate (name)
   "Completion candidate wrapping a variable name for the describe-variable
@@ -316,7 +341,7 @@ minibuffer."
 describe-variables-list (every visible non-function global binding)."
   (if (string= action "metadata")
     (hashmap "category" "plain")
-    (mapcar "describe-variable-candidate" (describe-variables-list))))
+    (mapcar (lambda (name) (describe-variable-candidate name)) (describe-variables-list))))
 
 (defun describe-variable-at-point ()
   "Prompt for a variable name via the minibuffer and describe it in *Help*.
@@ -449,20 +474,32 @@ Searches docstring BODIES. M-x discoverable via this docstring."
 (defvar help-history (list))
 (defvar help-history-pos 0)
 (defvar help-references (list))
+(defvar help-page-variable nil
+  "The name of the variable whose page is shown in *Help*; nil for every other
+page. The key v of the help mode reads it (RFC-052, 6.3).")
+(defvar help-value-one-line nil
+  "While t, the page of a variable writes its value on one line, however long;
+while nil, a value that does not fit the window is broken before each element.
+The key v of the help mode turns it and back (the decision of the user on how
+wide a value is written, RFC-052, 6.3).")
 
 (defun help-detect-references ()
   "Scan the current *Help* buffer for [name] patterns; store in help-references."
   (setq help-references (help-scan-references)))
 
-(defun help-history-push (title body)
-  "Push (title body) onto the help navigation history before rendering a new page."
-  (setq help-history (cons (list title body) help-history))
+(defun help-history-push (title body &optional variable)
+  "Push (title body variable one-line) onto the help navigation history before
+rendering a new page: the name of the variable the page describes, and whether
+its value was on one line, so that l and r give the key v the page it shows."
+  (setq help-history (cons (list title body variable help-value-one-line) help-history))
   (setq help-history-pos 0))
 
 (defun help-history-render (entry)
   "Render a history entry (title body) into *Help* WITHOUT pushing history."
   (let ((title (nth 0 entry))
         (body (nth 1 entry)))
+    (setq help-page-variable (nth 2 entry))
+    (setq help-value-one-line (nth 3 entry))
     (buffer-switch help-buffer-name)
     (buffer-set-read-only nil help-buffer-name)
     (let ((lines (buffer-line-count)))
@@ -528,6 +565,33 @@ Bound to RET in help-mode."
     (setq help-history-pos (- help-history-pos 1))
     (help-history-render (nth help-history-pos help-history))))
 
+(defun help-history-replace (n entry lst)
+  "Return LST with its Nth element replaced by ENTRY (counting from zero)."
+  (if (= n 0)
+    (cons entry (cdr lst))
+    (cons (car lst) (help-history-replace (- n 1) entry (cdr lst)))))
+
+(defun help-value-toggle ()
+  "In *Help*, on the page of a variable: put its value on one line, however
+long, when it is broken where the window ends; and break it again. The page is
+written again in its place: nothing is added to the history. On another page, a
+message. Bound to v in help-mode."
+  (interactive)
+  (if (nilp help-page-variable)
+    (message "This page has no value of a variable: v puts it on one line, and back")
+    (let ((name help-page-variable)
+          (one-line (if help-value-one-line nil t)))
+      ;; the text is made under the new state, which then stays: it is what the page says
+      (setq help-value-one-line one-line)
+      (let* ((text (help-variable-text name))
+             (parts (string-split text "\n\n")))
+        ;; the entry of the history takes the new text: nothing is pushed
+        (setq help-history
+          (help-history-replace help-history-pos
+            (list (nth 0 parts) (string-join "\n\n" (cdr parts)) name one-line)
+            help-history))
+        (help-history-render (nth help-history-pos help-history))))))
+
 (defun help-history-clear ()
   "Empty the help navigation history (HELP2, the user's decision 6: q, or
 Escape, leaves help; a later visit does not start in an earlier one)."
@@ -558,6 +622,8 @@ name."
 ;; "S-TAB"), so each binding matches the key that was pressed (#368).
 (key-bind "Enter" "(help-follow)" "normal" "help")
 (key-bind "Tab" "(help-next-ref)" "normal" "help")
+;; v: the value of the variable on one line, and back (RFC-052, 6.3)
+(key-bind "v" "(help-value-toggle)" "normal" "help")
 (key-bind "l" "(help-back)" "normal" "help")
 (key-bind "r" "(help-forward)" "normal" "help")
 (key-bind "q" "(help-bury)" "normal" "help")

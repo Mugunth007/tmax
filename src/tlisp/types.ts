@@ -197,6 +197,10 @@ export interface TLispEnvironment {
   /** Module import table for this scope */
   moduleImports?: Map<string, ModuleImport>;
 
+  /** The docstring of each variable a `defvar` with one defined in THIS environment (name → text),
+   *  kept beside its value (RFC-052, 6.3). Absent until the first such definition. */
+  variableDocstrings?: Map<string, string>;
+
   /** Look up a variable */
   lookup(name: string): TLispValue | undefined;
 
