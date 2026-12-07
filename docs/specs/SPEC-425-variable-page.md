@@ -1,0 +1,95 @@
+# SPEC-425: the page of a variable, with a long value over several lines and the key `v` (RFC-052, phase 2)
+
+**Status:** Proposed 2026-12-07. Issue: #425. The design is RFC-052 (`docs/rfcs/RFC-052-help-after-helpful.html`), section 6.3; its measure is M4 (section 9); its decisions are those of section 11: decision 2 (the value breaks where the window ends; `v` puts it on one line and back) and decision 6 (`v` is one of the two keys the help buffer gains).
+
+Every number of section 2 is from `main` at `8bbeaa69` (`GRADE/425/probe-facts.log`).
+
+## 1. Goal
+
+`SPC h v` opens its prompt always. A variable that a module defines has a page, with its docstring. A value too long for the window is read over several lines, and `v` puts it on one line and back.
+
+## 2. What happens today
+
+| What a person does today | What they get |
+|---|---|
+| `SPC h v`, with no variable of their own defined | The prompt opens: the list of the prompt is empty |
+| `SPC h v`, after one `(defvar …)` of their own | No prompt. The row of messages says `Undefined function: describe-variable-candidate`: the table of the prompt maps a name by its bare name, and that function is known inside its module only (defect D1) |
+| `(describe-variable "help-buffer-name")` | `help-buffer-name is not defined.` The primitive looks in the global environment only (defect D2); of 391 `defvar` forms under `src/tlisp/core`, none is reached |
+| A variable whose value is a list or a hashmap | `name is [object Object],[object Object]` — the value on one line, whatever its length |
+| `(defvar name value "docstring")` | The third argument is read and dropped. 283 of the 391 forms carry one; the page never shows it |
+
+## 3. The rule
+
+### 3.1 The prompt opens always (D1)
+
+The table of the prompt (`describe-variable-table`, `src/tlisp/core/commands/describe.tlisp:339`) maps each name of the list to its candidate inside the module: `(lambda (name) (describe-variable-candidate name))`, not the bare name of a function of the module.
+
+### 3.2 A variable of a module has a page (D2)
+
+`describe-variable-data NAME` (`src/editor/api/describe-ops.ts:329`) looks in the global environment, as before. When the name is not there, it looks in the environment of each loaded module that DEFINES the name (the module's own bindings, not what its chain finds):
+
+| What it finds | What it answers |
+|---|---|
+| The global environment | `name`, `bound`, `value`, `docstring` when it has one, `documentation` when the hand-written table has an entry |
+| One module | The same, and `module`: the name of the module |
+| More than one module | `name`, `bound`, `modules`: the names of the modules, and no value |
+| None | `bound` nil, as before |
+
+`describe-variables-list` (`:393`) answers the names of the global variables and the names of the variables of the loaded modules, a name once.
+
+### 3.3 The docstring of a defvar
+
+`(defvar NAME VALUE DOCSTRING)`: the third argument is a string as written. The evaluator keeps it beside the value, in the environment that defines the name (`variableDocstrings` on the environment, `src/tlisp/types.ts:202`; `evalDefvar`, `src/tlisp/evaluator.ts:2219`). A defvar written again WITH a docstring replaces it; one written without keeps what was there. A third argument that is not a string is an error and defines nothing. Two arguments are still the least.
+
+The page shows the docstring under the value, in the place where it shows the text of the table today. When a variable has both, the docstring is under `Documentation:` and the text of the table under `From the table of the documentation:`. A variable of a module also names its module (`From module: …`), as the page of a function does.
+
+### 3.4 The value: `format-value`
+
+A new primitive, `format-value` (`src/editor/api/describe-ops.ts:421`): `(format-value VALUE WIDTH)`. It answers a string. WIDTH is a number of cells, or nil for one line however long.
+
+- A list or a hashmap that fits on one line is written on one line: `(a b c)`, `{"key" value}`. A string keeps its quotes and its escapes; numbers, symbols, `t` and `nil` are written as they are; a function is `#<function NAME>`, a lambda `#<function anonymous>`.
+- One that does not fit is broken before each element. An element sits one cell to the right of the opening bracket, and an element that does not fit is broken the same way. A word is never broken.
+- At most 50 elements of a list or a hashmap are written, then `... N more` says how many are left out. Nesting is written to 20 levels; a collection at the twenty-first is `...`.
+- A WIDTH that is neither a number nor nil is an error.
+
+### 3.5 The width of the window (decision 2)
+
+The page writes `NAME is ` and the value on that line. The value may take the cells a row of text has in the window that shows the page, less the cells its name takes: `window-text-width` (`src/editor/api/window-ops.ts:721`) answers the width of the current window less its gutter, read with the two functions the renderers use. In an editor of 80 cells whose gutter has 4, the value of `zz-v425-list` has 76 − 15 cells on the line of its name.
+
+### 3.6 The key `v` (decisions 2 and 6)
+
+One new key in the help mode: `(key-bind "v" "(help-value-toggle)" "normal" "help")` (`describe.tlisp:626`).
+
+- On the page of a variable, `v` shows the value on one line, however long; `v` again breaks it where the window ends. The page is written again in its place: the entry of the history at the current position takes the new text, and nothing is pushed.
+- On another page, `v` changes nothing and says so.
+- The history keeps, with each page, the name of the variable it describes (`help-page-variable`) and whether its value was on one line (`help-value-one-line`). A page come back by `l` or `r` gives `v` that page and that state.
+
+## 4. Completion Criteria
+
+Each numbered, each with tests in `test/unit/variable-page-425.test.ts`.
+
+- **V-1 — the prompt opens always (D1).** `SPC h v` opens the prompt in an editor with variables defined; every name of the list is a candidate of the table, each with its display and an empty annotation; the list holds more than 200 names. On the real path: the terminal client in a pseudo-terminal of 80 by 24 on a daemon of this process shows the prompt `Describe variable: `, with no `Undefined function` on the screen.
+- **V-2 — a variable of a module has a page (D2).** `help-buffer-name`: bound, its value, its docstring and its module; the page shows the value, the docstring and `From module:`; the list holds the name. Two modules that define one name: the page lists the two modules and nothing else; the list holds the name once. A variable of the global environment keeps its page. A name no module and no global environment defines is not defined, as before.
+- **V-3 — the docstring of a defvar.** The page shows the docstring of the defvar under the value; a defvar with a new docstring replaces it, one without keeps it. A third argument that is not a string as written is an error and defines nothing; two arguments are still the least. Every defvar with a docstring in a loaded module of the core: the environment of its module holds the text the parser reads in that literal — 146 on the day of the build, more than 100 at the least.
+- **V-4 — `format-value`.** One line when it fits, for each kind of value; nil or 0 writes one line however long. Broken before each element when it does not fit, an element one cell right of the bracket, at the edge of the width exactly. An element that does not fit is broken the same way. At most 50 elements, then `... N more`; 20 levels. A WIDTH that is neither a number nor nil is an error, and a call with no value or with two widths.
+- **V-5 — the value breaks where the window ends.** `window-text-width` is the width of the current window less its gutter. A list of six names is six lines in a window of 80 cells (M4), then an empty line, then `Documentation:`. A value as wide as the row is on the line of its name; one element more is broken.
+- **V-6 — the key `v`.** On the page of a variable in the `*Help*` buffer: `v` puts the value on one line, `v` again breaks it, and the history does not grow. On another page `v` changes nothing and says so. A page come back by `l` is the page of its variable, before any toggle and after one: `v` works on it, from the state it was shown in. On the real path: `SPC h v`, a name and Enter show six lines on the screen and in the buffer; `v` shows one line; `v` again six lines.
+- **V-7 — a program reads the page.** `help-variable-text` answers a string that begins with the title of the page for a variable of a module, a global one, a name two modules define and a name nowhere, and changes no buffer, no mode and no cursor.
+- **V-8 — the other pages.** Eleven pages of the tools of the help are those recorded on the source of `main` (`test/fixtures/help-424/pages-of-main.json`). Four change, each by what this spec adds: the page of the current mode has one entry more, that of the key `v`; the page of apropos for `window` has one row more, that of the new primitive `window-text-width`; the two pages of a variable show the value and the docstring.
+- **V-9 — the gates.** The typecheck of the four projects; the tests of the branch; the attack on the tests by mutation; the test files that read what the change touches; the full unit suite and the sweep once, on the final code, against the known failures.
+
+## 5. Open — what nobody has decided, and what was built meanwhile
+
+- **The width of a value on a line.** Decision 2 says "window width". Built: the cells a row of text has in the window that shows the page, less its gutter, less the cells the name takes on the first line. A page is written once, for the size the editor has at that moment: in a daemon, a frame that is narrower sees the long lines of a page written for a wider one, and `v` writes the page again for the frame that presses it.
+- **How a hashmap and a string are written.** RFC-052 section 6.3 says that a string keeps its quotes and nothing about a hashmap. Built: `{"key" value …}`, the keys with their quotes, in the order the hashmap holds them; the keys and the values count as parts for the limit of 50. A string is written with the escapes `\n`, `\t`, `\r`, `\\` and `\"`; every other character is written as it is.
+- **A name two modules define.** The RFC says that the page lists the modules "and nothing else". Built so. The page gives no way to see either value: a program reaches each inside its module.
+- **A docstring and an entry of the table.** The RFC says that the page shows the docstring where it shows the text of the table today. Built: both when a variable has both, under two titles.
+- **The colours of the lines of the value.** Section 6.3 of the RFC says that they are the colours the editor gives to code (6.7), which is a proposal and not a phase. Not of this spec: piece 2 of #423.
+- **The Source section of a variable** stays as today (RFC-052, 6.3).
+
+## 6. What this spec does not change
+
+- The binding `SPC h v` and `C-h v`: both run `describe-variable-at-point`, as before.
+- The commands that show the other pages, their text and their faces (SPEC-423).
+- A `defvar` of two arguments; every form under `src/tlisp/core` loads as before: of the 391 forms, 108 have two arguments and 283 have a string as their third.
+- `describe-function-data` and the page of a function.
