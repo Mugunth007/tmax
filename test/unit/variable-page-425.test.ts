@@ -136,7 +136,7 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       expect(ev(ed, `(format-value (list ${SIX.join(" ")}) ${SIX_ONE_LINE.length})`)).toBe(SIX_ONE_LINE);
       expect(ev(ed, `(format-value (list ${SIX.join(" ")}) ${SIX_ONE_LINE.length - 1})`)).toBe(SIX_BROKEN.join("\n"));
       // a word is never broken: a string longer than the width stays on its line
-      expect(ev(ed, '(format-value (list "a-word-of-ten") 3)')).toBe('("a-word-of-ten")');
+      expect(ev(ed, '(format-value (list "a-word-of-ten") 3)')).toBe('("a-word-of-ten"\n)'); // the word, then its bracket below
     } finally { fixture.dispose(); }
   });
 
@@ -162,7 +162,24 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       // an empty collection cannot be broken, whatever the width
       expect(ev(ed, "(format-value (list) 1)")).toBe("()");
       expect(ev(ed, "(format-value (hashmap) 1)")).toBe("{}");
-      expect(ev(ed, "(format-value (list (list) (list)) 3)")).toBe("(()\n ())");
+      expect(ev(ed, "(format-value (list (list) (list)) 3)")).toBe("(()\n ()\n)"); // each closing bracket has its own row
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-4 a closing bracket never crosses the edge: it has a row of its own, under the opening bracket, when the last row is full", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // the nested list fits six cells with its indentation; the bracket of the outer list does not fit after it
+      expect(ev(ed, "(format-value (list 0 (list 1 2)) 6)")).toBe("(0\n (1 2)\n)");
+      // a last element that fills the row: the bracket goes below it
+      expect(ev(ed, "(format-value (list 0 1234) 5)")).toBe("(0\n 1234\n)");
+      // the same for a hashmap
+      expect(ev(ed, '(format-value (hashmap "a" (list 1 2)) 6)')).toBe('{"a"\n (1 2)\n}');
+      // when the last row has room, the bracket stays on it
+      expect(ev(ed, "(format-value (list 0 (list 1 2)) 7)")).toBe("(0\n (1 2))");
+      // and several brackets that would not fit: a row each, under their own opening brackets
+      expect(ev(ed, "(format-value (list (list 0 (list 1 2))) 6)")).toBe(["((0", "  (1", "   2))", ")"].join("\n")); // one cell further right at each level, and the bracket of the outer list below
     } finally { fixture.dispose(); }
   });
 
@@ -174,10 +191,11 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       const oneLine = String(ev(ed, `(format-value (list ${sixty}) nil)`));
       expect(oneLine).toBe("(" + Array.from({ length: 50 }, (_, i) => i + 1).join(" ") + " ... 10 more)");
       const broken = String(ev(ed, `(format-value (list ${sixty}) 5)`)).split("\n");
-      expect(broken).toHaveLength(51);
+      expect(broken).toHaveLength(52);
       expect(broken[0]).toBe("(1");
       expect(broken[49]).toBe(" 50");
-      expect(broken[50]).toBe(" ... 10 more)");
+      expect(broken[50]).toBe(" ... 10 more"); // the marker itself is longer than the width: a word
+      expect(broken[51]).toBe(")");
       // a hashmap counts its keys and its values: 40 pairs are 80 parts
       const pairs = Array.from({ length: 40 }, (_, i) => `"k${i}" ${i}`).join(" ");
       expect(ev(ed, `(format-value (hashmap ${pairs}) nil)`)).toBe("{" + Array.from({ length: 25 }, (_, i) => `"k${i}" ${i}`).join(" ") + " ... 30 more}");
@@ -477,10 +495,16 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
     } finally { fixture.dispose(); }
   });
 
-  test("V-5 a page whose second writing crosses a thousand lines is written again: its own number of lines is asked for after every writing", async () => {
+  test("V-5 a page whose second writing crosses ten thousand lines is written a third time: the widths it asks for show it", async () => {
     const fixture = await open();
     try {
       const ed = fixture.editor;
+      // every call of the primitive of the width is recorded with the number of lines it was asked about:
+      // the primitive of the environment of the builtins is wrapped for this editor
+      const asked: unknown[] = [];
+      const builtins = ed.getInterpreter().builtinsEnv as unknown as { lookup(name: string): { value: (args: TLispValue[]) => unknown }; define(name: string, value: unknown): void };
+      const original = builtins.lookup("window-text-width").value;
+      builtins.define("window-text-width", { type: "function", value: (args: TLispValue[]) => { asked.push(args[0]?.value); return original(args); } });
       // A: a word of 63 cells, then a list of exactly 64 cells: on one line at 65, broken at 64
       const a = JSON.stringify("a".repeat(61));
       const b = `(list ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(12))})`;
@@ -488,12 +512,15 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       executeTlisp(ed, `(defvar zz-edge (list ${a} ${b}) ${doc})`);
       const text = String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-edge\")"));
       const lines = text.split("\n");
-      // the first writing has 9997 lines (fewer than ten thousand); the second, one cell narrower,
-      // breaks the list of 64 and has ten thousand: the gutter grows again, and the page is written a third time
-      expect(lines.slice(0, 6).map((l) => l.length)).toEqual([17, 0, 75, 17, 17, 17]); // the list of 64 is on four lines of 17
-      expect(lines.length).toBe(10000);
-      // and the page answers the same text again: the width it was written with is the width its lines leave
-      expect(String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-edge\")"))).toBe(text);
+      // the first writing asks twice for a page of few lines (76 cells: for the page, then for its
+      // width) and has 9998 lines
+      // the second asks for those 9998 lines (a gutter of 5: 75 cells), breaks the list, and has ten thousand
+      // the third asks for those ten thousand lines (74 cells) and changes nothing more: the page is stable
+      expect({ asked, lines: lines.length, first: lines.slice(0, 7).map((l) => l.length) }).toEqual({
+        asked: [1, 1, 9998, 10000, 10000],
+        lines: 10000,
+        first: [17, 0, 75, 17, 17, 17, 18], // the list of 64 is on four lines; the last has the two closing brackets
+      });
     } finally { fixture.dispose(); }
   });
 
@@ -518,6 +545,37 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       await press(ed, "l");
       expect(helpLines(ed)[2]).toBe(`zz-v425-list is ${SIX_ONE_LINE}`);
       expect(ev(ed, "(editor/commands/describe/help-history-length)")).toBe(4);
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-5 a name of wide characters takes the cells it takes on the screen, not its characters", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // `zz-界界 is ` is 11 cells and 9 characters. A list of 17 one-letter strings is 69 cells: it
+      // does not fit the 65 cells a row of 76 leaves (it would with the 68 that 9 characters suggest)
+      const name = "zz-界界";
+      (ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void }).define(name, { type: "list", value: Array.from({ length: 17 }, () => ({ type: "string", value: "a" }) as TLispValue) });
+      expect(ev(ed, `(string-display-width (concat "${name}" " is "))`)).toBe(11);
+      expect(ev(ed, `(length (concat "${name}" " is "))`)).toBe(9);
+      executeTlisp(ed, `(${D}/describe-variable "${name}")`);
+      const lines = helpLines(ed);
+      expect(lines[2]).toBe(`${name} is ("a"`);
+      expect(lines.slice(3, 19)).toEqual(Array(16).fill(' "a"').map((s, i) => (i === 15 ? ' "a")' : s)));
+      // the writing again after the first measures the name too: a value of 66 cells (eleven one-letter
+      // strings and one of eighteen letters) does not fit the 65 cells of the row; it would fit the 68
+      // that nine characters suggest
+      const of66: TLispValue = { type: "list", value: [...Array.from({ length: 11 }, () => ({ type: "string", value: "a" }) as TLispValue), { type: "string", value: "b".repeat(18) } as TLispValue] };
+      const globalEnv = ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void };
+      globalEnv.define("zz-v425-of66", of66);
+      expect(ev(ed, "(string-display-width (format-value zz-v425-of66 nil))")).toBe(66);
+      globalEnv.define(name, of66);
+      executeTlisp(ed, `(${D}/describe-variable "${name}")`);
+      expect(helpLines(ed).slice(2, 5)).toEqual([`${name} is ("a"`, ' "a"', ' "a"']);
+      // the same list under a name of two characters fits on one line: it has 70 cells in a row of 76
+      (ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void }).define("zz", { type: "list", value: Array.from({ length: 17 }, () => ({ type: "string", value: "a" }) as TLispValue) });
+      executeTlisp(ed, `(${D}/describe-variable "zz")`);
+      expect(helpLines(ed)[2]).toBe(`zz is (${Array(17).fill('"a"').join(" ")})`);
     } finally { fixture.dispose(); }
   });
 
@@ -808,7 +866,7 @@ describe("#425 — the real path: the terminal client in a pseudo-terminal of 80
     expect(lines[8]).toBe("");
     since = raw.length;
     tuiHandle.write("v");
-    await waitForFrame((text) => text.includes('"second-long-name"') && !text.includes('"third-long-name" "fourth-long-name"'), "the value on one line on the screen", since);
+    await waitForFrame((text) => text.includes('"first-long-name" "second-long-name"'), "the value on one line on the screen (two names on one row)", since);
     lines = await helpLinesOnDaemon();
     expect(lines[2]).toBe(`zz-v425-list is ${SIX_ONE_LINE}`);
     expect(lines[3]).toBe("");

@@ -96,7 +96,8 @@ function collectionParts(value: TLispValue): { open: string; close: string; part
  * does not is broken before each element, an element one cell to the right of the opening bracket,
  * and an element that does not fit is broken the same way. WIDTH is the same right edge at every
  * level: a line is written when it ends before that edge, from the column it begins at. An empty
- * collection is always written: `()` and `{}` cannot be broken.
+ * collection is always written: `()` and `{}` cannot be broken. The closing bracket of a broken
+ * collection is on its last row when that row still ends before the edge, and else on a row of its own.
  */
 export function formatValue(value: TLispValue, width: number, indent = 0, depth = 0): string[] {
   // a collection at the last level is written as ... , and is not opened
@@ -119,7 +120,14 @@ export function formatValue(value: TLispValue, width: number, indent = 0, depth 
     const head = i === 0 ? collection.open : " ".repeat(indent + 1);
     lines.push(head + block[0], ...block.slice(1));
   });
-  lines[lines.length - 1] = lines[lines.length - 1]! + collection.close;
+  // the closing bracket goes on the last row when that row still ends before the edge; else it has
+  // a row of its own, under the opening bracket (a word is never broken, a bracket never overflows)
+  const last = lines.length - 1;
+  if (width === 0 || stringWidth(lines[last]!) + 1 <= width) {
+    lines[last] = lines[last]! + collection.close;
+  } else {
+    lines.push(" ".repeat(indent) + collection.close);
+  }
   return lines;
 }
 

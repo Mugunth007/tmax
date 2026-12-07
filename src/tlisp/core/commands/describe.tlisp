@@ -316,7 +316,8 @@ no buffer, no mode and no cursor."
                  (module (hashmap-get result "module"))
                  (src (help-source-location name))
                  (refs (help-symbol-references name))
-                 (name-cells (length (concat name " is ")))
+                 ;; the cells the name takes on the screen, not its characters
+                 (name-cells (string-display-width (concat name " is ")))
                  ;; the value breaks where the window ends; on one line while
                  ;; `help-value-one-line' is t
                  (text (if help-value-one-line nil
@@ -343,7 +344,7 @@ second writing makes when it crosses that line. N counts the writings: at the
 eighth the page is returned as it is."
   (let* ((n (or n 0))
          (want (max 1 (- (window-text-width (length (string-split text "\n")))
-                         (length (concat name " is "))))))
+                         (string-display-width (concat name " is "))))))
     (if (or (= want width) (>= n 8))
       text
       (help-variable-page-fit name value docstring doc module src refs want
