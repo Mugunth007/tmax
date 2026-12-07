@@ -174,7 +174,7 @@ Changes no buffer, no mode and no cursor."
   "Show the signature, docstring, source location + excerpt, key bindings,
 references, related, and examples for the named T-Lisp function in *Help*
 (helpful-style rich layout, SPEC-113). NAME is a function-name string.
-Returns nil for an unknown name. M-x discoverable."
+M-x discoverable."
   ;; The page is the text `help-function-text` returns (RFC-052, section 7).
   (help-show-text (help-function-text name)))
 
@@ -353,8 +353,8 @@ shows in *Help*. Changes no buffer, no mode and no cursor."
 
 (defun describe-key (key)
   "Show the command a key runs, plus that command's docstring, in *Help*.
-KEY is a key string (e.g. \"j\"). Uses the current editor mode when none is
-supplied. Bound to SPC h k. M-x discoverable via this docstring."
+KEY is a key string (e.g. \"j\"). Bound to SPC h k. M-x discoverable via this
+docstring."
   (help-show-text (help-key-text key)))
 
 (defun describe-key-at-point ()
@@ -381,8 +381,8 @@ docstring-correctness path does not depend on the interactive capture."
 
 (defun apropos-text (pattern)
   "Return the text of the page of apropos for PATTERN: every command or
-function whose name matches, with its keys and the first line of its
-docstring; or that there is no match. The text is what `apropos` shows in
+function whose name matches, with its keys and its docstring; or that
+there is no match. The text is what `apropos` shows in
 *Help*. Changes no buffer, no mode and no cursor."
   (let ((matches (apropos-command pattern)))
     (if (or (nilp matches) (= (length matches) 0))

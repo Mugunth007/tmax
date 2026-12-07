@@ -138,11 +138,18 @@ describe("SPEC-424 H-1: each of the seven functions returns the text of the page
   test("H-1 a pattern with no match: the text says so, as the page does", async () => {
     const fixture = await open();
     try {
-      for (const [text, shows] of [["apropos-text", "apropos-run"], ["apropos-documentation-text", "apropos-documentation-run"], ["helpgrep-text", "helpgrep-run"]] as const) {
+      // the text of each page is written here by itself: that the text and the page agree says nothing
+      // about what they say (round 1 of the grading)
+      const pages: [string, string, string][] = [
+        ["apropos-text", "apropos-run", "Apropos: zzzz-no-match-424\n\nNo matches."],
+        ["apropos-documentation-text", "apropos-documentation-run", "Apropos doc: zzzz-no-match-424\n\nNo matches."],
+        ["helpgrep-text", "helpgrep-run", "Helpgrep: zzzz-no-match-424\n\nNo matches in the doc corpus."],
+      ];
+      for (const [text, shows, page] of pages) {
         const value = evalRaw(fixture.editor, `(${text} "zzzz-no-match-424")`);
-        expect(typeof value).toBe("string");
+        expect({ text, value }).toEqual({ text, value: page });
         evalRaw(fixture.editor, `(${D}/${shows} "zzzz-no-match-424")`);
-        expect(helpText(fixture.editor)).toBe(value as string);
+        expect(helpText(fixture.editor)).toBe(page);
       }
     } finally { fixture.dispose(); }
   });
@@ -356,12 +363,32 @@ describe("SPEC-424 H-7: the old describe-key answers the docstring of the comman
 });
 
 describe("SPEC-424 H-8: the functions that return a text are not commands of M-x", () => {
+
   test("H-8 the list of the commands of M-x holds none of the eight, and still holds the commands that show the pages", async () => {
     const fixture = await open();
     try {
       const names = (evalRaw(fixture.editor, "(callable-command-details t)") as { name: string }[]).map((entry) => entry.name);
       for (const name of [...TOOLS.map((tool) => tool.text), "documentation"]) expect(names).not.toContain(name);
       for (const name of ["describe-mode", "describe-function-at-point", "describe-variable-at-point", "describe-key-at-point", "apropos", "apropos-documentation", "helpgrep"]) expect(names).toContain(name);
+    } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-424 H-10: a docstring of the change says what the code does", () => {
+  test("H-10 no docstring of the change says what the code does not: three sentences of main that were false are gone", async () => {
+    const fixture = await open();
+    try {
+      // the whole docstring of each function, through `documentation`. The command describe-key is
+      // reached by the name of its module: its bare name is a function of TypeScript (#419)
+      const K = `${D}/describe-key`;
+      const doc = (name: string): string => evalRaw(fixture.editor, `(documentation '${name})`) as string;
+      expect(doc("apropos-text")).not.toContain("first line"); // the page holds the whole docstring of a match
+      expect(doc("describe-function")).not.toContain("Returns nil"); // it shows a page and answers *Help*
+      expect(doc(K)).not.toContain("when none is"); // it takes the key only (the sentence breaks its line there)
+      // and each still says what it is
+      for (const [name, words] of [["apropos-text", "Return the text of the page of apropos"], ["describe-function", "Show the signature"], [K, "Show the command a key runs"]] as const) {
+        expect({ name, first: doc(name).startsWith(words) }).toEqual({ name, first: true });
+      }
     } finally { fixture.dispose(); }
   });
 });

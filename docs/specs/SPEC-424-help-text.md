@@ -60,7 +60,7 @@ The pages a person sees. For fifteen calls the text of the `*Help*` buffer is th
 
 ## 4. Completion Criteria
 
-Each numbered, each with tests in `test/unit/help-text-424.test.ts` unless said.
+Each numbered, each with tests in `test/unit/help-text-424.test.ts` unless said. H-10 was added by round 1 of the grading.
 
 - **H-1 — the text is the page.** For each of the seven functions: the answer is a string; it begins with the title of the page; after the call that shows the page the text of the `*Help*` buffer is that string. The same for a pattern with no match (three tools), for a name that is not defined, and for a mode that is not the current one (`help-mode-text "insert"`). Each answers by its bare name.
 - **H-2 — a call changes nothing.** For the seven functions and `documentation`: in an editor where `*Help*` does not exist, no buffer is made and the buffer, the mode, the cursor, the list of buffers, the text and the faces stay as they were; after a page was shown, the page, the buffer, the mode, the cursor and the faces stay as they were. Each call answers a string, not the report of an error.
@@ -71,6 +71,7 @@ Each numbered, each with tests in `test/unit/help-text-424.test.ts` unless said.
 - **H-7 — the old `describe-key`.** For `SPC h A` and `q`: the first three slots are those recorded on `main` (`test/fixtures/help-424/old-describe-key-of-main.json`); the fourth is what `describe-key-data` resolves, and no longer the fixed sentence. For `C-w s`, a name that a function of TypeScript shares with its command (#419): the four slots are those of `main`. An unbound key answers nil.
 - **H-8 — none of the eight is a command of M-x.** The list of the commands holds none of them, and still holds the commands that show the pages.
 - **H-9 — the gates.** The typecheck of the four projects; the tests of the branch; the attack on the tests by mutation; the test files that read what the change touches; the full unit suite and the sweep once, on the final code, clean against the known failures.
+- **H-10 — no docstring of the change says what the code does not.** Three sentences of `main` were false and are gone: `apropos-text` said "the first line of its docstring" (the page holds the whole docstring of a match); `describe-function` said "Returns nil for an unknown name" (it shows a page and answers the name of the help buffer); `describe-key` said "Uses the current editor mode when none is supplied" (it takes the key only). None of the three is in a recorded page of `main`. A test reads the whole docstring of each through `documentation` (the command `describe-key` by the name of its module: its bare name is a function of TypeScript, #419).
 
 ## 5. Open — what nobody has decided, and what was built meanwhile
 
