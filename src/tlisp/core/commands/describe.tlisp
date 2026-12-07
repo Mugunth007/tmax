@@ -324,14 +324,10 @@ no buffer, no mode and no cursor."
                            (max 1 (- (window-text-width 1) name-cells))))))
             (if (nilp text)
               (help-variable-page name value docstring doc module src refs 0)
-              ;; the gutter was read for a page of few lines. A page of a thousand
-              ;; lines and more has a wider one: then the page is written again for
-              ;; the number of lines it has
-              (let ((lines (length (string-split text "\n"))))
-                (if (= (window-text-width lines) (window-text-width 1))
-                  text
-                  (help-variable-page name value docstring doc module src refs
-                    (max 1 (- (window-text-width lines) name-cells)))))))
+              ;; the page is right when the width it was written with is the width its
+              ;; own lines leave: a page of a thousand lines and more has a wider gutter
+              (help-variable-page-fit name value docstring doc module src refs
+                (max 1 (- (window-text-width 1) name-cells)) text)))
           ;; more than one loaded module defines the name: the page lists them and nothing else
           (help-page-text
             (concat "Variable: " name)
@@ -339,10 +335,28 @@ no buffer, no mode and no cursor."
                     (string-join "\n"
                       (mapcar (lambda (m) (concat "  [" m "]")) modules)))))))))
 
+(defun help-variable-page-fit (name value docstring doc module src refs width text &optional n)
+  "Return the page TEXT of a variable, written again while the width it was
+written with (WIDTH) is not the width its own lines leave it. A page of a
+thousand lines and more has a gutter one cell wider, and so has the page the
+second writing makes when it crosses that line. N counts the writings: at the
+eighth the page is returned as it is."
+  (let* ((n (or n 0))
+         (want (max 1 (- (window-text-width (length (string-split text "\n")))
+                         (length (concat name " is "))))))
+    (if (or (= want width) (>= n 8))
+      text
+      (help-variable-page-fit name value docstring doc module src refs want
+        (help-variable-page name value docstring doc module src refs want)
+        (+ n 1)))))
+
 (defun describe-variable (name)
   "Show the page of the named variable in *Help* (helpful-style, SPEC-113):
-what `help-variable-text` returns for NAME. Bound to SPC h v. Returns the name
-of the help buffer. M-x discoverable via this docstring."
+what `help-variable-text` returns for NAME. The page begins with its value
+broken where the window ends, whatever the page before it did with v. Bound
+to SPC h v. Returns the name of the help buffer. M-x discoverable via this
+docstring."
+  (setq help-value-one-line nil)
   (help-show-text (help-variable-text name) name))
 
 (defun describe-variable-candidate (name)

@@ -22,6 +22,7 @@ import { createEditorFixture, executeTlisp, type EditorFixture } from "../helper
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
+import type { TLispValue } from "../../src/tlisp/types.ts";
 
 const REPO = join(import.meta.dir, "../..");
 const D = "editor/commands/describe";
@@ -185,6 +186,23 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       expect(ev(ed, `(format-value ${deep} nil)`)).toBe("(1 ".repeat(19) + "(1 1)" + ")".repeat(19));
       const deeper = "(list 1 ".repeat(21) + "1" + ")".repeat(21);
       expect(ev(ed, `(format-value ${deeper} nil)`)).toBe("(1 ".repeat(19) + "(1 ...)" + ")".repeat(19));
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-4 a hashmap is not read past its twenty-fifth pair: the limit is read after a pair is kept and before the next is fetched", async () => {
+    const fixture = await open();
+    try {
+      /** A hashmap that counts the pairs the formatter reads. */
+      class Counting extends Map<string, TLispValue> {
+        fetched = 0;
+        *[Symbol.iterator](): MapIterator<[string, TLispValue]> {
+          for (const pair of super[Symbol.iterator]()) { this.fetched++; yield pair; }
+        }
+      }
+      const format = (fixture.editor.getInterpreter().builtinsEnv.lookup("format-value") as unknown as { value: (args: TLispValue[]) => { right?: { value?: unknown } } }).value;
+      const hashmap = new Counting(Array.from({ length: 80 }, (_, i) => [`key-${i}`, { type: "number", value: i } as TLispValue]));
+      const answer = format([{ type: "hashmap", value: hashmap } as TLispValue, { type: "number", value: 0 } as TLispValue]);
+      expect({ fetched: hashmap.fetched, tail: String(answer.right?.value).endsWith('"key-24" 24 ... 110 more}') }).toEqual({ fetched: 25, tail: true });
     } finally { fixture.dispose(); }
   });
 
@@ -456,6 +474,50 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       expect(helpLines(ed).length).toBeGreaterThan(1100);
       // and the state of the editor is not changed by the reading of the width
       expect(ev(ed, "(buffer-current)")).toBe("*Help*");
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-5 a page whose second writing crosses a thousand lines is written again: its own number of lines is asked for after every writing", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // A: a word of 63 cells, then a list of exactly 64 cells: on one line at 65, broken at 64
+      const a = JSON.stringify("a".repeat(61));
+      const b = `(list ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(13))} ${JSON.stringify("b".repeat(12))})`;
+      const doc = JSON.stringify(Array.from({ length: 9991 }, (_, i) => `d${i}`).join("\n"));
+      executeTlisp(ed, `(defvar zz-edge (list ${a} ${b}) ${doc})`);
+      const text = String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-edge\")"));
+      const lines = text.split("\n");
+      // the first writing has 9997 lines (fewer than ten thousand); the second, one cell narrower,
+      // breaks the list of 64 and has ten thousand: the gutter grows again, and the page is written a third time
+      expect(lines.slice(0, 6).map((l) => l.length)).toEqual([17, 0, 75, 17, 17, 17]); // the list of 64 is on four lines of 17
+      expect(lines.length).toBe(10000);
+      // and the page answers the same text again: the width it was written with is the width its lines leave
+      expect(String(ev(ed, "(editor/commands/describe/help-variable-text \"zz-edge\")"))).toBe(text);
+    } finally { fixture.dispose(); }
+  });
+
+  test("V-6 a new page begins with its value broken, whatever the page before it did with v", async () => {
+    const fixture = await withList();
+    try {
+      const ed = fixture.editor;
+      executeTlisp(ed, `(defvar zz-v425-other (list ${SIX.join(" ").replaceAll("long", "other")}) "Six other names.")`);
+      executeTlisp(ed, `(${D}/describe-variable "zz-v425-list")`);
+      await press(ed, "v"); // one line
+      // another variable: its page begins broken
+      executeTlisp(ed, `(${D}/describe-variable "zz-v425-other")`);
+      expect(helpLines(ed).slice(2, 8)).toEqual([`zz-v425-other is ("first-other-name"`, ' "second-other-name"', ' "third-other-name"', ' "fourth-other-name"', ' "fifth-other-name"', ' "sixth-other-name")']);
+      // the same variable again: broken
+      executeTlisp(ed, `(${D}/describe-variable "zz-v425-list")`);
+      expect(sixLinesOf(helpLines(ed))).toEqual(SIX_BROKEN);
+      // and after a page come back by l was left on one line, a new page begins broken
+      await press(ed, "v");
+      executeTlisp(ed, `(${D}/describe-variable "zz-v425-other")`);
+      expect(helpLines(ed)[2]).toBe('zz-v425-other is ("first-other-name"');
+      // the page come back by l is as it was left
+      await press(ed, "l");
+      expect(helpLines(ed)[2]).toBe(`zz-v425-list is ${SIX_ONE_LINE}`);
+      expect(ev(ed, "(editor/commands/describe/help-history-length)")).toBe(4);
     } finally { fixture.dispose(); }
   });
 

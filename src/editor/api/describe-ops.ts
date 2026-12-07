@@ -78,9 +78,11 @@ function collectionParts(value: TLispValue): { open: string; close: string; part
   if (value.type === "hashmap") {
     const map = value.value as Map<string, TLispValue>;
     const parts: TLispValue[] = [];
+    let pairs = 0;
     for (const [key, item] of map) {
-      if (parts.length >= FORMAT_VALUE_ELEMENTS) break;
       parts.push(createString(key), item);
+      // the limit is read AFTER a pair is kept and BEFORE the next is fetched
+      if (++pairs >= FORMAT_VALUE_ELEMENTS / 2) break;
     }
     return { open: "{", close: "}", parts, total: map.size * 2 };
   }
