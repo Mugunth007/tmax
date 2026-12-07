@@ -90,7 +90,7 @@ const withoutDocstringsOfSpchA = (lines: string[], documented: boolean): string[
   return out;
 };
 const press = async (ed: Editor, ...keys: string[]): Promise<void> => { for (const key of keys) await ed.handleKey(key); };
-/** Six names whose list does not fit a window of 80 cells: 97 cells on one line. */
+/** Six names whose list does not fit a window of 80 cells: 111 cells on one line. */
 const SIX = ['"first-long-name"', '"second-long-name"', '"third-long-name"', '"fourth-long-name"', '"fifth-long-name"', '"sixth-long-name"'];
 const SIX_ONE_LINE = `(${SIX.join(" ")})`;
 const SIX_BROKEN = ['("first-long-name"', ' "second-long-name"', ' "third-long-name"', ' "fourth-long-name"', ' "fifth-long-name"', ' "sixth-long-name")'];
@@ -115,6 +115,17 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
       executeTlisp(ed, "(defun zz-v425-fn (x) x)");
       expect(ev(ed, "(format-value (car (list zz-v425-fn)) 80)")).toBe("#<function zz-v425-fn>");
       expect(ev(ed, "(format-value (lambda (x) x) 80)")).toBe("#<function anonymous>");
+      // a symbol is written as its name, alone and in a list, and is never broken
+      expect(ev(ed, "(format-value 'zz-v425-symbol 80)")).toBe("zz-v425-symbol");
+      expect(ev(ed, "(format-value (list 'a 'b) 80)")).toBe("(a b)");
+      expect(ev(ed, "(format-value 'hello 3)")).toBe("hello");
+      // the kinds no form of the language makes here: the primitive is called with the values themselves
+      const format = (ed.getInterpreter().builtinsEnv.lookup("format-value") as unknown as { value: (args: TLispValue[]) => { right?: { value?: unknown } } }).value;
+      const word = (value: TLispValue): unknown => format([value, { type: "number", value: 0 } as TLispValue]).right?.value;
+      expect(word({ type: "boolean", value: false } as TLispValue)).toBe("nil"); // a boolean that is false is nil
+      expect(word({ type: "macro", value: { name: "zz-v425-macro" } } as unknown as TLispValue)).toBe("#<function zz-v425-macro>");
+      expect(word({ type: "macro", value: {} } as unknown as TLispValue)).toBe("#<function anonymous>");
+      expect(word({ type: "promise", value: undefined } as unknown as TLispValue)).toBe("#<promise>");
     } finally { fixture.dispose(); }
   });
 
@@ -130,7 +141,7 @@ describe("SPEC-425 V-4: format-value writes a value on one line, or broken where
     const fixture = await open();
     try {
       const ed = fixture.editor;
-      // 97 cells on one line; in 40 cells it is six lines, and the last closes the list
+      // 111 cells on one line; in 40 cells it is six lines, and the last closes the list
       expect(ev(ed, `(format-value (list ${SIX.join(" ")}) 40)`)).toBe(SIX_BROKEN.join("\n"));
       // the edge: as many cells as the one line has is one line; one cell less breaks it
       expect(ev(ed, `(format-value (list ${SIX.join(" ")}) ${SIX_ONE_LINE.length})`)).toBe(SIX_ONE_LINE);
@@ -316,7 +327,8 @@ describe("SPEC-425 V-3: a defvar keeps its docstring beside its value", () => {
         const file = files.find((f) => record.sourcePath.endsWith(f.split("/").slice(-2).join("/")));
         if (!file) continue;
         for (const [name, literal] of defvarsOf(file)) {
-          if (!record.env.bindings.has(name)) continue;
+          // every defvar of the file of a loaded module is defined there (212 of 212 on the day of the build)
+          expect({ module: record.name, name, bound: record.env.bindings.has(name) }).toEqual({ module: record.name, name, bound: true });
           checked++;
           // what the literal says: read by the parser of T-Lisp itself (its escapes, and the liberty of
           // a quote inside a docstring), and by no other step of the evaluator
@@ -494,7 +506,7 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       // from the long buffer: the value has 76 - 11 = 65 cells on the line of its name, as from a short one
       expect(edge('"A short docstring."', 16)[2]).toBe(`zz-edge is (${Array(16).fill('"a"').join(" ")})`);
       expect(edge('"A short docstring."', 17).slice(2, 4)).toEqual(['zz-edge is ("a"', ' "a"']);
-      // a page of 1100 lines and more: its gutter has 6 cells, so the value has 64: 16 do not fit, 15 do
+      // a page of 1100 lines and more: its gutter has 6 cells, so the value has 74 - 11 = 63: 16 do not fit, 15 do
       expect(edge(long, 16).slice(2, 4)).toEqual(['zz-edge is ("a"', ' "a"']);
       expect(edge(long, 15)[2]).toBe(`zz-edge is (${Array(15).fill('"a"').join(" ")})`);
       expect(helpLines(ed).length).toBeGreaterThan(1100);
@@ -561,7 +573,7 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
     try {
       const ed = fixture.editor;
       // `zz-界界 is ` is 11 cells and 9 characters. A list of 17 one-letter strings is 69 cells: it
-      // does not fit the 65 cells a row of 76 leaves (it would with the 68 that 9 characters suggest)
+      // does not fit the 65 cells a row of 76 leaves, nor the 67 that nine characters suggest
       const name = "zz-界界";
       (ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void }).define(name, { type: "list", value: Array.from({ length: 17 }, () => ({ type: "string", value: "a" }) as TLispValue) });
       expect(ev(ed, `(string-display-width (concat "${name}" " is "))`)).toBe(11);
@@ -571,7 +583,7 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       expect(lines[2]).toBe(`${name} is ("a"`);
       expect(lines.slice(3, 19)).toEqual(Array(16).fill(' "a"').map((s, i) => (i === 15 ? ' "a")' : s)));
       // the writing again after the first measures the name too: a value of 66 cells (eleven one-letter
-      // strings and one of eighteen letters) does not fit the 65 cells of the row; it would fit the 68
+      // strings and one of eighteen letters) does not fit the 65 cells of the row; it would fit the 67
       // that nine characters suggest
       const of66: TLispValue = { type: "list", value: [...Array.from({ length: 11 }, () => ({ type: "string", value: "a" }) as TLispValue), { type: "string", value: "b".repeat(18) } as TLispValue] };
       const globalEnv = ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void };
@@ -580,7 +592,7 @@ describe("SPEC-425 V-5 and V-6: the page writes the value where the window ends,
       globalEnv.define(name, of66);
       executeTlisp(ed, `(${D}/describe-variable "${name}")`);
       expect(helpLines(ed).slice(2, 5)).toEqual([`${name} is ("a"`, ' "a"', ' "a"']);
-      // the same list under a name of two characters fits on one line: it has 70 cells in a row of 76
+      // the same list under a name of two characters fits on one line: with its prefix of 6 cells it takes 75 of the 76
       (ed.getInterpreter().globalEnv as unknown as { define(name: string, value: TLispValue): void }).define("zz", { type: "list", value: Array.from({ length: 17 }, () => ({ type: "string", value: "a" }) as TLispValue) });
       executeTlisp(ed, `(${D}/describe-variable "zz")`);
       expect(helpLines(ed)[2]).toBe(`zz is (${Array(17).fill('"a"').join(" ")})`);
