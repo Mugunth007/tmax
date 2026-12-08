@@ -40,7 +40,7 @@ import { Either } from "../../utils/task-either.ts";
 import { validateArgsCount, validateArgType } from "../../utils/validation.ts";
 import { createValidationError, AppError } from "../../error/types.ts";
 import type { KeyMapping } from "../key-resolution.ts";
-import { getDocumentation, formatDocumentation } from "./documentation.ts";
+import { getDocumentation, formatDocumentation, docstringOf } from "./documentation.ts";
 import type { ModuleRecord } from "../../tlisp/module-registry.ts";
 import { stringWidth } from "../../frontend/render/width.ts";
 
@@ -249,9 +249,9 @@ export function createDescribeOps(
 
     const displayName = fn.name || name;
     const parameters = fn.parameters ?? [];
-    const docstring = fn.docstring && fn.docstring.length > 0
-      ? fn.docstring
-      : (getDocumentation(name)?.description ?? "No documentation available");
+    // the docstring of the function, else the description of the table (docstringOf): the same line the
+    // list of callable-command-details writes first
+    const docstring = docstringOf(name, fn.docstring) ?? "No documentation available";
 
     const signature = resolved?.moduleName
       ? `${displayName} (${parameters.join(" ")}) — from module ${resolved.moduleName}`

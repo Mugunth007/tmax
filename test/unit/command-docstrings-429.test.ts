@@ -45,11 +45,12 @@ const status = (ed: Editor): string => String(ed.getState().statusMessage ?? "")
 const rows = (ed: Editor): string[] => (ed.getState().minibufferView?.rows ?? []).map(minibufferRowText);
 
 /** The eleven commands and the description the table holds for each (the words are pinned here: a change of
- *  the table is a change of this file). KEY is the key the rows of S-7 ask for. */
+ *  the table is a change of this file). KEY is a key bound to the bare cell `(name)` that the rows of S-7 ask
+ *  for: `u` alone is `info-up` first in the table of the keys, and `$` is bound to a form, not to a cell. */
 const ELEVEN = [
   { name: "line-first-non-blank", category: "cursor", key: "^", description: "Move the cursor to the first non-blank character of the current line. Takes no argument." },
-  { name: "line-last-column", category: "cursor", key: "$", description: "Move the cursor to the last non-blank character of the current line; to column 0 on a line that has none. Takes no argument." },
-  { name: "undo", category: "editing", key: "u", description: 'Undo the last edit: put the buffer back as it was before that edit and the cursor where it was before it. Each call steps one edit further back; at the oldest change the status line says "Already at oldest change". Takes no argument.' },
+  { name: "line-last-column", category: "cursor", key: "g _", description: "Move the cursor to the last non-blank character of the current line; to column 0 on a line that has none. Takes no argument." },
+  { name: "undo", category: "editing", key: "SPC x u", description: 'Undo the last edit: put the buffer back as it was before that edit and the cursor where it was before it. Each call steps one edit further back; at the oldest change the status line says "Already at oldest change". Takes no argument.' },
   { name: "redo", category: "editing", key: "C-r", description: 'Redo the edit that was undone last: put the buffer back as it was after that edit and the cursor where it was after it. Each call steps one edit further; when there is nothing to redo the status line says "Already at newest change". Takes no argument.' },
   { name: "search-next", category: "search", key: "n", description: "Repeat the last search with the same pattern, forwards when the last search was forward and backwards when it was backward. An error when there was no search yet. Takes no argument." },
   { name: "search-previous", category: "search", key: "N", description: "Repeat the last search with the same pattern, backwards when the last search was forward and forwards when it was backward. An error when there was no search yet. Takes no argument." },

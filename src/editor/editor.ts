@@ -10,6 +10,7 @@ import { TLispInterpreterImpl } from "../tlisp/interpreter.ts";
 import { FileSystemImpl } from "../core/filesystem.ts";
 import { faceSpansOf } from "../syntax/faces.ts";
 import { createEditorAPI } from "./tlisp-api.ts";
+import { docstringOf } from "./api/documentation.ts";
 import type { EditorAPIContext } from "./runtime/editor-api-context.ts";
 import type { TerminalManager } from "../core/terminal-manager.ts"; // #201: terminal-mode state injection
 import { createEditorRuntimeCaches } from "./runtime/caches.ts";
@@ -1572,7 +1573,10 @@ export class Editor {
         if (isCommand(name, fn)) commandNames.add(name);
         const entry: [string, TLispValue][] = [
           ["name", createString(name)],
-          ["documentation", createString((fn.docstring ?? "").split("\n")[0] ?? "")],
+          // RFC-052, 6.6: the docstring of the function, else the description of the hand-written table (the
+          // precedence of the page). The first line only; an empty string when there is neither: the list
+          // has no placeholder.
+          ["documentation", createString((docstringOf(name, fn.docstring) ?? "").split("\n")[0] ?? "")],
           ["bindings", createList((bindingsByCommand.get(name) ?? []).map(key => createString(key)))],
           // #249: expose the declaration so the T-Lisp side can filter or
           // annotate without re-deriving identity.

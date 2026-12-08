@@ -569,6 +569,131 @@ const DOCUMENTATION_DATABASE: DocumentationEntry[] = [
     examples: ['(balance-windows)'],
     related: ['split-window', 'window-resize-height', 'window-resize-width'],
     type: 'function'
+  },
+
+  // RFC-052, 6.6 (#429): the eleven commands of TypeScript that had no docstring. A primitive cannot
+  // carry one, so this table speaks for it: in the list of M-x and on the page of its name. Each
+  // sentence is proved by a row of test/unit/command-docstrings-429.test.ts.
+  {
+    name: 'line-first-non-blank',
+    category: 'cursor',
+    signature: '(line-first-non-blank)',
+    description: 'Move the cursor to the first non-blank character of the current line. Takes no argument.',
+    examples: [
+      '(line-first-non-blank)'
+    ],
+    related: ['line-last-column', 'line-first-column'],
+    type: 'function'
+  },
+  {
+    name: 'line-last-column',
+    category: 'cursor',
+    signature: '(line-last-column)',
+    description: 'Move the cursor to the last non-blank character of the current line; to column 0 on a line that has none. Takes no argument.',
+    examples: [
+      '(line-last-column)'
+    ],
+    related: ['line-first-non-blank', 'line-first-column'],
+    type: 'function'
+  },
+  {
+    name: 'undo',
+    category: 'editing',
+    signature: '(undo)',
+    description: 'Undo the last edit: put the buffer back as it was before that edit and the cursor where it was before it. Each call steps one edit further back; at the oldest change the status line says "Already at oldest change". Takes no argument.',
+    examples: [
+      '(undo)'
+    ],
+    related: ['redo', 'undo-history-count'],
+    type: 'function'
+  },
+  {
+    name: 'redo',
+    category: 'editing',
+    signature: '(redo)',
+    description: 'Redo the edit that was undone last: put the buffer back as it was after that edit and the cursor where it was after it. Each call steps one edit further; when there is nothing to redo the status line says "Already at newest change". Takes no argument.',
+    examples: [
+      '(redo)'
+    ],
+    related: ['undo', 'undo-history-count'],
+    type: 'function'
+  },
+  {
+    name: 'search-next',
+    category: 'search',
+    signature: '(search-next)',
+    description: 'Repeat the last search with the same pattern, forwards when the last search was forward and backwards when it was backward. An error when there was no search yet. Takes no argument.',
+    examples: [
+      '(search-next)'
+    ],
+    related: ['search-previous', 'search-forward', 'search-backward'],
+    type: 'function'
+  },
+  {
+    name: 'search-previous',
+    category: 'search',
+    signature: '(search-previous)',
+    description: 'Repeat the last search with the same pattern, backwards when the last search was forward and forwards when it was backward. An error when there was no search yet. Takes no argument.',
+    examples: [
+      '(search-previous)'
+    ],
+    related: ['search-next', 'search-forward', 'search-backward'],
+    type: 'function'
+  },
+  {
+    name: 'word-under-cursor-next',
+    category: 'search',
+    signature: '(word-under-cursor-next)',
+    description: 'Search forward, as plain text, for the word under the cursor: the first occurrence after the cursor, wrapping at the end of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument.',
+    examples: [
+      '(word-under-cursor-next)'
+    ],
+    related: ['word-under-cursor-previous', 'search-next'],
+    type: 'function'
+  },
+  {
+    name: 'word-under-cursor-previous',
+    category: 'search',
+    signature: '(word-under-cursor-previous)',
+    description: 'Search backward, as plain text, for the word under the cursor: the first occurrence before the cursor, wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument.',
+    examples: [
+      '(word-under-cursor-previous)'
+    ],
+    related: ['word-under-cursor-next', 'search-previous'],
+    type: 'function'
+  },
+  {
+    name: 'tab-next',
+    category: 'editor',
+    signature: '(tab-next)',
+    description: 'Switch to the tab after the current one; after the last tab, the first. Does nothing when the editor has no tab.',
+    examples: [
+      '(tab-next)'
+    ],
+    related: ['tab-prev', 'tab-switch'],
+    type: 'function'
+  },
+  {
+    name: 'tab-prev',
+    category: 'editor',
+    signature: '(tab-prev)',
+    description: 'Switch to the tab before the current one; before the first tab, the last. Does nothing when the editor has no tab.',
+    examples: [
+      '(tab-prev)'
+    ],
+    related: ['tab-next', 'tab-switch'],
+    type: 'function'
+  },
+  {
+    name: 'yank-pop',
+    category: 'editing',
+    signature: '(yank-pop)',
+    description: 'Replace the text pasted last with the next entry of the kill ring; each call takes the next entry, around the ring. Answers the text pasted, or an empty string when nothing was pasted. Refuses a read-only buffer. Takes no argument.',
+    examples: [
+      '(yank-pop)'
+    ],
+    related: ['paste-after', 'paste-before', 'kill-ring-yank'],
+    type: 'function'
   }
 ];
 
@@ -598,6 +723,16 @@ export function searchDocumentation(pattern: string): DocumentationEntry[] {
  */
 export function getDocumentation(name: string): DocumentationEntry | null {
   return DOCUMENTATION_DATABASE.find(doc => doc.name === name) || null;
+}
+
+/**
+ * The docstring of the function NAME: its own when it has one, else the description of its entry here,
+ * undefined when it has neither. The one precedence for every reader of a docstring (RFC-052, 6.6): a
+ * function of TypeScript cannot carry a docstring, so the table speaks for it, and a function that has
+ * one is never covered by the table. OWN is the `docstring` of the function value.
+ */
+export function docstringOf(name: string, own: string | undefined): string | undefined {
+  return own && own.length > 0 ? own : getDocumentation(name)?.description;
 }
 
 /**
