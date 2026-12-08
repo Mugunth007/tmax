@@ -367,7 +367,14 @@ describe("SPEC-431 S-12: the primitive that says whether a search is in progress
     expect(String(raw(ed, `(${NAME} 1)`))).toBe("ERROR ConstraintViolation: search-incremental-active-p requires 0 arguments");
   });
 
-  test("S-12 the page of the name shows the description of the table: the entry, in the category search", () => {
+  test("S-12 the page of the name shows the description of the table, the list has the name with that line and not as a command: the entry, in the category search", async () => {
+    const ed = await open();
+    expect(raw(ed, `(hashmap-get (describe-function-data "${NAME}") "docstring")`)).toBe(DESCRIPTION); // the page
+    const entries = `(filter (lambda (e) (string= (hashmap-get e "name") "${NAME}")) (callable-command-details))`;
+    expect(raw(ed, `(length ${entries})`)).toBe(1); // the list of the callables has the name
+    expect(raw(ed, `(hashmap-get (car ${entries}) "documentation")`)).toBe(DESCRIPTION); // and its line is the first line of the page
+    expect(raw(ed, `(hashmap-get (car ${entries}) "interactive")`)).toBe(false); // a predicate: not a command
+    expect(raw(ed, `(length (filter (lambda (e) (string= (hashmap-get e "name") "${NAME}")) (callable-command-details t)))`)).toBe(0); // so not in the list of M-x
     const entry = getDocumentation(NAME);
     const categories = (JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/callables-of-main.json"), "utf8")) as { categories: string[] }).categories;
     expect(entry === null).toBe(false);

@@ -64,7 +64,7 @@ A macro that is being recorded keeps the keys of the search, as it keeps the key
 
 ### 3.3 Enter leaves the colour on the matches
 
-Enter ends the search: the cursor stays where the pattern put it, the status line says `Found: ` and the pattern, and the editor keeps the matches of the pattern with their backgrounds — the one under the cursor the second — until `:nohl` (`search-clear-highlights`), a search that is cancelled, or the next search. The next key is a key of the normal mode again.
+Enter ends the search: the cursor stays where the pattern put it, the status line says `Found: ` and the pattern, and the editor keeps the matches of the pattern with their backgrounds — the one under the cursor the second — until `:nohl` (`search-clear-highlights`) or the next search: its start takes them off. The next key is a key of the normal mode again.
 
 The status line says `Found: ` only when the pattern has a match. Enter on a pattern that finds nothing ends the search, holds no match and says `Pattern '<the pattern>' not found`, as `search-forward` does when it finds nothing. Enter on an empty pattern ends the search, holds no match and says `Search ended`.
 
@@ -72,7 +72,7 @@ The primitives keep their contract otherwise. `search-incremental-finish` called
 
 ### 3.4 `n`, `N`, `*` and `#` hold the matches of their pattern
 
-After `n`, `N`, `*` and `#`, the editor holds every match of the pattern in the current buffer, and the cursor is on one of them. So the matches have their background after `:nohl` and `n`, and after `*`, as they do after Enter. `search-forward` and `search-backward` hold nothing: they are the motions, and a program that calls them is not changed.
+After `n`, `N`, `*` and `#`, the editor holds every match of the pattern in the current buffer, and the cursor is on one of them. So the matches have their background after `:nohl` and `n`, and after `*`, as they do after Enter. When the pattern is no longer in the buffer, `n`, `N`, `*` and `#` answer their error as they did and hold what they held. `search-forward` and `search-backward` hold nothing: they are the motions, and a program that calls them is not changed.
 
 ### 3.5 What does not change
 
@@ -112,4 +112,4 @@ Questions for the user. What is done today is written first in each.
 3. **The matches after Enter stay where they were found.** They are cells of the buffer (the design of #422). A change of the buffer after Enter moves the text and not the matches: the background stays on the cells where the pattern was, until `n`, `N`, `*`, `#`, `:nohl` or a new search. Vim keeps the pattern and finds its matches again at each change; Emacs takes the colour off when the search ends. A question: should the colour go at the first change of the buffer, or follow the text? Following the text needs a revision of the buffer on the state, which the editor does not have today.
 4. **`isearch-update`.** It writes `I-search: ` followed by the pattern of the LAST search (not the one in progress) to the text of the M-x line. Nothing shows that line while the mode is `normal`, and `isearch-dispatch-key` calls the primitive, not this function. Seen, not changed.
 
-Defects seen on the way, not changed: `isearch-forward` and `isearch-backward` write to the M-x line, which is not shown (3.5); a search in progress belongs to the editor, not to a frame: two clients of one daemon share it; `search-clear` forgets the pattern and leaves the colour of the matches that are held; the direction of the last search turns with `N` (`search-ops.ts`, said on #429), so `n` after `N` goes the other way — no row of this spec depends on it.
+Defects seen on the way, not changed: `isearch-forward` and `isearch-backward` write to the M-x line, which is not shown (3.5); a search in progress belongs to the editor, not to a frame: two clients of one daemon share it; `search-clear` forgets the pattern and leaves the colour of the matches that are held; a count typed before `/` stays pending after the search (it did on `main`); the direction of the last search turns with `N` (`search-ops.ts`, said on #429), so `n` after `N` goes the other way — no row of this spec depends on it.

@@ -873,7 +873,7 @@ export function createSearchOps(
     s.lastSearchPattern = s.isearchPattern;
     s.lastSearchDirection = s.isearchDirection;
     // #431: Enter leaves the colour on the matches. They stay on the editor until :nohl
-    // (search-clear-highlights), a search that is cancelled, or the next search. The status line
+    // (search-clear-highlights) or the next search, whose start takes them off. The status line
     // says "Found" only when the pattern has a match: the ranges are those of the last letter.
     const found = s.isearchPattern !== "" && s.isearchHighlightRanges.length > 0;
     setStatusMessage(s.isearchPattern === "" ? "Search ended" : found ? `Found: ${s.isearchPattern}` : `Pattern '${s.isearchPattern}' not found`);
