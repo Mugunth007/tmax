@@ -40,12 +40,15 @@ The table has an entry for each name of kind 1. An entry is a name, a category t
 
 The list takes the description of the table when the function has no docstring of its own; the docstring of the function comes first when it has one. This is the precedence of the page (`describe-function-data`, `describe-ops.ts:252`), and it is the same function for the two readers. So the line of a name in the list is the first line of what the page of that name shows, for every callable. The list writes an empty line when there is nothing: it has no placeholder.
 
+A person sees it in three places: beside the name in the prompt of M-x, on the page of the command (`SPC h f`), and on the page of the current mode (`SPC h m`), which writes the first line of the docstring beside each key: the page already read the table on `main`, so the eleven entries appear there beside their keys.
+
 ### 3.3 What does not change
 
 - The two names of kind 3 stay as they are on `main`: their line in the list is empty and their page says `No documentation available`. Decision 9 gives them to #419. This change does not say which of the two functions a key or M-x runs, so it shows no docstring for them.
 - The commands of the list: the same 250 names, in the same order.
 - What a key runs, the categories of the table, and the entries of the table that exist today.
 - The keys: none new.
+- The pages that the tests of #424, #425 and #428 compare with the record of `main`. One differs: the page of the current mode, in the entries of the keys of the eleven and in nothing else. `test/helpers/help-pages-429.ts` names each entry, and checks that on this code each carries exactly the description of the table and that on the record each is bare. One witness of #424 (H-4: a function with neither a docstring nor an entry) named `search-next`; it names `line-first-column` now.
 
 ## 4. Completion Criteria
 
@@ -55,9 +58,9 @@ Each criterion is a test in `test/unit/command-docstrings-429.test.ts` unless it
 - **S-2 M1.** The commands of `(callable-command-details t)` whose `documentation` is empty are `split-window-below` and `split-window-right`, and no other.
 - **S-3 The names of the list.** `(callable-command-details t)` answers the 250 names of `main`, in the same order; `(callable-command-details)` answers the 1559 names of `main`, in the same order.
 - **S-4 The list and the page agree.** For each of the 1559 names: `documentation` of the list is the first line of `docstring` of `(describe-function-data "name")`, or an empty string when the page says `No documentation available`. No name has an empty line where the page has a docstring.
-- **S-5 The precedence.** A function that has a docstring of its own under a name of the table keeps it in the list (its first line). The same function without a docstring shows the description of the table.
-- **S-6 Each description says what the code does.** One row for each of the eleven: the row drives the primitive in an editor and checks every fact its description names.
-- **S-7 The other readers of the table.** For each of the eleven: `(documentation 'name)` is the description; the `docstring` of `(describe-function-data "name")` is the description; `describe-key-data` of a key bound to the bare cell `(name)` answers it (`SPC x u` for `undo`, `g _` for `line-last-column`: the file of the tests says why); the entry of that key in `describe-mode-data "normal"` answers it; `documentation-get` writes it; `documentation-search` finds the name by its own name; `documentation-by-category` lists the name under its category; `documentation-list` lists the name.
+- **S-5 The precedence.** A function that has a docstring of its own under a name of the table keeps it: in the list its first line, on the page the whole docstring. The same function without a docstring shows the description of the table in both.
+- **S-6 Each description says what the code does.** One row for each of the eleven: the row drives the primitive in an editor and checks every fact its description names. The row of `search-previous` leaves out a second call right after one (section 5).
+- **S-7 The other readers of the table.** For each of the eleven: `(documentation 'name)` is the description; the `docstring` of `(describe-function-data "name")` is the description; `describe-key-data` of a key bound to the bare cell `(name)` answers it (`SPC x u` for `undo`, `g _` for `line-last-column`: the file of the tests says why); the entry of that key in `describe-mode-data "normal"` answers it; the page of the current mode has the line `KEY  →  [(name)]  ; description` for each of its keys there (fourteen entries: `test/helpers/help-pages-429.ts`); `documentation-get` writes it; `documentation-search` finds the name by its own name; `documentation-by-category` lists the name under its category; `documentation-list` lists the name.
 - **S-8 By the keys.** `SPC ;` then `undo`: a row of the prompt of M-x holds `[u] ` and the description of `undo`. `SPC h f`, `undo`, Enter: the `*Help*` buffer shows the description and does not say `No documentation available`.
 - **S-9 The names of #419.** The page of each of the two names says `No documentation available`, as on `main`.
 - **S-10 The live proof.** Recorded under `GRADE/429/evidence/`, on a private socket: a real client in a pseudo-terminal shows the line of `undo` in the prompt of M-x and the page of `undo`, from the binary built from this worktree and from the source tree; the same two screens on the binary of `main` show an empty line and `No documentation available`. The measure M1 read on the daemon through `tmax -e`: the commands whose `documentation` is empty are the two names of #419.

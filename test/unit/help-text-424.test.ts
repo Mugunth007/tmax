@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { Editor } from "../../src/editor/editor.ts";
 import { createEditorFixture, executeTlisp, type EditorFixture } from "../helpers/editor-fixture.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
+import { withoutDocstringsOf429 } from "../helpers/help-pages-429.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
 
@@ -238,6 +239,8 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
       // Four pages are no longer those of main since SPEC-425 (the page of a variable: its value as a
       // text and its docstring; the page of a mode: the key v it adds). A page of a mode is compared
       // here without that one entry; a page of a variable is pinned by SPEC-425 (V-2, V-3, V-8).
+      // Since SPEC-429 the page of the current mode shows the docstring of each of the eleven commands
+      // beside its key: it is compared without those lines (`withoutDocstringsOf429`, which checks each one).
       // The entry of `v` is four lines: the key and the first line of its docstring, then three.
       const MODE_PAGES_OF_425 = ["describe-mode (the current mode)"]; // the page of the mode `help` lists no key: it does not change
       const VARIABLE_PAGES_OF_425 = ["describe-variable help-pages-probe-var (a defvar made for the record)", "describe-variable help-buffer-name (a variable of a module)"];
@@ -245,6 +248,7 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
         expect({ name, answer: evalRaw(fixture.editor, form) }).toEqual({ name, answer: name.startsWith("helpgrep-run") ? "helpgrep" : "*Help*" });
         if (VARIABLE_PAGES_OF_425.includes(name)) continue;
         let text = withoutSpchA(withAnonymousDescribeLines(helpText(fixture.editor)), true);
+        if (MODE_PAGES_OF_425.includes(name)) text = withoutDocstringsOf429(text.split("\n"), true).join("\n");
         if (name === "apropos-run window") {
           // the one row of the primitive SPEC-425 adds, `window-text-width`: its name, its docstring, an empty line
           const lines = text.split("\n");
@@ -261,7 +265,7 @@ describe("SPEC-424 H-3: the pages a person sees are those of main", () => {
             // lists the keys in the order of the editor's table, the two bindings of the key `v` one
             // after the other: the binding that was there on main now follows the new entry
             expect({ name, old: lines[at + 4] }).toEqual({ name, old: "v  →  [(visual-enter-char-mode)]" });
-            const golden = withoutDocstringsOfSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!).split("\n"), false);
+            const golden = withoutDocstringsOf429(withoutDocstringsOfSpchA(withAnonymousDescribeLines(PAGES_OF_MAIN[name]!).split("\n"), false), false);
             const oldAt = golden.indexOf("v  →  [(visual-enter-char-mode)]");
             expect(oldAt).toBeGreaterThan(at);
             // without the five lines of the key `v`, the page is the record of main, in its order
@@ -300,9 +304,10 @@ describe("SPEC-424 H-4: documentation answers with the first docstring the page 
     try {
       expect(evalRaw(fixture.editor, "(documentation 'no-such-name-424)")).toBe(null);
       expect(evalRaw(fixture.editor, "(documentation \"no-such-name-424\")")).toBe(null);
-      // the witness: its page says there is no documentation
-      expect(evalRaw(fixture.editor, '(hashmap-get (describe-function-data "search-next") "docstring")')).toBe("No documentation available");
-      expect(evalRaw(fixture.editor, "(documentation 'search-next)")).toBe(null);
+      // the witness: its page says there is no documentation (line-first-column: search-next had no entry in the
+      // table when this row was written; SPEC-429 gave it one)
+      expect(evalRaw(fixture.editor, '(hashmap-get (describe-function-data "line-first-column") "docstring")')).toBe("No documentation available");
+      expect(evalRaw(fixture.editor, "(documentation 'line-first-column)")).toBe(null);
     } finally { fixture.dispose(); }
   });
 

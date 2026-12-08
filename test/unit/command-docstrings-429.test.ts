@@ -15,8 +15,9 @@ import { join } from "node:path";
 import type { Editor } from "../../src/editor/editor.ts";
 import { createEditorFixture, executeTlisp, minibufferRowText, moveCursor, type EditorFixture } from "../helpers/editor-fixture.ts";
 import { getDocumentation } from "../../src/editor/api/documentation.ts";
+import { KEYS_OF_429 } from "../helpers/help-pages-429.ts";
 
-const MAIN = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/callables-of-main.json"), "utf8")) as { commands: string[]; all: string[]; categories: string[] };
+const MAIN =JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/callables-of-main.json"), "utf8")) as { commands: string[]; all: string[]; categories: string[] };
 const NONE = "No documentation available";
 /** The names that a command of T-Lisp and a function of TypeScript share (#419, decision 9). */
 const OF_419 = ["split-window-below", "split-window-right"];
@@ -135,7 +136,7 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
     expect(callables.filter((entry) => entry.documentation === "").length).toBeGreaterThan(0); // the witness: pages without documentation are in the list, and their line is empty
   }, 60_000);
 
-  test("S-5 a function with a docstring of its own under a name of the table keeps its first line; without one it shows the description of the table", async () => {
+  test("S-5 a function with a docstring of its own under a name of the table keeps it, in the list (its first line) and on the page (whole); without one, both show the description of the table", async () => {
     fixture = await createEditorFixture({ initialContent: "" });
     const lineOf = (name: string): string | undefined => table(fixture!.editor, false).find((entry) => entry.name === name)?.documentation;
     const TABLE = getDocumentation("editor-quit")!.description;
@@ -150,6 +151,16 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
     expect(lineOf("no-such-entry-429")).toBe("its own");
     evalRaw(fixture.editor, "(defun no-such-entry-429 () nil)");
     expect(lineOf("no-such-entry-429")).toBe(""); // no docstring and no entry: an empty line, never the placeholder of the page
+    // the page of the same functions: the same precedence
+    const pageOf = (name: string): unknown => evalRaw(fixture!.editor, `(hashmap-get (describe-function-data "${name}") "docstring")`);
+    evalRaw(fixture.editor, '(defun editor-quit () "first line\\nsecond line" nil)');
+    expect(pageOf("editor-quit")).toBe("first line\nsecond line"); // whole, where the list keeps its first line
+    evalRaw(fixture.editor, "(defun editor-quit () nil)");
+    expect(pageOf("editor-quit")).toBe(TABLE);
+    evalRaw(fixture.editor, '(defun no-such-entry-429 () "its own" nil)');
+    expect(pageOf("no-such-entry-429")).toBe("its own");
+    evalRaw(fixture.editor, "(defun no-such-entry-429 () nil)");
+    expect(pageOf("no-such-entry-429")).toBe(NONE); // the page has a placeholder where the list has an empty line
   });
 });
 
@@ -336,6 +347,11 @@ describe("SPEC-429 S-7: the other readers of the table, for each of the eleven",
         expect({ name, listed: listed.some(([n]) => n === name) }).toEqual({ name, listed: true });
       }
       expect(modeBindings.length).toBeGreaterThan(0);
+      // the page of the current mode: the description beside each key of the eleven (the one delta of the
+      // pages that the tests of #424, #425 and #428 compare with the record of main)
+      evalRaw(ed, '(progn (editor/commands/describe/describe-mode) (buffer-switch "*Help*"))');
+      const page = (executeTlisp(ed, "(buffer-text)") as { value?: unknown }).value as string;
+      expect(KEYS_OF_429.filter(([key, name]) => !page.split("\n").includes(`${key}  →  [(${name})]  ; ${descriptionOf(name)}`)).map(([, name]) => name)).toEqual([]);
     } finally { fixture.dispose(); }
   }, 60_000);
 });

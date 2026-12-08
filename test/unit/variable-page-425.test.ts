@@ -20,6 +20,7 @@ import { connect } from "node:net";
 import type { Editor } from "../../src/editor/editor.ts";
 import { createEditorFixture, executeTlisp, type EditorFixture } from "../helpers/editor-fixture.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
+import { withoutDocstringsOf429 } from "../helpers/help-pages-429.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
 import type { TLispValue } from "../../src/tlisp/types.ts";
@@ -724,7 +725,8 @@ describe("SPEC-425 V-7 and V-8: a program reads the page; the other pages do not
       // itself is still there: the page lists both.
       {
         const [label, call] = ["describe-mode (the current mode)", "(describe-mode)"] as const;
-        const lines = withoutDocstringsOfSpchA(page(ed, call).split("\n"), true);
+        // SPEC-429: the page of the current mode shows the docstring of each of the eleven commands beside its key
+        const lines = withoutDocstringsOf429(withoutDocstringsOfSpchA(page(ed, call).split("\n"), true), true);
         const at = lines.findIndex((l) => l.startsWith("v  →  [(help-value-toggle)]  ; In *Help*, on the page of a variable"));
         // the entry is four lines: the key with the first line of the docstring, then three
         expect({ label, found: at >= 0 }).toEqual({ label, found: true });
@@ -737,7 +739,7 @@ describe("SPEC-425 V-7 and V-8: a program reads the page; the other pages do not
         // the page lists the keys in the order of the editor's table, and the two bindings of the key
         // `v` one after the other: the binding that was there on main now follows the new entry
         expect({ label, old: lines[at + 4] }).toEqual({ label, old: "v  →  [(visual-enter-char-mode)]" });
-        const golden = withoutDocstringsOfSpchA(MAIN_PAGE(label).split("\n"), false);
+        const golden = withoutDocstringsOf429(withoutDocstringsOfSpchA(MAIN_PAGE(label).split("\n"), false), false);
         const oldAt = golden.indexOf("v  →  [(visual-enter-char-mode)]");
         expect(oldAt).toBeGreaterThan(at);
         // without the five lines of the key `v`, the page is the record of main in its order
