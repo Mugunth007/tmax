@@ -47,7 +47,7 @@ The page writes the field `description` of the table of the special forms. RFC-0
 | `require-module` | `(require-module "name")` | `(require-module name [:as alias \| :import (symbols...)])` | `src/tlisp/evaluator/module-forms.ts:309` |
 | `assert-error` | `(assert-error body...)` | `(assert-error form)` | `src/tlisp/evaluator.ts:2586`: exactly one form |
 | `defmodule` | `(defmodule name (export ...) body...)` | `(defmodule name [(export ...)] body...)` | `src/tlisp/evaluator/module-forms.ts:161`: a name and a body; the export is not asked for |
-| `async-let` | `(async-let bindings body...)` | `(async-let bindings body...) — the asynchronous evaluator only` | `src/tlisp/evaluator.ts:852`: a synchronous evaluation takes it for the call of a function, and there is none |
+| `async-let` | `(async-let bindings body...)` | `(async-let bindings body...) — the asynchronous evaluator only` | `src/tlisp/evaluator.ts:852`: a synchronous evaluation (the module loader, the path of a command in the tests) takes it for the call of a function, and there is none; the asynchronous evaluator (`executeAsync`, which the `eval` of a daemon runs) has the form |
 
 The other 24 are as the table has them, their notes included (`(unquote expr) — quasiquote-only`).
 
@@ -59,7 +59,7 @@ The manual has an entry for 21 of the 33 forms: 12 in the node Special Forms (`q
 
 When the manual is not installed, the answer of a form has its name, its kind and its signature, and no `text` and no `node`.
 
-What a page costs: nothing at a frame, since a page is made when it is asked for. On a warm daemon the text of the page of `defun` (the signature and the entry of the manual) takes 2.33 ms a call from the binary and 2.52 from the source tree; the page of `when` 0.57 and 0.68; the page of the function `help-follow` 9.55 and 14.78; the page that `main` made for `defun` (`defun is not defined.`) 0.15 (`GRADE/428/evidence/<before|after|after-source>/pictures.txt`, section C).
+What a page costs: nothing at a frame, since a page is made when it is asked for. On a warm daemon the text of the page of `defun` (the signature and the entry of the manual) takes 2.10 ms a call from the binary and 2.65 from the source tree; the page of `when` 0.50 and 0.50; the page of the function `help-follow` 9.82 and 15.18; the page that `main` made for `defun` (`defun is not defined.`) 0.15 (`GRADE/428/evidence/<before|after|after-source>/pictures.txt`, section C).
 
 ### 3.4 The page
 
@@ -124,6 +124,7 @@ Each numbered, with tests in `test/unit/special-forms-428.test.ts`, `test/unit/m
 - **The line of the manual is not a link**: Enter on it does not open the node in `*Info*`. The phase adds no key and no link (RFC-052, 6.5: "The keys. None new.").
 - **The brackets of the signature are no reference** (3.4): nothing says whether `[docstring]` should lead somewhere; it is the notation of an optional part on every page of a form, and the page of a function uses brackets for a name to follow.
 - **The colours of the signature and of the example** (RFC-052, 6.7) are a proposal and not a phase.
+- **The text of the manual has the names of functions in brackets**, as every text of a documentation on a page has (3.4). On one page it changes an example: the example of `progn` shows `([buffer-insert] "Hello")`, which is not code as it stands, and Enter on the name opens the page of the function. M6 says that the page has the text of the manual. If the text must be shown as the manual has it, it is one call to take out (`help-linkify` in `help-form-text`).
 - **The place of a macro in a text evaluated without a name.** The daemon evaluates the files of the test framework without a name (`loadOne`, `src/tlisp/trt/bootstrap.ts:319`), so the revision that `deftest` keeps names no file: the page of `deftest` has no Source section. That is the finding of #426 for the files of the bindings and of the user; it is not changed here.
 - **Seen on the way, not changed:** (1) `(defmacro name params FORM body)` — five elements whose fourth is not a string — is accepted, and `FORM` is dropped without a word (`src/tlisp/evaluator.ts:1795`); no file under `src/tlisp/core` writes it (S-4 counts the forms). (2) Tab puts the cursor at the second cell of the line of a reference, which is inside the brackets only when the reference begins at the first cell (`help-next-ref`): on a line of an example that begins with two cells it lands on a space, and Enter there says that no symbol is under the cursor. The pages of a function had no such line before; the page of `progn` has two. (3) `(require-module name :flag x)`, a flag that is neither `:as` nor `:import`, is accepted and the flag is never read (`src/tlisp/evaluator/module-forms.ts:366`).
 
