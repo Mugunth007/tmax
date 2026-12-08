@@ -505,7 +505,7 @@ describe("SPEC-428 S-2: the manual is not installed", () => {
     return ops.get("describe-form-data")!;
   };
 
-  test("S-2 the kind and the signature of a form, no text and no node, and `manual` not-installed; the T-Lisp manual is the one asked for", () => {
+  test("S-2 without the manual: the kind and the signature of a form, no text and no node, and `manual` not-installed; the T-Lisp manual is the one asked for", () => {
     const asked: string[] = [];
     const data = opsOver((manual) => { asked.push(manual); return undefined; });
     const notInstalled = { manual: "not-installed" };
