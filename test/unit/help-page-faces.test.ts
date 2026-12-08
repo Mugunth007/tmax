@@ -3,6 +3,9 @@
  * @description SPEC-423, piece 1, criterion F1-10: the help page of today sets its faces when it
  * writes the page (the title of the page and the titles of the sections bold, the path of the Source
  * line blue and underlined, every name in brackets blue); a page for a program sets no face.
+ *
+ * SPEC-428 (the page of a special form, RFC-052, 6.5) adds one kind of span: the line of the manual has
+ * the title of its section bold and its text plain (a title followed by two cells and more).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -29,6 +32,9 @@ const count = (editor: Editor): number => Number(executeTlisp(editor, "(buffer-l
 function bracketsOf(editor: Editor): { line: number; column: number; text: string }[] {
   const out: { line: number; column: number; text: string }[] = [];
   for (let n = 0; n < count(editor); n++) {
+    // the brackets of the signature of a special form (the third line of its page) name an optional part, not a
+    // reference (SPEC-428): they are no name in brackets here
+    if (n === 2 && line(editor, 0).startsWith("Special form: ")) continue;
     for (const m of line(editor, n).matchAll(/\[[a-zA-Z][-a-zA-Z0-9]*\]/g)) out.push({ line: n, column: m.index!, text: m[0] });
   }
   return out;
@@ -101,18 +107,23 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     ["a command of T-Lisp (help-follow)", () => { /* describe-function "help-follow" */ }],
     ["a function of TypeScript (key-bind)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "key-bind")')],
     ["a variable", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-variable "help-buffer-name")')],
-    ["a special form (defun)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "defun")')],
+    ["a special form the manual has an entry for (defun)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "defun")')],
+    ["a special form the manual has no entry for (when)", (editor) => executeTlisp(editor, '(editor/commands/describe/describe-function "when")')],
   ];
   for (const [page, show] of PAGES) {
-  test(`F1-10 every span of the page of ${page} is a title, the path of the Source line or a name in brackets`, async () => {
+  test(`F1-10 every span of the page of ${page} is a title, the title of a line that goes on, the path of the Source line or a name in brackets`, async () => {
     const editor = await openHelp("help-follow");
     show(editor);
     const spans = spansOf(editor);
     const titles = new Set([0]);
     const paths = new Set<number>();
+    // a line that begins with a title of a section and goes on after two cells (SPEC-428): the width of its title
+    const titlesOfLines = new Map<number, number>();
     for (let n = 1; n < count(editor); n++) {
       const text = line(editor, n);
       if (/^— .*—$/.test(text)) titles.add(n);
+      const followed = /^— .*?—  /.exec(text);
+      if (followed) titlesOfLines.set(n, followed[0].length - 2);
       if (/^— Source —$/.test(line(editor, n - 1))) paths.add(n);
     }
     expect(paths.size).toBeLessThanOrEqual(1);
@@ -124,11 +135,12 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
         if (titles.has(n) && span.start === 0 && span.end === text.length) { expect(span.style).toEqual(HEADING); kinds.title++; }
         else if (paths.has(n) && span.start === 0 && span.end === text.length) { expect(span.style).toEqual(PATH); kinds.path++; }
         else if (/^\[[a-zA-Z][-a-zA-Z0-9]*\]$/.test(piece)) { expect(span.style).toEqual(LINK); kinds.link++; }
+        else if (titlesOfLines.has(n) && span.start === 0 && span.end === titlesOfLines.get(n)) { expect(span.style).toEqual(HEADING); kinds.title++; }
         else throw new Error(`a span of another kind at ${n}:${span.start}-${span.end}: ${JSON.stringify(piece)} ${JSON.stringify(span.style)}`);
       }
     }
     expect(kinds.path).toBe(paths.size);
-    expect(kinds.title).toBe(titles.size); // the title of the page and of every section
+    expect(kinds.title).toBe(titles.size + titlesOfLines.size); // the title of the page, of every section, and of every line that goes on
     expect(kinds.link).toBe(bracketsOf(editor).length); // every name in brackets, and no other span
   });
   }
@@ -148,14 +160,46 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     }
   });
 
-  test("F1-10 the page of a variable and the page of a special form set their faces too", async () => {
+  test("F1-10 the page of a variable and the page of a special form set their faces too (SPEC-428: the page of the form is titled Special form)", async () => {
     const editor = await createStartedEditor("");
     executeTlisp(editor, '(editor/commands/describe/describe-variable "help-buffer-name")');
     expect(line(editor, 0)).toBe("Variable: help-buffer-name");
     expect(styleAt(spansOf(editor), 0, 0)).toEqual(HEADING);
     executeTlisp(editor, '(editor/commands/describe/describe-function "defun")');
-    expect(line(editor, 0)).toBe("Function: defun");
+    expect(line(editor, 0)).toBe("Special form: defun");
     expect(styleAt(spansOf(editor), 0, 10)).toEqual(HEADING);
+  });
+
+  test("F1-10 (SPEC-428) the line of the manual has its title bold and the rest of the line plain; the page of a form without an entry has one span, the title of the page", async () => {
+    const editor = await openHelp("defun");
+    const spans = spansOf(editor);
+    expect(line(editor, 9)).toBe("— Manual —  T-Lisp manual, node “Special Forms”");
+    expect(styleAt(spans, 9, 0)).toEqual(HEADING);       // the first dash of the title
+    expect(styleAt(spans, 9, 9)).toEqual(HEADING);       // the last dash of the title
+    expect(styleAt(spans, 9, 10)).toBeUndefined();       // the cell after the title
+    expect(styleAt(spans, 9, 12)).toBeUndefined();       // the first cell of the text
+    expect(styleAt(spans, 9, line(editor, 9).length - 1)).toBeUndefined();
+    expect(spans[9]!.length).toBe(1);
+    // the signature, the text and the example have no face
+    for (const n of [2, 4, 5, 6, 7]) expect(spans[n] ?? []).toEqual([]);
+    executeTlisp(editor, '(editor/commands/describe/describe-function "when")');
+    const after = spansOf(editor);
+    expect(line(editor, 0)).toBe("Special form: when");
+    expect(line(editor, 4)).toBe("The T-Lisp manual has no entry for this form yet.");
+    expect(styleAt(after, 4, 0)).toBeUndefined();
+    expect(styleAt(after, 0, 0)).toEqual(HEADING);
+  });
+
+  test("F1-10 (SPEC-428) a line that begins with a title and goes on after two cells has its title bold; three lines that look like one have no face", async () => {
+    const editor = await createStartedEditor("");
+    executeTlisp(editor, '(editor/commands/describe/describe-to-help "Function: x" "— Note —  the text of the note\\n— One — one cell only\\n—a line—  that begins with a dash and no space\\nlast —  line")');
+    const spans = spansOf(editor);
+    expect(line(editor, 2)).toBe("— Note —  the text of the note");
+    expect(spans[2]).toEqual([{ start: 0, end: 8, face: "help-heading", style: HEADING }]);
+    expect(line(editor, 3)).toBe("— One — one cell only");
+    expect(line(editor, 4)).toBe("—a line—  that begins with a dash and no space");
+    expect(line(editor, 5)).toBe("last —  line");
+    for (const n of [3, 4, 5]) expect({ n, spans: spans[n] ?? [] }).toEqual({ n, spans: [] });
   });
 
   test("F1-10 a page written again has the faces of the new page only", async () => {

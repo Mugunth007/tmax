@@ -1,0 +1,561 @@
+/**
+ * @file special-forms-428.test.ts
+ * @description #428 / SPEC-428 (RFC-052, phase 5, section 6.5): each of the 33 special forms has a page.
+ * `describe-form-data` answers the kind, the signature and the text of the manual of a form (S-1, S-2);
+ * `describe-function`, `help-function-text` and the key Enter of the help buffer show the page (S-3, S-7);
+ * the other pages are those of the record of `main` (S-8).
+ *
+ * The manual is read twice: by the code under test, and by a reader of this file that opens
+ * `docs/tmax/tlisp.info` itself (S-2). Six entries are written out by hand, so that the two readers
+ * cannot be wrong in the same way.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Editor } from "../../src/editor/editor.ts";
+import { createEditorFixture, executeTlisp, type EditorFixture } from "../helpers/editor-fixture.ts";
+import { SPECIAL_FORMS } from "../../src/tlisp/evaluator/special-form-dispatch.ts";
+import { createDescribeOps } from "../../src/editor/api/describe-ops.ts";
+import { TLispEnvironmentImpl } from "../../src/tlisp/environment.ts";
+import { createString } from "../../src/tlisp/values.ts";
+import type { TLispValue } from "../../src/tlisp/types.ts";
+
+const REPO = join(import.meta.dir, "../..");
+const D = "editor/commands/describe";
+const PAGES_OF_MAIN = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-428/pages-of-main.json"), "utf8")) as Record<string, string>;
+const MANUAL = readFileSync(join(REPO, "docs/tmax/tlisp.info"), "utf8");
+
+/** The 33 special forms, by name. */
+const THE_33 = [
+  "if", "let", "let*", "cond", "progn", "while", "async-let",
+  "quote", "quasiquote", "unquote", "unquote-splicing", "defmacro", "lambda", "defun", "defvar", "set!", "setq",
+  "when", "unless", "return-from", "current-module", "provide", "featurep", "require", "defmodule", "require-module",
+  "assert-type", "assert-error", "condition-case", "unwind-protect", "dolist", "and", "or",
+];
+
+/** The signature the page of each form writes (the field `description` of the table of the forms). */
+const SIGNATURES: Record<string, string> = {
+  "if": "(if cond then [else])",
+  "let": "(let bindings body...)",
+  "let*": "(let* bindings body...)",
+  "cond": "(cond (test expr)...)",
+  "progn": "(progn body...)",
+  "while": "(while test body...)",
+  "async-let": "(async-let bindings body...)",
+  "quote": "(quote expr)",
+  "quasiquote": "(quasiquote expr)",
+  "unquote": "(unquote expr) — quasiquote-only",
+  "unquote-splicing": "(unquote-splicing expr) — quasiquote-only",
+  "defmacro": "(defmacro name params [docstring] body)",
+  "lambda": "(lambda params [docstring] body...)",
+  "defun": "(defun name params [docstring] [(interactive)] body...)",
+  "defvar": "(defvar name value [docstring])",
+  "set!": "(set! name value)",
+  "setq": "(setq name value) — alias of set!; name is a symbol, not evaluated",
+  "when": "(when test body...) — eval body if test is truthy",
+  "unless": "(unless test body...) — eval body if test is nil/false",
+  "return-from": "(return-from name [value]) — early exit from enclosing function",
+  "current-module": "(current-module)",
+  "provide": "(provide \"feature\")",
+  "featurep": "(featurep \"feature\")",
+  "require": "(require \"feature\")",
+  "defmodule": "(defmodule name (export ...) body...)",
+  "require-module": "(require-module name [:as alias | :import (symbols...)])",
+  "assert-type": "(assert-type value type)",
+  "assert-error": "(assert-error body...)",
+  "condition-case": "(condition-case var body-form (condition (var) handler-body...)...)",
+  "unwind-protect": "(unwind-protect body cleanup...)",
+  "dolist": "(dolist (var list) body...)",
+  "and": "(and expr...)",
+  "or": "(or expr...)",
+};
+
+/** The six signatures that do not say what the evaluator accepts on `main`, and the field of `main`. */
+const FIELD_OF_MAIN: Record<string, string> = {
+  "defun": "(defun name params [docstring] body...)",
+  "defvar": "(defvar name value)",
+  "defmacro": "(defmacro name params body...)",
+  "condition-case": "(condition-case handler body...)",
+  "assert-type": "(assert-type value type message)",
+  "require-module": "(require-module \"name\")",
+};
+
+const MANUAL_LINE = (node: string): string => `— Manual —  T-Lisp manual, node “${node}”`;
+const NO_ENTRY = "The T-Lisp manual has no entry for this form yet.";
+
+type Entry = { node: string; text: string };
+/**
+ * The entry of each special form in the T-Lisp manual, read by this file from the compiled manual
+ * (`tlisp.info`): its node, and the lines after its head without the margin makeinfo puts before them
+ * (five cells before a line of text, ten before a line of an example). This reader shares no code with
+ * the reader of the editor: it is the oracle of S-2.
+ */
+function readManual(): { entries: Record<string, Entry>; nodes: number } {
+  const entries: Record<string, Entry> = {};
+  const heads: string[] = [];
+  let nodes = 0;
+  for (const segment of MANUAL.split("\x1f")) {
+    const lines = segment.split("\n");
+    const header = lines.findIndex((l) => l.includes("File:") && l.includes("Node:"));
+    if (header < 0) continue;
+    nodes++;
+    const node = /Node:\s*([^,]+)/.exec(lines[header]!)![1]!.trim();
+    let current: string | undefined;
+    let body: string[] = [];
+    const close = (): void => {
+      if (current === undefined) return;
+      while (body.length > 0 && body[0]!.trim() === "") body.shift();
+      while (body.length > 0 && body[body.length - 1]!.trim() === "") body.pop();
+      if (!(current in entries)) entries[current] = { node, text: body.join("\n") };
+      current = undefined;
+      body = [];
+    };
+    for (const l of lines.slice(header + 1)) {
+      // makeinfo writes an entry as ` -- Category: [Form ]NAME arguments…`: ` -- Special: Form defun …`,
+      // ` -- Function: setq …`
+      const head = /^ -- [A-Za-z]+: (?:Form )?(\S+)/.exec(l);
+      if (head) {
+        close();
+        heads.push(l);
+        current = head[1]!;
+        continue;
+      }
+      if (current === undefined) continue;
+      // an entry is its head and the lines after it that are blank or indented; a line at its first cell ends it
+      if (l.trim() !== "" && !l.startsWith(" ")) { close(); continue; }
+      const margin = /^ */.exec(l)![0].length;
+      body.push(l.slice(margin >= 10 ? 10 : Math.min(margin, 5)));
+    }
+    close();
+  }
+  expect(heads.length).toBeGreaterThan(300); // the manual was read: its entries are many more than the forms
+  return { entries, nodes };
+}
+const MANUAL_READ = readManual();
+/** The forms the manual has an entry for, and the others, in the order of THE_33. */
+const WITH_ENTRY = THE_33.filter((name) => name in MANUAL_READ.entries);
+const WITHOUT_ENTRY = THE_33.filter((name) => !(name in MANUAL_READ.entries));
+
+/** Six entries, written by hand from the manual: the two readers cannot be wrong in the same way. */
+const BY_HAND: Record<string, Entry> = {
+  "defun": { node: "Special Forms", text: "Define a named function in the current environment.\n(defun square (x)\n  (* x x))\n(square 5)  ; => 25" },
+  "quote": { node: "Special Forms", text: "Return EXPR without evaluating it.\n(quote x)    ; => x\n'(1 2 3)     ; => (1 2 3)" },
+  "quasiquote": { node: "Quasiquote System", text: "Template quotation -- like ‘quote’ but allows selective evaluation.\n`(a b c)              ; => (a b c)" },
+  "require-module": { node: "Special Forms", text: "Load MODULE and register an import in the current scope.  With\n‘:as’, exported names are referenced as ‘alias/name’.  With\n‘:import’, selected exported names are imported unqualified.\n(require-module std/strings :as s)\n(s/join \",\" (list \"a\" \"b\"))" },
+  "setq": { node: "Standard Library", text: "Set variable NAME to VALUE in the global environment.\n(setq tab-width 4)" },
+  "assert-error": { node: "Testing Framework", text: "Assert that FORM raises an error when evaluated." },
+};
+
+/** A T-Lisp form evaluated as a program evaluates it: in the global scope. Its answer as a plain value, or `ERROR …`. */
+const ev = (ed: Editor, form: string): unknown => {
+  const r = ed.getInterpreter().execute(form) as { _tag: "Left" | "Right"; left?: { variant: string; message: string }; right?: { type: string; value?: unknown } };
+  if (r._tag === "Left") return `ERROR ${r.left?.variant}: ${r.left?.message}`;
+  const plain = (v: unknown): unknown => {
+    if (v === null || v === undefined || typeof v !== "object") return v;
+    const x = v as { type?: string; value?: unknown };
+    if (x.type === "list" && Array.isArray(x.value)) return x.value.map(plain);
+    if (x.type === "hashmap" && x.value instanceof Map) return Object.fromEntries([...x.value.entries()].map(([k, v]) => [k, plain(v)]));
+    if (x.type === "nil") return null;
+    if ("value" in x) return x.value;
+    return v;
+  };
+  return plain(r.right);
+};
+/** The message of the error a form fails with; the row fails when the form does not fail. */
+const failureOf = (ed: Editor, form: string): string => {
+  const answer = ev(ed, form);
+  expect({ form, answer }).toEqual({ form, answer: expect.stringMatching(/^ERROR /) });
+  return String(answer).replace(/^ERROR \w+: /, "");
+};
+/** The state of the editor a call must not change. */
+const state = (ed: Editor): unknown => ev(ed, "(list (buffer-current) (editor-mode) (cursor-line) (cursor-column) (buffer-list) (buffer-text) (buffer-faces))");
+/** An editor with the real core bindings, on a small buffer. */
+const open = async (): Promise<EditorFixture> => createEditorFixture({ initialContent: "one\ntwo\nthree\n", bufferName: "a.txt" });
+/** A page with the folder of the repository replaced by `<repo>`, and the line its Source section names in
+ *  describe.tlisp made anonymous: this change moves the lines of that file, and the excerpt of the Source
+ *  section is what is compared. The records of main go through the same two replacements. */
+const normal = (text: string): string => text.split(REPO).join("<repo>").replace(/describe\.tlisp:\d+/g, "describe.tlisp:<line>").replace(/\n$/, "");
+/** The text of the *Help* buffer. */
+const helpText = (ed: Editor): string => String(ev(ed, '(progn (buffer-switch "*Help*") (buffer-text))'));
+/** The page a call shows. The call must answer `*Help*`: a call that fails is not compared with the text before it. */
+const page = (ed: Editor, call: string): string => {
+  expect({ call, answer: ev(ed, call) }).toEqual({ call, answer: call.includes("helpgrep-run") ? "helpgrep" : "*Help*" });
+  return normal(helpText(ed));
+};
+const MAIN_PAGE = (label: string): string => normal(PAGES_OF_MAIN[label]!);
+/** A line of a page of apropos or of apropos-documentation where a row begins: the name in brackets, alone
+ *  on the line (apropos) or followed by its kind (apropos-documentation). */
+const isRowOf = (line: string, name: string): boolean => line === name || line.startsWith(`${name}  (`);
+/** A page of apropos without the rows of NAMES: a row begins at its line and ends before the line of the
+ *  next row. */
+const withoutRows = (lines: string[], names: string[]): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!names.some((name) => isRowOf(lines[i]!, name))) { out.push(lines[i]!); continue; }
+    while (i + 1 < lines.length && !/^\[[a-zA-Z][-a-zA-Z0-9]*\](  \([^)]*\))?$/.test(lines[i + 1]!)) i++;
+  }
+  return out;
+};
+
+const formData = (ed: Editor, name: string): unknown => ev(ed, `(describe-form-data "${name}")`);
+/** A page with the brackets around its names taken off: what the page is before `help-linkify` puts them. */
+const withoutBrackets = (page: string): string => page.replace(/\[([a-zA-Z][-a-zA-Z0-9]*)\]/g, "$1");
+/** The page of a special form as S-3 expects it, line by line, from the entry the oracle read — before
+ *  the page puts the names of functions in brackets (S-3 names the names it puts). */
+const expectedFormPage = (name: string): string[] => {
+  const entry = MANUAL_READ.entries[name];
+  if (!entry) return [`Special form: ${name}`, "", SIGNATURES[name]!, "", NO_ENTRY];
+  return [`Special form: ${name}`, "", SIGNATURES[name]!, "", ...entry.text.split("\n"), "", MANUAL_LINE(entry.node)];
+};
+
+describe("SPEC-428 S-1: describe-form-data for a special form — its kind and its signature", () => {
+  test("S-1 the table of the special forms has the 33 forms, and each answers name, kind special-form and signature", async () => {
+    const fixture = await open();
+    try {
+      expect([...Object.keys(SPECIAL_FORMS)].sort()).toEqual([...THE_33].sort());
+      expect(THE_33.length).toBe(33);
+      for (const name of THE_33) {
+        const data = formData(fixture.editor, name);
+        expect({ name, data }).toEqual({ name, data: { name, kind: "special-form", signature: SIGNATURES[name]!, ...(name in MANUAL_READ.entries ? { text: (MANUAL_READ.entries[name] as Entry).text, node: (MANUAL_READ.entries[name] as Entry).node } : {}) } });
+        // the signature is the field `description` of the table: the table stays the one source
+        expect({ name, table: SPECIAL_FORMS[name]!.description }).toEqual({ name, table: SIGNATURES[name]! });
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-1 the six signatures that did not say what the evaluator accepts are as it accepts them, each with its witness", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      expect(Object.keys(FIELD_OF_MAIN).sort()).toEqual(["assert-type", "condition-case", "defmacro", "defun", "defvar", "require-module"]);
+      // the six are six, each now says something else, and the other 27 are not among them
+      expect(THE_33.filter((name) => !(name in FIELD_OF_MAIN)).length).toBe(27);
+      for (const [name, field] of Object.entries(FIELD_OF_MAIN)) expect({ name, changed: field !== SIGNATURES[name] }).toEqual({ name, changed: true });
+      // defun: a docstring, then (interactive), then the body
+      expect(ev(ed, '(progn (defun zz428-f () "The doc." (interactive) 1) (zz428-f))')).toBe(1);
+      // defvar: a docstring is a third argument, and it is kept
+      expect(ev(ed, '(progn (defvar zz428-v 7 "The doc of the value.") zz428-v)')).toBe(7);
+      expect((ev(ed, '(describe-variable-data "zz428-v")') as { docstring: string }).docstring).toBe("The doc of the value.");
+      // defmacro: one body form, with a docstring before it; a second body form is an error
+      expect(ev(ed, '(progn (defmacro zz428-m (x) "Double." `(* 2 ,x)) (zz428-m 21))')).toBe(42);
+      expect((formData(ed, "zz428-m") as { text: string }).text).toBe("Double.");
+      expect(ev(ed, "(condition-case err (defmacro zz428-m3 (x) x x x) (error (m) m))")).toContain("defmacro requires 3 or 4 arguments"); // the error of a second body form, as the evaluator says it
+      expect(ev(ed, '(defmacro zz428-m3 (x) x x x)')).toEqual(expect.stringMatching(/^ERROR .*defmacro requires 3 or 4 arguments/));
+      // condition-case: the variable comes first, then one body form, then the clauses; the order of the field of main is an error
+      expect(ev(ed, "(condition-case (error (e) e) 1)")).toEqual(expect.stringMatching(/^ERROR .*condition-case requires: var, body-form/));
+      expect(ev(ed, "(condition-case err (zz428-no-such-symbol) (error (m) m))")).toBe("Undefined symbol: zz428-no-such-symbol");
+      expect(ev(ed, "(condition-case err (zz428-no-such-symbol) (t (m) m))")).toBe("Undefined symbol: zz428-no-such-symbol");
+      // assert-type: two arguments; a third is never read
+      expect(ev(ed, '(assert-type 1 number "a message of the caller")')).toBe(true);
+      expect(ev(ed, '(assert-type "s" number "a message of the caller")')).toEqual(expect.stringMatching(/^ERROR .*expected type number, but got string/));
+      expect(failureOf(ed, '(assert-type "s" number "a message of the caller")')).not.toContain("a message of the caller");
+      // require-module: a name (a symbol or a string), :as an alias, :import a list of symbols
+      expect(ev(ed, '(progn (require-module "editor/commands/describe" :as zz428d) (functionp zz428d/help-follow))')).toBe(true);
+      expect(ev(ed, "(progn (require-module editor/commands/describe :import (help-follow)) (functionp help-follow))")).toBe(true);
+    } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-428 S-2: the text of the manual", () => {
+  test("S-2 the manual has an entry for 21 of the 33 forms and none for 12; the twelve of the node Special Forms have one (M6)", () => {
+    expect(MANUAL_READ.nodes).toBe(45);
+    expect(WITH_ENTRY.length).toBe(21);
+    expect(WITHOUT_ENTRY.sort()).toEqual(["and", "assert-type", "async-let", "condition-case", "dolist", "let*", "or", "return-from", "unless", "unwind-protect", "when", "while"]);
+    const specialForms = Object.entries(MANUAL_READ.entries).filter(([, entry]) => entry.node === "Special Forms").map(([name]) => name);
+    expect(specialForms.sort()).toEqual(["cond", "defmacro", "defmodule", "defun", "defvar", "if", "lambda", "let", "progn", "quote", "require-module", "set!"]);
+    for (const name of specialForms) expect(WITH_ENTRY).toContain(name);
+    // the six entries written by hand are what the oracle read
+    expect(Object.keys(BY_HAND).sort()).toEqual(["assert-error", "defun", "quasiquote", "quote", "require-module", "setq"]);
+    for (const [name, entry] of Object.entries(BY_HAND)) expect({ name, entry: MANUAL_READ.entries[name] }).toEqual({ name, entry });
+  });
+
+  test("S-2 describe-form-data answers the entry of each form that has one — its text without the margin, and its node — and neither for the others", async () => {
+    const fixture = await open();
+    try {
+      for (const name of THE_33) {
+        const data = formData(fixture.editor, name) as Record<string, unknown>;
+        const entry = MANUAL_READ.entries[name];
+        if (entry) {
+          expect({ name, text: data.text, node: data.node }).toEqual({ name, text: entry.text, node: entry.node });
+        } else {
+          expect({ name, text: data.text, node: data.node }).toEqual({ name, text: undefined, node: undefined });
+        }
+      }
+      // the six written by hand
+      for (const [name, entry] of Object.entries(BY_HAND)) {
+        const data = formData(fixture.editor, name) as Record<string, string>;
+        expect({ name, text: data.text, node: data.node }).toEqual({ name, text: entry.text, node: entry.node });
+      }
+    } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-428 S-3: the page of a special form", () => {
+  test("S-3 (describe-function \"defun\") shows the page of the design of RFC-052, exactly", async () => {
+    const fixture = await open();
+    try {
+      executeTlisp(fixture.editor, '(describe-function "defun")');
+      expect(normal(helpText(fixture.editor)).split("\n")).toEqual([
+        "Special form: defun",
+        "",
+        "(defun name params [docstring] [(interactive)] body...)",
+        "",
+        "Define a named function in the current environment.",
+        "(defun square (x)",
+        "  (* x x))",
+        "(square 5)  ; => 25",
+        "",
+        "— Manual —  T-Lisp manual, node “Special Forms”",
+      ]);
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-3 each of the 33 forms has a page: its title, its signature, the text of the manual and its node, or the one line", async () => {
+    const fixture = await open();
+    try {
+      const wrong: string[] = [];
+      const bracketed: { name: string; where: string }[] = [];
+      for (const name of THE_33) {
+        const shown = page(fixture.editor, `(describe-function "${name}")`).split("\n");
+        // the title and the signature are compared as they are: the brackets of the signature are the notation
+        // of an optional part; the rest of the page has the brackets of the names of functions taken off
+        const lines = [...shown.slice(0, 3), ...shown.slice(3).map(withoutBrackets)];
+        if (JSON.stringify(lines) !== JSON.stringify(expectedFormPage(name))) wrong.push(`${name}:\n${lines.join("\n")}`);
+        for (const line of shown.slice(3)) for (const m of line.matchAll(/\[([a-zA-Z][-a-zA-Z0-9]*)\]/g)) bracketed.push({ name: m[1]!, where: `Special form: ${name}` });
+      }
+      expect(wrong).toEqual([]);
+      // the text of the manual has the names of functions in brackets, as every text of a documentation
+      // on a page has: two names, both in the example of progn
+      expect(bracketed).toEqual([{ name: "buffer-insert", where: "Special form: progn" }, { name: "cursor-move", where: "Special form: progn" }]);
+      // the two kinds of page are both among the 33
+      expect(WITH_ENTRY.length).toBeGreaterThan(12);
+      expect(WITHOUT_ENTRY.length).toBe(12);
+      expect(page(fixture.editor, '(describe-function "when")')).toBe(`Special form: when\n\n${SIGNATURES["when"]}\n\n${NO_ENTRY}`);
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-3 where main said that the form is not defined, or called it a function, the page is the page of the form", async () => {
+    const fixture = await open();
+    try {
+      let changed = 0;
+      for (const name of THE_33) {
+        const before = MAIN_PAGE(`describe-function ${name} (a special form)`);
+        const now = page(fixture.editor, `(describe-function "${name}")`);
+        if (before !== now) changed++;
+        if (name !== "current-module") expect(before).toBe(`Function: ${name}\n\n${name} is not defined.`);
+      }
+      expect(MAIN_PAGE("describe-function current-module (a special form)")).toBe("Function: current-module\n\n[current-module] ()\n\nNo documentation available");
+      expect(changed).toBe(33);
+      expect(page(fixture.editor, '(describe-function "current-module")')).toBe(expectedFormPage("current-module").join("\n"));
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-1 a name that is a property of every object (constructor, toString, __proto__) is no special form: the page says that it is not defined", async () => {
+    const fixture = await open();
+    try {
+      for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+        expect({ name, data: formData(fixture.editor, name) }).toEqual({ name, data: null });
+        expect({ name, page: page(fixture.editor, `(describe-function "${name}")`) }).toEqual({ name, page: `Function: ${name}\n\n${name} is not defined.` });
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-3 a function bound under the name of a form does not take its place: at the head of a list the form runs", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      expect(ev(ed, '(defun when (x) "A function under the name of a form." x)')).toBe("when");
+      expect(ev(ed, "(when 1 2)")).toBe(2); // the form runs: the function under that name returns its argument
+      expect((ev(ed, '(describe-function-data "when")') as { docstring: string }).docstring).toBe("A function under the name of a form.");
+      expect(page(ed, '(describe-function "when")')).toBe(expectedFormPage("when").join("\n"));
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-3 the brackets of the signature of a form are no reference: Tab and S-Tab find none on the page of defun; on the page of progn they walk the two names of its example and no other line", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      page(ed, '(describe-function "defun")');
+      expect(ev(ed, `(buffer-line 2)`)).toBe("(defun name params [docstring] [(interactive)] body...)");
+      executeTlisp(ed, "(cursor-move 5 0)");
+      await ed.handleKey("Tab");
+      expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [5, 0], said: "No next reference" });
+      executeTlisp(ed, "(cursor-move 0 0)");
+      await ed.handleKey("\x1b[Z"); // S-Tab, as the terminal sends it
+      expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [0, 0], said: "No previous reference" });
+      page(ed, '(describe-function "progn")');
+      // Tab walks the references in order: the two names of the example, on their lines, inside the brackets
+      await ed.handleKey("Tab");
+      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([7, 1]);
+      await ed.handleKey("Tab");
+      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([8, 1]);
+      await ed.handleKey("Tab");
+      expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [8, 1], said: "No next reference" });
+      await ed.handleKey("\x1b[Z"); // S-Tab, as the terminal sends it
+      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([7, 1]);
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-3 Enter on a name in brackets in the text of the manual follows to the page of that function; l comes back to the page of the form", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      // progn: its example names two functions of the editor, which the page puts in brackets
+      const lines = page(ed, '(describe-function "progn")').split("\n");
+      expect(lines.slice(7, 9)).toEqual(["  ([buffer-insert] \"Hello\")", "  ([cursor-move] 0 0))"]);
+      for (const name of ["buffer-insert", "cursor-move"]) expect({ name, aFunction: ev(ed, `(if (describe-function-data "${name}") t nil)`) }).toEqual({ name, aFunction: true });
+      // Enter follows the name in brackets under the cursor
+      executeTlisp(ed, "(cursor-move 7 5)");
+      await ed.handleKey("Enter");
+      expect(normal(helpText(ed)).split("\n")[0]).toBe("Function: buffer-insert");
+      await ed.handleKey("l");
+      expect(withoutBrackets(normal(helpText(ed)))).toBe(expectedFormPage("progn").join("\n"));
+    } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-428 S-2: the manual is not installed", () => {
+  /** The answer of a primitive (an Either) as a plain value. */
+  const plain = (value: unknown): unknown => {
+    if (value === null || value === undefined || typeof value !== "object") return value;
+    const x = value as { type?: string; value?: unknown; _tag?: string; right?: unknown; left?: unknown };
+    if (x._tag === "Left") return { ERROR: String((x.left as { message?: string })?.message) };
+    if (x._tag === "Right") return plain(x.right);
+    if (x.type === "hashmap" && x.value instanceof Map) return Object.fromEntries([...x.value.entries()].map(([k, v]) => [k, plain(v)]));
+    if (x.type === "nil") return null;
+    if ("value" in x) return x.value;
+    return value;
+  };
+  /** The describe primitives over an access of this test: two names are reached, and the manual answers what MANUAL says. */
+  const opsOver = (manual: (manual: string) => string | undefined) => {
+    const macro = { type: "macro", name: "zz-428-m", docstring: "D.", parameters: ["x"] } as unknown as TLispValue;
+    const bare = { type: "macro" } as unknown as TLispValue; // no name, no docstring, no parameters
+    const ops = createDescribeOps({
+      getKeyMappings: () => new Map(),
+      resolveCallable: (name: string) => (name === "zz-428-m" ? { value: macro, moduleName: "zz/m" } : name === "zz-428-bare" ? { value: bare } : name === "key-bind" ? { value: { type: "function", name: "key-bind" } as unknown as TLispValue } : undefined),
+      collectVisibleGlobalBindings: () => new Map(),
+      globalEnv: new TLispEnvironmentImpl(),
+      getMode: () => "normal",
+      getCurrentMajorMode: () => "fundamental",
+      listModules: () => [],
+      manualText: manual,
+    });
+    return ops.get("describe-form-data")!;
+  };
+
+  test("S-2 without the manual: the kind and the signature of a form, and no text and no node; the T-Lisp manual is the one asked for", () => {
+    const asked: string[] = [];
+    const data = opsOver((manual) => { asked.push(manual); return undefined; });
+    expect(plain(data([createString("defun")]))).toEqual({ name: "defun", kind: "special-form", signature: SIGNATURES["defun"] });
+    expect(plain(data([createString("when")]))).toEqual({ name: "when", kind: "special-form", signature: SIGNATURES["when"] });
+    expect(asked).toEqual(["tlisp", "tlisp"]);
+  });
+
+  test("S-2 a macro is answered without the manual: its name, its signature, its docstring and its module; a macro that keeps nothing but its kind answers its name and an empty parameter list", () => {
+    const data = opsOver(() => undefined);
+    expect(plain(data([createString("zz-428-m")]))).toEqual({ name: "zz-428-m", kind: "macro", signature: "zz-428-m (x)", text: "D.", module: "zz/m" });
+    expect(plain(data([createString("zz-428-bare")]))).toEqual({ name: "zz-428-bare", kind: "macro", signature: "zz-428-bare ()" });
+    for (const name of ["key-bind", "zz428-nowhere", ""]) expect({ name, data: plain(data([createString(name)])) }).toEqual({ name, data: null });
+  });
+});
+
+describe("SPEC-428 S-7 and S-8: a program reads the page; the other pages do not change", () => {
+  test("S-7 help-function-text answers the page of a form with an entry, of a form without one, and changes no buffer, no mode and no cursor", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      executeTlisp(ed, '(describe-function "help-follow")');
+      executeTlisp(ed, "(cursor-move 2 1)");
+      const before = state(ed);
+      for (const name of ["defun", "when", "setq"]) {
+        expect({ name, text: ev(ed, `(${D}/help-function-text "${name}")`) }).toEqual({ name, text: expectedFormPage(name).join("\n") });
+        expect({ name, state: state(ed) }).toEqual({ name, state: before });
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-8 the page of apropos-documentation for `form` is the record of main and three rows: those of the three functions whose docstring this change rewrote", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      // each of the three docstrings now names the special form, and so has the word `form`
+      const docPage = page(ed, `(editor/commands/describe/apropos-documentation-run "form")`).split("\n");
+      const mainDocPage = MAIN_PAGE("apropos-documentation-run form").split("\n");
+      const docRows = new Map([
+        ["[help-function-text]", "  Return the text of the page of NAME. For a function: its signature, its docstring, its"],
+        ["[describe-function]", "  Show the signature, docstring, source location + excerpt, key bindings,"],
+        ["[help-detect-references]", "  Scan the current *Help* buffer for [name] patterns; store in help-references. On the page of a"],
+      ]);
+      const rowNames = [...docRows.keys()];
+      // without the three rows, the page is the record of main
+      expect({ same: withoutRows(docPage, rowNames).join("\n") === withoutRows(mainDocPage, rowNames).join("\n") }).toEqual({ same: true });
+      for (const [name, doc] of docRows) {
+        const at = docPage.findIndex((l) => isRowOf(l, name));
+        expect({ name, inThePage: at >= 0, onMain: mainDocPage.some((l) => isRowOf(l, name)) }).toEqual({ name, inThePage: true, onMain: false }); // a row the page has more
+        expect({ name, firstLines: docPage.slice(at, at! + 2) }).toEqual({ name, firstLines: [`${name}  (function)`, doc] });
+      }
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-8 of the 47 pages of the record of main, the 33 pages of the forms and three pages of apropos change; each of the other eleven is the record", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      /** The call that made the page of a label of the record (GRADE/428/probe/pages.test.ts). */
+      const callOf = (label: string): string => {
+        const head = label.split(" ")[0]!;
+        const rest = label.slice(head.length + 1);
+        // the name ends before a note of the label: " (…)" or ", …"
+        const name = rest.split(/,| \(/)[0]!.trimEnd();
+        if (head === "describe-function") return `(describe-function "${name}")`;
+        if (head === "describe-variable") return `(describe-variable "${name}")`;
+        if (head === "describe-key") return `(editor/commands/describe/describe-key "${name}")`;
+        if (head === "describe-mode") return rest === "(the current mode)" ? "(describe-mode)" : `(describe-mode "${name}")`;
+        return `(${D}/${head} "${name}")`;
+      };
+      const labels = Object.keys(PAGES_OF_MAIN);
+      expect(labels.length).toBe(47);
+      const changed: string[] = [];
+      const same: string[] = [];
+      for (const label of labels) {
+        // as in the record: the page of the mode `help` is made while *Help* is the buffer shown
+        if (label === "describe-mode help") executeTlisp(ed, '(describe-function "no-such-name")');
+        (page(ed, callOf(label)) === MAIN_PAGE(label) ? same : changed).push(label);
+      }
+      const ofAForm = (label: string): boolean => label.endsWith("(a special form)");
+      expect(changed.filter(ofAForm).length).toBe(33);
+      expect(changed.filter((label) => !ofAForm(label)).sort()).toEqual(["apropos-documentation-run form", "apropos-run describe", "apropos-run form"]);
+      expect(same.length).toBe(11);
+    } finally { fixture.dispose(); }
+  });
+
+  test("S-8 the page of apropos for `form` and for `describe`: the record of main, one row more (describe-form-data) and, for `describe`, the row of describe-function with the docstring this change gave it", async () => {
+    const fixture = await open();
+    try {
+      const ed = fixture.editor;
+      for (const [word, changed] of [["form", []], ["describe", ["[describe-function]"]]] as const) {
+        const lines = page(ed, `(editor/commands/describe/apropos-run "${word}")`).split("\n");
+        const main = MAIN_PAGE(`apropos-run ${word}`).split("\n");
+        // the new primitive has its row: its name and the docstring the page of a function would show
+        const row = lines.indexOf("[describe-form-data]");
+        expect({ word, row: lines.slice(row, row! + 3) }).toEqual({ word, row: ["[describe-form-data]", "  No documentation available", ""] });
+        // without the rows this change adds or rewrites, the page is the record of main
+        expect({ word, same: withoutRows(lines, ["[describe-form-data]", ...changed]).join("\n") === withoutRows(main, [...changed]).join("\n") }).toEqual({ word, same: true });
+      }
+      // the row of describe-function carries the docstring of this change
+      const describe = page(ed, '(editor/commands/describe/apropos-run "describe")').split("\n");
+      const at = describe.indexOf("[describe-function]");
+      expect({ row: describe.slice(at, at! + 5) }).toEqual({ row: [
+        "[describe-function]",
+        "  Show the signature, docstring, source location + excerpt, key bindings,",
+        "references, related, and examples for the named T-Lisp function, special form",
+        "or macro in *Help* (helpful-style rich layout, SPEC-113). NAME is a",
+        "function-name string. M-x discoverable.",
+      ] });
+      expect(MAIN_PAGE("apropos-run describe")).not.toContain("special form");
+      // help-form-text, which composes the page, is known inside its module only: apropos does not list it
+      expect(page(ed, '(editor/commands/describe/apropos-run "form")')).not.toContain("[help-form-text]");
+    } finally { fixture.dispose(); }
+  });
+});
