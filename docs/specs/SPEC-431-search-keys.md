@@ -4,6 +4,8 @@
 
 Round 1 of the grading (8.5/10) corrected four things: a count of S-2 (three matches of `de`, not two); the direction in the table of 3.2 (`?` goes to the match before the start and says `I-search backward: `); the environment of the process, which the tests of a real client changed and did not put back (`HOME`, `TMAX_WORKSPACE_AUTOSAVE_MS`: put back after each row now, and an `afterAll` fails the file when they are not); two titles that claimed more than their rows assert.
 
+Round 2 of the grading gave 9/10 with one HIGH finding, closed after that grade (so not graded again): Enter said `Pattern not found` when a program had taken the matches off while the search ran (`search-clear-highlights`), because the finish read the matches the editor held; it asks the buffer now (3.3; a row in S-6; the mutation F5).
+
 Every file and line of section 2 is from `main` at `790e6579`, measured in an editor with the real core bindings by `GRADE/431/probe-1.test.ts` (`GRADE/431/probe-1c.log`) and, as #422 measured it on a real client, in `GRADE/422/evidence/before/`.
 
 ## 1. Goal
@@ -68,7 +70,7 @@ A macro that is being recorded keeps the keys of the search, as it keeps the key
 
 Enter ends the search: the cursor stays where the pattern put it, the status line says `Found: ` and the pattern, and the editor keeps the matches of the pattern with their backgrounds — the one under the cursor the second — until `:nohl` (`search-clear-highlights`) or the next search: its start takes them off. The next key is a key of the normal mode again.
 
-The status line says `Found: ` only when the pattern has a match. Enter on a pattern that finds nothing ends the search, holds no match and says `Pattern '<the pattern>' not found`, as `search-forward` does when it finds nothing. Enter on an empty pattern ends the search, holds no match and says `Search ended`.
+The status line says `Found: ` only when the pattern has a match in the buffer. Whether it has one is read from the buffer, not from the matches the editor holds: a program may have taken those off (`search-clear-highlights`) while the search ran, and Enter then says `Found: ` and holds no match. Enter on a pattern that finds nothing ends the search, holds no match and says `Pattern '<the pattern>' not found`, as `search-forward` does when it finds nothing. Enter on an empty pattern ends the search, holds no match and says `Search ended`.
 
 The primitives keep their contract otherwise. `search-incremental-finish` called by a program keeps the matches too: there is one finish, for a key and for a program.
 
@@ -94,7 +96,7 @@ Each criterion is one test or more in `test/unit/search-keys-431.test.ts`, unles
 - **S-3 — the keys after `/` in an editor.** `/` starts a search and the mode stays `normal`. The letters `defun`: the matches are those of #422 at each step, the cursor on the first, the status line `I-search: defun`. The buffer is not changed, no operator waits for a key.
 - **S-4 — no binding runs.** One row for each key that is a binding of the normal mode (`x`, `i`, `q`, `:`, a digit, the leader with `;`), one row for a binding of the buffer: the key is text of the pattern and its binding does not run. A row for a key that is not ASCII (a letter with an accent, a character of CJK, an emoji) and a row for the space.
 - **S-5 — the backspace, a key the search does not know.** Backspace narrows the pattern back; the last one puts the cursor back at the start and holds no match. Tab, an arrow and C-n change nothing and the search goes on.
-- **S-6 — Enter.** The search ends (`search-incremental-active-p` is `nil`), the cursor stays, the matches stay with their backgrounds in the rows of the capture, the status line says `Found: defun`, and `n` after it runs `search-next`. A pattern that finds nothing: no match, `Pattern '<the pattern>' not found`. An empty pattern: no match, `Search ended`.
+- **S-6 — Enter.** The search ends (`search-incremental-active-p` is `nil`), the cursor stays, the matches stay with their backgrounds in the rows of the capture, the status line says `Found: defun`, and `n` after it runs `search-next`. After a program took the matches off while the search ran, Enter still says `Found: defun`. A pattern that finds nothing: no match, `Pattern '<the pattern>' not found`. An empty pattern: no match, `Search ended`.
 - **S-7 — Escape and C-g.** The cursor is back at the start, no match, `Quit`, the search is over, and `x` deletes a character.
 - **S-8 — `?` and M-x.** `?` searches backward from the start. `M-x`, `isearch`, Enter starts a backward search and the letters typed after reach it.
 - **S-9 — a program and the other modes.** A search started by a program takes the keys. A search ended by a program gives the keys back. In the insert mode (set by a program) a letter goes into the buffer; back in the normal mode the search takes the keys.

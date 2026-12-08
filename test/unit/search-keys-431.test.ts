@@ -219,6 +219,16 @@ describe("SPEC-431 S-6: Enter ends the search and leaves the colour on the match
     expect(status(ed).startsWith("Found")).toBe(false);
   });
 
+  test("S-6 Enter after a program took the matches off while the search ran (search-clear-highlights): the pattern is in the buffer, so the status line says Found", async () => {
+    const ed = await open();
+    await press(ed, "/", "d", "e", "f", "u", "n");
+    expect(matches(ed).length).toBe(3); // the witness: the search holds its matches
+    executeTlisp(ed, "(search-clear-highlights)");
+    expect({ matches: matches(ed), active: active(ed) }).toEqual({ matches: [], active: true }); // the search goes on; the editor holds no match
+    await press(ed, ENTER);
+    expect({ active: active(ed), matches: matches(ed), status: status(ed), cursor: at(ed) }).toEqual({ active: false, matches: [], status: "Found: defun", cursor: "0:1" });
+  });
+
   test("S-6 Enter on an empty pattern: the search ends, no match is held, the status line says Search ended", async () => {
     const ed = await open();
     await press(ed, "/", ENTER);
