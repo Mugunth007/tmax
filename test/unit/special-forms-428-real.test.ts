@@ -60,6 +60,7 @@ describe("#428 — the real path: the terminal client in a pseudo-terminal of 80
   const screen = (since: number): string => (raw.slice(since).split(CLEAR_SCREEN).at(-1) ?? "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
   const waitForFrame = async (predicate: (text: string) => string | null, what: string, since: number): Promise<string> => {
     let seen = "";
+    try {
     await waitFor(() => {
       const text = screen(since);
       if (!MODE_LINE.test(text)) return false;
@@ -68,6 +69,15 @@ describe("#428 — the real path: the terminal client in a pseudo-terminal of 80
       seen = found;
       return true;
     }, what, 60_000);
+    } catch (error) {
+      // the diagnostic of a timeout (the class of the stall of a client under the load of the full suite,
+      // GRADE/427/known.md): what the client sent since THEN — how many frames, and whether one of them
+      // holds the text waited for
+      const sent = raw.slice(since);
+      const frames = sent.split(CLEAR_SCREEN).map((f) => f.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""));
+      const held = frames.findIndex((f) => predicate(f) !== null);
+      throw new Error(`${(error as Error).message}. The client sent ${sent.length} characters in ${frames.length} frames since then; a frame holds the text waited for: ${held < 0 ? "NONE" : `frame ${held} of ${frames.length}`}; the first row of the last frame: ${JSON.stringify((frames.at(-1) ?? "").split(/\r\n|\r|\n/).find((r) => r.trim() !== "") ?? "").slice(0, 100)}`);
+    }
     return seen;
   };
   /** One request to the daemon of this test, answered in the editor it owns. */
