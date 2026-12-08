@@ -418,9 +418,10 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
   return { row, col };
 }
 
-/** SPEC-421: the background of the selection of the visual mode. The editor does not know the
- * background of the terminal, so it is a fixed colour: `#3e4451`. */
-const SELECTION_BG = "#3e4451" as const;
+/** SPEC-421, #432: the background of the selection of the visual mode. The editor does not know the
+ * background of the terminal, so it is a fixed colour. A dark blue, `#264F78`, by the decision of the
+ * user (#432); it was the grey `#3e4451`, a proposal of SPEC-421. */
+const SELECTION_BG = "#264f78" as const;
 
 /** SPEC-421: the cells of line NUMBER that the selection covers, as ONE span under the tokens of
  * the line, in the string indexes of its text (as the spans of the tokens are). The ranges are
@@ -450,11 +451,13 @@ function selectionSpanOf(
   return from < to ? { start: from, end: to, style: { bg: SELECTION_BG }, under: true } : undefined;
 }
 
-/** SPEC-422: the background of a match of the search: `#3e4451`, the colour of the selection. The
- * match the cursor is on has a second one, `#4b5263`: one step lighter, as the match of the
- * incremental search of Emacs is told from the other matches. */
+/** SPEC-422: the background of a match of the search is the colour of the selection (one colour for a
+ * highlighted range in the editor), so the dark blue since #432. The match the cursor is on has a second
+ * one: one step lighter, as the match of the incremental search of Emacs is told from the other matches.
+ * The step is that of SPEC-422 (13, 14 and 18 on the three channels: `#3e4451` was at `#4b5263`), so
+ * `#264F78` is at `#335D8A` (a proposal of #432, as the first one was). */
 const MATCH_BG = SELECTION_BG;
-const CURRENT_MATCH_BG = "#4b5263" as const;
+const CURRENT_MATCH_BG = "#335d8a" as const;
 
 /** SPEC-421, SPEC-422: the spans UNDER the tokens of one line — the cells of the selection of the
  * visual mode and the matches of the search — made for the line NUMBER of a line of LINELENGTH
