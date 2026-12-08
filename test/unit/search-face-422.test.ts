@@ -5,10 +5,9 @@
  *
  * Three levels, each with its own proof:
  * 1. THE REAL PATH (S-1): the terminal client in a pseudo-terminal of 80 by 24, on a daemon of
- *    this process. The search runs as its primitives run them — `search-incremental-start`, then
- *    `search-incremental-update` a character at a time — asked through the daemon. (No key of the
- *    editor reaches these primitives today: after `/` the letters typed go to the normal mode,
- *    measured in the spec, section 2.)
+ *    this process. The letters of the pattern are keys of the real client: `/`, then one letter at a
+ *    time (#431, SPEC-431; when SPEC-422 was built, no key reached the search and each letter was
+ *    bound to the primitive by hand).
  * 2. THE SEARCH IN AN EDITOR (S-2 to S-6): the same primitives in an editor; the rows of the
  *    capture and of the terminal client, cell by cell, next to the same cell with no match.
  * 3. THE WIRE (S-7): the state of the editor, the state of a frame, the round trip, the repaint.
@@ -34,6 +33,7 @@ import { TmaxServer } from "../../src/server/server.ts";
 import * as tui from "../../src/client/tui-client.ts";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
 import { RemoteEditor } from "../../src/editor/remote-editor.ts";
+import { cells, has, plainText, screenCells, type Cell } from "../helpers/terminal-screen.ts";
 
 /** The background of a match of the search on the terminal: `#3e4451`, the colour of the selection. */
 const MATCH = "\x1b[48;2;62;68;81m";
@@ -51,40 +51,6 @@ const FILE = LINES.join("\n");
 /** The line of the cursor of the editor that has no match to compare with. */
 const PLAIN_CURSOR_LINE = 5;
 
-/** One run of a row: its text and the codes that open it. */
-interface Run { text: string; codes: string[] }
-/** A row of ANSI as its runs of text, each with the SGR codes in force when it begins. */
-function runs(row: string): Run[] {
-  const out: Run[] = [];
-  let open: string[] = [];
-  let text = "";
-  let last = 0;
-  for (const m of row.matchAll(/\x1b\[([0-9;]*)m|\x1b\[[0-9;]*[A-Za-z]/g)) {
-    text += row.slice(last, m.index);
-    last = m.index! + m[0]!.length;
-    const code = m[0]!;
-    if (!code.endsWith("m")) continue;
-    if (text) { out.push({ text, codes: [...open] }); text = ""; }
-    const params = code.slice(2, -1).split(";").map((n) => (n === "" ? "0" : n));
-    for (let i = 0; i < params.length; i++) {
-      const p = params[i]!;
-      if (p === "0") open = [];
-      else if (p === "22") open = open.filter((c) => !c.startsWith("\x1b[1m") && !c.startsWith("\x1b[2m"));
-      else if (p === "24") open = open.filter((c) => !c.startsWith("\x1b[4m"));
-      else if (p === "38" || p === "48") { open.push(`\x1b[${params.slice(i, i + 5).join(";")}m`); i += 4; }
-      else open.push(`\x1b[${p}m`);
-    }
-  }
-  text += row.slice(last);
-  if (text) out.push({ text, codes: [...open] });
-  return out;
-}
-const plainText = (row: string): string => row.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
-/** The cells of a row: one a character, each with the codes in force on it. */
-type Cell = { text: string; codes: string[] };
-const cells = (row: string): Cell[] => runs(row).flatMap((r) => [...r.text].map((ch) => ({ text: ch, codes: r.codes })));
-const has = (cell: Cell | undefined, code: string): boolean => cell?.codes.includes(code) ?? false;
-const colour = (cell: Cell | undefined): boolean => (cell?.codes ?? []).some((c) => c.startsWith("\x1b[38;"));
 
 /** How a row reached the test. The capture cuts every row to the width of the frame with
  *  `Bun.sliceAnsi`, and on the FIRST cell of a row that cut may drop or keep any of the codes
@@ -363,8 +329,23 @@ function clientWrites(state: EditorState, width: number, height: number): string
   return written;
 }
 
-describe("SPEC-422 S-4: the search ends and the face goes with the matches", () => {
-  for (const [said, end] of [["the finish of the search (Enter)", "(search-incremental-finish)"], ["the cancel of the search", "(search-incremental-cancel)"], [":nohl (search-clear-highlights)", "(search-clear-highlights)"]] as const) {
+describe("SPEC-422 S-4: the search ends and the face goes with the matches — or stays, when Enter ends the search (#431)", () => {
+  test("S-4 after the finish of the search (Enter): the matches stay, with their backgrounds, and the cursor stays on its match", async () => {
+    const p = await pair(async (ed) => { search(ed, "d", "e", "f", "u", "n"); expect(rowsOf(stateOf(ed), WIDTH)[2]).toContain(MATCH); }); // the witness: matches before
+    try {
+      expect(matchesOf(p.found)?.length).toBe(3);
+      executeTlisp(p.found, "(search-incremental-finish)");
+      expect(matchesOf(p.found)).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
+      expect(p.found.getState().cursorPosition).toEqual({ line: 0, column: 1 }); // where the pattern put it
+      const { with: rows, without: plain } = p.rows();
+      expectCells(rows[0]!, plain[0]!, LINES[0]!.length, (c) => (c === 1 ? "cursor" : c >= 2 && c <= 5 ? "current" : "none"), "line 1"); // the same cells as before the finish (S-2)
+      expectCells(rows[2]!, plain[2]!, LINES[2]!.length, span(3, 7), "line 3");
+      expectCells(rows[3]!, plain[3]!, LINES[3]!.length, span(1, 5), "line 4");
+      expect(rows[1]!.includes(MATCH) || rows[1]!.includes(CURRENT)).toBe(false);
+    } finally { p.done(); }
+  });
+
+  for (const [said, end] of [["the cancel of the search", "(search-incremental-cancel)"], [":nohl (search-clear-highlights)", "(search-clear-highlights)"]] as const) {
     test(`S-4 after ${said}: the editor holds no match and no row has a background`, async () => {
       const p = await pair(async (ed) => { search(ed, "d", "e", "f", "u", "n"); expect(rowsOf(stateOf(ed), WIDTH)[2]).toContain(MATCH); }); // the witness: matches before
       try {
@@ -616,9 +597,8 @@ describe("SPEC-422 S-7: the wire", () => {
       const frameId = server.createFrame("client-422", "tui");
       expect((await send("render-state", { frameId })).searchMatches).toBeUndefined(); // no search
       // A command asked through the socket does not reach the fields of a frame (#418): the frame keeps its own
-      // cursor. The letters of the pattern are bound to the primitive by hand (the editor routes no key to the
-      // search today) and pressed in the frame: at each key the frame and the editor are synced, as at any key.
-      for (const ch of "defun") run(`(key-bind "${ch}" ${JSON.stringify(`(search-incremental-update "${ch}")`)} "normal")`);
+      // cursor. The search is started through the socket and the letters of the pattern are pressed in the
+      // frame: they reach the search (#431), and at each key the frame and the editor are synced, as at any key.
       run('(search-incremental-start "forward")');
       await send("keypress", { key: "d", frameId });
       expect((await send("render-state", { frameId })).searchMatches).toEqual([range(0, 1, 2), range(1, 10, 11), range(2, 3, 4), range(3, 1, 2)]);
@@ -652,8 +632,10 @@ describe("SPEC-422 S-7: the wire", () => {
       expect(otherLines.some((r) => cells(r).some((c) => has(c, MATCH) || has(c, CURRENT)))).toBe(false);
       // (the first frame still shows the buffer the matches are cells of: it carries them)
       expect(((await send("render-state", { frameId })).searchMatches as unknown[] | undefined)?.length).toBe(3);
-      // the search ends: the frame carries none
+      // Enter ends the search and leaves the colour (#431): the frame still carries them; :nohl takes them off
       run("(search-incremental-finish)");
+      expect((await send("render-state", { frameId })).searchMatches).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
+      run("(search-clear-highlights)");
       expect((await send("render-state", { frameId })).searchMatches).toBeUndefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -661,36 +643,6 @@ describe("SPEC-422 S-7: the wire", () => {
   });
 });
 
-/** One frame of the client's output as a terminal shows it: every cell with the codes in force on it. */
-function screenCells(rawFrame: string): Cell[][] {
-  const rows: Cell[][] = [];
-  let row = 0;
-  let col = 0;
-  let open: string[] = [];
-  for (const token of rawFrame.matchAll(/\x1b\[(\d+);(\d+)H|\x1b\[[0-9;]*m|\x1b\[[0-9;?]*[A-Za-z]|[^\x1b]+/g)) {
-    if (token[1] !== undefined) {
-      row = Number(token[1]) - 1;
-      col = Number(token[2]) - 1;
-    } else if (token[0]!.startsWith("\x1b")) {
-      if (token[0]!.endsWith("m")) {
-        const params = token[0]!.slice(2, -1).split(";").map((n) => (n === "" ? "0" : n));
-        for (let i = 0; i < params.length; i++) {
-          const p = params[i]!;
-          if (p === "0") open = [];
-          else if (p === "38" || p === "48") { open.push(`\x1b[${params.slice(i, i + 5).join(";")}m`); i += 4; }
-          else open.push(`\x1b[${p}m`);
-        }
-      } else if (token[0] === "\x1b[K") {
-        const cellsRow = (rows[row] ??= []);
-        cellsRow.length = Math.min(cellsRow.length, col);
-      }
-    } else {
-      const cellsRow = (rows[row] ??= []);
-      for (const ch of token[0]!) cellsRow[col++] = { text: ch, codes: [...open] };
-    }
-  }
-  return rows;
-}
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** Poll PREDICATE until it holds; throws past the deadline. */
@@ -771,7 +723,7 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
     rmSync(vault, { recursive: true, force: true });
   });
 
-  test("THE PROOF: while a search runs, every match on the screen has a background and the match the cursor is on a second; when the search ends, none has", async () => {
+  test("THE PROOF: while a search runs, every match on the screen has a background and the match the cursor is on a second; when Enter ends the search, the matches keep it", async () => {
     const observer = new RemoteEditor(sockPath);
     await observer.start();
     const evalIn = async (code: string): Promise<string> => {
@@ -821,12 +773,7 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
     expect(matchesHeld()).toEqual([]);
     expect(noBackground(frame)).toBe(true);
 
-    // The editor routes no typed letter to the search today (the spec, section 2): for the proof each letter of the
-    // pattern is bound to the primitive by hand, through the socket. The letters are then real keys of the real
-    // client: at each one the frame and the editor are synced, as at any key.
-    for (const ch of "defun") await evalIn(`(key-bind "${ch}" ${(JSON.stringify(`(search-incremental-update "${ch}")`))} "normal")`);
-
-    // a letter at a time, as the pattern is typed
+    // a letter at a time, as the pattern is typed: real keys of the real client, which reach the search (#431)
     // the pattern and the marks of line 3 (`;; defun comment`, 16 cells) after each letter
     const steps: [string, string][] = [["d", "...M............"], ["de", "...MM..........."], ["def", "...MMM.........."], ["defu", "...MMMM........."], ["defun", "...MMMMM........"]];
     for (const [i, [prefix, marks3]] of steps.entries()) {
@@ -852,19 +799,16 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
     expect(pattern(cellsOfText(frame, LINES[4]!))).toBe(".");
     expect(pattern(cellsOfText(frame, LINES[5]!))).toBe(".");
 
-    // The search ends with Enter, the key of the issue: bound by hand to the primitive that ends the search
-    // (M-x does not know `isearch-exit`, measured). A real key of the real client.
-    await evalIn(`(key-bind "Enter" ${JSON.stringify("(search-incremental-finish)")} "normal")`);
+    // Enter, a real key of the real client: the search ends and the cursor stays on the first cell of the last match.
+    // Since #431 the matches keep their background after Enter (SPEC-431, 3.3): the rows of the buffer are not redrawn.
     since = raw.length;
     tuiHandle.write("\r");
     try {
-      frame = await waitForFrame((f) => f.text.includes("Found: defun") && noBackground(f), "the end of the search on the screen", since);
+      frame = await waitForFrame((f) => f.text.includes("Found: defun"), "the end of the search on the screen", since);
     } catch (error) {
       screenAtFailure("after Enter", since);
       throw error;
     }
-    expect(matchesHeld()).toEqual([]);
-    expect(pattern(cellsOfText(frame, LINES[0]!))).toBe(".C..........."); // the cursor stays on the first cell of the last match
-    expect(pattern(cellsOfText(frame, LINES[3]!))).toBe(".".repeat(14));
+    expect(matchesHeld()).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
   }, 120_000);
 });

@@ -376,11 +376,15 @@ describe("Incremental Search", () => {
       expect(statusMessage).toContain("hello");
     });
 
-    test("clears search matches on finish", () => {
+    test("keeps search matches on finish (#431: Enter leaves the colour on the matches)", () => {
       ops.get("search-incremental-start")!([createString("forward")]);
       ops.get("search-incremental-update")!([createString("hello")]);
+      expect(searchMatches.length).toBe(3); // the witness: matches before
 
       ops.get("search-incremental-finish")!([]);
+      expect(searchMatches.length).toBe(3);
+
+      ops.get("search-incremental-cancel")!([]);
       expect(searchMatches).toEqual([]);
     });
 
