@@ -312,7 +312,9 @@ describe("SPEC-428 S-2: the text of the manual", () => {
         if (entry) {
           expect({ name, text: data.text, node: data.node }).toEqual({ name, text: entry.text, node: entry.node });
         } else {
-          expect({ name, text: data.text, node: data.node }).toEqual({ name, text: undefined, node: undefined });
+          // the whole answer: nothing but the name, the kind and the signature (no text, no node, and no
+          // word that the manual is not installed: it is)
+          expect({ name, data }).toEqual({ name, data: { name, kind: "special-form", signature: SIGNATURES[name] } });
         }
       }
       // the six written by hand
