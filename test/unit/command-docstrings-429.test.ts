@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Editor } from "../../src/editor/editor.ts";
 import { createEditorFixture, executeTlisp, minibufferRowText, moveCursor, type EditorFixture } from "../helpers/editor-fixture.ts";
 import { getDocumentation } from "../../src/editor/api/documentation.ts";
-import { KEYS_OF_429 } from "../helpers/help-pages-429.ts";
+import { KEYS_OF_429, withoutDocstringsOf429 } from "../helpers/help-pages-429.ts";
 
 const MAIN =JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/callables-of-main.json"), "utf8")) as { commands: string[]; all: string[]; categories: string[] };
 const NONE = "No documentation available";
@@ -56,7 +56,7 @@ const ELEVEN = [
   { name: "search-next", category: "search", key: "n", description: "Repeat the last search with the same pattern, forwards when the last search was forward and backwards when it was backward. An error when there was no search yet. Takes no argument." },
   { name: "search-previous", category: "search", key: "N", description: "Repeat the last search with the same pattern, backwards when the last search was forward and forwards when it was backward. An error when there was no search yet. Takes no argument." },
   { name: "word-under-cursor-next", category: "search", key: "*", description: "Search forward, as plain text, for the word under the cursor: the first occurrence after the cursor, wrapping at the end of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument." },
-  { name: "word-under-cursor-previous", category: "search", key: "#", description: "Search backward, as plain text, for the word under the cursor: the first occurrence before the cursor, wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument." },
+  { name: "word-under-cursor-previous", category: "search", key: "#", description: "Search backward, as plain text, for the word under the cursor: the nearest occurrence before it (on the line of the cursor, an occurrence that begins in the column just left of the cursor is passed over), wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument." },
   { name: "tab-next", category: "editor", key: "gt", description: "Switch to the tab after the current one; after the last tab, the first. Does nothing when the editor has no tab." },
   { name: "tab-prev", category: "editor", key: "gT", description: "Switch to the tab before the current one; before the first tab, the last. Does nothing when the editor has no tab." },
   { name: "yank-pop", category: "editing", key: "M-y", description: "Replace the text pasted last with the next entry of the kill ring; each call takes the next entry, around the ring. Answers the text pasted, or an empty string when nothing was pasted. Refuses a read-only buffer. Takes no argument." },
@@ -89,6 +89,33 @@ describe("SPEC-429 S-1: the table has an entry for each of the eleven commands",
       expect({ count: MAIN.categories.length }).toEqual({ count: 12 });
       expect(evalRaw(fixture.editor, "(documentation-categories)")).toEqual(MAIN.categories);
     } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-429 the helper of the delta of the page of the current mode (test/helpers/help-pages-429.ts)", () => {
+  const table_ = getDocumentation("undo")!.description;
+  const withUndo = `u  →  [(undo)]  ; ${table_}`;
+  /** The problems the helper names when it refuses a page (the texts of its `problems`), or what it answers. */
+  const of = (lines: string[], documented: boolean, every = true): unknown => {
+    try { return withoutDocstringsOf429(lines, documented, every); }
+    catch (error) { return `REFUSED: ${[...String(error).matchAll(/"[^"]*(?:no entry|entries|bare, without its docstring|with a docstring on the record of main)[^"]*"/g)].filter((m) => !m[0].includes("REFUSED")).map((m) => m[0].slice(1, -1)).join(" | ")}`; }
+  };
+  // a page with two keys that are not of #429 and the entry of `u`: on both codes the same two lines
+  const page = (undoLine: string): string[] => ["SPC h m  →  [(describe-mode)]  ; Show the keys of the current mode.", undoLine, `q  →  [(editor-quit)]  ; ${getDocumentation("editor-quit")!.description}`];
+
+  test("the helper cuts the entry with its docstring on this code and writes it as main did; every key must be there when asked", () => {
+    expect(of(page(withUndo), true, false)).toEqual(page("u  →  [(undo)]"));
+    expect(of(page("u  →  [(undo)]"), false, false)).toEqual(page("u  →  [(undo)]"));
+    // the other thirteen keys are missing: each one is named
+    expect(of([withUndo], true, true)).toBe(`REFUSED: ${KEYS_OF_429.filter(([key]) => key !== "u").map(([key]) => `${key}: no entry`).join(" | ")}`);
+  });
+
+  test("the helper refuses a bare entry on this code, an entry with a docstring on the record of main, and the entry twice; a text it does not name is left as it is", () => {
+    expect(of(page("u  →  [(undo)]"), true, false)).toBe("REFUSED: u: bare, without its docstring");
+    expect(of(page(withUndo), false, false)).toBe("REFUSED: u: with a docstring on the record of main");
+    expect(of(page(withUndo).concat([withUndo]), true, false)).toBe("REFUSED: u: 2 entries");
+    expect(of(page(`u  →  [(undo)]  ; another text`), true, false)).toEqual(page(`u  →  [(undo)]  ; another text`));
+    expect(of(["v  →  [(visual-enter-char-mode)]", "SPC x u  →  [(undo)]  ; nothing of these keys"], true, false)).toEqual(["v  →  [(visual-enter-char-mode)]", "SPC x u  →  [(undo)]  ; nothing of these keys"]); // a page that lists none of the keys: nothing is cut
   });
 });
 
@@ -129,7 +156,8 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
     const wrong: string[] = [];
     for (const entry of callables) {
       const page = evalRaw(fixture.editor, `(hashmap-get (describe-function-data "${entry.name}") "docstring")`);
-      const expected = page === null || page === NONE ? "" : String(page).split("\n")[0];
+      expect({ name: entry.name, page: typeof page }).toEqual({ name: entry.name, page: "string" }); // every callable of the list has a page
+      const expected = page === NONE ? "" : String(page).split("\n")[0];
       if (entry.documentation !== expected) wrong.push(`${entry.name}: list ${JSON.stringify(entry.documentation)} / page ${JSON.stringify(expected)}`);
     }
     expect(wrong).toEqual([]);
@@ -159,6 +187,8 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
     expect(pageOf("editor-quit")).toBe("first line\nsecond line"); // whole, where the list keeps its first line
     define("(defun editor-quit () nil)");
     expect(pageOf("editor-quit")).toBe(TABLE);
+    define("(defun editor-quit () \"\" nil)");
+    expect(pageOf("editor-quit")).toBe(TABLE); // an empty docstring is none, on the page too
     define('(defun no-such-entry-429 () "its own" nil)');
     expect(pageOf("no-such-entry-429")).toBe("its own");
     define("(defun no-such-entry-429 () nil)");
@@ -271,7 +301,10 @@ describe("SPEC-429 S-6: each description says what the code does", () => {
   test(`S-6 ${ELEVEN[7].name}: ${ELEVEN[7].description}`, async () => {
     const ed = await open("ab cd ab\nab");
     at(ed, 1, 1);
-    evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("0:6"); // the first occurrence before the cursor
+    // the nearest occurrence before the cursor. The word under the cursor begins at 1:0, one column left of it:
+    // on the line of the cursor that occurrence is passed over (search-ops.ts, findPreviousMatch starts one
+    // column left of the cursor and keeps a match only when it begins before that), and the search goes on
+    evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("0:6");
     evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("0:0");
     evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("1:0"); // before the first one: from the end of the buffer
     evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:6"); // the word is the pattern of search-next
@@ -389,5 +422,28 @@ describe("SPEC-429 S-8: by the keys", () => {
     const pageText = String(page.value);
     expect(pageText.includes(descriptionOf("undo"))).toBe(true);
     expect(pageText.includes(NONE)).toBe(false);
+  }, 30_000);
+
+  test("the limit of the cache of M-x: a function defined again after the prompt was opened keeps the line of the cache in the prompt (until a module loads), while the list read again and its page show its new docstring", async () => {
+    const ed = await open();
+    /** `SPC ;`, `undo`, the rows of the prompt that name undo, then Escape. */
+    const promptOf = async (): Promise<string[]> => {
+      for (const key of [" ", ";"]) await ed.handleKey(key);
+      for (const ch of "undo") await ed.handleKey(ch);
+      const found = rows(ed).filter((row) => row.includes("[u] "));
+      await ed.handleKey("\x1b");
+      expect(evalRaw(ed, "(editor-mode)")).toBe("normal");
+      return found;
+    };
+    expect((await promptOf()).map((row) => row.includes(descriptionOf("undo")))).toEqual([true]);
+    // a function of the user under the name of a command: its own docstring, in the list read again and on its page
+    evalRaw(ed, '(defun undo () "the words of the user for undo" nil)');
+    expect(evalRaw(ed, '(hashmap-get (car (filter (lambda (d) (string= (hashmap-get d "name") "undo")) (callable-command-details t))) "documentation")')).toBe("the words of the user for undo");
+    expect(evalRaw(ed, '(hashmap-get (describe-function-data "undo") "docstring")')).toBe("the words of the user for undo");
+    // the prompt of M-x is built from a snapshot of the list that is kept until a module loads (BUG-78)
+    expect((await promptOf()).map((row) => row.includes(descriptionOf("undo")))).toEqual([true]);
+    // the cache is dropped when a module is registered (the generation of the registry moves): the prompt shows the words of the user
+    evalRaw(ed, "(defmodule zz-429-cache-429 (export zz-429-nothing) (defun zz-429-nothing () nil))");
+    expect((await promptOf()).map((row) => row.includes("the words of the user for undo"))).toEqual([true]);
   }, 30_000);
 });

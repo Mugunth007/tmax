@@ -655,7 +655,7 @@ const DOCUMENTATION_DATABASE: DocumentationEntry[] = [
     name: 'word-under-cursor-previous',
     category: 'search',
     signature: '(word-under-cursor-previous)',
-    description: 'Search backward, as plain text, for the word under the cursor: the first occurrence before the cursor, wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument.',
+    description: 'Search backward, as plain text, for the word under the cursor: the nearest occurrence before it (on the line of the cursor, an occurrence that begins in the column just left of the cursor is passed over), wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument.',
     examples: [
       '(word-under-cursor-previous)'
     ],
@@ -727,9 +727,13 @@ export function getDocumentation(name: string): DocumentationEntry | null {
 
 /**
  * The docstring of the function NAME: its own when it has one, else the description of its entry here,
- * undefined when it has neither. The one precedence for every reader of a docstring (RFC-052, 6.6): a
- * function of TypeScript cannot carry a docstring, so the table speaks for it, and a function that has
- * one is never covered by the table. OWN is the `docstring` of the function value.
+ * undefined when it has neither. The precedence of the two readers that come here (RFC-052, 6.6): the
+ * list of M-x (`callable-command-details`) and the page of a function (`describe-function-data`). A
+ * function of TypeScript cannot carry a docstring, so the table speaks for it; a function that has one is
+ * never covered by the table. OWN is the `docstring` of the function value. The readers that read the
+ * docstring of the function value alone do not come here (`apropos-command`,
+ * `apropos-documentation-search`, `describe-function-info`, `get-command-documentation`,
+ * `get-command-documentation-truncated`): SPEC-429, section 5, names them.
  */
 export function docstringOf(name: string, own: string | undefined): string | undefined {
   return own && own.length > 0 ? own : getDocumentation(name)?.description;

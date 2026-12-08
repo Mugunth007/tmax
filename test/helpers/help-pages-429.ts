@@ -31,27 +31,33 @@ export const KEYS_OF_429: readonly (readonly [key: string, name: string])[] = [
   ["SPC x u", "undo"],
 ];
 
+/** The entry of a key as `main` wrote it. */
 const bareOf = (key: string, name: string): string => `${key}  →  [(${name})]`;
-const BARE = new Set(KEYS_OF_429.map(([key, name]) => bareOf(key, name)));
-const WITH_DOC: ReadonlyMap<string, string> = new Map(KEYS_OF_429.map(([key, name]) => [`${bareOf(key, name)}  ; ${getDocumentation(name)?.description}`, bareOf(key, name)] as const));
+/** The entry of a key with the description of the table, as the page writes the first line of a docstring. */
+const withDocOf = (key: string, name: string): string => `${bareOf(key, name)}  ; ${getDocumentation(name)?.description}`;
 
 /**
  * The lines of the page of the current mode without the docstrings of #429. DOCUMENTED is true on the code
- * that has them: each entry must then carry exactly the description of the table, and it is written as
- * `main` wrote it. False on the record of `main`: each entry must be bare there. Every entry of
- * `KEYS_OF_429` must be on the page in both cases when EVERY is true (the page of the current mode), so
- * a key that moved or lost its entry fails there. A page that lists none of these keys passes with EVERY
- * false: nothing of it is cut.
+ * that has them: each entry of `KEYS_OF_429` is then exactly the entry with the description of the table,
+ * and it is written as `main` wrote it. False on the record of `main`: each entry is exactly the bare
+ * entry. A line of such an entry that is not the one expected fails here: bare on the code that has the
+ * docstrings, with a docstring on the record, or the entry twice. When EVERY is true (the page of the
+ * current mode) each key must have its entry: one that is missing fails. A page that lists none of these
+ * keys passes with EVERY false. No other line is read or cut.
  */
 export function withoutDocstringsOf429(lines: string[], documented: boolean, every = true): string[] {
-  const out: string[] = [];
-  let entries = 0;
-  for (const line of lines) {
-    const bare = documented ? WITH_DOC.get(line) : undefined;
-    if (bare !== undefined) { out.push(bare); entries++; continue; }
-    if (BARE.has(line)) entries++;
-    out.push(line);
+  const problems: string[] = [];
+  const cut = new Map<string, string>();
+  for (const [key, name] of KEYS_OF_429) {
+    const bare = bareOf(key, name);
+    const withDoc = withDocOf(key, name);
+    cut.set(withDoc, bare);
+    const expected = documented ? withDoc : bare;
+    const found = lines.filter((line) => line === bare || line === withDoc);
+    if (found.length === 0) { if (every) problems.push(`${key}: no entry`); }
+    else if (found.length !== 1) problems.push(`${key}: ${found.length} entries`);
+    else if (found[0] !== expected) problems.push(`${key}: ${documented ? "bare, without its docstring" : "with a docstring on the record of main"}`);
   }
-  expect({ documented, entries, keys: every ? KEYS_OF_429.length : entries }).toEqual({ documented, entries, keys: entries });
-  return out;
+  expect({ documented, problems }).toEqual({ documented, problems: [] });
+  return lines.map((line) => cut.get(line) ?? line);
 }
