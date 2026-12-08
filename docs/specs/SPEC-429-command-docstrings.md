@@ -2,6 +2,8 @@
 
 **Status:** Proposed 2026-12-08. Issue: #429. The design is RFC-052 (`docs/rfcs/RFC-052-help-after-helpful.html`), section 6.6, its defect D6 and its measure M1 (section 9). Its decision is decision 9 of section 11: the three names that a command of T-Lisp and a function of TypeScript share go to #419.
 
+Round 1 of the grading (8/10) corrected five things: the description of `word-under-cursor-previous` at the boundary of the cursor (3.1); the helper of the delta of the page of the current mode, which now checks each key it names (3.3); S-4 (a name without a page fails the row) and S-5 (an empty docstring on the page); the comment of `docstringOf`, which named every reader where five do not come to it (section 5); and the limit of the snapshot of M-x, now written in 3.2 with a row by the keys (S-8).
+
 Every number of section 2 is from `main` at `39212c0f`, read in an editor with the real core bindings by `GRADE/429/probe.test.ts` (`GRADE/429/probe-facts-main.json`, read in a clean export of that commit). The names of that reading are kept in `test/fixtures/help-429/callables-of-main.json`.
 
 ## 1. Goal
