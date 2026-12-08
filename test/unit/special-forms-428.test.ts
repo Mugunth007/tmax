@@ -287,9 +287,12 @@ describe("SPEC-428 S-1: describe-form-data for a special form — its kind and i
       // async-let is a form of the asynchronous evaluator only: there its signature holds, and a synchronous evaluation finds no such symbol
       const message = ev(ed, "(async-let ((a 1)) a)");
       expect(message).toEqual("ERROR UndefinedSymbol: Undefined symbol: async-let");
-      const asyncEval = (form: string): unknown => (ed.getInterpreter() as unknown as { executeAsync(form: string): Promise<{ _tag: string; left?: { message: string }; right?: unknown }> }).executeAsync(form);
-      for (const form of ["(async-let ((a 1)) a)", "(async-let () 1)", "(async-let ((a 1)) 1 2)"]) expect({ form, right: (await asyncEval(form))._tag }).toEqual({ form, right: "Right" });
-      for (const form of ["(async-let)", "(async-let 1 2)"]) expect({ form, left: (await asyncEval(form))._tag }).toEqual({ form, left: "Left" });
+      const asyncEval = async (form: string): Promise<string> => {
+        const result = await ed.getInterpreter().executeAsync!(form);
+        return result._tag;
+      };
+      for (const form of ["(async-let ((a 1)) a)", "(async-let () 1)", "(async-let ((a 1)) 1 2)"]) expect({ form, answer: await asyncEval(form) }).toEqual({ form, answer: "Right" });
+      for (const form of ["(async-let)", "(async-let 1 2)"]) expect({ form, answer: await asyncEval(form) }).toEqual({ form, answer: "Left" });
     } finally { fixture.dispose(); }
   });
 });
