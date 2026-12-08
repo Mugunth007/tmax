@@ -1,0 +1,369 @@
+/**
+ * @file command-docstrings-429.test.ts
+ * @description #429 / SPEC-429 (RFC-052, phase 6): every command has a docstring in the list that M-x is
+ * built from. The eleven commands of TypeScript without one have an entry in the hand-written table, and
+ * `callable-command-details` takes the description of the table when the function has no docstring of its
+ * own, as the page does. The names that a command of T-Lisp and a function of TypeScript share are left
+ * to #419 (decision 9 of RFC-052).
+ *
+ * S-1 to S-9 of the spec, each one test. The facts of `main` are in `test/fixtures/help-429/callables-of-main.json`.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Editor } from "../../src/editor/editor.ts";
+import { createEditorFixture, executeTlisp, minibufferRowText, moveCursor, type EditorFixture } from "../helpers/editor-fixture.ts";
+import { getDocumentation } from "../../src/editor/api/documentation.ts";
+
+const MAIN = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/callables-of-main.json"), "utf8")) as { commands: string[]; all: string[]; categories: string[] };
+const NONE = "No documentation available";
+/** The names that a command of T-Lisp and a function of TypeScript share (#419, decision 9). */
+const OF_419 = ["split-window-below", "split-window-right"];
+
+/** A T-Lisp form evaluated as a program evaluates it: in the global scope. Its answer as a plain value (a list
+ *  of lists of strings becomes an array of arrays of strings), or `ERROR …` when it fails. */
+const evalRaw = (ed: Editor, form: string): unknown => {
+  const r = ed.getInterpreter().execute(form) as { _tag: "Left" | "Right"; left?: { variant: string; message: string }; right?: { type: string; value?: unknown } };
+  if (r._tag === "Left") return `ERROR ${r.left?.variant}: ${r.left?.message}`;
+  const plain = (v: unknown): unknown => {
+    if (v === null || v === undefined || typeof v !== "object") return v;
+    const x = v as { type?: string; value?: unknown };
+    if (x.type === "list" && Array.isArray(x.value)) return x.value.map(plain);
+    if (x.type === "hashmap" && x.value instanceof Map) return Object.fromEntries([...x.value.entries()].map(([k, v]) => [k, plain(v)]));
+    if (x.type === "nil") return null;
+    if ("value" in x) return x.value;
+    return v;
+  };
+  return plain(r.right);
+};
+type Entry = { name: string; documentation: string; bindings: string[]; interactive: boolean; module?: string };
+const table = (ed: Editor, interactiveOnly: boolean): Entry[] => evalRaw(ed, `(callable-command-details ${interactiveOnly ? "t" : ""})`) as Entry[];
+const text = (ed: Editor): string => evalRaw(ed, "(buffer-text)") as string;
+const cursor = (ed: Editor): string => { const c = ed.getState().cursorPosition; return `${c.line}:${c.column}`; };
+const status = (ed: Editor): string => String(ed.getState().statusMessage ?? "");
+const rows = (ed: Editor): string[] => (ed.getState().minibufferView?.rows ?? []).map(minibufferRowText);
+
+/** The eleven commands and the description the table holds for each (the words are pinned here: a change of
+ *  the table is a change of this file). KEY is the key the rows of S-7 ask for. */
+const ELEVEN = [
+  { name: "line-first-non-blank", category: "cursor", key: "^", description: "Move the cursor to the first non-blank character of the current line. Takes no argument." },
+  { name: "line-last-column", category: "cursor", key: "$", description: "Move the cursor to the last non-blank character of the current line; to column 0 on a line that has none. Takes no argument." },
+  { name: "undo", category: "editing", key: "u", description: 'Undo the last edit: put the buffer back as it was before that edit and the cursor where it was before it. Each call steps one edit further back; at the oldest change the status line says "Already at oldest change". Takes no argument.' },
+  { name: "redo", category: "editing", key: "C-r", description: 'Redo the edit that was undone last: put the buffer back as it was after that edit and the cursor where it was after it. Each call steps one edit further; when there is nothing to redo the status line says "Already at newest change". Takes no argument.' },
+  { name: "search-next", category: "search", key: "n", description: "Repeat the last search with the same pattern, forwards when the last search was forward and backwards when it was backward. An error when there was no search yet. Takes no argument." },
+  { name: "search-previous", category: "search", key: "N", description: "Repeat the last search with the same pattern, backwards when the last search was forward and forwards when it was backward. An error when there was no search yet. Takes no argument." },
+  { name: "word-under-cursor-next", category: "search", key: "*", description: "Search forward, as plain text, for the word under the cursor: the first occurrence after the cursor, wrapping at the end of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument." },
+  { name: "word-under-cursor-previous", category: "search", key: "#", description: "Search backward, as plain text, for the word under the cursor: the first occurrence before the cursor, wrapping at the start of the buffer. The word becomes the pattern of search-next and search-previous. An error when the cursor is not on a word. Takes no argument." },
+  { name: "tab-next", category: "editor", key: "gt", description: "Switch to the tab after the current one; after the last tab, the first. Does nothing when the editor has no tab." },
+  { name: "tab-prev", category: "editor", key: "gT", description: "Switch to the tab before the current one; before the first tab, the last. Does nothing when the editor has no tab." },
+  { name: "yank-pop", category: "editing", key: "M-y", description: "Replace the text pasted last with the next entry of the kill ring; each call takes the next entry, around the ring. Answers the text pasted, or an empty string when nothing was pasted. Refuses a read-only buffer. Takes no argument." },
+] as const;
+const NAMES = ELEVEN.map((row) => row.name);
+const descriptionOf = (name: string): string => getDocumentation(name)?.description ?? "";
+
+describe("SPEC-429 S-1: the table has an entry for each of the eleven commands", () => {
+  test("S-1 name, a category of main, the signature (name), one line, a call as the example, callables as related, the type function; the categories are those of main", () => {
+    for (const { name, category } of ELEVEN) {
+      const entry = getDocumentation(name);
+      expect({ name, entry: entry !== null }).toEqual({ name, entry: true });
+      expect({ name, name_: entry!.name }).toEqual({ name, name_: name });
+      expect({ name, category: entry!.category }).toEqual({ name, category });
+      expect({ name, signature: entry!.signature }).toEqual({ name, signature: `(${name})` });
+      expect({ name, lines: entry!.description.split("\n").length, end: entry!.description.endsWith(".") }).toEqual({ name, lines: 1, end: true });
+      expect({ name, examples: entry!.examples, every: entry!.examples.length > 0 && entry!.examples.every((e) => e.trim() === `(${name})`) }).toEqual({ name, examples: entry!.examples, every: true });
+      expect({ name, related: entry!.related.length > 0 }).toEqual({ name, related: true });
+      expect({ name, type: entry!.type }).toEqual({ name, type: "function" });
+    }
+  });
+
+  test("S-1 every name of related is a callable of the editor, and is not the name of its own entry; documentation-categories answers the twelve of main", async () => {
+    const fixture = await createEditorFixture({ initialContent: "" });
+    try {
+      const callables = new Set(table(fixture.editor, false).map((entry) => entry.name));
+      for (const { name } of ELEVEN) {
+        const related = getDocumentation(name)!.related;
+        expect({ name, notCallable: related.filter((r) => !callables.has(r)), itself: related.includes(name), twice: new Set(related).size !== related.length }).toEqual({ name, notCallable: [], itself: false, twice: false });
+      }
+      expect(evalRaw(fixture.editor, "(documentation-categories)")).toEqual(MAIN.categories);
+    } finally { fixture.dispose(); }
+  });
+});
+
+describe("SPEC-429 S-2, S-3, S-9: the list of the commands", () => {
+  let fixture: EditorFixture | undefined;
+  afterEach(() => { fixture?.dispose(); fixture = undefined; });
+
+  test("S-2 M1: the commands whose documentation is empty are the two names of #419, and no other", async () => {
+    fixture = await createEditorFixture({ initialContent: "" });
+    const commands = table(fixture.editor, true);
+    expect(commands.filter((entry) => entry.documentation === "").map((entry) => entry.name).sort()).toEqual(OF_419);
+    for (const { name, description } of ELEVEN) expect({ name, documentation: commands.find((entry) => entry.name === name)?.documentation }).toEqual({ name, documentation: description });
+  });
+
+  test("S-3 the list answers the names of main, in the same order: the 250 commands and the 1559 callables", async () => {
+    fixture = await createEditorFixture({ initialContent: "" });
+    expect(table(fixture.editor, true).map((entry) => entry.name)).toEqual(MAIN.commands);
+    expect(table(fixture.editor, false).map((entry) => entry.name)).toEqual(MAIN.all);
+  });
+
+  test("S-9 the page of each of the two names of #419 says that there is no documentation, as on main", async () => {
+    fixture = await createEditorFixture({ initialContent: "" });
+    for (const name of OF_419) {
+      expect({ name, page: evalRaw(fixture.editor, `(hashmap-get (describe-function-data "${name}") "docstring")`) }).toEqual({ name, page: NONE });
+      expect({ name, doc: evalRaw(fixture.editor, `(documentation '${name})`) }).toEqual({ name, doc: null });
+    }
+  });
+});
+
+describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
+  let fixture: EditorFixture | undefined;
+  afterEach(() => { fixture?.dispose(); fixture = undefined; });
+
+  test("S-4 for each of the 1559 names the line of the list is the first line of the page, or empty when the page says there is no documentation", async () => {
+    fixture = await createEditorFixture({ initialContent: "" });
+    const callables = table(fixture.editor, false);
+    expect(callables.length).toBe(MAIN.all.length);
+    const wrong: string[] = [];
+    for (const entry of callables) {
+      const page = evalRaw(fixture.editor, `(hashmap-get (describe-function-data "${entry.name}") "docstring")`);
+      const expected = page === null || page === NONE ? "" : String(page).split("\n")[0];
+      if (entry.documentation !== expected) wrong.push(`${entry.name}: list ${JSON.stringify(entry.documentation)} / page ${JSON.stringify(expected)}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(callables.filter((entry) => entry.documentation === "").length).toBeGreaterThan(0); // the witness: pages without documentation are in the list, and their line is empty
+  }, 60_000);
+
+  test("S-5 a function with a docstring of its own under a name of the table keeps its first line; without one it shows the description of the table", async () => {
+    fixture = await createEditorFixture({ initialContent: "" });
+    const lineOf = (name: string): string | undefined => table(fixture!.editor, false).find((entry) => entry.name === name)?.documentation;
+    const TABLE = getDocumentation("editor-quit")!.description;
+    expect(lineOf("editor-quit")).toBe(TABLE); // a function of TypeScript: the table speaks for it
+    expect(evalRaw(fixture.editor, '(defun editor-quit () "first line\\nsecond line" nil)')).not.toBe("ERROR");
+    expect(lineOf("editor-quit")).toBe("first line");
+    evalRaw(fixture.editor, "(defun editor-quit () nil)");
+    expect(lineOf("editor-quit")).toBe(TABLE); // the same function, without a docstring
+    evalRaw(fixture.editor, '(defun editor-quit () "" nil)');
+    expect(lineOf("editor-quit")).toBe(TABLE); // an empty docstring is none
+    evalRaw(fixture.editor, "(defun no-such-entry-429 () \"its own\" nil)");
+    expect(lineOf("no-such-entry-429")).toBe("its own");
+    evalRaw(fixture.editor, "(defun no-such-entry-429 () nil)");
+    expect(lineOf("no-such-entry-429")).toBe(""); // no docstring and no entry: an empty line, never the placeholder of the page
+  });
+});
+
+describe("SPEC-429 S-6: each description says what the code does", () => {
+  let fixture: EditorFixture | undefined;
+  afterEach(() => { fixture?.dispose(); fixture = undefined; });
+  const open = async (content: string): Promise<Editor> => { fixture = await createEditorFixture({ initialContent: content }); return fixture.editor; };
+  const at = (ed: Editor, line: number, column: number): void => moveCursor(ed, line, column);
+  const current = (ed: Editor): unknown => evalRaw(ed, "(buffer-current)");
+
+  test(`S-6 ${ELEVEN[0].name}: ${ELEVEN[0].description}`, async () => {
+    const ed = await open("    four\n  two\nlast");
+    at(ed, 0, 6); evalRaw(ed, "(line-first-non-blank)"); expect(cursor(ed)).toBe("0:4");
+    at(ed, 1, 2); evalRaw(ed, "(line-first-non-blank)"); expect(cursor(ed)).toBe("1:2"); // already there: stays
+    at(ed, 2, 2); evalRaw(ed, "(line-first-non-blank)"); expect(cursor(ed)).toBe("2:0"); // no blank before the first character
+    expect(String(evalRaw(ed, "(line-first-non-blank 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[1].name}: ${ELEVEN[1].description}`, async () => {
+    const ed = await open("one two  \n   \n\nlast");
+    at(ed, 0, 1); evalRaw(ed, "(line-last-column)"); expect(cursor(ed)).toBe("0:6"); // on the last non-blank character
+    at(ed, 1, 0); evalRaw(ed, "(line-last-column)"); expect(cursor(ed)).toBe("1:0"); // a line of blanks only
+    at(ed, 2, 0); evalRaw(ed, "(line-last-column)"); expect(cursor(ed)).toBe("2:0"); // an empty line
+    expect(String(evalRaw(ed, "(line-last-column 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[2].name}: ${ELEVEN[2].description}`, async () => {
+    const ed = await open("one\ntwo\nthree");
+    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (undo-commit "edit one"))');
+    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (undo-commit "edit two"))');
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "1:1"]);
+    expect(evalRaw(ed, "(undo)")).toBe(null);
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\ntwo\nthree", "1:0"]); // the text before the edit, the cursor before the edit
+    expect(evalRaw(ed, "(undo)")).toBe("Already at oldest change");
+    expect([text(ed), cursor(ed), status(ed)]).toEqual(["one\ntwo\nthree", "0:1", "Already at oldest change"]);
+    expect(evalRaw(ed, "(undo)")).toBe("Already at oldest change"); // one more: nothing to undo, the same words
+    expect(String(evalRaw(ed, "(undo 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[3].name}: ${ELEVEN[3].description}`, async () => {
+    const ed = await open("one\ntwo\nthree");
+    expect(evalRaw(ed, "(redo)")).toBe("Already at newest change"); // nothing was undone
+    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (undo-commit "edit one"))');
+    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (undo-commit "edit two"))');
+    evalRaw(ed, "(undo)"); evalRaw(ed, "(undo)");
+    expect(text(ed)).toBe("one\ntwo\nthree");
+    expect(evalRaw(ed, "(redo)")).toBe(null);
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\ntwo\nthree", "0:2"]); // the text after the edit, the cursor after the edit
+    expect(evalRaw(ed, "(redo)")).toBe(null);
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "1:1"]);
+    expect(evalRaw(ed, "(redo)")).toBe("Already at newest change");
+    expect(status(ed)).toBe("Already at newest change");
+    expect(String(evalRaw(ed, "(redo 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[4].name}: ${ELEVEN[4].description}`, async () => {
+    const fresh = await open("ab ab ab\nab");
+    expect(String(evalRaw(fresh, "(search-next)"))).toMatch(/^ERROR/); // no search yet
+    fixture!.dispose();
+    const ed = await open("ab ab ab\nab");
+    at(ed, 0, 0); evalRaw(ed, '(search-forward "ab")'); expect(cursor(ed)).toBe("0:3");
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:6");
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("1:0");
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:0"); // the last pattern, forward again, around the end of the buffer
+    at(ed, 0, 0); evalRaw(ed, '(search-backward "ab")'); expect(cursor(ed)).toBe("1:0"); // backwards, around the start of the buffer
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:6"); // the last search was backward: backwards again
+    expect(String(evalRaw(ed, "(search-next 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[5].name}: ${ELEVEN[5].description}`, async () => {
+    const fresh = await open("ab ab ab\nab");
+    expect(String(evalRaw(fresh, "(search-previous)"))).toMatch(/^ERROR/); // no search yet
+    fixture!.dispose();
+    const ed = await open("ab ab ab\nab");
+    at(ed, 0, 0); evalRaw(ed, '(search-forward "ab")'); expect(cursor(ed)).toBe("0:3");
+    evalRaw(ed, "(search-previous)"); expect(cursor(ed)).toBe("0:0"); // the last search was forward: backwards
+    at(ed, 0, 0); evalRaw(ed, '(search-backward "ab")'); expect(cursor(ed)).toBe("1:0");
+    evalRaw(ed, "(search-previous)"); expect(cursor(ed)).toBe("0:0"); // the last search was backward: forwards, around the end of the buffer
+    at(ed, 0, 6); evalRaw(ed, '(search-backward "ab")'); expect(cursor(ed)).toBe("0:3");
+    evalRaw(ed, "(search-previous)"); expect(cursor(ed)).toBe("0:6");
+    // NOT here: a second search-previous right after one. On main it goes the other way (search-ops.ts:387 gives the
+    // last pattern to search-forward, which sets the direction again). The spec says so under Open; it is not of #429.
+    expect(String(evalRaw(ed, "(search-previous 1)"))).toMatch(/^ERROR/);
+  });
+
+  test(`S-6 ${ELEVEN[6].name}: ${ELEVEN[6].description}`, async () => {
+    const ed = await open("ab cd ab\nab");
+    at(ed, 0, 1);
+    evalRaw(ed, "(word-under-cursor-next)"); expect(cursor(ed)).toBe("0:6"); // the first occurrence after the cursor
+    evalRaw(ed, "(word-under-cursor-next)"); expect(cursor(ed)).toBe("1:0");
+    evalRaw(ed, "(word-under-cursor-next)"); expect(cursor(ed)).toBe("0:0"); // after the last one: from the start of the buffer
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:6"); // the word is the pattern of search-next
+    evalRaw(ed, "(search-previous)"); expect(cursor(ed)).toBe("0:0"); // and of search-previous
+    at(ed, 0, 2); expect(evalRaw(ed, "(word-under-cursor-next)")).toMatch(/^ERROR/); // a space is no word
+    at(ed, 0, 9); expect(evalRaw(ed, "(word-under-cursor-next)")).toMatch(/^ERROR/); // past the end of the line
+    at(ed, 0, 1); expect(String(evalRaw(ed, "(word-under-cursor-next 1)"))).toMatch(/^ERROR/);
+    fixture!.dispose();
+    const plain = await open("cat concat"); // plain text, not a whole word: the next `cat` is inside `concat`
+    at(plain, 0, 1);
+    evalRaw(plain, "(word-under-cursor-next)"); expect(cursor(plain)).toBe("0:7");
+  });
+
+  test(`S-6 ${ELEVEN[7].name}: ${ELEVEN[7].description}`, async () => {
+    const ed = await open("ab cd ab\nab");
+    at(ed, 1, 1);
+    evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("0:6"); // the first occurrence before the cursor
+    evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("0:0");
+    evalRaw(ed, "(word-under-cursor-previous)"); expect(cursor(ed)).toBe("1:0"); // before the first one: from the end of the buffer
+    evalRaw(ed, "(search-next)"); expect(cursor(ed)).toBe("0:6"); // the word is the pattern of search-next
+    evalRaw(ed, "(search-previous)"); expect(cursor(ed)).toBe("1:0"); // and of search-previous
+    at(ed, 0, 2); expect(evalRaw(ed, "(word-under-cursor-previous)")).toMatch(/^ERROR/); // a space is no word
+    at(ed, 0, 1); expect(String(evalRaw(ed, "(word-under-cursor-previous 1)"))).toMatch(/^ERROR/);
+    fixture!.dispose();
+    const plain = await open("concat cat"); // plain text, not a whole word: the previous `cat` is inside `concat`
+    at(plain, 0, 8);
+    evalRaw(plain, "(word-under-cursor-previous)"); expect(cursor(plain)).toBe("0:3");
+  });
+
+  test(`S-6 ${ELEVEN[8].name}: ${ELEVEN[8].description}`, async () => {
+    const none = await open("x");
+    expect(evalRaw(none, "(tab-list)")).toEqual([]);
+    evalRaw(none, "(tab-next)"); expect(current(none)).toBe("test"); // no tab: nothing happens
+    fixture!.dispose();
+    const ed = await open("x");
+    evalRaw(ed, '(tab-new "b")'); evalRaw(ed, '(tab-new "c")'); evalRaw(ed, '(tab-new "d")');
+    expect(current(ed)).toBe("d");
+    evalRaw(ed, "(tab-next)"); expect(current(ed)).toBe("b"); // after the last tab, the first
+    evalRaw(ed, "(tab-next)"); expect(current(ed)).toBe("c"); // the tab after the current one
+  });
+
+  test(`S-6 ${ELEVEN[9].name}: ${ELEVEN[9].description}`, async () => {
+    const none = await open("x");
+    evalRaw(none, "(tab-prev)"); expect(current(none)).toBe("test"); // no tab: nothing happens
+    fixture!.dispose();
+    const ed = await open("x");
+    evalRaw(ed, '(tab-new "b")'); evalRaw(ed, '(tab-new "c")'); evalRaw(ed, '(tab-new "d")');
+    evalRaw(ed, "(tab-next)"); expect(current(ed)).toBe("b");
+    evalRaw(ed, "(tab-prev)"); expect(current(ed)).toBe("d"); // before the first tab, the last
+    evalRaw(ed, "(tab-prev)"); expect(current(ed)).toBe("c"); // the tab before the current one
+  });
+
+  test(`S-6 ${ELEVEN[10].name}: ${ELEVEN[10].description}`, async () => {
+    const none = await open("x");
+    expect(evalRaw(none, "(yank-pop)")).toBe(""); // nothing was pasted
+    expect(text(none)).toBe("x");
+    fixture!.dispose();
+    const ed = await open("one\ntwo\nthree"); // the keys: two lines yanked, the last one pasted
+    for (const key of ["y", "y", "j", "y", "y", "p"]) await ed.handleKey(key);
+    expect(text(ed)).toBe("one\ntwo\ntwo\nthree");
+    expect(evalRaw(ed, "(yank-pop)")).toBe("one\n");
+    expect(text(ed)).toBe("one\ntwo\none\nthree"); // the text pasted last is replaced by the entry before it in the ring
+    expect(evalRaw(ed, "(yank-pop)")).toBe("two\n");
+    expect(text(ed)).toBe("one\ntwo\ntwo\nthree"); // around the ring
+    evalRaw(ed, "(buffer-set-read-only t)");
+    expect(evalRaw(ed, "(yank-pop)")).toMatch(/^ERROR/); // a read-only buffer refuses
+    expect(text(ed)).toBe("one\ntwo\ntwo\nthree");
+    evalRaw(ed, "(buffer-set-read-only nil)");
+    expect(String(evalRaw(ed, "(yank-pop 1)"))).toMatch(/^ERROR/);
+  });
+});
+
+describe("SPEC-429 S-7: the other readers of the table, for each of the eleven", () => {
+  test("S-7 documentation, the page, describe-key-data, describe-mode-data, documentation-get, documentation-search, documentation-by-category, documentation-list", async () => {
+    const fixture = await createEditorFixture({ initialContent: "" });
+    try {
+      const ed = fixture.editor;
+      const modeBindings = (evalRaw(ed, '(hashmap-get (describe-mode-data "normal") "bindings")') as string[][]);
+      for (const { name, key, category, description } of ELEVEN) {
+        expect({ name, key, bound: table(ed, true).find((entry) => entry.name === name)?.bindings.includes(key) }).toEqual({ name, key, bound: true });
+        expect({ name, documentation: evalRaw(ed, `(documentation '${name})`) }).toEqual({ name, documentation: description });
+        expect({ name, page: evalRaw(ed, `(hashmap-get (describe-function-data "${name}") "docstring")`) }).toEqual({ name, page: description });
+        const byKey = evalRaw(ed, `(describe-key-data "${key}" "normal")`) as { command: string; docstring: string };
+        expect({ name, key, command: byKey?.command }).toEqual({ name, key, command: `(${name})` });
+        expect({ name, key, docstring: byKey?.docstring }).toEqual({ name, key, docstring: description });
+        const inMode = modeBindings.filter(([k, command]) => k === key && command === `(${name})`);
+        expect({ name, key, docstrings: [...new Set(inMode.map(([, , , docstring]) => docstring))], count: inMode.length }).toEqual({ name, key, docstrings: [description], count: inMode.length });
+        expect(inMode.length > 0).toBe(true);
+        expect({ name, get: String(evalRaw(ed, `(documentation-get "${name}")`)).includes(description) }).toEqual({ name, get: true });
+        const bySearch = evalRaw(ed, `(documentation-search "${name}")`) as string[][];
+        expect({ name, search: bySearch.some(([n]) => n === name) }).toEqual({ name, search: true });
+        const byCategory = evalRaw(ed, `(documentation-by-category "${category}")`) as string[][];
+        expect({ name, byCategory: byCategory.some(([n]) => n === name) }).toEqual({ name, byCategory: true });
+        const listed = evalRaw(ed, "(documentation-list)") as string[][];
+        expect({ name, listed: listed.some(([n]) => n === name) }).toEqual({ name, listed: true });
+      }
+      expect(modeBindings.length).toBeGreaterThan(0);
+    } finally { fixture.dispose(); }
+  }, 60_000);
+});
+
+describe("SPEC-429 S-8: by the keys", () => {
+  let fixture: EditorFixture | undefined;
+  afterEach(() => { fixture?.dispose(); fixture = undefined; });
+  const open = async (): Promise<Editor> => { fixture = await createEditorFixture({ initialContent: "one" }); return fixture.editor; };
+
+  test("S-8 SPC ; then undo: a row of the prompt of M-x holds [u] and the description of undo", async () => {
+    const ed = await open();
+    for (const key of [" ", ";"]) await ed.handleKey(key);
+    expect(ed.getState().minibufferView?.prompt).toBe("M-x ");
+    for (const ch of "undo") await ed.handleKey(ch);
+    const description = descriptionOf("undo");
+    expect(description.length).toBeGreaterThan(0); // the witness: an empty description is in every row
+    const shown = rows(ed).filter((row) => row.includes("undo"));
+    expect(shown.filter((row) => row.includes("[u] ")).map((row) => row.includes(description))).toEqual([true]);
+  }, 30_000);
+
+  test("S-8 SPC h f, undo, Enter: the *Help* buffer shows the description and does not say that there is no documentation", async () => {
+    const ed = await open();
+    for (const key of [" ", "h", "f"]) await ed.handleKey(key);
+    for (const ch of "undo") await ed.handleKey(ch);
+    await ed.handleKey("\r");
+    expect(evalRaw(ed, "(buffer-current)")).toBe("*Help*");
+    const page = executeTlisp(ed, '(buffer-text)') as { value?: unknown };
+    const pageText = String(page.value);
+    expect(pageText.includes(descriptionOf("undo"))).toBe(true);
+    expect(pageText.includes(NONE)).toBe(false);
+  }, 30_000);
+});
