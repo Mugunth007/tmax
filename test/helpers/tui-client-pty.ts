@@ -34,6 +34,10 @@ export interface PtyTuiClient {
   /** Wait until the client wrote something since the mark and its screen is drawn and PREDICATE
    *  holds; past the deadline it throws, with the screen at the failure. */
   waitForFrame(predicate: (frame: ScreenFrame) => boolean, what: string, mark: number, deadlineMs?: number): Promise<ScreenFrame>;
+  /** Wait until the client TAKES a key: `l` moves the cursor one cell right and `h` puts it back, and
+   *  both are read on the mode line (`L1 C2`, then `L1 C1`). The buffer must be on the screen and the
+   *  cursor on line 1, column 1. Throws when no key is taken in twenty tries. */
+  takeKeys(): Promise<void>;
   /** Stop the client and wait until it is gone. */
   stop(): Promise<void>;
 }
@@ -78,7 +82,7 @@ export function startTuiInPty(sockPath: string, home: string, cols: number, rows
     const screen = screenCells(raw.slice(at < 0 ? 0 : at));
     return { text: screen.map((r) => r.map((c) => c.text).join("")).join("\n"), cells: screen };
   };
-  return {
+  const client: PtyTuiClient = {
     write: (key: string) => { handle.write(key); },
     mark: () => raw.length,
     frame,
@@ -93,10 +97,26 @@ export function startTuiInPty(sockPath: string, home: string, cols: number, rows
         await sleep(20);
       }
     },
+    takeKeys: async () => {
+      // The client attaches its key listener AFTER it draws its first frame: a key written in the
+      // milliseconds between is dropped (the evidence script of #422 waits for a witness key for that
+      // reason; under the load of the full suite the first `/` of a test was dropped there once, #431).
+      let taken = false;
+      for (let attempt = 0; attempt < 20 && !taken; attempt++) {
+        const mark = raw.length;
+        handle.write("l");
+        taken = await client.waitForFrame((f) => f.text.includes("L1 C2"), "the cursor one cell right", mark, 1_500).then(() => true, () => false);
+      }
+      if (!taken) throw new Error("the client of the test never took a key");
+      const mark = raw.length;
+      handle.write("h");
+      await client.waitForFrame((f) => f.text.includes("L1 C1"), "the cursor back on line 1, column 1", mark, 10_000);
+    },
     stop: async () => {
       try { handle.kill(); } catch { /* already gone */ }
       const start = Date.now();
       while (!ended && Date.now() - start < 5_000) await sleep(20);
     },
   };
+  return client;
 }

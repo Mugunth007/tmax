@@ -774,9 +774,25 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
     });
     tuiHandle.onOutput((data: string) => { raw += data; });
     tuiHandle.onExit(() => { ended = true; });
+    // The client attaches its key listener after its first frame: a key written in the milliseconds between is
+    // dropped (#431: under the load of the full suite the first `/` was dropped once). `l` moves the cursor one
+    // cell right and `h` puts it back; both are read on the mode line before a key of the test is written.
     let since = raw.length;
     await waitForFrame((frame) => frame.text.includes("defun comment"), "the buffer on the screen", since);
     let frame = currentFrame(since);
+    // The client attaches its key listener after its first frame: a key written in the milliseconds between is
+    // dropped (#431: under the load of the full suite the first `/` was dropped once). `l` moves the cursor one
+    // cell right and `h` puts it back; both are read on the mode line before a key of the test is written.
+    let takesKeys = false;
+    for (let attempt = 0; attempt < 20 && !takesKeys; attempt++) {
+      since = raw.length;
+      tuiHandle.write("l");
+      takesKeys = await waitFor(() => currentFrame(since).text.includes("L1 C2"), "the cursor one cell right", 1_500).then(() => true, () => false);
+    }
+    if (!takesKeys) throw new Error("the client of the test never took a key");
+    since = raw.length;
+    tuiHandle.write("h");
+    await waitForFrame((f) => f.text.includes("L1 C1"), "the cursor back on line 1, column 1", since);
     expect(noBackground(frame)).toBe(true); // no search: no background
 
     // `/`: the key of the search. It starts the search (the status line says so); the editor holds no match yet.

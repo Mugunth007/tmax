@@ -463,6 +463,7 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
     await evalIn(`(progn (buffer-create "a.tlisp") (switch-to-buffer "a.tlisp") (buffer-insert-at-position 0 0 ${JSON.stringify(FILE)}) (cursor-move 0 0) nil)`);
     tui = startTuiInPty(sockPath, isoHome, COLS, ROWS);
     await tui.waitForFrame((f) => f.text.includes("defun comment"), "the buffer on the screen", tui.mark());
+    await tui.takeKeys(); // no key of the test is written before the client takes one
     return {
       tui,
       evalIn,
