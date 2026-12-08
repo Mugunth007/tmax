@@ -647,13 +647,14 @@ Bound to RET in help-mode."
   "Put the cursor on the first character of the name in brackets of REF — a (line name) of
 help-references — wherever the brackets begin on their line: symbol-at-point reads the name
 there (RFC-052, 6.5: a name of the text of the manual can begin inside an example)."
-  (let ((spans (string-match-spans-all (concat "\\\\[" (regexp-quote (nth 1 ref)) "\\\\]") (buffer-line (nth 0 ref)))))
+  (let* ((spans (string-match-spans-all (concat "\\\\[" (regexp-quote (nth 1 ref)) "\\\\]") (buffer-line (nth 0 ref))))
+         (matches (if (hashmap-get spans "ok") (hashmap-get spans "matches") nil)))
     ;; the brackets are not found only on a page that changed since its references were read: the
-    ;; first cell inside the line is where the cursor went before
+    ;; pattern is valid and matches nothing, an empty list (and an invalid pattern answers no list)
     (cursor-move (nth 0 ref)
-      (if (hashmap-get spans "ok")
-        (+ (hashmap-get (nth 0 (hashmap-get spans "matches")) "start") 1)
-        1))))
+      (if (or (null matches) (= (length matches) 0))
+        1
+        (+ (hashmap-get (nth 0 matches) "start") 1)))))
 
 (defun help-next-ref ()
   "Move cursor to the next [name] reference in *Help*. Bound to TAB."

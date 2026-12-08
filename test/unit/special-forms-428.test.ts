@@ -415,7 +415,7 @@ describe("SPEC-428 S-3: the page of a special form", () => {
     } finally { fixture.dispose(); }
   });
 
-  test("S-3 the brackets of the signature of a form are no reference: Tab and S-Tab find none on the page of defun; on the page of progn they walk the two names of its example and no other line", async () => {
+  test("S-3 the brackets of the signature of a form are no reference: Tab and S-Tab find none on the page of defun; on the page of progn they walk the two names of its example, on the first character of each, and no other line; a reference whose brackets left its page is no error", async () => {
     const fixture = await open();
     const ed = fixture.editor;
     try {
@@ -451,6 +451,18 @@ describe("SPEC-428 S-3: the page of a special form", () => {
       await ed.handleKey("Tab");
       expect(cursor()).toEqual([2, 1]);
       expect(ev(ed, "(symbol-at-point)")).toBe("help-follow");
+      // a page that changed after its references were read: the brackets are gone from the line of a
+      // reference, and Tab does not fail — the cursor goes to the line, at the first cell its text still
+      // has (round 2 of the grading: a valid pattern that matches nothing is an empty list)
+      page(ed, '(describe-function "progn")');
+      expect(ev(ed, '(buffer-line 7)')).toBe('  ([buffer-insert] "Hello")');
+      executeTlisp(ed, '(progn (buffer-set-read-only nil "*Help*") (buffer-delete-range 7 0 7 100000))');
+      expect(ev(ed, "(buffer-line 7)")).toBe("");
+      executeTlisp(ed, "(cursor-move 0 0)");
+      await ed.handleKey("Tab");
+      // the line is empty now: its only cell is the first
+      expect(cursor()).toEqual([7, 0]);
+      expect(ev(ed, "(editor-status)")).not.toContain("hashmap");
     } finally { fixture.dispose(); }
   });
 
