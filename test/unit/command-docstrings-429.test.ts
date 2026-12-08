@@ -424,7 +424,7 @@ describe("SPEC-429 S-8: by the keys", () => {
     expect(pageText.includes(NONE)).toBe(false);
   }, 30_000);
 
-  test("the limit of the cache of M-x: a function defined again after the prompt was opened keeps the line of the cache in the prompt (until a module loads), while the list read again and its page show its new docstring", async () => {
+  test("the limit of the cache of M-x: a function defined again after the prompt was opened keeps the line of the cache in the prompt (until a module is registered), while the list read again and its page show its new docstring", async () => {
     const ed = await open();
     /** `SPC ;`, `undo`, the rows of the prompt that name undo, then Escape. */
     const promptOf = async (): Promise<string[]> => {
