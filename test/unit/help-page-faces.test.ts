@@ -188,6 +188,10 @@ describe("SPEC-423 F1-10: the help page sets its faces", () => {
     expect(line(editor, 4)).toBe("The T-Lisp manual has no entry for this form yet.");
     expect(styleAt(after, 4, 0)).toBeUndefined();
     expect(styleAt(after, 0, 0)).toEqual(HEADING);
+    // one span on the whole page: the title
+    expect(count(editor)).toBe(5);
+    const everySpan = Object.entries(after).flatMap(([n, spans]) => spans.map((span) => ({ line: Number(n), ...span })));
+    expect(everySpan).toEqual([{ line: 0, start: 0, end: line(editor, 0).length, face: "help-heading", style: HEADING }]);
   });
 
   test("F1-10 (SPEC-428) a line that begins with a title and goes on after two cells has its title bold; three lines that look like one have no face", async () => {

@@ -24,6 +24,8 @@ import type { TLispValue } from "../../src/tlisp/types.ts";
 const REPO = join(import.meta.dir, "../..");
 const D = "editor/commands/describe";
 const PAGES_OF_MAIN = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-428/pages-of-main.json"), "utf8")) as Record<string, string>;
+/** The field `description` of each form of the table, as it is on main (read from the source of `85f85fe6`). */
+const SIGNATURES_OF_MAIN = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-428/signatures-of-main.json"), "utf8")) as Record<string, string>;
 const MANUAL = readFileSync(join(REPO, "docs/tmax/tlisp.info"), "utf8");
 
 /** The 33 special forms, by name. */
@@ -71,18 +73,8 @@ const SIGNATURES: Record<string, string> = {
   "or": "(or expr...)",
 };
 
-/** The nine signatures that do not say what the evaluator accepts on `main`, and the field of `main`. */
-const FIELD_OF_MAIN: Record<string, string> = {
-  "defun": "(defun name params [docstring] body...)",
-  "defvar": "(defvar name value)",
-  "defmacro": "(defmacro name params body...)",
-  "condition-case": "(condition-case handler body...)",
-  "assert-type": "(assert-type value type message)",
-  "require-module": "(require-module \"name\")",
-  "assert-error": "(assert-error body...)",
-  "defmodule": "(defmodule name (export ...) body...)",
-  "async-let": "(async-let bindings body...)",
-};
+/** The nine forms whose signature does not say what the evaluator accepts on `main`. */
+const CORRECTED = ["defun", "defvar", "defmacro", "condition-case", "assert-type", "require-module", "assert-error", "defmodule", "async-let"];
 
 const MANUAL_LINE = (node: string): string => `— Manual —  T-Lisp manual, node “${node}”`;
 const NO_ENTRY = "The T-Lisp manual has no entry for this form yet.";
@@ -227,14 +219,15 @@ describe("SPEC-428 S-1: describe-form-data for a special form — its kind and i
     } finally { fixture.dispose(); }
   });
 
-  test("S-1 the nine signatures that did not say what the evaluator accepts on main differ from its field; the other 24 do not", () => {
-    expect(Object.keys(FIELD_OF_MAIN).sort()).toEqual(["assert-error", "assert-type", "async-let", "condition-case", "defmacro", "defmodule", "defun", "defvar", "require-module"]);
-    for (const [name, field] of Object.entries(FIELD_OF_MAIN)) expect({ name, changed: field !== SIGNATURES[name] }).toEqual({ name, changed: true });
-    expect(THE_33.filter((name) => !(name in FIELD_OF_MAIN)).length).toBe(24);
-    for (const name of THE_33.filter((n) => !(n in FIELD_OF_MAIN))) expect({ name, same: Object.keys(SPECIAL_FORMS).length > 0 && name in SPECIAL_FORMS }).toEqual({ name, same: true });
+  test("S-1 the signatures of the nine corrected forms differ from the field of main; the other 24 are the field of main", () => {
+    expect(Object.keys(SIGNATURES_OF_MAIN).sort()).toEqual([...THE_33].sort()); // the record holds the 33
+    const changed = THE_33.filter((name) => SIGNATURES[name] !== SIGNATURES_OF_MAIN[name]).sort();
+    expect(changed).toEqual([...CORRECTED].sort());
+    for (const name of THE_33.filter((n) => !CORRECTED.includes(n))) expect({ name, main: SIGNATURES_OF_MAIN[name], now: SIGNATURES[name] }).toEqual({ name, main: SIGNATURES_OF_MAIN[name], now: SIGNATURES_OF_MAIN[name] });
+    expect(THE_33.length - CORRECTED.length).toBe(24);
   });
 
-  test("S-1 each of the 33 signatures is as the evaluator accepts it: the forms it says yes to are evaluated, the forms it says no to are errors", async () => {
+  test("S-1 for each of the 33 forms, the forms its signature admits are evaluated and the forms it does not admit are errors (the rows of a table)", async () => {
     const fixture = await open();
     const ed = fixture.editor;
     try {
@@ -351,7 +344,7 @@ describe("SPEC-428 S-3: the page of a special form", () => {
     } finally { fixture.dispose(); }
   });
 
-  test("S-3 each of the 33 forms has a page: its title, its signature, the text of the manual and its node, or the one line", async () => {
+  test("S-3 each of the 33 forms has a page: its title, its signature, the text of the manual and its node, or the one line; two names of functions are in brackets", async () => {
     const fixture = await open();
     try {
       const wrong: string[] = [];

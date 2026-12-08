@@ -118,7 +118,7 @@ const macroValue = (ed: Editor, name: string): MacroValue | undefined => {
 };
 
 describe("SPEC-428 S-4: a macro keeps its docstring, its parameters and its location", () => {
-  test("S-4 a macro defined at the global scope with a docstring keeps it, its parameters as written and the place of its name; one without a docstring keeps none", async () => {
+  test("S-4 a macro defined at the global scope with a docstring keeps it, its parameters as written and the place of its name; one defined without a docstring keeps its parameters and its place, and no docstring", async () => {
     const fixture = await createEditorFixture({ initialContent: "one\n", bufferName: "a.txt" });
     const ed = fixture.editor;
     try {
@@ -273,8 +273,9 @@ describe("SPEC-428 S-6 and S-7: the page of a macro; a program reads it", () => 
     } finally { closeModule(opened); }
   });
 
-  test("S-6 a macro without a docstring says No documentation available, as the page of a function does", async () => {
+  test("S-6 a macro without a docstring says No documentation available, the line the page of a function without one says", async () => {
     const opened = await openWithModule();
+    const ed = opened.fixture.editor;
     try {
       expect(page(opened.fixture.editor, opened.dir, '(describe-function "zz-428-plain")')).toBe([
         "Macro: zz-428-plain",
@@ -298,6 +299,9 @@ describe("SPEC-428 S-6 and S-7: the page of a macro; a program reads it", () => 
         "— References —",
         "zz428/macros",
       ].join("\n"));
+      // the page of a function without a docstring and without an entry in the table says the same line
+      const functionPage = page(ed, opened.dir, '(describe-function "split-window-below")').split("\n");
+      expect({ title: functionPage[0], line: functionPage[4] }).toEqual({ title: "Function: split-window-below", line: NO_DOC });
     } finally { closeModule(opened); }
   });
 

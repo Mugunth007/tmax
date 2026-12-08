@@ -77,8 +77,34 @@ describe("SPEC-428: the nodes of a compiled manual, as the reader of manuals rea
     expect([...nodes.keys()]).toEqual(["Top", "First", "Second"]);
     expect(plain(nodes.get("Top"))).toEqual(NODE("Top", "First", "", "(dir)", "1 Top\n****\n\nThe top node has text at its first cell, and no entry."));
     expect(plain(nodes.get("Second"))).toEqual(NODE("Second", "", "First", "Top", " -- Special: Form set! name value\n     Set NAME.\n          (set! n 2)"));
-    expect(String((plain(nodes.get("First")) as { text: string }).text).startsWith("2 First\n*******\n\n -- Special: Form if condition then\n")).toBe(true);
-    expect(String((plain(nodes.get("First")) as { text: string }).text).endsWith("     The title above is no part of the entry before it.")).toBe(true);
+    expect(plain(nodes.get("First"))).toEqual(NODE("First", "Second", "Top", "Top", [
+      "2 First",
+      "*******",
+      "",
+      " -- Special: Form if condition then",
+      "     Evaluate COND.",
+      "          (if t 1 2)",
+      "",
+      " -- Function: ifx argument",
+      "     A name that begins with the name of another.",
+      "",
+      " -- Macro: twice forms...",
+      "     Two times.",
+      "",
+      " -- Function: long",
+      "     A first paragraph.",
+      "",
+      "     A second paragraph, after a blank line.",
+      "          (long 'a",           // a line of an example that goes on: two cells more
+      "            'b)",
+      "   A line of three cells only.",
+      "",
+      "2.1 A section of the node",
+      "=========================",
+      "",
+      " -- Function: after-the-title",
+      "     The title above is no part of the entry before it.",
+    ].join("\n")));
   });
 
   test("readInfoText and readInfoFile: the text of a file that is there; nothing (no nodes) for a file that is not", () => {
@@ -95,7 +121,7 @@ describe("SPEC-428: the nodes of a compiled manual, as the reader of manuals rea
 });
 
 describe("SPEC-428 S-2: the entry of a name in a compiled manual", () => {
-  test("S-2 the first entry of the name, whatever its category; its node; its lines after the head without the margin", () => {
+  test("S-2 the first entry of the name, be its category Special: Form, Function or Macro; its node; its lines after the head without the margin", () => {
     expect(manualEntry(MANUAL, "if")).toEqual({ node: "First", text: "Evaluate COND.\n(if t 1 2)" });
     expect(manualEntry(MANUAL, "ifx")).toEqual({ node: "First", text: "A name that begins with the name of another." });
     expect(manualEntry(MANUAL, "twice")).toEqual({ node: "First", text: "Two times." }); // ends at the title of a section
