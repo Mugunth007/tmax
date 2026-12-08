@@ -173,8 +173,8 @@ is nil or empty."
 (defun help-form-text (form)
   "Return the text of the page of the special form or the macro FORM describes: FORM is what
 `describe-form-data` answers for a name. A special form: its signature, the text of its entry
-in the T-Lisp manual and the node of that entry, or one line when the manual has no entry for
-it. A macro: the page of a function (its signature, its docstring, its module, its source
+in the T-Lisp manual and the node of that entry; one line when the manual has no entry for it;
+one line when the manual is not installed. A macro: the page of a function (its signature, its docstring, its module, its source
 location and its references) with Macro in the title. Changes no buffer, no mode and no cursor."
   (let ((name (hashmap-get form "name"))
         (text (hashmap-get form "text")))
@@ -182,8 +182,13 @@ location and its references) with Macro in the title. Changes no buffer, no mode
       (help-page-text
         (concat "Special form: " name)
         (if (nilp text)
-          (concat (hashmap-get form "signature") "\n\n"
-                  "The T-Lisp manual has no entry for this form yet.")
+          ;; two reasons for a form without its text, and the answer of the primitive tells them
+          ;; apart: the manual is not installed on this editor, or it has no entry for the form
+          (if (hashmap-get form "manual")
+            (concat (hashmap-get form "signature") "\n\n"
+                    "The T-Lisp manual is not installed on this editor: it cannot show the entry of this form.")
+            (concat (hashmap-get form "signature") "\n\n"
+                    "The T-Lisp manual has no entry for this form yet."))
           (concat (hashmap-get form "signature") "\n\n"
                   (help-linkify text) "\n\n"
                   "— Manual —  T-Lisp manual, node “" (hashmap-get form "node") "”")))
@@ -638,18 +643,29 @@ Bound to RET in help-mode."
     (if (< (nth 0 (car refs)) cur-line) (car refs)
       (help-find-less-ref (cdr refs) cur-line))))
 
+(defun help-goto-ref (ref)
+  "Put the cursor on the first character of the name in brackets of REF — a (line name) of
+help-references — wherever the brackets begin on their line: symbol-at-point reads the name
+there (RFC-052, 6.5: a name of the text of the manual can begin inside an example)."
+  (let ((spans (string-match-spans-all (concat "\\\\[" (regexp-quote (nth 1 ref)) "\\\\]") (buffer-line (nth 0 ref)))))
+    ;; the brackets are not found only on a page that changed since its references were read: the
+    ;; first cell inside the line is where the cursor went before
+    (cursor-move (nth 0 ref)
+      (if (hashmap-get spans "ok")
+        (+ (hashmap-get (nth 0 (hashmap-get spans "matches")) "start") 1)
+        1))))
+
 (defun help-next-ref ()
   "Move cursor to the next [name] reference in *Help*. Bound to TAB."
   (interactive)
   (let ((ref (help-find-next-ref help-references (cursor-line))))
-    ;; col 1 lands inside the [ brackets so symbol-at-point can read the name.
-    (if ref (cursor-move (nth 0 ref) 1) (message "No next reference"))))
+    (if ref (help-goto-ref ref) (message "No next reference"))))
 
 (defun help-prev-ref ()
   "Move cursor to the previous [name] reference. Bound to S-TAB."
   (interactive)
   (let ((ref (help-find-less-ref (reverse help-references) (cursor-line))))
-    (if ref (cursor-move (nth 0 ref) 1) (message "No previous reference"))))
+    (if ref (help-goto-ref ref) (message "No previous reference"))))
 
 (defun help-back ()
   "Navigate help history backward (previous page). Bound to l."

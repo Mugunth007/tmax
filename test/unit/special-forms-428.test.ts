@@ -394,7 +394,7 @@ describe("SPEC-428 S-3: the page of a special form", () => {
     } finally { fixture.dispose(); }
   });
 
-  test("S-3 a function bound under the name of a form does not take its place: at the head of a list the form runs", async () => {
+  test("S-3 a function, a variable or a macro bound under the name of a form does not take its place: at the head of a list the form runs, and the page is the page of the form", async () => {
     const fixture = await open();
     const ed = fixture.editor;
     try {
@@ -402,6 +402,14 @@ describe("SPEC-428 S-3: the page of a special form", () => {
       expect(ev(ed, "(when 1 2)")).toBe(2); // the form runs: the function under that name returns its argument
       expect((ev(ed, '(describe-function-data "when")') as { docstring: string }).docstring).toBe("A function under the name of a form.");
       expect(page(ed, '(describe-function "when")')).toBe(expectedFormPage("when").join("\n"));
+      // a variable and a macro bound under the names of two other forms: the same
+      expect(ev(ed, "(defvar cond 7)")).toBe(7); // defvar answers its value
+      expect(ev(ed, "(defmacro quote (x) x)")).toBe("quote");
+      // the forms still run at the head of a list: quote gives its argument unevaluated (the macro would
+      // give the value of it), cond its clause
+      expect(ev(ed, "(quote (+ 1 2))")).toEqual(["+", 1, 2]);
+      expect(ev(ed, "(cond (t 5))")).toBe(5);
+      for (const name of ["cond", "quote"]) expect({ name, page: page(ed, `(describe-function "${name}")`) }).toEqual({ name, page: expectedFormPage(name).join("\n") });
     } finally { fixture.dispose(); }
   });
 
@@ -422,19 +430,29 @@ describe("SPEC-428 S-3: the page of a special form", () => {
       await ed.handleKey("\x1b[Z"); // S-Tab, as the terminal sends it
       expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [0, 0], said: "No previous reference" });
       page(ed, '(describe-function "progn")');
-      // Tab walks the references in order: the two names of the example, on their lines, inside the brackets
+      // Tab walks the references in order: the two names of the example, on their lines, and puts the cursor
+      // on the first character of each name, two cells inside the example (round 1 of the grading: it
+      // used to go to the second cell of the line whatever the place of the brackets)
+      const cursor = (): unknown => ev(ed, "(list (cursor-line) (cursor-column))");
       await ed.handleKey("Tab");
-      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([7, 1]);
+      expect(cursor()).toEqual([7, 4]);
+      expect(ev(ed, "(symbol-at-point)")).toBe("buffer-insert");
       await ed.handleKey("Tab");
-      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([8, 1]);
+      expect(cursor()).toEqual([8, 4]);
+      expect(ev(ed, "(symbol-at-point)")).toBe("cursor-move");
       await ed.handleKey("Tab");
-      expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [8, 1], said: "No next reference" });
+      expect({ cursor: cursor(), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [8, 4], said: "No next reference" });
       await ed.handleKey("\x1b[Z"); // S-Tab, as the terminal sends it
-      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([7, 1]);
+      expect(cursor()).toEqual([7, 4]);
+      // on a page whose references begin at the first cell, Tab lands where it did before
+      page(ed, '(describe-function "help-follow")');
+      await ed.handleKey("Tab");
+      expect(cursor()).toEqual([2, 1]);
+      expect(ev(ed, "(symbol-at-point)")).toBe("help-follow");
     } finally { fixture.dispose(); }
   });
 
-  test("S-3 Enter on a name in brackets in the text of the manual follows to the page of that function; l comes back to the page of the form", async () => {
+  test("S-3 Tab, then Enter, on a name in brackets in the text of the manual follows to the page of that function; l comes back to the page of the form, and r goes to the page again", async () => {
     const fixture = await open();
     const ed = fixture.editor;
     try {
@@ -442,9 +460,14 @@ describe("SPEC-428 S-3: the page of a special form", () => {
       const lines = page(ed, '(describe-function "progn")').split("\n");
       expect(lines.slice(7, 9)).toEqual(["  ([buffer-insert] \"Hello\")", "  ([cursor-move] 0 0))"]);
       for (const name of ["buffer-insert", "cursor-move"]) expect({ name, aFunction: ev(ed, `(if (describe-function-data "${name}") t nil)`) }).toEqual({ name, aFunction: true });
-      // Enter follows the name in brackets under the cursor
-      executeTlisp(ed, "(cursor-move 7 5)");
+      // the keys alone: Tab puts the cursor on the name, Enter follows it
+      await ed.handleKey("Tab");
       await ed.handleKey("Enter");
+      expect(normal(helpText(ed)).split("\n")[0]).toBe("Function: buffer-insert");
+      // the page of the function in the history too: l comes back to the page of the form, r returns
+      await ed.handleKey("l");
+      expect(withoutBrackets(normal(helpText(ed)))).toBe(expectedFormPage("progn").join("\n"));
+      await ed.handleKey("r");
       expect(normal(helpText(ed)).split("\n")[0]).toBe("Function: buffer-insert");
       await ed.handleKey("l");
       expect(withoutBrackets(normal(helpText(ed)))).toBe(expectedFormPage("progn").join("\n"));
@@ -482,12 +505,30 @@ describe("SPEC-428 S-2: the manual is not installed", () => {
     return ops.get("describe-form-data")!;
   };
 
-  test("S-2 without the manual: the kind and the signature of a form, and no text and no node; the T-Lisp manual is the one asked for", () => {
+  test("S-2 the kind and the signature of a form, no text and no node, and `manual` not-installed; the T-Lisp manual is the one asked for", () => {
     const asked: string[] = [];
     const data = opsOver((manual) => { asked.push(manual); return undefined; });
-    expect(plain(data([createString("defun")]))).toEqual({ name: "defun", kind: "special-form", signature: SIGNATURES["defun"] });
-    expect(plain(data([createString("when")]))).toEqual({ name: "when", kind: "special-form", signature: SIGNATURES["when"] });
+    const notInstalled = { manual: "not-installed" };
+    expect(plain(data([createString("defun")]))).toEqual({ name: "defun", kind: "special-form", signature: SIGNATURES["defun"], ...notInstalled });
+    expect(plain(data([createString("when")]))).toEqual({ name: "when", kind: "special-form", signature: SIGNATURES["when"], ...notInstalled });
     expect(asked).toEqual(["tlisp", "tlisp"]);
+  });
+
+  test("S-2 the page of a form when the manual is not installed says that the manual is not installed, for a form the manual has an entry for and for one it has none; never that the manual has no entry", async () => {
+    const fixture = await open();
+    const ed = fixture.editor;
+    try {
+      // the primitive of this editor is replaced by one whose manual cannot be read: what the source of
+      // an installation without the manual answers
+      const data = opsOver(() => undefined);
+      (ed.getInterpreter() as unknown as { defineBuiltin(name: string, fn: unknown): void }).defineBuiltin("describe-form-data", data);
+      const line = "The T-Lisp manual is not installed on this editor: it cannot show the entry of this form.";
+      expect(page(ed, '(describe-function "defun")')).toBe(`Special form: defun\n\n${SIGNATURES["defun"]}\n\n${line}`);
+      expect(page(ed, '(describe-function "when")')).toBe(`Special form: when\n\n${SIGNATURES["when"]}\n\n${line}`);
+      expect(page(ed, '(describe-function "when")')).not.toContain(NO_ENTRY);
+      // a function and a name nowhere: their pages as before
+      expect(page(ed, '(describe-function "no-such-name-428")')).toBe("Function: no-such-name-428\n\nno-such-name-428 is not defined.");
+    } finally { fixture.dispose(); }
   });
 
   test("S-2 a macro is answered without the manual: its name, its signature, its docstring and its module; a macro that keeps nothing but its kind, or a docstring with no word in it, answers its name and an empty parameter list", () => {

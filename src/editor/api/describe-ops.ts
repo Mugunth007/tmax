@@ -165,7 +165,7 @@ export interface DescribeOpsAccess {
   /** The loaded modules, each with the environment that holds the variables its defvar forms
    *  define (RFC-052, 6.3). */
   listModules: () => ModuleRecord[];
-  /** The text of a compiled manual (RFC-052, 6.5), by its name (`tlisp`); undefined when it is not installed. */
+  /** The text of a compiled manual (RFC-052, 6.5), by its name (`tlisp`); undefined when its file cannot be read. */
   manualText: (manual: string) => string | undefined;
 }
 
@@ -322,6 +322,10 @@ export function createDescribeOps(
       ];
       if (entry) {
         data.push(["text", createString(entry.text)], ["node", createString(entry.node)]);
+      } else if (manual === undefined) {
+        // no text because the manual cannot be read: the page must not say that the manual has no
+        // entry (RFC-052, 6.5)
+        data.push(["manual", createString("not-installed")]);
       }
       return Either.right(createHashmap(data));
     }

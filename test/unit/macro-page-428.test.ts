@@ -174,9 +174,21 @@ describe("SPEC-428 S-4: a macro keeps its docstring, its parameters and its loca
       }
       const byName = Object.fromEntries(forms.map((f) => [f.name, f]));
       expect(forms.map((f) => f.name).sort()).toEqual(["defassertion", "deftest", "deftest-async", "trt-run", "trt-run-json", "use-fixtures"]);
-      // before the framework is loaded, the editor holds no macro value at all
+      /** Every macro value the editor holds: in the chain of the global environment and in the environment of every module. */
+      const macroValues = (): string[] => {
+        const interp = ed.getInterpreter() as unknown as { globalEnv: { bindings: Map<string, MacroValue>; parent?: { bindings: Map<string, MacroValue>; parent?: unknown } }; moduleRegistry: { listModules(): { name: string; env: { bindings: Map<string, MacroValue> } }[] } };
+        const names: string[] = [];
+        for (let env = interp.globalEnv; env; env = env.parent as typeof env) for (const [name, value] of env.bindings) if (value?.type === "macro") names.push(name);
+        for (const record of interp.moduleRegistry.listModules()) for (const [name, value] of record.env.bindings) if (value?.type === "macro") names.push(`${record.name}/${name}`);
+        return names.sort();
+      };
+      // before the framework is loaded, the editor holds no macro value at all (every binding of every
+      // environment is read, not the one name the framework defines first)
       expect(macroValue(ed, "deftest")).toBeUndefined();
+      expect(macroValues()).toEqual([]);
       expect(await loadTrtFramework(ed.getInterpreter())).toBe(true);
+      // after it: the six, and no other
+      expect(macroValues()).toEqual(["deftest", "deftest-async", "editor/trt/assertions/defassertion", "trt-run", "trt-run-json", "use-fixtures"]);
       const wrong: string[] = [];
       for (const [name, form] of Object.entries(byName)) {
         // the form: a parameter list, then one body form, with a docstring before it or without
@@ -408,6 +420,12 @@ describe("SPEC-428 S-9: the faces of the page of a macro", () => {
       expect(styleAt(spans, 4, 6)).toEqual(LINK);
       expect(styleAt(spans, 4, 18)).toEqual(LINK);
       expect(styleAt(spans, 4, 19)).toBeUndefined();
+      // Tab puts the cursor on the name, inside the sentence; Enter follows it
+      await ed.handleKey("Tab");
+      expect(ev(ed, "(list (cursor-line) (cursor-column))")).toEqual([4, 7]);
+      expect(ev(ed, "(symbol-at-point)")).toBe("help-follow");
+      await ed.handleKey("Enter");
+      expect(String(ev(ed, "(buffer-line 0)"))).toBe("Function: help-follow");
     } finally { closeModule(opened); }
   });
 });
