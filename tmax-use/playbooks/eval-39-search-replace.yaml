@@ -9,9 +9,9 @@ description: |
   unambiguous (per eval-20's collision warning).
 
   isearch-backward is driven via the search-incremental-start/update/finish
-  primitives (typing the pattern via keys does not route to isearch-update
-  end-to-end yet — same Phase 1.D gap eval-20 documents). Direction is proven by
-  landing the cursor on a match whose line index is LESS than the starting line.
+  primitives and, in the last block (#431), by the real keys (`?OMEGA<Enter>`).
+  Direction is proven by landing the cursor on a match whose line index is LESS
+  than the starting line.
 
 setup:
   - action: setup_file
@@ -118,6 +118,18 @@ steps:
     eval: '(search-incremental-finish)'
 
   - name: cursor landed on a line BEFORE the start (backward direction proven)
+    eval: '(cursor-line)'
+    expect:
+      result_contains: '2'
+
+  # -- #431: the same backward search, typed with the real keys --
+  - name: move the cursor to the last line again
+    eval: '(cursor-move 3 0)'
+
+  - name: type ?OMEGA and Enter with the real keys
+    keys: "?OMEGA<Enter>"
+
+  - name: the search typed by keys landed on a line BEFORE the start
     eval: '(cursor-line)'
     expect:
       result_contains: '2'

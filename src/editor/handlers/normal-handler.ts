@@ -37,6 +37,7 @@ import { resolveMapping } from "../key-resolution.ts";
 import { isTruthy } from "../../tlisp/values.ts";
 import type { WhichKeyBinding } from "../../core/contracts/editor.ts";
 import { computeWhichKeyPopup } from "../../frontend/render/which-key-overlay.ts";
+import { isTextKey } from "./text-key.ts";
 
 const DIGIT_KEYS = new Set(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 
@@ -83,6 +84,21 @@ export async function handleNormalMode(editor: EditorDispatchPort, key: string, 
   // The logic lives in T-Lisp (buffers.tlisp::clear-splash-if-present) — the
   // handler is a thin router (no buffer mutation inline).
   exec("(clear-splash-if-present)");
+
+  // #431: a search in progress takes EVERY key of the normal mode, before any binding is
+  // asked — as a register prefix or an operator that waits for a key does. The key is routed
+  // as the minibuffer routes it: a key of text as it is, any other key by its name; T-Lisp
+  // (isearch-dispatch-key) runs the command of the search for it. A macro in progress keeps
+  // the key, as it keeps the key of a find or of an operator.
+  if (isTruthyResult(exec("(search-incremental-active-p)"))) {
+    const routedKey = isTextKey(key, normalizedKey) ? key : normalizedKey;
+    if (isTruthyResult(exec("(macro-record-active)"))) {
+      try { exec(`(macro-record-key "${escape(routedKey)}")`); } catch {}
+    }
+    clearWhichKey(editor, wk);
+    await executeCommand(editor, `(isearch-dispatch-key "${escape(routedKey)}")`);
+    return;
+  }
 
   // SPEC-044 Phase 1.F-1.H — macro pending states must be routed BEFORE the
   // generic Escape/C-g handler. q<Escape> is a quit command per spec MUST,

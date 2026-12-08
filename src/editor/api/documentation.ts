@@ -662,6 +662,18 @@ const DOCUMENTATION_DATABASE: DocumentationEntry[] = [
     related: ['word-under-cursor-next', 'search-previous'],
     type: 'function'
   },
+  // #431: a predicate of the search (not a command, so not in the list of M-x); its page shows this line.
+  {
+    name: 'search-incremental-active-p',
+    category: 'search',
+    signature: '(search-incremental-active-p)',
+    description: 'Answer t while an incremental search is in progress, from search-incremental-start until search-incremental-finish or search-incremental-cancel, and nil before and after. Takes no argument.',
+    examples: [
+      '(search-incremental-active-p)'
+    ],
+    related: ['search-incremental-start', 'search-incremental-finish', 'search-incremental-cancel'],
+    type: 'function'
+  },
   {
     name: 'tab-next',
     category: 'editor',

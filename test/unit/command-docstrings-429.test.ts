@@ -21,6 +21,11 @@ const MAIN =JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/help-429/
 const NONE = "No documentation available";
 /** The names that a command of T-Lisp and a function of TypeScript share (#419, decision 9). */
 const OF_419 = ["split-window-below", "split-window-right"];
+/** The names that came after the record was made: #431 added a function of T-Lisp (`isearch-dispatch-key`) and
+ *  a primitive of TypeScript (`search-incremental-active-p`); neither is a command, so the 250 commands are
+ *  those of the record. The callables of this source: the 1559 of the record and the two, in the order of the list. */
+const OF_431 = ["isearch-dispatch-key", "search-incremental-active-p"];
+const ALL = [...MAIN.all, ...OF_431].sort();
 
 /** A T-Lisp form evaluated as a program evaluates it: in the global scope. Its answer as a plain value (a list
  *  of lists of strings becomes an array of arrays of strings), or `ERROR …` when it fails. */
@@ -130,10 +135,10 @@ describe("SPEC-429 S-2, S-3, S-9: the list of the commands", () => {
     for (const { name, description } of ELEVEN) expect({ name, documentation: commands.find((entry) => entry.name === name)?.documentation }).toEqual({ name, documentation: description });
   });
 
-  test("S-3 the list answers the names of main, in the same order: the 250 commands and the 1559 callables", async () => {
+  test("S-3 the list answers the names of main, in the same order: the 250 commands and the 1561 callables (the 1559 of the record and the two of #431)", async () => {
     fixture = await createEditorFixture({ initialContent: "" });
     expect(table(fixture.editor, true).map((entry) => entry.name)).toEqual(MAIN.commands);
-    expect(table(fixture.editor, false).map((entry) => entry.name)).toEqual(MAIN.all);
+    expect(table(fixture.editor, false).map((entry) => entry.name)).toEqual(ALL);
   });
 
   test("S-9 the page of each of the two names of #419 says that there is no documentation, as on main", async () => {
@@ -149,10 +154,10 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
   let fixture: EditorFixture | undefined;
   afterEach(() => { fixture?.dispose(); fixture = undefined; });
 
-  test("S-4 for each of the 1559 names the line of the list is the first line of the page, or empty when the page says there is no documentation", async () => {
+  test("S-4 for each of the 1561 names the line of the list is the first line of the page, or empty when the page says there is no documentation", async () => {
     fixture = await createEditorFixture({ initialContent: "" });
     const callables = table(fixture.editor, false);
-    expect(callables.length).toBe(MAIN.all.length);
+    expect(callables.length).toBe(ALL.length);
     const wrong: string[] = [];
     for (const entry of callables) {
       const page = evalRaw(fixture.editor, `(hashmap-get (describe-function-data "${entry.name}") "docstring")`);

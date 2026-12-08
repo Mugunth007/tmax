@@ -37,6 +37,7 @@ const DEFUN = [range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)];
 const DE = [range(0, 1, 3), range(2, 3, 5), range(3, 1, 3)];
 const D = [range(0, 1, 2), range(1, 10, 11), range(2, 3, 4), range(3, 1, 2)];
 const DEF = [range(0, 1, 4), range(2, 3, 6), range(3, 1, 4)];
+const DEFU = [range(0, 1, 5), range(2, 3, 7), range(3, 1, 5)];
 
 /** The background of a match of the search on the terminal (`#3e4451`), of the match the cursor is on
  *  (`#4b5263`), and of the block cursor (black on white). */
@@ -45,6 +46,17 @@ const CURRENT_BG = "\x1b[48;2;75;82;99m";
 const CURSOR_BG = "\x1b[48;5;231m";
 /** A line of the screen, a cell a mark: C the block cursor, U the match the cursor is on, M a match, . nothing. */
 const marksOf = (line: Cell[]): string => line.map((c) => (has(c, CURSOR_BG) ? "C" : has(c, CURRENT_BG) ? "U" : has(c, MATCH_BG) ? "M" : ".")).join("");
+/** What line N of the buffer is to show, BUILT from the matches the editor is to hold and where its cursor
+ *  is to be — never counted by hand: C the block cursor; U the match the cursor is on (a match that starts
+ *  at the cursor, SPEC-422); M another match; . nothing. The line has the cells of TEXT. */
+const shown = (text: string, n: number, held: Range[], cursorLine: number, cursorColumn: number): string => {
+  const current = held.filter((r) => r.start.line === cursorLine && r.start.column === cursorColumn);
+  const from = Math.min(...current.map((r) => r.start.column));
+  const to = Math.max(...current.map((r) => r.end.column));
+  return [...text].map((_, c) => (n === cursorLine && c === cursorColumn ? "C" : n === cursorLine && current.length > 0 && c >= from && c < to ? "U" : held.some((r) => r.start.line === n && c >= r.start.column && c < r.end.column) ? "M" : ".")).join("");
+};
+/** The lines FROM to 5 (the buffer has six) as they are to show. */
+const linesShown = (from: number, held: Range[], cursorLine: number, cursorColumn: number): string[] => [0, 1, 2, 3, 4, 5].filter((n) => n >= from).map((n) => shown(LINES[n]!, n, held, cursorLine, cursorColumn));
 
 // ── an editor of the fixture ────────────────────────────────────────────────────────────────────────
 const fixtures: EditorFixture[] = [];
@@ -84,14 +96,15 @@ const cellsOfLine = (ed: Editor, n: number): Cell[] => {
 const facts = (ed: Editor): Record<string, unknown> => ({
   text: bufferText(ed),
   mode: ed.getState().mode,
-  operator: raw(ed, "(vim-operator-pending-p)"),
-  recording: raw(ed, "(macro-record-active)"),
-  count: raw(ed, "(vim-count-active-p)"),
+  operator: raw(ed, "(vim-operator-pending-p)") === true,
+  recording: raw(ed, "(macro-record-active)") === true,
+  count: raw(ed, "(vim-count-active-p)") === true,
   commandLine: ed.getState().commandLine,
   minibuffer: raw(ed, "(minibuffer-active)"),
 });
 const NOTHING_PENDING = { mode: "normal", operator: false, recording: false, count: false, commandLine: "", minibuffer: false } as const;
-const noMatch = (ed: Editor): boolean => [0, 1, 2, 3, 4, 5].every((n) => !/M|U/.test(marksOf(cellsOfLine(ed, n))));
+/** The six lines of the buffer as the rows of the capture show them, a line of marks each. */
+const allMarks = (ed: Editor): string[] => [0, 1, 2, 3, 4, 5].map((n) => marksOf(cellsOfLine(ed, n)));
 
 describe("SPEC-431 S-3: the keys after `/` in an editor reach the search", () => {
   test("S-3 `/` starts a search and the mode stays normal; the letters d, e, f, u, n narrow the matches; the buffer is not changed", async () => {
@@ -105,17 +118,16 @@ describe("SPEC-431 S-3: the keys after `/` in an editor reach the search", () =>
       expect({ pattern: key, status: status(ed), matches: matches(ed), cursor: at(ed) }).toEqual({ pattern: key, status: said, matches: held, cursor: "0:1" });
     }
     expect({ ...facts(ed), text: bufferText(ed) === FILE }).toEqual({ ...NOTHING_PENDING, text: true }); // the buffer, the mode, what waits for a key: as before
-    expect({ l1: marksOf(cellsOfLine(ed, 0)), l2: marksOf(cellsOfLine(ed, 1)), l3: marksOf(cellsOfLine(ed, 2)), l4: marksOf(cellsOfLine(ed, 3)), l5: marksOf(cellsOfLine(ed, 4)), l6: marksOf(cellsOfLine(ed, 5)) })
-      .toEqual({ l1: ".CUUUU.......", l2: ".".repeat(14), l3: "...MMMMM........", l4: ".MMMMM........", l5: ".", l6: "." }); // the face of #422, at each cell
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 0, 1)); // the face of #422 on every cell of every line, and on no other
   });
 });
 
 describe("SPEC-431 S-4: no binding of the normal mode runs while a search is in progress", () => {
-  for (const [key, said] of [["x", "Failing I-search: x"], ["i", "Failing I-search: i"], ["q", "Failing I-search: q"], [":", "Failing I-search: :"], ["0", "Failing I-search: 0"], ["5", "Failing I-search: 5"]] as const) {
+  for (const [key, said] of [["x", "I-search: x"], ["i", "Failing I-search: i"], ["q", "Failing I-search: q"], [":", "Failing I-search: :"], ["0", "Failing I-search: 0"], ["5", "Failing I-search: 5"]] as const) {
     test(`S-4 the key ${JSON.stringify(key)} is a binding of the normal mode: after \`/\` it is text of the pattern and its binding does not run`, async () => {
       const ed = await open();
       await press(ed, "/", key);
-      expect({ key, status: status(ed), active: active(ed), cursor: at(ed) }).toEqual({ key, status: said, active: true, cursor: "0:0" });
+      expect({ key, status: status(ed), active: active(ed), cursor: at(ed) }).toEqual({ key, status: said, active: true, cursor: key === "x" ? "4:0" : "0:0" }); // `x` is a word of line 5: the cursor is on it
       expect({ key, facts: facts(ed) }).toEqual({ key, facts: { ...NOTHING_PENDING, text: FILE } }); // x deleted nothing, i entered no mode, q records nothing, : opened no line, the digit is no count
     });
   }
@@ -123,7 +135,7 @@ describe("SPEC-431 S-4: no binding of the normal mode runs while a search is in 
   test("S-4 the leader and `;` (M-x): after `/` the space and the semicolon are text of the pattern and M-x does not open", async () => {
     const ed = await open();
     await press(ed, "/", " ", ";");
-    expect({ status: status(ed), facts: facts(ed) }).toEqual({ status: "I-search:  ;", facts: { ...NOTHING_PENDING, text: FILE } });
+    expect({ status: status(ed), facts: facts(ed) }).toEqual({ status: "Failing I-search:  ;", facts: { ...NOTHING_PENDING, text: FILE } });
     expect(active(ed)).toBe(true);
   });
 
@@ -134,7 +146,7 @@ describe("SPEC-431 S-4: no binding of the normal mode runs while a search is in 
     expect(status(ed)).toBe("X-LOCAL"); // the witness: the binding of the buffer runs in the normal mode
     executeTlisp(ed, '(editor-set-status "")');
     await press(ed, "/", "x");
-    expect({ status: status(ed), text: bufferText(ed) === FILE }).toEqual({ status: "Failing I-search: x", text: true });
+    expect({ status: status(ed), text: bufferText(ed) === FILE }).toEqual({ status: "I-search: x", text: true }); // not X-LOCAL
   });
 
   test("S-4 a binding of the major mode is not asked: the key is text of the pattern", async () => {
@@ -144,16 +156,16 @@ describe("SPEC-431 S-4: no binding of the normal mode runs while a search is in 
     expect(status(ed)).toBe("X-MODE"); // the witness: the binding of the mode runs in the normal mode
     executeTlisp(ed, '(editor-set-status "")');
     await press(ed, "/", "x");
-    expect({ status: status(ed), text: bufferText(ed) === FILE }).toEqual({ status: "Failing I-search: x", text: true });
+    expect({ status: status(ed), text: bufferText(ed) === FILE }).toEqual({ status: "I-search: x", text: true }); // not X-MODE
   });
 
   test("S-4 a key that is not ASCII (a letter with an accent, a character of CJK, an emoji) and the space are text of the pattern", async () => {
     const ed = await open();
     await press(ed, "/", "é", "中", "😀");
-    expect({ status: status(ed), active: active(ed), matches: matches(ed) }).toEqual({ status: "I-search: é中😀", active: true, matches: [] });
+    expect({ status: status(ed), active: active(ed), matches: matches(ed) }).toEqual({ status: "Failing I-search: é中😀", active: true, matches: [] });
     const spaced = await open();
     await press(spaced, "/", " ", "d");
-    expect({ status: status(spaced), cursor: at(spaced) }).toEqual({ status: "I-search:  d", cursor: "0:0" }); // ` d`: no match, the cursor does not move
+    expect({ status: status(spaced), cursor: at(spaced), matches: matches(spaced) }).toEqual({ status: "I-search:  d", cursor: "2:2", matches: [range(2, 2, 4)] }); // ` d` is in `;; defun`: the cursor on that match
   });
 });
 
@@ -187,8 +199,7 @@ describe("SPEC-431 S-6: Enter ends the search and leaves the colour on the match
     await press(ed, "/", "d", "e", "f", "u", "n", "Enter");
     expect({ active: active(ed), cursor: at(ed), matches: matches(ed), status: status(ed), mode: ed.getState().mode, pattern: raw(ed, "(search-pattern-get)") })
       .toEqual({ active: false, cursor: "0:1", matches: DEFUN, status: "Found: defun", mode: "normal", pattern: "defun" });
-    expect({ l1: marksOf(cellsOfLine(ed, 0)), l2: marksOf(cellsOfLine(ed, 1)), l3: marksOf(cellsOfLine(ed, 2)), l4: marksOf(cellsOfLine(ed, 3)) })
-      .toEqual({ l1: ".CUUUU.......", l2: ".".repeat(14), l3: "...MMMMM........", l4: ".MMMMM........" });
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 0, 1)); // the same cells as while the search was in progress
     await press(ed, "n"); // a key of the normal mode again
     expect({ cursor: at(ed), status: status(ed), active: active(ed) }).toEqual({ cursor: "2:3", status: "Found: defun", active: false });
   });
@@ -198,7 +209,7 @@ describe("SPEC-431 S-6: Enter ends the search and leaves the colour on the match
     await press(ed, "/", "d", "e", "f", "u", "n", "z");
     expect({ status: status(ed), matches: matches(ed) }).toEqual({ status: "Failing I-search: defunz", matches: [] });
     await press(ed, "Enter");
-    expect({ active: active(ed), matches: matches(ed), status: status(ed), cursor: at(ed) }).toEqual({ active: false, matches: [], status: "Pattern not found: defunz", cursor: "0:1" });
+    expect({ active: active(ed), matches: matches(ed), status: status(ed), cursor: at(ed) }).toEqual({ active: false, matches: [], status: "Pattern 'defunz' not found", cursor: "0:1" });
     expect(status(ed).startsWith("Found")).toBe(false);
   });
 
@@ -217,7 +228,7 @@ describe("SPEC-431 S-7: Escape and C-g cancel the search", () => {
       expect({ cursor: at(ed), matches: matches(ed).length }).toEqual({ cursor: "0:1", matches: 3 }); // the witness: the search moved the cursor and holds matches
       await press(ed, key);
       expect({ key, active: active(ed), cursor: at(ed), matches: matches(ed), status: status(ed) }).toEqual({ key, active: false, cursor: "4:0", matches: [], status: "Quit" });
-      expect(noMatch(ed)).toBe(true);
+      expect(allMarks(ed)).toEqual(linesShown(0, [], 4, 0)); // no cell has a background; the block is back on line 5
       await press(ed, "x");
       expect({ line5: line(ed, 4), cursor: at(ed) }).toEqual({ line5: "", cursor: "4:0" }); // x is the delete of the normal mode again
     });
@@ -233,7 +244,7 @@ describe("SPEC-431 S-8: `?` searches backward, and M-x starts a search the keys 
     expect({ status: status(ed), cursor: at(ed), matches: matches(ed) }).toEqual({ status: "I-search backward: d", cursor: "3:1", matches: D });
     await press(ed, "e", "f", "u", "n", "Enter");
     expect({ status: status(ed), cursor: at(ed), matches: matches(ed), active: active(ed) }).toEqual({ status: "Found: defun", cursor: "3:1", matches: DEFUN, active: false });
-    expect(marksOf(cellsOfLine(ed, 3))).toBe(".CUUUU........");
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 3, 1));
     await press(ed, "n");
     expect(at(ed)).toBe("2:3"); // backward: the match before
     await press(ed, "N");
@@ -258,7 +269,7 @@ describe("SPEC-431 S-9: a program and the other modes", () => {
     executeTlisp(ed, "(search-incremental-finish)");
     expect({ active: active(ed), matches: matches(ed) }).toEqual({ active: false, matches: DE }); // one finish: the matches stay
     await press(ed, "x");
-    expect(line(ed, 0)).toBe("defun one ()"); // x is the delete of the normal mode again
+    expect(line(ed, 0)).toBe("(efun one ()"); // the d of defun, under the cursor: x is the delete of the normal mode again
   });
 
   test("S-9 in the insert mode (set by a program) a letter goes into the buffer; back in the normal mode the search takes the keys again", async () => {
@@ -270,7 +281,7 @@ describe("SPEC-431 S-9: a program and the other modes", () => {
     await press(ed, "Escape");
     expect(ed.getState().mode).toBe("normal");
     await press(ed, "d");
-    expect({ mode: ed.getState().mode, status: status(ed), cursor: at(ed), line1: line(ed, 0) }).toEqual({ mode: "normal", status: "I-search: d", cursor: "1:2", line1: "a(defun one ()" });
+    expect({ mode: ed.getState().mode, status: status(ed), cursor: at(ed), line1: line(ed, 0) }).toEqual({ mode: "normal", status: "I-search: d", cursor: "0:2", line1: "a(defun one ()" });
   });
 });
 
@@ -292,25 +303,27 @@ describe("SPEC-431 S-11: n, N, * and # hold the matches of their pattern", () =>
     const ed = await open();
     await press(ed, "/", "d", "e", "f", "u", "n", "Enter", "n");
     expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "2:3", matches: DEFUN });
-    expect({ l1: marksOf(cellsOfLine(ed, 0)), l3: marksOf(cellsOfLine(ed, 2)) }).toEqual({ l1: ".MMMMM.......", l3: "...CUUUU........" }); // the second background follows the cursor
-    await press(ed, "N");
-    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "0:1", matches: DEFUN });
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 2, 3)); // the second background follows the cursor
     await press(ed, ":", "n", "o", "h", "l", "Enter");
     expect({ matches: matches(ed), pattern: raw(ed, "(search-pattern-get)"), mode: ed.getState().mode }).toEqual({ matches: [], pattern: "defun", mode: "normal" });
-    expect(noMatch(ed)).toBe(true);
+    expect(allMarks(ed)).toEqual(linesShown(0, [], 2, 3)); // no cell has a background
     await press(ed, "n");
+    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "3:1", matches: DEFUN }); // the match after the one the cursor is on
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 3, 1));
+    await press(ed, "N");
     expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "2:3", matches: DEFUN });
-    expect(marksOf(cellsOfLine(ed, 2))).toBe("...CUUUU........");
+    expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 2, 3));
   });
 
   test("S-11 `*` and `#`: the cursor is on a match of the word and the matches of the word are held", async () => {
     const star = await open(0, 3);
     await press(star, "*");
     expect({ cursor: at(star), matches: matches(star), pattern: raw(star, "(search-pattern-get)") }).toEqual({ cursor: "2:3", matches: DEFUN, pattern: "defun" });
-    expect(marksOf(cellsOfLine(star, 2))).toBe("...CUUUU........");
+    expect(allMarks(star)).toEqual(linesShown(0, DEFUN, 2, 3));
     const hash = await open(0, 3);
     await press(hash, "#");
-    expect({ cursor: at(hash), matches: matches(hash) }).toEqual({ cursor: "3:1", matches: DEFUN });
+    expect({ cursor: at(hash), matches: matches(hash) }).toEqual({ cursor: "0:1", matches: DEFUN }); // the start of the word the cursor is in: the nearest occurrence before it
+    expect(allMarks(hash)).toEqual(linesShown(0, DEFUN, 0, 1));
   });
 
   test("S-11 search-forward and search-backward hold nothing: they are the motions", async () => {
@@ -376,7 +389,8 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
   };
   /** The four lines of a match, a line a mark-string; `M` a match, `U` the match the cursor is on, `C` the block cursor. */
   const screen = (frame: ScreenFrame): string[] => [0, 1, 2, 3].map((n) => marksOf(cellsOfText(frame, LINES[n]!)));
-  const noBackground = (frame: ScreenFrame): boolean => screen(frame).every((l) => !/M|U/.test(l));
+  /** What the four lines are to show, built (the builder of the editor rows). */
+  const topShown = (held: Range[], cursorLine: number, cursorColumn: number): string[] => linesShown(0, held, cursorLine, cursorColumn).slice(0, 4);
 
   beforeEach(async () => {
     isoHome = mkdtempSync(join(tmpdir(), "i431-home-"));
@@ -425,67 +439,66 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
     const c = await clientOnFile();
     let mark = c.tui.mark();
     c.tui.write("/");
-    let frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: ") && noBackground(f), "the search started by /", mark);
-    expect({ matches: c.matchesHeld(), screen: screen(frame) }).toEqual({ matches: [], screen: [".C...........", ".".repeat(14), "...".padEnd(16, "."), ".".repeat(14)] });
+    let frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: ") && screen(f).every((l, i) => l === topShown([], 0, 0)[i]), "the search started by /", mark);
+    expect({ matches: c.matchesHeld(), screen: screen(frame) }).toEqual({ matches: [], screen: topShown([], 0, 0) });
 
     // a letter at a time, as the pattern is typed; no binding is made by hand
-    const steps: [string, string[], string][] = [
-      ["d", [".C...........", "..........M...", "...M............", ".M............"], "I-search: d"],
-      ["e", [".CU..........", ".".repeat(14), "...MM...........", ".MM..........."], "I-search: de"],
-      ["f", [".CUU.........", ".".repeat(14), "...MMM..........", ".MMM.........."], "I-search: def"],
-      ["u", [".CUUU........", ".".repeat(14), "...MMMM.........", ".MMMM........."], "I-search: defu"],
-      ["n", [".CUUUU.......", ".".repeat(14), "...MMMMM........", ".MMMMM........"], "I-search: defun"],
-    ];
-    for (const [key, lines, said] of steps) {
+    const steps: [string, Range[], string][] = [["d", D, "I-search: d"], ["e", DE, "I-search: de"], ["f", DEF, "I-search: def"], ["u", DEFU, "I-search: defu"], ["n", DEFUN, "I-search: defun"]];
+    for (const [key, held, said] of steps) {
+      const want = topShown(held, 0, 1);
       mark = c.tui.mark();
       c.tui.write(key);
-      frame = await c.tui.waitForFrame((f) => f.text.includes(said) && screen(f).every((l, i) => l === lines[i]), `the matches after the letter ${key} on the screen`, mark);
-      expect(screen(frame)).toEqual(lines);
+      frame = await c.tui.waitForFrame((f) => f.text.includes(said) && screen(f).every((l, i) => l === want[i]), `the matches after the letter ${key} on the screen`, mark);
+      expect(screen(frame)).toEqual(want);
     }
     expect({ matches: c.matchesHeld(), cursor: c.cursor() }).toEqual({ matches: DEFUN, cursor: "0:1" });
-    expect(c.line(0)).toBe(LINES[0]); // the buffer is not changed: `d` opened no operator, `n` ran no command
+    expect(c.line(0)).toBe(LINES[0]!); // the buffer is not changed: `d` opened no operator, `n` ran no command
 
     // Enter: the cursor stays and the three matches keep their background
     mark = c.tui.mark();
     c.tui.write("\r");
     frame = await c.tui.waitForFrame((f) => f.text.includes("Found: defun"), "the end of the search on the screen", mark);
-    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: screen(frame).slice(0, 4).filter((_, i) => i !== 1) })
-      .toEqual({ matches: DEFUN, cursor: "0:1", screen: [".CUUUU.......", "...MMMMM........", ".MMMMM........"] });
+    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: screen(frame) }).toEqual({ matches: DEFUN, cursor: "0:1", screen: topShown(DEFUN, 0, 1) });
 
     // n: the cursor on the second match, the second background there only; N: back on the first
     mark = c.tui.mark();
     c.tui.write("n");
-    frame = await c.tui.waitForFrame((f) => marksOf(cellsOfText(f, LINES[2]!)) === "...CUUUU........", "the cursor on the second match after n", mark);
-    expect({ cursor: c.cursor(), matches: c.matchesHeld(), screen: [marksOf(cellsOfText(frame, LINES[0]!)), marksOf(cellsOfText(frame, LINES[2]!)), marksOf(cellsOfText(frame, LINES[3]!))] })
-      .toEqual({ cursor: "2:3", matches: DEFUN, screen: [".MMMMM.......", "...CUUUU........", ".MMMMM........"] });
+    const afterN = topShown(DEFUN, 2, 3);
+    frame = await c.tui.waitForFrame((f) => screen(f).every((l, i) => l === afterN[i]), "the cursor on the second match after n", mark);
+    expect({ cursor: c.cursor(), matches: c.matchesHeld(), screen: screen(frame) }).toEqual({ cursor: "2:3", matches: DEFUN, screen: afterN });
     mark = c.tui.mark();
     c.tui.write("N");
-    frame = await c.tui.waitForFrame((f) => marksOf(cellsOfText(f, LINES[0]!)) === ".CUUUU.......", "the cursor back on the first match after N", mark);
+    const backOnFirst = topShown(DEFUN, 0, 1);
+    frame = await c.tui.waitForFrame((f) => screen(f).every((l, i) => l === backOnFirst[i]), "the cursor back on the first match after N", mark);
     expect(c.cursor()).toBe("0:1");
 
     // :nohl: no cell has a background
     mark = c.tui.mark();
     for (const key of [":", "n", "o", "h", "l", "\r"]) { c.tui.write(key); await Bun.sleep(40); }
-    frame = await c.tui.waitForFrame((f) => noBackground(f) && marksOf(cellsOfText(f, LINES[0]!)) === ".C...........", "the colour taken off by :nohl", mark);
-    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: screen(frame).slice(0, 4).filter((_, i) => i !== 1) }).toEqual({ matches: [], cursor: "0:1", screen: [".C...........", "...".padEnd(16, "."), ".".repeat(14)] });
+    const cleared = topShown([], 0, 1);
+    frame = await c.tui.waitForFrame((f) => screen(f).every((l, i) => l === cleared[i]), "the colour taken off by :nohl", mark);
+    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: screen(frame) }).toEqual({ matches: [], cursor: "0:1", screen: cleared });
   }, 120_000);
 
   test("S-2 Backspace takes a letter back, Escape cancels the search and the keys are the normal mode's again; `?` searches backward", async () => {
     const c = await clientOnFile();
     let mark = c.tui.mark();
     for (const key of ["/", "d", "e", "f"]) { c.tui.write(key); await Bun.sleep(40); }
-    let frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: def") && marksOf(cellsOfText(f, LINES[2]!)) === "...MMM..........", "the matches of def on the screen", mark);
-    expect(c.matchesHeld()).toEqual(DEF);
+    const ofDef = topShown(DEF, 0, 1);
+    let frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: def") && screen(f).every((l, i) => l === ofDef[i]), "the matches of def on the screen", mark);
+    expect({ matches: c.matchesHeld(), screen: screen(frame) }).toEqual({ matches: DEF, screen: ofDef });
 
     mark = c.tui.mark();
     c.tui.write("\x7f");
-    frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: de") && marksOf(cellsOfText(f, LINES[2]!)) === "...MM...........", "the matches of de after Backspace", mark);
-    expect({ matches: c.matchesHeld(), l1: marksOf(cellsOfText(frame, LINES[0]!)) }).toEqual({ matches: DE, l1: ".CU..........." });
+    const ofDe = topShown(DE, 0, 1);
+    frame = await c.tui.waitForFrame((f) => f.text.includes("I-search: de") && screen(f).every((l, i) => l === ofDe[i]), "the matches of de after Backspace", mark);
+    expect({ matches: c.matchesHeld(), screen: screen(frame) }).toEqual({ matches: DE, screen: ofDe });
 
     mark = c.tui.mark();
     c.tui.write("\x1b");
-    frame = await c.tui.waitForFrame((f) => f.text.includes("Quit") && noBackground(f), "the search cancelled by Escape", mark);
-    expect({ matches: c.matchesHeld(), cursor: c.cursor(), l1: marksOf(cellsOfText(frame, LINES[0]!)) }).toEqual({ matches: [], cursor: "0:0", l1: ".C..........." });
+    const cancelled = topShown([], 0, 0);
+    frame = await c.tui.waitForFrame((f) => f.text.includes("Quit") && screen(f).every((l, i) => l === cancelled[i]), "the search cancelled by Escape", mark);
+    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: screen(frame) }).toEqual({ matches: [], cursor: "0:0", screen: cancelled });
 
     mark = c.tui.mark();
     c.tui.write("x");
@@ -494,12 +507,16 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
 
     mark = c.tui.mark();
     for (const key of ["?", "d", "e", "f", "u", "n"]) { c.tui.write(key); await Bun.sleep(40); }
-    frame = await c.tui.waitForFrame((f) => f.text.includes("I-search backward: defun") && marksOf(cellsOfText(f, LINES[3]!)) === ".CUUUU........", "the backward search on the screen", mark);
-    expect({ matches: c.matchesHeld(), cursor: c.cursor(), l1: marksOf(cellsOfText(frame, "defun one ()")) }).toEqual({ matches: DEFUN, cursor: "3:1", l1: "MMMMM......." });
+    // the file has changed: line 1 lost its `(`, so its match begins at its first cell
+    const FIRST = "defun one ()";
+    const defunAfterX = [range(0, 0, 5), range(2, 3, 8), range(3, 1, 6)];
+    const backward = [shown(FIRST, 0, defunAfterX, 3, 1), linesShown(0, defunAfterX, 3, 1)[1]!, ...topShown(defunAfterX, 3, 1).slice(2)];
+    frame = await c.tui.waitForFrame((f) => f.text.includes("I-search backward: defun") && marksOf(cellsOfText(f, LINES[3]!)) === backward[3] && marksOf(cellsOfText(f, FIRST)) === backward[0], "the backward search on the screen", mark);
+    expect({ matches: c.matchesHeld(), cursor: c.cursor(), screen: [FIRST, ...LINES.slice(1, 4)].map((t) => marksOf(cellsOfText(frame, t))) }).toEqual({ matches: defunAfterX, cursor: "3:1", screen: backward });
 
     mark = c.tui.mark();
     c.tui.write("\r");
     await c.tui.waitForFrame((f) => f.text.includes("Found: defun"), "the end of the backward search", mark);
-    expect({ cursor: c.cursor(), matches: c.matchesHeld() }).toEqual({ cursor: "3:1", matches: DEFUN });
+    expect({ cursor: c.cursor(), matches: c.matchesHeld() }).toEqual({ cursor: "3:1", matches: defunAfterX });
   }, 120_000);
 });

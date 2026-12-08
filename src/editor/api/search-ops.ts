@@ -19,6 +19,7 @@
  * - search-incremental-backspace: remove last char from isearch (SPEC-035)
  * - search-incremental-finish: accept current match (SPEC-035)
  * - search-incremental-cancel: cancel and restore position (SPEC-035)
+ * - search-incremental-active-p: is an incremental search in progress (#431)
  */
 
 import type { TLispValue, TLispFunctionImpl } from "../../tlisp/types.ts";
@@ -187,6 +188,38 @@ export function createSearchOps(
   const api = new Map<string, TLispFunctionImpl>();
 
   /**
+   * Every occurrence of PATTERN in TEXT: a range on one line for each (#422: the editor holds the
+   * matches of a search as ranges, and draws a range on one line).
+   */
+  function rangesOf(text: string, pattern: string): Range[] {
+    const ranges: Range[] = [];
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      let col = 0;
+      while (true) {
+        const idx = lines[i]!.indexOf(pattern, col);
+        if (idx === -1) break;
+        ranges.push({ start: { line: i, column: idx }, end: { line: i, column: idx + pattern.length } });
+        col = idx + 1;
+      }
+    }
+    return ranges;
+  }
+
+  /**
+   * Hold on the editor every match of PATTERN in the current buffer (#431): after a search that moved
+   * the cursor from a key of the normal mode (`n`, `N`, `*`, `#`), the matches have their background,
+   * as they have it after Enter. `search-forward` and `search-backward` hold nothing by themselves.
+   */
+  function holdMatchesOf(pattern: string): void {
+    const buffer = getCurrentBuffer();
+    const content = buffer?.getContent();
+    const ranges = buffer && content && Either.isRight(content) ? rangesOf(content.right, pattern) : [];
+    s.isearchHighlightRanges = ranges;
+    if (setSearchMatches) setSearchMatches(ranges);
+  }
+
+  /**
    * search-forward - search for pattern forward (/pattern)
    * Usage: (search-forward "pattern")
    */
@@ -350,11 +383,12 @@ export function createSearchOps(
     }
 
     // Repeat search in same direction
-    if (s.lastSearchDirection === "forward") {
-      return api.get("search-forward")!([createString(s.lastSearchPattern)]);
-    } else {
-      return api.get("search-backward")!([createString(s.lastSearchPattern)]);
-    }
+    const result = s.lastSearchDirection === "forward"
+      ? api.get("search-forward")!([createString(s.lastSearchPattern)])
+      : api.get("search-backward")!([createString(s.lastSearchPattern)]);
+    // #431: the matches of the pattern are held when the cursor reached one
+    if (Either.isRight(result)) holdMatchesOf(s.lastSearchPattern);
+    return result;
   });
 
   /**
@@ -383,11 +417,12 @@ export function createSearchOps(
     }
 
     // Repeat search in opposite direction
-    if (s.lastSearchDirection === "forward") {
-      return api.get("search-backward")!([createString(s.lastSearchPattern)]);
-    } else {
-      return api.get("search-forward")!([createString(s.lastSearchPattern)]);
-    }
+    const result = s.lastSearchDirection === "forward"
+      ? api.get("search-backward")!([createString(s.lastSearchPattern)])
+      : api.get("search-forward")!([createString(s.lastSearchPattern)]);
+    // #431: the matches of the pattern are held when the cursor reached one
+    if (Either.isRight(result)) holdMatchesOf(s.lastSearchPattern);
+    return result;
   });
 
   /**
@@ -575,6 +610,7 @@ export function createSearchOps(
     // Update cursor position
     setCursorLine(match.line);
     setCursorColumn(match.column);
+    holdMatchesOf(word); // #431
 
     setStatusMessage(`Found: ${word}`);
     return Either.right(createNil());
@@ -634,6 +670,7 @@ export function createSearchOps(
     // Update cursor position
     setCursorLine(match.line);
     setCursorColumn(match.column);
+    holdMatchesOf(word); // #431
 
     setStatusMessage(`Found: ${word}`);
     return Either.right(createNil());
@@ -762,20 +799,7 @@ export function createSearchOps(
       : findPreviousMatch(text, s.isearchPattern, s.isearchOriginLine, s.isearchOriginColumn);
 
     // Build highlight ranges for all matches
-    const lines = text.split('\n');
-    const ranges: Range[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      let col = 0;
-      while (true) {
-        const idx = lines[i]!.indexOf(s.isearchPattern, col);
-        if (idx === -1) break;
-        ranges.push({
-          start: { line: i, column: idx },
-          end: { line: i, column: idx + s.isearchPattern.length }
-        });
-        col = idx + 1;
-      }
-    }
+    const ranges = rangesOf(text, s.isearchPattern);
     s.isearchHighlightRanges = ranges;
     if (setSearchMatches) setSearchMatches(ranges);
 
@@ -826,17 +850,7 @@ export function createSearchOps(
       ? findNextMatch(text, s.isearchPattern, s.isearchOriginLine, s.isearchOriginColumn, true)
       : findPreviousMatch(text, s.isearchPattern, s.isearchOriginLine, s.isearchOriginColumn);
 
-    const lines = text.split('\n');
-    const ranges: Range[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      let col = 0;
-      while (true) {
-        const idx = lines[i]!.indexOf(s.isearchPattern, col);
-        if (idx === -1) break;
-        ranges.push({ start: { line: i, column: idx }, end: { line: i, column: idx + s.isearchPattern.length } });
-        col = idx + 1;
-      }
-    }
+    const ranges = rangesOf(text, s.isearchPattern);
     s.isearchHighlightRanges = ranges;
     if (setSearchMatches) setSearchMatches(ranges);
 
@@ -858,9 +872,11 @@ export function createSearchOps(
     s.isearchActive = false;
     s.lastSearchPattern = s.isearchPattern;
     s.lastSearchDirection = s.isearchDirection;
-    s.isearchHighlightRanges = [];
-    if (setSearchMatches) setSearchMatches([]);
-    setStatusMessage(s.isearchPattern ? `Found: ${s.isearchPattern}` : "Search ended");
+    // #431: Enter leaves the colour on the matches. They stay on the editor until :nohl
+    // (search-clear-highlights), a search that is cancelled, or the next search. The status line
+    // says "Found" only when the pattern has a match: the ranges are those of the last letter.
+    const found = s.isearchPattern !== "" && s.isearchHighlightRanges.length > 0;
+    setStatusMessage(s.isearchPattern === "" ? "Search ended" : found ? `Found: ${s.isearchPattern}` : `Pattern '${s.isearchPattern}' not found`);
     return Either.right(createNil());
   });
 
@@ -878,6 +894,27 @@ export function createSearchOps(
     if (setSearchMatches) setSearchMatches([]);
     setStatusMessage("Quit");
     return Either.right(createNil());
+  });
+
+  /**
+   * search-incremental-active-p - is an incremental search in progress? (#431)
+   * Usage: (search-incremental-active-p)
+   * Answers t from search-incremental-start until search-incremental-finish or
+   * search-incremental-cancel. The normal mode gives every key to the search
+   * while this is true.
+   */
+  api.set("search-incremental-active-p", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    if (args.length !== 0) {
+      return Either.left(createValidationError(
+        'ConstraintViolation',
+        'search-incremental-active-p requires 0 arguments',
+        'args',
+        args.length,
+        '0 arguments'
+      ));
+    }
+
+    return Either.right(createBoolean(s.isearchActive));
   });
 
   return api;

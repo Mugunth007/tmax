@@ -12,12 +12,10 @@ description: |
   other word (no "theta"-style collisions) so match advancement is
   unambiguous.
 
-  NOTE on keyboard coverage: the "/" binding correctly invokes
-  (isearch-forward), but the editor's key handler does NOT route subsequent
-  keys to (isearch-update) while isearch is active, so typing the pattern
-  via keys (/the<Enter>) does not work end-to-end yet. That is a real
-  Phase 1.D gap. The search mechanics are driven via the eval API here
-  (the fully-wired path); n, N, and :nohl are exercised via real keys.
+  Keyboard coverage (#431): since the keys typed after "/" reach the search,
+  the last block drives a whole search through real keys (`/TARGET<Enter>`).
+  The blocks before it drive the search primitives via the eval API, as they
+  always did; n, N, and :nohl are exercised via real keys.
 
 setup:
   - action: setup_file
@@ -86,5 +84,19 @@ steps:
     eval: '(buffer-get-line (cursor-line))'
     expect:
       result_contains: 'TARGET lazy dog'
+
+  # -- #431: the keys of the search, end to end: `/`, the letters typed, Enter --
+  - name: move the cursor to the first line
+    eval: '(cursor-move 0 0)'
+  - name: type /TARGET and Enter with the real keys
+    keys: "/TARGET<Enter>"
+  - name: the search typed by keys is over (no search in progress)
+    eval: '(if (search-incremental-active-p) "a search is in progress" "no search is in progress")'
+    expect:
+      result_contains: 'no search is in progress'
+  - name: the search typed by keys landed on the first TARGET line
+    eval: '(buffer-get-line (cursor-line))'
+    expect:
+      result_contains: 'TARGET quick brown fox'
 
 cleanup: true

@@ -376,6 +376,7 @@ search-find-all-matches
 search-forward
 search-incremental-backspace
 search-incremental-cancel
+search-incremental-active-p
 search-incremental-finish
 search-incremental-start
 search-incremental-update

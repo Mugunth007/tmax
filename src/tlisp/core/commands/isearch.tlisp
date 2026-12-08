@@ -1,5 +1,5 @@
 (defmodule editor/commands/isearch
-  (export isearch-forward isearch-backward isearch-update isearch-exit isearch-cancel)
+  (export isearch-forward isearch-backward isearch-update isearch-exit isearch-cancel isearch-dispatch-key)
 
 ;; isearch.tlisp — incremental search commands
 (defun isearch-forward ()
@@ -28,6 +28,21 @@
   "Cancel search and return to normal mode."
   (search-incremental-cancel)
   (editor-set-mode "normal"))
+
+;; #431: while a search is in progress (search-incremental-active-p), the
+;; normal mode gives every key to this function before any binding is asked
+;; (normal-handler.ts routes it as it routes a key to an operator that waits
+;; for one). KEY is a key of text as it is, or the name of any other key.
+;; A key the search does not know (Tab, an arrow, C-n, ...) does nothing: the
+;; search goes on.
+(defun isearch-dispatch-key (key)
+  "Run the command of the search for KEY, typed while a search is in progress."
+  (cond
+    ((string= key "Backspace") (search-incremental-backspace))
+    ((string= key "Enter") (isearch-exit))
+    ((or (string= key "Escape") (string= key "C-g")) (isearch-cancel))
+    ((string-printable-p key) (search-incremental-update key))
+    (t nil)))
 
 ;; SPEC-044 Phase 1.D — normal-mode search key bindings.
 ;; The four target functions are already T-Lisp-callable: isearch-forward

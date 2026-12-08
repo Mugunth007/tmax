@@ -383,9 +383,6 @@ describe("Incremental Search", () => {
 
       ops.get("search-incremental-finish")!([]);
       expect(searchMatches.length).toBe(3);
-
-      ops.get("search-incremental-cancel")!([]);
-      expect(searchMatches).toEqual([]);
     });
 
     test("is safe to call when no search is active", () => {

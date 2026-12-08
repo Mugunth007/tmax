@@ -24,7 +24,7 @@ A T-Lisp file of six lines (`(defun one ()`, `  "two words")`, `;; defun comment
 
 ### 2.2 The cause: two facts
 
-**Fact 1 — nothing routes a key to the search.** The normal mode routes a key to a state that waits for it — a register prefix, a replace, a find, a mark, a text object, an operator (`src/editor/handlers/normal-handler.ts:113-229`) — and has no route for a search. So the key goes on to the bindings of the mode. `isearch-update`, which would feed one letter to the search, is called by nothing (`src/tlisp/core/commands/isearch.tlisp:17-20`).
+**Fact 1 — nothing routes a key to the search.** The normal mode routes a key to a state that waits for it — a register prefix, a replace, a find, a mark, a text object, an operator (`src/editor/handlers/normal-handler.ts:92-229`) — and has no route for a search. So the key goes on to the bindings of the mode. `isearch-update`, which would feed one letter to the search, is called by nothing (`src/tlisp/core/commands/isearch.tlisp:17-20`).
 
 **Fact 2 — no function says that a search is in progress.** The fact is in TypeScript (`isearchActive`, `src/editor/functional/domain-state.ts:61`), and no primitive answers it: the only reader is the error of `search-incremental-update` (`src/editor/api/search-ops.ts:739-741`).
 
@@ -66,7 +66,7 @@ A macro that is being recorded keeps the keys of the search, as it keeps the key
 
 Enter ends the search: the cursor stays where the pattern put it, the status line says `Found: ` and the pattern, and the editor keeps the matches of the pattern with their backgrounds — the one under the cursor the second — until `:nohl` (`search-clear-highlights`), a search that is cancelled, or the next search. The next key is a key of the normal mode again.
 
-The status line says `Found: ` only when the pattern has a match. Enter on a pattern that finds nothing ends the search, holds no match and says `Pattern not found: ` and the pattern. Enter on an empty pattern ends the search, holds no match and says `Search ended`.
+The status line says `Found: ` only when the pattern has a match. Enter on a pattern that finds nothing ends the search, holds no match and says `Pattern '<the pattern>' not found`, as `search-forward` does when it finds nothing. Enter on an empty pattern ends the search, holds no match and says `Search ended`.
 
 The primitives keep their contract otherwise. `search-incremental-finish` called by a program keeps the matches too: there is one finish, for a key and for a program.
 
@@ -80,6 +80,8 @@ After `n`, `N`, `*` and `#`, the editor holds every match of the pattern in the 
 - The keys: `/`, `?`, `n`, `N`, `*`, `#` are bound as they were. No key is added.
 - The face of a match and the wire (#422): the ranges are cells of the buffer they were found in.
 - The M-x line: `isearch-forward` still calls `minibuffer-set`.
+- The record of the names of main that the tests of #429 read (`test/fixtures/help-429/callables-of-main.json`, the 250 commands and the 1559 callables): it stays as it was. The test of #429 states the delta of #431 — two callables more, neither a command — as the tests of the issues before state theirs. The inventory of the primitives of the editor is refrozen for the new one (`.chore44-baseline/api-names-static.txt`, 458 names).
+- The playbooks `eval-20-vim-search` and `eval-39-search-replace` drove the search by its primitives and said that the keys do not reach it. Each drives one search by the real keys now (`/TARGET<Enter>`, `?OMEGA<Enter>`) and says what is true.
 
 ## 4. Completion Criteria
 
@@ -90,7 +92,7 @@ Each criterion is one test or more in `test/unit/search-keys-431.test.ts`, unles
 - **S-3 — the keys after `/` in an editor.** `/` starts a search and the mode stays `normal`. The letters `defun`: the matches are those of #422 at each step, the cursor on the first, the status line `I-search: defun`. The buffer is not changed, no operator waits for a key.
 - **S-4 — no binding runs.** One row for each key that is a binding of the normal mode (`x`, `i`, `q`, `:`, a digit, the leader with `;`), one row for a binding of the buffer: the key is text of the pattern and its binding does not run. A row for a key that is not ASCII (a letter with an accent, a character of CJK, an emoji) and a row for the space.
 - **S-5 — the backspace, a key the search does not know.** Backspace narrows the pattern back; the last one puts the cursor back at the start and holds no match. Tab, an arrow and C-n change nothing and the search goes on.
-- **S-6 — Enter.** The search ends (`search-incremental-active-p` is `nil`), the cursor stays, the matches stay with their backgrounds in the rows of the capture, the status line says `Found: defun`, and `n` after it runs `search-next`. A pattern that finds nothing: no match, `Pattern not found: `. An empty pattern: no match, `Search ended`.
+- **S-6 — Enter.** The search ends (`search-incremental-active-p` is `nil`), the cursor stays, the matches stay with their backgrounds in the rows of the capture, the status line says `Found: defun`, and `n` after it runs `search-next`. A pattern that finds nothing: no match, `Pattern '<the pattern>' not found`. An empty pattern: no match, `Search ended`.
 - **S-7 — Escape and C-g.** The cursor is back at the start, no match, `Quit`, the search is over, and `x` deletes a character.
 - **S-8 — `?` and M-x.** `?` searches backward from the start. `M-x`, `isearch`, Enter starts a backward search and the letters typed after reach it.
 - **S-9 — a program and the other modes.** A search started by a program takes the keys. A search ended by a program gives the keys back. In the insert mode (set by a program) a letter goes into the buffer; back in the normal mode the search takes the keys.
@@ -110,4 +112,4 @@ Questions for the user. What is done today is written first in each.
 3. **The matches after Enter stay where they were found.** They are cells of the buffer (the design of #422). A change of the buffer after Enter moves the text and not the matches: the background stays on the cells where the pattern was, until `n`, `N`, `*`, `#`, `:nohl` or a new search. Vim keeps the pattern and finds its matches again at each change; Emacs takes the colour off when the search ends. A question: should the colour go at the first change of the buffer, or follow the text? Following the text needs a revision of the buffer on the state, which the editor does not have today.
 4. **`isearch-update`.** It writes `I-search: ` followed by the pattern of the LAST search (not the one in progress) to the text of the M-x line. Nothing shows that line while the mode is `normal`, and `isearch-dispatch-key` calls the primitive, not this function. Seen, not changed.
 
-Defects seen on the way, not changed: `isearch-forward` and `isearch-backward` write to the M-x line, which is not shown (3.5); a search in progress belongs to the editor, not to a frame: two clients of one daemon share it.
+Defects seen on the way, not changed: `isearch-forward` and `isearch-backward` write to the M-x line, which is not shown (3.5); a search in progress belongs to the editor, not to a frame: two clients of one daemon share it; `search-clear` forgets the pattern and leaves the colour of the matches that are held; the direction of the last search turns with `N` (`search-ops.ts`, said on #429), so `n` after `N` goes the other way — no row of this spec depends on it.
