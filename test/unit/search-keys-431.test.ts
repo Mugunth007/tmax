@@ -44,6 +44,12 @@ const DEFU = [range(0, 1, 5), range(2, 3, 7), range(3, 1, 5)];
 const MATCH_BG = "\x1b[48;2;62;68;81m";
 const CURRENT_BG = "\x1b[48;2;75;82;99m";
 const CURSOR_BG = "\x1b[48;5;231m";
+/** The keys as the terminal of a client delivers them to the editor: a byte for a control key (the normalizer
+ *  of the editor gives it its name), a name for the arrows. */
+const ENTER = "\r";
+const ESCAPE = "\x1b";
+const BACKSPACE = "\x7f";
+const C_G = "\x07";
 /** A line of the screen, a cell a mark: C the block cursor, U the match the cursor is on, M a match, . nothing. */
 const marksOf = (line: Cell[]): string => line.map((c) => (has(c, CURSOR_BG) ? "C" : has(c, CURRENT_BG) ? "U" : has(c, MATCH_BG) ? "M" : ".")).join("");
 /** What line N of the buffer is to show, BUILT from the matches the editor is to hold and where its cursor
@@ -174,20 +180,20 @@ describe("SPEC-431 S-5: the backspace, and a key the search does not know", () =
     const ed = await open();
     await press(ed, "/", "d", "e", "f");
     expect(matches(ed)).toEqual(DEF);
-    await press(ed, "Backspace");
+    await press(ed, BACKSPACE);
     expect({ status: status(ed), matches: matches(ed), cursor: at(ed), active: active(ed) }).toEqual({ status: "I-search: de", matches: DE, cursor: "0:1", active: true });
-    await press(ed, "Backspace", "Backspace");
+    await press(ed, BACKSPACE, BACKSPACE);
     expect({ status: status(ed), matches: matches(ed), cursor: at(ed), active: active(ed) }).toEqual({ status: "I-search: ", matches: [], cursor: "0:0", active: true });
-    await press(ed, "Backspace"); // nothing to take back
+    await press(ed, BACKSPACE); // nothing to take back
     expect({ status: status(ed), matches: matches(ed), cursor: at(ed), active: active(ed) }).toEqual({ status: "I-search: ", matches: [], cursor: "0:0", active: true });
   });
 
   test("S-5 a key the search does not know (Tab, an arrow, C-n) changes nothing and the search goes on", async () => {
     const ed = await open();
     await press(ed, "/", "d", "e");
-    for (const key of ["Tab", "Up", "Down", "Left", "Right", "C-n", "C-p", "Home"]) {
+    for (const [name, key] of [["Tab", "\t"], ["Up", "Up"], ["Down", "Down"], ["Left", "Left"], ["Right", "Right"], ["C-n", "\x0e"], ["C-p", "\x10"], ["Home", "Home"]] as const) {
       await press(ed, key);
-      expect({ key, status: status(ed), matches: matches(ed), cursor: at(ed), active: active(ed) }).toEqual({ key, status: "I-search: de", matches: DE, cursor: "0:1", active: true });
+      expect({ name, status: status(ed), matches: matches(ed), cursor: at(ed), active: active(ed) }).toEqual({ name, status: "I-search: de", matches: DE, cursor: "0:1", active: true });
     }
     expect({ ...facts(ed), text: bufferText(ed) === FILE }).toEqual({ ...NOTHING_PENDING, text: true });
   });
@@ -196,7 +202,7 @@ describe("SPEC-431 S-5: the backspace, and a key the search does not know", () =
 describe("SPEC-431 S-6: Enter ends the search and leaves the colour on the matches", () => {
   test("S-6 Enter: the search ends, the cursor stays, the matches stay with their backgrounds, the status line says Found, and n after it is search-next", async () => {
     const ed = await open();
-    await press(ed, "/", "d", "e", "f", "u", "n", "Enter");
+    await press(ed, "/", "d", "e", "f", "u", "n", ENTER);
     expect({ active: active(ed), cursor: at(ed), matches: matches(ed), status: status(ed), mode: ed.getState().mode, pattern: raw(ed, "(search-pattern-get)") })
       .toEqual({ active: false, cursor: "0:1", matches: DEFUN, status: "Found: defun", mode: "normal", pattern: "defun" });
     expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 0, 1)); // the same cells as while the search was in progress
@@ -208,26 +214,26 @@ describe("SPEC-431 S-6: Enter ends the search and leaves the colour on the match
     const ed = await open();
     await press(ed, "/", "d", "e", "f", "u", "n", "z");
     expect({ status: status(ed), matches: matches(ed) }).toEqual({ status: "Failing I-search: defunz", matches: [] });
-    await press(ed, "Enter");
+    await press(ed, ENTER);
     expect({ active: active(ed), matches: matches(ed), status: status(ed), cursor: at(ed) }).toEqual({ active: false, matches: [], status: "Pattern 'defunz' not found", cursor: "0:1" });
     expect(status(ed).startsWith("Found")).toBe(false);
   });
 
   test("S-6 Enter on an empty pattern: the search ends, no match is held, the status line says Search ended", async () => {
     const ed = await open();
-    await press(ed, "/", "Enter");
+    await press(ed, "/", ENTER);
     expect({ active: active(ed), matches: matches(ed), status: status(ed), cursor: at(ed) }).toEqual({ active: false, matches: [], status: "Search ended", cursor: "0:0" });
   });
 });
 
 describe("SPEC-431 S-7: Escape and C-g cancel the search", () => {
-  for (const key of ["Escape", "C-g"]) {
-    test(`S-7 ${key}: the cursor is back at the start, no match, Quit; x after it deletes a character`, async () => {
+  for (const [name, key] of [["Escape", ESCAPE], ["C-g", C_G]] as const) {
+    test(`S-7 ${name}: the cursor is back at the start, no match, Quit; x after it deletes a character`, async () => {
       const ed = await open(4, 0);
       await press(ed, "/", "d", "e", "f");
       expect({ cursor: at(ed), matches: matches(ed).length }).toEqual({ cursor: "0:1", matches: 3 }); // the witness: the search moved the cursor and holds matches
       await press(ed, key);
-      expect({ key, active: active(ed), cursor: at(ed), matches: matches(ed), status: status(ed) }).toEqual({ key, active: false, cursor: "4:0", matches: [], status: "Quit" });
+      expect({ name, active: active(ed), cursor: at(ed), matches: matches(ed), status: status(ed) }).toEqual({ name, active: false, cursor: "4:0", matches: [], status: "Quit" });
       expect(allMarks(ed)).toEqual(linesShown(0, [], 4, 0)); // no cell has a background; the block is back on line 5
       await press(ed, "x");
       expect({ line5: line(ed, 4), cursor: at(ed) }).toEqual({ line5: "", cursor: "4:0" }); // x is the delete of the normal mode again
@@ -242,7 +248,7 @@ describe("SPEC-431 S-8: `?` searches backward, and M-x starts a search the keys 
     expect({ status: status(ed), active: active(ed) }).toEqual({ status: "I-search backward: ", active: true });
     await press(ed, "d");
     expect({ status: status(ed), cursor: at(ed), matches: matches(ed) }).toEqual({ status: "I-search backward: d", cursor: "3:1", matches: D });
-    await press(ed, "e", "f", "u", "n", "Enter");
+    await press(ed, "e", "f", "u", "n", ENTER);
     expect({ status: status(ed), cursor: at(ed), matches: matches(ed), active: active(ed) }).toEqual({ status: "Found: defun", cursor: "3:1", matches: DEFUN, active: false });
     expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 3, 1));
     await press(ed, "n");
@@ -253,7 +259,7 @@ describe("SPEC-431 S-8: `?` searches backward, and M-x starts a search the keys 
 
   test("S-8 M-x, isearch, Enter starts a backward search, and the letters typed after reach it", async () => {
     const ed = await open();
-    await press(ed, " ", ";", "i", "s", "e", "a", "r", "c", "h", "Enter");
+    await press(ed, " ", ";", "i", "s", "e", "a", "r", "c", "h", ENTER);
     expect({ mode: ed.getState().mode, status: status(ed), active: active(ed) }).toEqual({ mode: "normal", status: "I-search backward: ", active: true });
     await press(ed, "d", "e", "f", "u", "n");
     expect({ status: status(ed), cursor: at(ed), matches: matches(ed) }).toEqual({ status: "I-search backward: defun", cursor: "3:1", matches: DEFUN });
@@ -278,7 +284,7 @@ describe("SPEC-431 S-9: a program and the other modes", () => {
     executeTlisp(ed, '(editor-set-mode "insert")');
     await press(ed, "a");
     expect({ mode: ed.getState().mode, line1: line(ed, 0), status: status(ed), active: active(ed) }).toEqual({ mode: "insert", line1: "a(defun one ()", status: "I-search: ", active: true });
-    await press(ed, "Escape");
+    await press(ed, ESCAPE);
     expect(ed.getState().mode).toBe("normal");
     await press(ed, "d");
     expect({ mode: ed.getState().mode, status: status(ed), cursor: at(ed), line1: line(ed, 0) }).toEqual({ mode: "normal", status: "I-search: d", cursor: "0:2", line1: "a(defun one ()" });
@@ -288,7 +294,7 @@ describe("SPEC-431 S-9: a program and the other modes", () => {
 describe("SPEC-431 S-10: a macro keeps the keys of the search", () => {
   test("S-10 `/`, d, e, f, Enter recorded: the replay starts and ends the same search", async () => {
     const ed = await open();
-    await press(ed, "q", "a", "/", "d", "e", "f", "Enter", "q");
+    await press(ed, "q", "a", "/", "d", "e", "f", ENTER, "q");
     expect({ cursor: at(ed), matches: matches(ed), active: active(ed), recording: raw(ed, "(macro-record-active)") }).toEqual({ cursor: "0:1", matches: DEF, active: false, recording: false }); // the witness: the search ran while it was recorded
     executeTlisp(ed, "(cursor-move 5 0)");
     executeTlisp(ed, "(search-clear-highlights)");
@@ -299,19 +305,21 @@ describe("SPEC-431 S-10: a macro keeps the keys of the search", () => {
 });
 
 describe("SPEC-431 S-11: n, N, * and # hold the matches of their pattern", () => {
-  test("S-11 after Enter, n and N: the cursor is on a match and the matches are held; after :nohl none is held, and n holds them again", async () => {
+  test("S-11 after Enter, n and N: the cursor is on a match and the matches are held; after :nohl none is held, and n and N hold them again", async () => {
     const ed = await open();
-    await press(ed, "/", "d", "e", "f", "u", "n", "Enter", "n");
+    await press(ed, "/", "d", "e", "f", "u", "n", ENTER, "n");
     expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "2:3", matches: DEFUN });
     expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 2, 3)); // the second background follows the cursor
-    await press(ed, ":", "n", "o", "h", "l", "Enter");
+    await press(ed, ":", "n", "o", "h", "l", ENTER);
     expect({ matches: matches(ed), pattern: raw(ed, "(search-pattern-get)"), mode: ed.getState().mode }).toEqual({ matches: [], pattern: "defun", mode: "normal" });
     expect(allMarks(ed)).toEqual(linesShown(0, [], 2, 3)); // no cell has a background
     await press(ed, "n");
-    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "3:1", matches: DEFUN }); // the match after the one the cursor is on
+    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "3:1", matches: DEFUN }); // n, from a state that holds no match: the match after the one the cursor is on
     expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 3, 1));
+    executeTlisp(ed, "(search-clear-highlights)"); // :nohl again: N too starts from a state that holds no match
+    expect(matches(ed)).toEqual([]);
     await press(ed, "N");
-    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "2:3", matches: DEFUN });
+    expect({ cursor: at(ed), matches: matches(ed) }).toEqual({ cursor: "2:3", matches: DEFUN }); // N: the match before
     expect(allMarks(ed)).toEqual(linesShown(0, DEFUN, 2, 3));
   });
 
