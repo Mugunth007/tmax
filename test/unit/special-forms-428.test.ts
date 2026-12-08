@@ -431,9 +431,10 @@ describe("SPEC-428 S-2: the manual is not installed", () => {
   const opsOver = (manual: (manual: string) => string | undefined) => {
     const macro = { type: "macro", name: "zz-428-m", docstring: "D.", parameters: ["x"] } as unknown as TLispValue;
     const bare = { type: "macro" } as unknown as TLispValue; // no name, no docstring, no parameters
+    const empty = { type: "macro", docstring: "" } as unknown as TLispValue; // a docstring with no word in it is no docstring
     const ops = createDescribeOps({
       getKeyMappings: () => new Map(),
-      resolveCallable: (name: string) => (name === "zz-428-m" ? { value: macro, moduleName: "zz/m" } : name === "zz-428-bare" ? { value: bare } : name === "key-bind" ? { value: { type: "function", name: "key-bind" } as unknown as TLispValue } : undefined),
+      resolveCallable: (name: string) => (name === "zz-428-m" ? { value: macro, moduleName: "zz/m" } : name === "zz-428-bare" ? { value: bare } : name === "zz-428-empty" ? { value: empty } : name === "key-bind" ? { value: { type: "function", name: "key-bind" } as unknown as TLispValue } : undefined),
       collectVisibleGlobalBindings: () => new Map(),
       globalEnv: new TLispEnvironmentImpl(),
       getMode: () => "normal",
@@ -452,10 +453,11 @@ describe("SPEC-428 S-2: the manual is not installed", () => {
     expect(asked).toEqual(["tlisp", "tlisp"]);
   });
 
-  test("S-2 a macro is answered without the manual: its name, its signature, its docstring and its module; a macro that keeps nothing but its kind answers its name and an empty parameter list", () => {
+  test("S-2 a macro is answered without the manual: its name, its signature, its docstring and its module; a macro that keeps nothing but its kind, or a docstring with no word in it, answers its name and an empty parameter list", () => {
     const data = opsOver(() => undefined);
     expect(plain(data([createString("zz-428-m")]))).toEqual({ name: "zz-428-m", kind: "macro", signature: "zz-428-m (x)", text: "D.", module: "zz/m" });
     expect(plain(data([createString("zz-428-bare")]))).toEqual({ name: "zz-428-bare", kind: "macro", signature: "zz-428-bare ()" });
+    expect(plain(data([createString("zz-428-empty")]))).toEqual({ name: "zz-428-empty", kind: "macro", signature: "zz-428-empty ()" }); // no text: the docstring is empty
     for (const name of ["key-bind", "zz428-nowhere", ""]) expect({ name, data: plain(data([createString(name)])) }).toEqual({ name, data: null });
   });
 });
