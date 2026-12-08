@@ -61,11 +61,10 @@ const ELEVEN = [
   { name: "tab-prev", category: "editor", key: "gT", description: "Switch to the tab before the current one; before the first tab, the last. Does nothing when the editor has no tab." },
   { name: "yank-pop", category: "editing", key: "M-y", description: "Replace the text pasted last with the next entry of the kill ring; each call takes the next entry, around the ring. Answers the text pasted, or an empty string when nothing was pasted. Refuses a read-only buffer. Takes no argument." },
 ] as const;
-const NAMES = ELEVEN.map((row) => row.name);
 const descriptionOf = (name: string): string => getDocumentation(name)?.description ?? "";
 
 describe("SPEC-429 S-1: the table has an entry for each of the eleven commands", () => {
-  test("S-1 name, a category of main, the signature (name), one line, a call as the example, callables as related, the type function; the categories are those of main", () => {
+  test("S-1 name, a category of main, the signature (name), one line that ends with a period, a call of the name as every example, at least one related name, the type function", () => {
     for (const { name, category } of ELEVEN) {
       const entry = getDocumentation(name);
       expect({ name, entry: entry !== null }).toEqual({ name, entry: true });
@@ -79,7 +78,7 @@ describe("SPEC-429 S-1: the table has an entry for each of the eleven commands",
     }
   });
 
-  test("S-1 every name of related is a callable of the editor, and is not the name of its own entry; documentation-categories answers the twelve of main", async () => {
+  test("S-1 every name of related is a callable of the editor, is not the name of its own entry and is written once; documentation-categories answers the twelve names of main", async () => {
     const fixture = await createEditorFixture({ initialContent: "" });
     try {
       const callables = new Set(table(fixture.editor, false).map((entry) => entry.name));
@@ -87,6 +86,7 @@ describe("SPEC-429 S-1: the table has an entry for each of the eleven commands",
         const related = getDocumentation(name)!.related;
         expect({ name, notCallable: related.filter((r) => !callables.has(r)), itself: related.includes(name), twice: new Set(related).size !== related.length }).toEqual({ name, notCallable: [], itself: false, twice: false });
       }
+      expect({ count: MAIN.categories.length }).toEqual({ count: 12 });
       expect(evalRaw(fixture.editor, "(documentation-categories)")).toEqual(MAIN.categories);
     } finally { fixture.dispose(); }
   });
@@ -140,26 +140,28 @@ describe("SPEC-429 S-4, S-5: the list and the page agree", () => {
     fixture = await createEditorFixture({ initialContent: "" });
     const lineOf = (name: string): string | undefined => table(fixture!.editor, false).find((entry) => entry.name === name)?.documentation;
     const TABLE = getDocumentation("editor-quit")!.description;
+    /** A definition evaluated in the global scope; the row fails when it is refused. */
+    const define = (form: string): void => { expect({ form, refused: String(evalRaw(fixture!.editor, form)).startsWith("ERROR") }).toEqual({ form, refused: false }); };
     expect(lineOf("editor-quit")).toBe(TABLE); // a function of TypeScript: the table speaks for it
-    expect(evalRaw(fixture.editor, '(defun editor-quit () "first line\\nsecond line" nil)')).not.toBe("ERROR");
+    define('(defun editor-quit () "first line\\nsecond line" nil)');
     expect(lineOf("editor-quit")).toBe("first line");
-    evalRaw(fixture.editor, "(defun editor-quit () nil)");
+    define("(defun editor-quit () nil)");
     expect(lineOf("editor-quit")).toBe(TABLE); // the same function, without a docstring
-    evalRaw(fixture.editor, '(defun editor-quit () "" nil)');
+    define('(defun editor-quit () "" nil)');
     expect(lineOf("editor-quit")).toBe(TABLE); // an empty docstring is none
-    evalRaw(fixture.editor, "(defun no-such-entry-429 () \"its own\" nil)");
+    define("(defun no-such-entry-429 () \"its own\" nil)");
     expect(lineOf("no-such-entry-429")).toBe("its own");
-    evalRaw(fixture.editor, "(defun no-such-entry-429 () nil)");
+    define("(defun no-such-entry-429 () nil)");
     expect(lineOf("no-such-entry-429")).toBe(""); // no docstring and no entry: an empty line, never the placeholder of the page
     // the page of the same functions: the same precedence
     const pageOf = (name: string): unknown => evalRaw(fixture!.editor, `(hashmap-get (describe-function-data "${name}") "docstring")`);
-    evalRaw(fixture.editor, '(defun editor-quit () "first line\\nsecond line" nil)');
+    define('(defun editor-quit () "first line\\nsecond line" nil)');
     expect(pageOf("editor-quit")).toBe("first line\nsecond line"); // whole, where the list keeps its first line
-    evalRaw(fixture.editor, "(defun editor-quit () nil)");
+    define("(defun editor-quit () nil)");
     expect(pageOf("editor-quit")).toBe(TABLE);
-    evalRaw(fixture.editor, '(defun no-such-entry-429 () "its own" nil)');
+    define('(defun no-such-entry-429 () "its own" nil)');
     expect(pageOf("no-such-entry-429")).toBe("its own");
-    evalRaw(fixture.editor, "(defun no-such-entry-429 () nil)");
+    define("(defun no-such-entry-429 () nil)");
     expect(pageOf("no-such-entry-429")).toBe(NONE); // the page has a placeholder where the list has an empty line
   });
 });
@@ -310,23 +312,25 @@ describe("SPEC-429 S-6: each description says what the code does", () => {
     expect(evalRaw(none, "(yank-pop)")).toBe(""); // nothing was pasted
     expect(text(none)).toBe("x");
     fixture!.dispose();
-    const ed = await open("one\ntwo\nthree"); // the keys: two lines yanked, the last one pasted
-    for (const key of ["y", "y", "j", "y", "y", "p"]) await ed.handleKey(key);
-    expect(text(ed)).toBe("one\ntwo\ntwo\nthree");
-    expect(evalRaw(ed, "(yank-pop)")).toBe("one\n");
-    expect(text(ed)).toBe("one\ntwo\none\nthree"); // the text pasted last is replaced by the entry before it in the ring
+    const ed = await open("one\ntwo\nthree\nfour"); // the keys: three lines yanked, the last one pasted
+    for (const key of ["y", "y", "j", "y", "y", "j", "y", "y", "p"]) await ed.handleKey(key);
+    expect(text(ed)).toBe("one\ntwo\nthree\nthree\nfour");
     expect(evalRaw(ed, "(yank-pop)")).toBe("two\n");
-    expect(text(ed)).toBe("one\ntwo\ntwo\nthree"); // around the ring
+    expect(text(ed)).toBe("one\ntwo\nthree\ntwo\nfour"); // the text pasted last is replaced by the entry before it in the ring
+    expect(evalRaw(ed, "(yank-pop)")).toBe("one\n");
+    expect(text(ed)).toBe("one\ntwo\nthree\none\nfour");
+    expect(evalRaw(ed, "(yank-pop)")).toBe("three\n"); // around the ring: the entry pasted at first
+    expect(text(ed)).toBe("one\ntwo\nthree\nthree\nfour");
     evalRaw(ed, "(buffer-set-read-only t)");
     expect(evalRaw(ed, "(yank-pop)")).toMatch(/^ERROR/); // a read-only buffer refuses
-    expect(text(ed)).toBe("one\ntwo\ntwo\nthree");
+    expect(text(ed)).toBe("one\ntwo\nthree\nthree\nfour");
     evalRaw(ed, "(buffer-set-read-only nil)");
     expect(String(evalRaw(ed, "(yank-pop 1)"))).toMatch(/^ERROR/);
   });
 });
 
 describe("SPEC-429 S-7: the other readers of the table, for each of the eleven", () => {
-  test("S-7 documentation, the page, describe-key-data, describe-mode-data, documentation-get, documentation-search, documentation-by-category, documentation-list", async () => {
+  test("S-7 documentation, the page, describe-key-data, describe-mode-data, documentation-get, documentation-search, documentation-by-category, documentation-list; and the page of the current mode shows it beside the key", async () => {
     const fixture = await createEditorFixture({ initialContent: "" });
     try {
       const ed = fixture.editor;

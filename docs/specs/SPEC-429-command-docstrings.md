@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-12-08. Issue: #429. The design is RFC-052 (`docs/rfcs/RFC-052-help-after-helpful.html`), section 6.6, its defect D6 and its measure M1 (section 9). Its decision is decision 9 of section 11: the three names that a command of T-Lisp and a function of TypeScript share go to #419.
 
-Every number of section 2 is from `main` at `39212c0f`, read in an editor with the real core bindings by `GRADE/429/probe.test.ts` (`probe-facts-1.json`). The names of that reading are kept in `test/fixtures/help-429/callables-of-main.json`.
+Every number of section 2 is from `main` at `39212c0f`, read in an editor with the real core bindings by `GRADE/429/probe.test.ts` (`GRADE/429/probe-facts-main.json`, read in a clean export of that commit). The names of that reading are kept in `test/fixtures/help-429/callables-of-main.json`.
 
 ## 1. Goal
 
@@ -26,7 +26,7 @@ The 14 are of three kinds:
 | 2. A function of TypeScript with an entry in the table | `editor-quit` | The list reads the docstring of the function only. The page of the same name shows the description of the table |
 | 3. A name that a command of T-Lisp and a function of TypeScript share (D5) | `split-window-below`, `split-window-right` | The function of TypeScript is found first. The command of T-Lisp has a docstring (`windows.tlisp:11`, `:16`) |
 
-The issue was written with 15 of 249 and three pages for D5. The numbers moved with the issues landed since: `apropos-documentation` has a page since #424 (the search of TypeScript has a name of its own now), and #428 added a command.
+The issue was written with 15 of 249. One is `apropos-documentation`: its page shows the docstring of the command of T-Lisp since #424 (the search of TypeScript has a name of its own now). One command was added to the list since the issue was written; which issue added it was not read.
 
 Of the 1559 callables, the line of the list and the first line of the page agree for 1537. For the other 22 it is empty where the page shows the description of the table: `editor-quit` and 21 callables that are not commands.
 
@@ -34,11 +34,11 @@ Of the 1559 callables, the line of the list and the first line of the page agree
 
 ### 3.1 The eleven entries
 
-The table has an entry for each name of kind 1. An entry is a name, a category that the table has already, the signature `(name)`, a description of one line, an example, the names of related functions and the type `function`. A description says what the code does: each sentence of it is proved by a row of the tests that drives the primitive in an editor (S-5).
+The table has an entry for each name of kind 1. An entry is a name, a category that the table has already, the signature `(name)`, a description of one line, an example, the names of related functions and the type `function`. A description says what the code does: each sentence of it is proved by a row of the tests that drives the primitive in an editor (S-6).
 
 ### 3.2 The list reads the table
 
-The list takes the description of the table when the function has no docstring of its own; the docstring of the function comes first when it has one. This is the precedence of the page (`describe-function-data`, `describe-ops.ts:252`), and it is the same function for the two readers. So the line of a name in the list is the first line of what the page of that name shows, for every callable. The list writes an empty line when there is nothing: it has no placeholder.
+The list takes the description of the table when the function has no docstring of its own; the docstring of the function comes first when it has one. This was the precedence of the page (`describe-function-data`, `describe-ops.ts:252` on `main`), and it is the same function for the two readers now (`docstringOf`, `documentation.ts`). So the line of a name in the list is the first line of what the page of that name shows, for every callable. The list writes an empty line when there is nothing: it has no placeholder.
 
 A person sees it in three places: beside the name in the prompt of M-x, on the page of the command (`SPC h f`), and on the page of the current mode (`SPC h m`), which writes the first line of the docstring beside each key: the page already read the table on `main`, so the eleven entries appear there beside their keys.
 
@@ -60,10 +60,10 @@ Each criterion is a test in `test/unit/command-docstrings-429.test.ts` unless it
 - **S-4 The list and the page agree.** For each of the 1559 names: `documentation` of the list is the first line of `docstring` of `(describe-function-data "name")`, or an empty string when the page says `No documentation available`. No name has an empty line where the page has a docstring.
 - **S-5 The precedence.** A function that has a docstring of its own under a name of the table keeps it: in the list its first line, on the page the whole docstring. The same function without a docstring shows the description of the table in both.
 - **S-6 Each description says what the code does.** One row for each of the eleven: the row drives the primitive in an editor and checks every fact its description names. The row of `search-previous` leaves out a second call right after one (section 5).
-- **S-7 The other readers of the table.** For each of the eleven: `(documentation 'name)` is the description; the `docstring` of `(describe-function-data "name")` is the description; `describe-key-data` of a key bound to the bare cell `(name)` answers it (`SPC x u` for `undo`, `g _` for `line-last-column`: the file of the tests says why); the entry of that key in `describe-mode-data "normal"` answers it; the page of the current mode has the line `KEY  →  [(name)]  ; description` for each of its keys there (fourteen entries: `test/helpers/help-pages-429.ts`); `documentation-get` writes it; `documentation-search` finds the name by its own name; `documentation-by-category` lists the name under its category; `documentation-list` lists the name.
+- **S-7 The other readers of the table.** For each of the eleven (and the page of the current mode, which shows the description beside the key): `(documentation 'name)` is the description; the `docstring` of `(describe-function-data "name")` is the description; `describe-key-data` of a key bound to the bare cell `(name)` answers it (`SPC x u` for `undo`, `g _` for `line-last-column`: the file of the tests says why); the entry of that key in `describe-mode-data "normal"` answers it; the page of the current mode has the line `KEY  →  [(name)]  ; description` for each of its keys there (fourteen entries: `test/helpers/help-pages-429.ts`); `documentation-get` writes it; `documentation-search` finds the name by its own name; `documentation-by-category` lists the name under its category; `documentation-list` lists the name.
 - **S-8 By the keys.** `SPC ;` then `undo`: a row of the prompt of M-x holds `[u] ` and the description of `undo`. `SPC h f`, `undo`, Enter: the `*Help*` buffer shows the description and does not say `No documentation available`.
 - **S-9 The names of #419.** The page of each of the two names says `No documentation available`, as on `main`.
-- **S-10 The live proof.** Recorded under `GRADE/429/evidence/`, on a private socket: a real client in a pseudo-terminal shows the line of `undo` in the prompt of M-x and the page of `undo`, from the binary built from this worktree and from the source tree; the same two screens on the binary of `main` show an empty line and `No documentation available`. The measure M1 read on the daemon through `tmax -e`: the commands whose `documentation` is empty are the two names of #419.
+- **S-10 The live proof.** Recorded under `GRADE/429/evidence/`, on a private socket: a real client in a pseudo-terminal shows the line of `undo` in the prompt of M-x and the page of `undo`, from the binary built from this worktree and from the source tree; the same two screens on the binary of `main` show the key alone beside `undo` and `No documentation available` on the page. The measure M1 read on the daemon through `tmax -e`: the commands whose `documentation` is empty are the two names of #419.
 
 ## 5. Open
 
@@ -72,4 +72,4 @@ Each criterion is a test in `test/unit/command-docstrings-429.test.ts` unless it
 - **The 21 callables that are not commands** and have an entry in the table but no docstring: their line in the list is no longer empty (S-4). They are not commands of M-x, so no list shows them; nothing else is done for them.
 - **The other pages** that say `No documentation available` are phase 7 (#430).
 - **A defect seen on the way, not changed.** `search-previous` called twice in a row goes back the other way: the second call searches forward. It gives the last pattern to `search-forward`, which sets the direction of the last search again (`src/editor/api/search-ops.ts:387`; the same call at `:356` keeps the direction for `search-next`). The description of `search-previous` says what one call does; its row checks one call after a search of each direction and leaves the second call in a row out. It is a defect of `main` and an issue of its own, not of #429.
-- **Seen on the way, not changed.** `$` in the normal mode runs a form, `(progn (vim-count-reset) (line-last-column))`, not the bare cell of the command. `describe-key-data` reads the name of a command cell only, so the page of `$` still says `No documentation available`, and `$` is not among the keys the list gives to `line-last-column` (`g _` is). Every key bound to a form is in that case on `main`.
+- **Seen on the way, not changed.** `$` in the normal mode runs a form, `(progn (vim-count-reset) (line-last-column))`, not the bare cell of the command. `describe-key-data` reads the name of a command cell only, so the page of `$` still says `No documentation available`, and `$` is not among the keys the list gives to `line-last-column` (`g _` is). A key bound to a form, whatever the form runs, gets that answer from `describe-key-data` on `main`.
