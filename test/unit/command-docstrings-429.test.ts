@@ -189,9 +189,11 @@ describe("SPEC-429 S-6: each description says what the code does", () => {
 
   test(`S-6 ${ELEVEN[2].name}: ${ELEVEN[2].description}`, async () => {
     const ed = await open("one\ntwo\nthree");
-    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (undo-commit "edit one"))');
-    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (undo-commit "edit two"))');
-    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "1:1"]);
+    // each edit moves the cursor to another line after the insert, before it is committed: where the cursor was
+    // before the edit, where it was after it and where it is when undo is called are three different places
+    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (cursor-move 2 2) (undo-commit "edit one"))');
+    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (cursor-move 2 3) (undo-commit "edit two"))');
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "2:3"]);
     expect(evalRaw(ed, "(undo)")).toBe(null);
     expect([text(ed), cursor(ed)]).toEqual(["oXne\ntwo\nthree", "1:0"]); // the text before the edit, the cursor before the edit
     expect(evalRaw(ed, "(undo)")).toBe("Already at oldest change");
@@ -203,14 +205,15 @@ describe("SPEC-429 S-6: each description says what the code does", () => {
   test(`S-6 ${ELEVEN[3].name}: ${ELEVEN[3].description}`, async () => {
     const ed = await open("one\ntwo\nthree");
     expect(evalRaw(ed, "(redo)")).toBe("Already at newest change"); // nothing was undone
-    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (undo-commit "edit one"))');
-    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (undo-commit "edit two"))');
+    // as in the row of undo: the cursor is on another line before the edit, after it, and when redo is called
+    at(ed, 0, 1); evalRaw(ed, '(progn (undo-begin) (buffer-insert "X") (cursor-move 2 2) (undo-commit "edit one"))');
+    at(ed, 1, 0); evalRaw(ed, '(progn (undo-begin) (buffer-insert "Y") (cursor-move 2 3) (undo-commit "edit two"))');
     evalRaw(ed, "(undo)"); evalRaw(ed, "(undo)");
-    expect(text(ed)).toBe("one\ntwo\nthree");
+    expect([text(ed), cursor(ed)]).toEqual(["one\ntwo\nthree", "0:1"]);
     expect(evalRaw(ed, "(redo)")).toBe(null);
-    expect([text(ed), cursor(ed)]).toEqual(["oXne\ntwo\nthree", "0:2"]); // the text after the edit, the cursor after the edit
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\ntwo\nthree", "2:2"]); // the text after the edit, the cursor after the edit
     expect(evalRaw(ed, "(redo)")).toBe(null);
-    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "1:1"]);
+    expect([text(ed), cursor(ed)]).toEqual(["oXne\nYtwo\nthree", "2:3"]);
     expect(evalRaw(ed, "(redo)")).toBe("Already at newest change");
     expect(status(ed)).toBe("Already at newest change");
     expect(String(evalRaw(ed, "(redo 1)"))).toMatch(/^ERROR/);
