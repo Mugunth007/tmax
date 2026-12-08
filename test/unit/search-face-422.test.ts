@@ -13,7 +13,7 @@
  * 3. THE WIRE (S-7): the state of the editor, the state of a frame, the round trip, the repaint.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ import * as tui from "../../src/client/tui-client.ts";
 import { spawn as spawnPty, type PTYHandle } from "../../src/core/pty.ts";
 import { RemoteEditor } from "../../src/editor/remote-editor.ts";
 import { cells, has, plainText, screenCells, type Cell } from "../helpers/terminal-screen.ts";
+import { restoreClientEnv } from "../helpers/tui-client-pty.ts";
 
 /** The background of a match of the search on the terminal: `#3e4451`, the colour of the selection. */
 const MATCH = "\x1b[48;2;62;68;81m";
@@ -632,7 +633,7 @@ describe("SPEC-422 S-7: the wire", () => {
       expect(otherLines.some((r) => cells(r).some((c) => has(c, MATCH) || has(c, CURRENT)))).toBe(false);
       // (the first frame still shows the buffer the matches are cells of: it carries them)
       expect(((await send("render-state", { frameId })).searchMatches as unknown[] | undefined)?.length).toBe(3);
-      // Enter ends the search and leaves the colour (#431): the frame still carries them; :nohl takes them off
+      // the finish by a program keeps the ranges on the frame (#431); :nohl takes them off
       run("(search-incremental-finish)");
       expect((await send("render-state", { frameId })).searchMatches).toEqual([range(0, 1, 6), range(2, 3, 8), range(3, 1, 6)]);
       run("(search-clear-highlights)");
@@ -696,6 +697,13 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
   const pattern = (line: Cell[]): string => line.map((c) => (has(c, CURSOR_BG) ? "C" : has(c, CURRENT) ? "U" : has(c, MATCH) ? "M" : ".")).join("");
   const noBackground = (f: Frame): boolean => [LINES[0]!, LINES[1]!, LINES[2]!, LINES[3]!].every((line) => !/M|U/.test(pattern(cellsOfText(f, line))));
 
+  /** The environment of the process as these tests found it: the two variables a test changes are put back
+   *  after each one, and `afterAll` fails the file when they are not (#431). */
+  const envBefore = { HOME: process.env.HOME, autosave: process.env.TMAX_WORKSPACE_AUTOSAVE_MS } as const;
+  afterAll(() => {
+    expect({ HOME: process.env.HOME, autosave: process.env.TMAX_WORKSPACE_AUTOSAVE_MS }).toEqual({ HOME: envBefore.HOME, autosave: envBefore.autosave });
+  });
+
   beforeEach(async () => {
     isoHome = mkdtempSync(join(tmpdir(), "i422-home-"));
     vault = mkdtempSync(join(tmpdir(), "i422-vault-"));
@@ -712,18 +720,23 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
   });
 
   afterEach(async () => {
-    if (tuiHandle) {
-      try { tuiHandle.kill(); } catch { /* already gone */ }
-      tuiHandle = undefined;
-      await waitFor(() => ended, "the killed client's shell to exit", 5_000).catch(() => undefined);
+    try {
+      if (tuiHandle) {
+        try { tuiHandle.kill(); } catch { /* already gone */ }
+        tuiHandle = undefined;
+        await waitFor(() => ended, "the killed client's shell to exit", 5_000).catch(() => undefined);
+      }
+      if (server) { await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.(); server = undefined; }
+      process.chdir(previousCwd);
+    } finally {
+      // the environment of the process is put back before the private home goes, whatever the steps above answered
+      restoreClientEnv(envBefore.HOME, envBefore.autosave);
+      rmSync(isoHome, { recursive: true, force: true });
+      rmSync(vault, { recursive: true, force: true });
     }
-    if (server) { await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.(); server = undefined; }
-    process.chdir(previousCwd);
-    rmSync(isoHome, { recursive: true, force: true });
-    rmSync(vault, { recursive: true, force: true });
   });
 
-  test("THE PROOF: while a search runs, every match on the screen has a background and the match the cursor is on a second; when Enter ends the search, the matches keep it", async () => {
+  test("THE PROOF: while a search runs, every match on the screen has a background and the match the cursor is on a second; after Enter, the screen says Found and the editor holds the same matches (the rows after Enter are read by the test of #431)", async () => {
     const observer = new RemoteEditor(sockPath);
     await observer.start();
     const evalIn = async (code: string): Promise<string> => {
@@ -799,8 +812,8 @@ describe("#422 S-1: the real path — the terminal client in a pseudo-terminal o
     expect(pattern(cellsOfText(frame, LINES[4]!))).toBe(".");
     expect(pattern(cellsOfText(frame, LINES[5]!))).toBe(".");
 
-    // Enter, a real key of the real client: the search ends and the cursor stays on the first cell of the last match.
-    // Since #431 the matches keep their background after Enter (SPEC-431, 3.3): the rows of the buffer are not redrawn.
+    // Enter, a real key of the real client: the search ends; the editor holds the same matches as before it
+    // (the screen after Enter, cell by cell, is read by the test of #431: after Enter the client redraws no row of the buffer).
     since = raw.length;
     tuiHandle.write("\r");
     try {

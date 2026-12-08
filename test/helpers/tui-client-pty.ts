@@ -38,6 +38,17 @@ export interface PtyTuiClient {
   stop(): Promise<void>;
 }
 
+/** Put back the two variables of the environment that a test of a real client changes (`HOME`, for a private
+ *  home, and `TMAX_WORKSPACE_AUTOSAVE_MS`, so that no workspace is saved while the test runs). A variable
+ *  that was not set before is removed again. A test calls it after each of its rows, in a `finally`: the
+ *  environment is that of the whole process, and a later test of the same process inherits it (#431). */
+export function restoreClientEnv(home: string | undefined, autosave: string | undefined): void {
+  if (home === undefined) delete process.env.HOME;
+  else process.env.HOME = home;
+  if (autosave === undefined) delete process.env.TMAX_WORKSPACE_AUTOSAVE_MS;
+  else process.env.TMAX_WORKSPACE_AUTOSAVE_MS = autosave;
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Start the client on the socket SOCKPATH, in a terminal of COLS by ROWS, with HOME as its home. */

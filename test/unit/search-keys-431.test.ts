@@ -11,7 +11,7 @@
  * 3. THE PRIMITIVE AND ITS PAGE (S-12).
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,7 @@ import { bufferText, createEditorFixture, executeTlisp, type EditorFixture } fro
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { getDocumentation } from "../../src/editor/api/documentation.ts";
 import { cells, has, plainText, type Cell } from "../helpers/terminal-screen.ts";
-import { startTuiInPty, type ScreenFrame } from "../helpers/tui-client-pty.ts";
+import { restoreClientEnv, startTuiInPty, type ScreenFrame } from "../helpers/tui-client-pty.ts";
 import { testSocketPath } from "../fixtures/server-test-helpers.ts";
 import { TmaxServer } from "../../src/server/server.ts";
 import { RemoteEditor } from "../../src/editor/remote-editor.ts";
@@ -407,6 +407,13 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
   /** What the four lines are to show, built (the builder of the editor rows). */
   const topShown = (held: Range[], cursorLine: number, cursorColumn: number): string[] => linesShown(0, held, cursorLine, cursorColumn).slice(0, 4);
 
+  /** The environment of the process as these tests found it: the two variables a test changes are put back
+   *  after each one, and `afterAll` fails the file when they are not. */
+  const envBefore = { HOME: process.env.HOME, autosave: process.env.TMAX_WORKSPACE_AUTOSAVE_MS } as const;
+  afterAll(() => {
+    expect({ HOME: process.env.HOME, autosave: process.env.TMAX_WORKSPACE_AUTOSAVE_MS }).toEqual({ HOME: envBefore.HOME, autosave: envBefore.autosave });
+  });
+
   beforeEach(async () => {
     isoHome = mkdtempSync(join(tmpdir(), "i431-home-"));
     vault = mkdtempSync(join(tmpdir(), "i431-vault-"));
@@ -421,12 +428,17 @@ describe("SPEC-431 S-1 and S-2: the real path — the terminal client in a pseud
   });
 
   afterEach(async () => {
-    await tui?.stop();
-    tui = undefined;
-    if (server) { await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.(); server = undefined; }
-    process.chdir(previousCwd);
-    rmSync(isoHome, { recursive: true, force: true });
-    rmSync(vault, { recursive: true, force: true });
+    try {
+      await tui?.stop();
+      tui = undefined;
+      if (server) { await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.(); server = undefined; }
+      process.chdir(previousCwd);
+    } finally {
+      // the environment of the process is put back before the private home goes, whatever the steps above answered
+      restoreClientEnv(envBefore.HOME, envBefore.autosave);
+      rmSync(isoHome, { recursive: true, force: true });
+      rmSync(vault, { recursive: true, force: true });
+    }
   });
 
   /** The file on the daemon, the client started, the buffer on the screen. */

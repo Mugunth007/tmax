@@ -2,6 +2,8 @@
 
 **Status:** Proposed 2026-12-09. A bug. Issue: #431. Its rule is the body of #431 and SPEC-044, step 1.2 (its two criteria: "Typing `/foo<CR>` in a buffer with multiple `foo` matches moves cursor to next match and highlights all"; "`:nohl<CR>` clears highlights; pressing `n` after still works"). The face of a match is #422 (`docs/specs/SPEC-422-search-face.md`).
 
+Round 1 of the grading (8.5/10) corrected four things: a count of S-2 (three matches of `de`, not two); the direction in the table of 3.2 (`?` goes to the match before the start and says `I-search backward: `); the environment of the process, which the tests of a real client changed and did not put back (`HOME`, `TMAX_WORKSPACE_AUTOSAVE_MS`: put back after each row now, and an `afterAll` fails the file when they are not); two titles that claimed more than their rows assert.
+
 Every file and line of section 2 is from `main` at `790e6579`, measured in an editor with the real core bindings by `GRADE/431/probe-1.test.ts` (`GRADE/431/probe-1c.log`) and, as #422 measured it on a real client, in `GRADE/422/evidence/before/`.
 
 ## 1. Goal
@@ -50,7 +52,7 @@ While a search is in progress, the normal mode gives every key to `isearch-dispa
 
 | The key | What runs | What the user sees |
 |---|---|---|
-| a key of text | `search-incremental-update` | The pattern grows by the text. Every match of the pattern in the buffer has its background and the match the cursor is on the second (#422). The cursor goes to the first match at or after the place the search started from. The status line says `I-search: ` and the pattern; `Failing I-search: ` and the pattern when the pattern finds nothing. |
+| a key of text | `search-incremental-update` | The pattern grows by the text. Every match of the pattern in the buffer has its background and the match the cursor is on the second (#422). The cursor goes to the first match at or after the place the search started from, for `/`; for `?`, to the match before it (each wraps at the end of the buffer it reaches). The status line says `I-search: ` and the pattern, or `I-search backward: ` for `?`; `Failing I-search: ` (or `Failing I-search backward: `) and the pattern when the pattern finds nothing. |
 | Backspace | `search-incremental-backspace` | The pattern loses its last character and the matches are those of the shorter pattern. |
 | Enter | `isearch-exit` | 3.3. |
 | Escape, C-g | `isearch-cancel` | The cursor goes back to where the search started. The editor holds no match. The status line says `Quit`. |
@@ -88,7 +90,7 @@ After `n`, `N`, `*` and `#`, the editor holds every match of the pattern in the 
 Each criterion is one test or more in `test/unit/search-keys-431.test.ts`, unless another file is named.
 
 - **S-1 — the reproduction of the issue, on the real path.** A real client in a pseudo-terminal of 80 by 24, on a daemon of this process and a private socket, the file of 2.1. `/`: the search starts (`I-search: ` on the screen) and no cell has a background. `d`, `e`, `f`, `u`, `n` typed as real keys, no binding made by hand: after `d` the four `d` have the background and the block is on the first; the matches narrow at each letter; after `defun` three matches of five cells, the second background on the four cells of the match the cursor is on after its first. Enter, a real key: the cursor stays, the three matches keep their background. `n`: the cursor is on the second match and the second background is there only. `N`: back on the first. `:nohl`: no cell has a background.
-- **S-2 — Escape cancels, on the real path.** The same client: `/`, `d`, `e`, `f`: three matches. Backspace: two (`de`). Escape: the cursor is back at its start, no cell has a background, and `x` deletes the character under the cursor (the keys are the normal mode's again). `?`, `d`, `e`, `f`, `u`, `n`: the cursor is on the match before the place the search started from, the status line says `I-search backward: defun`, three matches. Enter.
+- **S-2 — Escape cancels, on the real path.** The same client: `/`, `d`, `e`, `f`: three matches. Backspace: three (`de`): every `defun` of the file has `de`. Escape: the cursor is back at its start, no cell has a background, and `x` deletes the character under the cursor (the keys are the normal mode's again). `?`, `d`, `e`, `f`, `u`, `n`: the cursor is on the match before the place the search started from, the status line says `I-search backward: defun`, three matches. Enter.
 - **S-3 — the keys after `/` in an editor.** `/` starts a search and the mode stays `normal`. The letters `defun`: the matches are those of #422 at each step, the cursor on the first, the status line `I-search: defun`. The buffer is not changed, no operator waits for a key.
 - **S-4 — no binding runs.** One row for each key that is a binding of the normal mode (`x`, `i`, `q`, `:`, a digit, the leader with `;`), one row for a binding of the buffer: the key is text of the pattern and its binding does not run. A row for a key that is not ASCII (a letter with an accent, a character of CJK, an emoji) and a row for the space.
 - **S-5 — the backspace, a key the search does not know.** Backspace narrows the pattern back; the last one puts the cursor back at the start and holds no match. Tab, an arrow and C-n change nothing and the search goes on.
