@@ -152,7 +152,6 @@ describe("SPEC-432 S-1, S-2: the three colours on one row", () => {
       expect({ name, current: line[8]!.codes.includes(CURRENT), hasSelected: line[8]!.codes.includes(SELECTED) }).toEqual({ name, current: true, hasSelected: false });
       expect({ name, outside: [0, 1, 2, 3, 9, 10, 11, 12, 13].flatMap((c) => line[c]!.codes).filter((code) => code === SELECTED || code === CURRENT || code === OLD_SELECTED || code === OLD_CURRENT) }).toEqual({ name, outside: [] });
     }
-    // the string keeps its colour on every cell of the row
     // the page
     const row = pageRow(state, STRING);
     const spans = spansOf(row).filter(([, text]) => text !== ""); // the conversion writes empty spans before a cell of the cursor: not text
@@ -189,7 +188,7 @@ describe("SPEC-432 S-1, S-2: the three colours on one row", () => {
 
 describe("SPEC-432 S-3, S-4: a token keeps its colour over the background of the selection; the block cursor on a selected cell", () => {
   for (const [token, line] of [["the keyword `defun`", 0], ["the string", 1], ["the comment", 2]] as const) {
-    test(`S-3, S-4 ${token} on a selected line (V): every cell keeps its codes and takes the code of the selection, in the capture and in the row the terminal client writes; the block sits on the first cell`, async () => {
+    test(`S-3, S-4 ${token} on a selected line (V): every cell but the cursor's keeps its codes and takes the code of the selection, in the capture and in the row the terminal client writes; the block sits on the first cell`, async () => {
       const ed = await open(line, 0);
       const plain = await open(4, 0);
       await press(ed, "V");
@@ -199,7 +198,7 @@ describe("SPEC-432 S-3, S-4: a token keeps its colour over the background of the
       const plainClient = clientCells(stateOf(plain), LINES[line]!);
       expect(plainClient[5]!.codes.some((code) => code.startsWith("\x1b[38;"))).toBe(true); // the witness: the token has a colour of its own
       for (const [name, row, plainRow] of [["capture", captureCells(state, LINES[line]!), plainCapture], ["client", clientCells(state, LINES[line]!), plainClient]] as const) {
-        for (const c of [1, 5, 12, LINES[line]!.length - 1]) { // in the token, and after it
+        for (const c of [...Array(LINES[line]!.length).keys()].filter((c) => c !== 0)) { // every cell of the line but the cursor's: in the token, and after it
           expect({ name, cell: c, codes: row[c]!.codes, plain: plainRow[c]!.codes }).toEqual({ name, cell: c, codes: [...new Set([...plainRow[c]!.codes, SELECTED])], plain: plainRow[c]!.codes });
         }
         expect({ name, blockLast: row[0]!.codes.slice(-2) }).toEqual({ name, blockLast: [CURSOR_FG, CURSOR_BG] });

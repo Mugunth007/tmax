@@ -419,8 +419,8 @@ export function getCursorScreenOffset(state: EditorState, bufferHeight: number, 
 }
 
 /** SPEC-421, #432: the background of the selection of the visual mode. The editor does not know the
- * background of the terminal, so it is a fixed colour. A dark blue, `#264F78`, by the decision of the
- * user (#432); it was the grey `#3e4451`, a proposal of SPEC-421. */
+ * background of the terminal, so it is a fixed colour. The user chose a dark blue (#432); SPEC-432
+ * takes `#264F78`, the candidate the issue names. It was the grey `#3e4451`, a proposal of SPEC-421. */
 const SELECTION_BG = "#264f78" as const;
 
 /** SPEC-421: the cells of line NUMBER that the selection covers, as ONE span under the tokens of
