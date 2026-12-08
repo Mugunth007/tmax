@@ -36,10 +36,10 @@ import { RemoteEditor } from "../../src/editor/remote-editor.ts";
 import { cells, has, plainText, screenCells, type Cell } from "../helpers/terminal-screen.ts";
 import { restoreClientEnv } from "../helpers/tui-client-pty.ts";
 
-/** The background of a match of the search on the terminal: `#3e4451`, the colour of the selection. */
-const MATCH = "\x1b[48;2;62;68;81m";
-/** The background of the match the cursor is on: `#4b5263`. */
-const CURRENT = "\x1b[48;2;75;82;99m";
+/** The background of a match of the search on the terminal: `#264F78`, the colour of the selection since #432 (it was `#3e4451`). */
+const MATCH = "\x1b[48;2;38;79;120m";
+/** The background of the match the cursor is on: `#335D8A`, one step lighter since #432 (it was `#4b5263`). */
+const CURRENT = "\x1b[48;2;51;93;138m";
 /** The background and the foreground of the block cursor (`CURSOR_FACE`: black on white). */
 const CURSOR_BG = "\x1b[48;5;231m";
 const CURSOR_FG = "\x1b[38;5;16m";

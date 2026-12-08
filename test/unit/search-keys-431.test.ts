@@ -39,10 +39,10 @@ const D = [range(0, 1, 2), range(1, 10, 11), range(2, 3, 4), range(3, 1, 2)];
 const DEF = [range(0, 1, 4), range(2, 3, 6), range(3, 1, 4)];
 const DEFU = [range(0, 1, 5), range(2, 3, 7), range(3, 1, 5)];
 
-/** The background of a match of the search on the terminal (`#3e4451`), of the match the cursor is on
- *  (`#4b5263`), and of the block cursor (black on white). */
-const MATCH_BG = "\x1b[48;2;62;68;81m";
-const CURRENT_BG = "\x1b[48;2;75;82;99m";
+/** The background of a match of the search on the terminal (`#264F78` since #432), of the match the cursor is on
+ *  (`#335D8A` since #432), and of the block cursor (black on white). */
+const MATCH_BG = "\x1b[48;2;38;79;120m";
+const CURRENT_BG = "\x1b[48;2;51;93;138m";
 const CURSOR_BG = "\x1b[48;5;231m";
 /** The keys as the terminal of a client delivers them to the editor: a byte for a control key (the normalizer
  *  of the editor gives it its name), a name for the arrows. */

@@ -36,8 +36,8 @@ import { RemoteEditor } from "../../src/editor/remote-editor.ts";
 type Selection = { mode: "char" | "line" | "block"; start: { line: number; column: number }; end: { line: number; column: number } };
 type WithSelection = EditorState & { visualSelection?: Selection };
 
-/** The background of the selection on the wire of the terminal: `#3e4451`. */
-const SEL = "\x1b[48;2;62;68;81m";
+/** The background of the selection on the wire of the terminal: `#264F78`, the dark blue of #432 (it was `#3e4451`). */
+const SEL = "\x1b[48;2;38;79;120m";
 /** The background and the foreground of the block cursor (`CURSOR_FACE`: black on white). */
 const CURSOR_BG = "\x1b[48;5;231m";
 const CURSOR_FG = "\x1b[38;5;16m";
@@ -329,7 +329,7 @@ describe("SPEC-421 V-3: a token keeps its colour and takes the background — bo
       const plainRow = ansiLinesToHtmlDocument(captureFrame(stateOf(plain.editor), 40, 8), undefined).split("\n").find((l) => l.includes("two words"))!;
       const plainStyle = plainRow.match(/<span style="([^"]*)">"two words"/)?.[1];
       expect(plainStyle).toMatch(/^color:rgb\(\d+,\d+,\d+\)$/); // the witness: the string has a colour of its own
-      expect(style).toBe(`${plainStyle};background:rgb(62,68,81)`);
+      expect(style).toBe(`${plainStyle};background:rgb(38,79,120)`); // the dark blue of #432
     } finally { plain.dispose(); }
   });
 });
