@@ -71,7 +71,7 @@ export const SPECIAL_FORMS: Readonly<Record<string, SpecialFormMeta>> = {
   cond: { category: "async-capable", executor: "COND", minArity: 2, description: "(cond (test expr)...)" },
   progn: { category: "async-capable", executor: "PROGN", minArity: 1, description: "(progn body...)" },
   while: { category: "async-capable", executor: "WHILE", minArity: 3, description: "(while test body...)" },
-  "async-let": { category: "async-only", executor: "ASYNC_LET", minArity: 3, description: "(async-let bindings body...)" },
+  "async-let": { category: "async-only", executor: "ASYNC_LET", minArity: 3, description: "(async-let bindings body...) — the asynchronous evaluator only" },
 
   // Sync-only: identical sync/async behavior — async path delegates to sync.
   quote: { category: "sync-only", executor: "QUOTE", minArity: 2, description: "(quote expr)" },
@@ -98,10 +98,10 @@ export const SPECIAL_FORMS: Readonly<Record<string, SpecialFormMeta>> = {
   provide: { category: "sync-only", executor: "PROVIDE", minArity: 2, description: "(provide \"feature\")" },
   featurep: { category: "sync-only", executor: "FEATUREP", minArity: 2, description: "(featurep \"feature\")" },
   require: { category: "sync-only", executor: "REQUIRE", minArity: 2, description: '(require "feature")' },
-  defmodule: { category: "sync-only", executor: "DEFMODULE", minArity: 3, description: "(defmodule name (export ...) body...)" },
+  defmodule: { category: "sync-only", executor: "DEFMODULE", minArity: 3, description: "(defmodule name [(export ...)] body...)" },
   "require-module": { category: "sync-only", executor: "REQUIRE_MODULE", minArity: 2, description: "(require-module name [:as alias | :import (symbols...)])" },
   "assert-type": { category: "sync-only", executor: "ASSERT_TYPE", minArity: 4, description: "(assert-type value type)" },
-  "assert-error": { category: "sync-only", executor: "ASSERT_ERROR", minArity: 2, description: "(assert-error body...)" },
+  "assert-error": { category: "sync-only", executor: "ASSERT_ERROR", minArity: 2, description: "(assert-error form)" },
   "condition-case": { category: "sync-only", executor: "CONDITION_CASE", minArity: 3, description: "(condition-case var body-form (condition (var) handler-body...)...)" },
   "unwind-protect": { category: "sync-only", executor: "UNWIND_PROTECT", minArity: 2, description: "(unwind-protect body cleanup...)" },
   dolist: { category: "sync-only", executor: "DOLIST", minArity: 2, description: "(dolist (var list) body...)" },

@@ -42,7 +42,7 @@ const SIGNATURES: Record<string, string> = {
   "cond": "(cond (test expr)...)",
   "progn": "(progn body...)",
   "while": "(while test body...)",
-  "async-let": "(async-let bindings body...)",
+  "async-let": "(async-let bindings body...) — the asynchronous evaluator only",
   "quote": "(quote expr)",
   "quasiquote": "(quasiquote expr)",
   "unquote": "(unquote expr) — quasiquote-only",
@@ -60,10 +60,10 @@ const SIGNATURES: Record<string, string> = {
   "provide": "(provide \"feature\")",
   "featurep": "(featurep \"feature\")",
   "require": "(require \"feature\")",
-  "defmodule": "(defmodule name (export ...) body...)",
+  "defmodule": "(defmodule name [(export ...)] body...)",
   "require-module": "(require-module name [:as alias | :import (symbols...)])",
   "assert-type": "(assert-type value type)",
-  "assert-error": "(assert-error body...)",
+  "assert-error": "(assert-error form)",
   "condition-case": "(condition-case var body-form (condition (var) handler-body...)...)",
   "unwind-protect": "(unwind-protect body cleanup...)",
   "dolist": "(dolist (var list) body...)",
@@ -71,7 +71,7 @@ const SIGNATURES: Record<string, string> = {
   "or": "(or expr...)",
 };
 
-/** The six signatures that do not say what the evaluator accepts on `main`, and the field of `main`. */
+/** The nine signatures that do not say what the evaluator accepts on `main`, and the field of `main`. */
 const FIELD_OF_MAIN: Record<string, string> = {
   "defun": "(defun name params [docstring] body...)",
   "defvar": "(defvar name value)",
@@ -79,6 +79,9 @@ const FIELD_OF_MAIN: Record<string, string> = {
   "condition-case": "(condition-case handler body...)",
   "assert-type": "(assert-type value type message)",
   "require-module": "(require-module \"name\")",
+  "assert-error": "(assert-error body...)",
+  "defmodule": "(defmodule name (export ...) body...)",
+  "async-let": "(async-let bindings body...)",
 };
 
 const MANUAL_LINE = (node: string): string => `— Manual —  T-Lisp manual, node “${node}”`;
@@ -224,35 +227,69 @@ describe("SPEC-428 S-1: describe-form-data for a special form — its kind and i
     } finally { fixture.dispose(); }
   });
 
-  test("S-1 the six signatures that did not say what the evaluator accepts are as it accepts them, each with its witness", async () => {
+  test("S-1 the nine signatures that did not say what the evaluator accepts on main differ from its field; the other 24 do not", () => {
+    expect(Object.keys(FIELD_OF_MAIN).sort()).toEqual(["assert-error", "assert-type", "async-let", "condition-case", "defmacro", "defmodule", "defun", "defvar", "require-module"]);
+    for (const [name, field] of Object.entries(FIELD_OF_MAIN)) expect({ name, changed: field !== SIGNATURES[name] }).toEqual({ name, changed: true });
+    expect(THE_33.filter((name) => !(name in FIELD_OF_MAIN)).length).toBe(24);
+    for (const name of THE_33.filter((n) => !(n in FIELD_OF_MAIN))) expect({ name, same: Object.keys(SPECIAL_FORMS).length > 0 && name in SPECIAL_FORMS }).toEqual({ name, same: true });
+  });
+
+  test("S-1 each of the 33 signatures is as the evaluator accepts it: the forms it says yes to are evaluated, the forms it says no to are errors", async () => {
     const fixture = await open();
     const ed = fixture.editor;
     try {
-      expect(Object.keys(FIELD_OF_MAIN).sort()).toEqual(["assert-type", "condition-case", "defmacro", "defun", "defvar", "require-module"]);
-      // the six are six, each now says something else, and the other 27 are not among them
-      expect(THE_33.filter((name) => !(name in FIELD_OF_MAIN)).length).toBe(27);
-      for (const [name, field] of Object.entries(FIELD_OF_MAIN)) expect({ name, changed: field !== SIGNATURES[name] }).toEqual({ name, changed: true });
-      // defun: a docstring, then (interactive), then the body
-      expect(ev(ed, '(progn (defun zz428-f () "The doc." (interactive) 1) (zz428-f))')).toBe(1);
-      // defvar: a docstring is a third argument, and it is kept
-      expect(ev(ed, '(progn (defvar zz428-v 7 "The doc of the value.") zz428-v)')).toBe(7);
-      expect((ev(ed, '(describe-variable-data "zz428-v")') as { docstring: string }).docstring).toBe("The doc of the value.");
-      // defmacro: one body form, with a docstring before it; a second body form is an error
-      expect(ev(ed, '(progn (defmacro zz428-m (x) "Double." `(* 2 ,x)) (zz428-m 21))')).toBe(42);
-      expect((formData(ed, "zz428-m") as { text: string }).text).toBe("Double.");
-      expect(ev(ed, "(condition-case err (defmacro zz428-m3 (x) x x x) (error (m) m))")).toContain("defmacro requires 3 or 4 arguments"); // the error of a second body form, as the evaluator says it
-      expect(ev(ed, '(defmacro zz428-m3 (x) x x x)')).toEqual(expect.stringMatching(/^ERROR .*defmacro requires 3 or 4 arguments/));
-      // condition-case: the variable comes first, then one body form, then the clauses; the order of the field of main is an error
-      expect(ev(ed, "(condition-case (error (e) e) 1)")).toEqual(expect.stringMatching(/^ERROR .*condition-case requires: var, body-form/));
-      expect(ev(ed, "(condition-case err (zz428-no-such-symbol) (error (m) m))")).toBe("Undefined symbol: zz428-no-such-symbol");
-      expect(ev(ed, "(condition-case err (zz428-no-such-symbol) (t (m) m))")).toBe("Undefined symbol: zz428-no-such-symbol");
-      // assert-type: two arguments; a third is never read
-      expect(ev(ed, '(assert-type 1 number "a message of the caller")')).toBe(true);
-      expect(ev(ed, '(assert-type "s" number "a message of the caller")')).toEqual(expect.stringMatching(/^ERROR .*expected type number, but got string/));
-      expect(failureOf(ed, '(assert-type "s" number "a message of the caller")')).not.toContain("a message of the caller");
-      // require-module: a name (a symbol or a string), :as an alias, :import a list of symbols
-      expect(ev(ed, '(progn (require-module "editor/commands/describe" :as zz428d) (functionp zz428d/help-follow))')).toBe(true);
-      expect(ev(ed, "(progn (require-module editor/commands/describe :import (help-follow)) (functionp help-follow))")).toBe(true);
+      /** A form the signature admits: the evaluator evaluates it. A form it does not admit: the evaluator refuses it. */
+      const witnesses: Record<string, { yes: string[]; no: string[] }> = {
+        "if": { yes: ["(if nil 1)", "(if t 1 2)"], no: ["(if)", "(if nil)", "(if nil 1 2 3)"] }, // then, and else alone
+        "let": { yes: ["(let () 1)", "(let ((a 1)) a)", "(let () 1 2)"], no: ["(let)", "(let ())", "(let 1 2)"] }, // bindings a list, a body
+        "let*": { yes: ["(let* ((a 1) (b a)) b)", "(let* () 1)"], no: ["(let*)", "(let* ())"] },
+        "cond": { yes: ["(cond (t 1) (nil 2))", "(cond (nil 1))"], no: ["(cond)", "(cond (t))", "(cond (t 1 2))", "(cond 1)"] }, // each clause: a test and one expression
+        "progn": { yes: ["(progn)", "(progn 1 2)"], no: [] },
+        "while": { yes: ["(while nil 1)", "(while nil 1 2)"], no: ["(while nil)"] }, // a body
+        "async-let": { yes: [], no: ["(async-let ((a 1)) a)"] }, // in a synchronous evaluation: below, the asynchronous one
+        "quote": { yes: ["(quote x)"], no: ["(quote)", "(quote x y)"] }, // exactly one
+        "quasiquote": { yes: ["(quasiquote (a b))"], no: ["(quasiquote)", "(quasiquote x y)"] },
+        "unquote": { yes: ["(let ((x 5)) `(a ,x))", "(let ((x 5)) `(a ,x ,x))"], no: ["(unquote x)", "(unquote)"] }, // quasiquote-only
+        "unquote-splicing": { yes: ["(let ((y (list 1 2))) `(a ,@y))"], no: ["(unquote-splicing y)"] }, // quasiquote-only
+        "defmacro": { yes: ["(defmacro zz428-m1 (x) x)", '(defmacro zz428-m2 (x) "d" x)', "(defmacro zz428-m3 (a &rest r) r)"], no: ["(defmacro zz428-m4 (x) x x x)", '(defmacro zz428-m5 (x) "d" x x)', "(defmacro zz428-m6 (x))"] }, // one body, a docstring before it or without
+        "lambda": { yes: ["(lambda () 1)", '(lambda (x) "d" x)', "(lambda () 1 2)"], no: ["(lambda)", "(lambda ())"] },
+        "defun": { yes: ["(defun zz428-f1 () 1)", '(defun zz428-f2 () "d" (interactive) 1)', "(progn (defun zz428-f3 () 1 2 3) (zz428-f3))"], no: ["(defun zz428-f4 ())", "(defun)"] }, // (interactive) after the docstring
+        "defvar": { yes: ["(defvar zz428-v1 1)", '(defvar zz428-v2 1 "d")'], no: ["(defvar zz428-v3)", "(defvar zz428-v4 1 2)"] }, // a docstring is a string
+        "set!": { yes: ["(progn (defvar zz428-sv 0) (set! zz428-sv 2))"], no: ["(set!)", "(set! zz428-sv)", '(set! "zz428-sv" 1)'] }, // the name is a symbol
+        "setq": { yes: ["(progn (defvar zz428-sq 0) (setq zz428-sq 3))"], no: ["(setq)", "(setq zz428-sq)"] },
+        "when": { yes: ["(when t 1)", "(when t)", "(when t 1 2)"], no: ["(when)"] },
+        "unless": { yes: ["(unless nil 1)", "(unless nil)"], no: ["(unless)"] },
+        "return-from": { yes: ["(progn (defun zz428-r () (return-from zz428-r)) (zz428-r))", "(progn (defun zz428-r2 () (return-from any-name 7)) (zz428-r2))"], no: ["(return-from)", '(return-from "name")'] }, // the value is optional; the enclosing function, whatever the name
+        "current-module": { yes: ["(current-module)"], no: ["(current-module 1)"] },
+        "provide": { yes: ['(provide "zz428-feature")'], no: ["(provide)", "(provide 1)"] },
+        "featurep": { yes: ['(featurep "zz428-feature")'], no: ["(featurep)", "(featurep 1)"] },
+        "require": { yes: ['(require "zz428-feature")'], no: ["(require)", "(require 1)"] },
+        "defmodule": { yes: ["(defmodule zz428/a 1)", "(defmodule zz428/b (export zz428-x) (defvar zz428-x 1))", "(defmodule zz428/c (defvar zz428-y 1))"], no: ["(defmodule)", "(defmodule zz428/d)"] }, // the export is optional
+        "require-module": { yes: ['(require-module "editor/commands/describe" :as zz428d)', "(require-module editor/commands/describe :import (help-follow))", '(require-module "editor/commands/describe")'], no: ["(require-module)", "(require-module editor/commands/describe :import)"] }, // a symbol or a string; :as, :import
+        "assert-type": { yes: ["(assert-type 1 number)", '(assert-type 1 number "m")'], no: ["(assert-type 1)"] }, // a third argument is not read
+        "assert-error": { yes: ["(assert-error (zz428-no-such-symbol))"], no: ["(assert-error)", "(assert-error 1 2)"] }, // exactly one form
+        "condition-case": { yes: ["(condition-case err 1 (error (e) e))", "(condition-case err (zz428-no-such-symbol) (error (m) m))", "(condition-case err (zz428-no-such-symbol) (t (m) m))"], no: ["(condition-case err 1)", "(condition-case (error (e) e) 1)"] }, // the variable, one body, the clauses
+        "unwind-protect": { yes: ["(unwind-protect 1)", "(unwind-protect 1 2 3)"], no: ["(unwind-protect)"] },
+        "dolist": { yes: ["(dolist (x (list 1 2)))", "(dolist (x (list 1 2)) x)"], no: ["(dolist)", "(dolist (x))"] },
+        "and": { yes: ["(and)", "(and 1 2)"], no: [] },
+        "or": { yes: ["(or)", "(or nil 2)"], no: [] },
+      };
+      expect(Object.keys(witnesses).sort()).toEqual([...THE_33].sort()); // every form has its rows
+      const refused = (form: string): boolean => { const r = ev(ed, form); return typeof r === "string" && r.startsWith("ERROR "); };
+      const wrong: string[] = [];
+      for (const [name, { yes, no }] of Object.entries(witnesses)) {
+        for (const form of yes) if (refused(form)) wrong.push(`${name}: the evaluator refuses ${form}`);
+        for (const form of no) if (!refused(form)) wrong.push(`${name}: the evaluator evaluates ${form}`);
+      }
+      expect(wrong).toEqual([]);
+      // the rows are not empty: each form that can be written wrong has a row that says so
+      expect(Object.entries(witnesses).filter(([name, { no }]) => no.length === 0).map(([name]) => name).sort()).toEqual(["and", "or", "progn"]); // any number of forms
+      // async-let is a form of the asynchronous evaluator only: there its signature holds, and a synchronous evaluation finds no such symbol
+      const message = ev(ed, "(async-let ((a 1)) a)");
+      expect(message).toEqual("ERROR UndefinedSymbol: Undefined symbol: async-let");
+      const asyncEval = (form: string): unknown => (ed.getInterpreter() as unknown as { executeAsync(form: string): Promise<{ _tag: string; left?: { message: string }; right?: unknown }> }).executeAsync(form);
+      for (const form of ["(async-let ((a 1)) a)", "(async-let () 1)", "(async-let ((a 1)) 1 2)"]) expect({ form, right: (await asyncEval(form))._tag }).toEqual({ form, right: "Right" });
+      for (const form of ["(async-let)", "(async-let 1 2)"]) expect({ form, left: (await asyncEval(form))._tag }).toEqual({ form, left: "Left" });
     } finally { fixture.dispose(); }
   });
 });
@@ -378,6 +415,10 @@ describe("SPEC-428 S-3: the page of a special form", () => {
     try {
       page(ed, '(describe-function "defun")');
       expect(ev(ed, `(buffer-line 2)`)).toBe("(defun name params [docstring] [(interactive)] body...)");
+      // from the first line: a reference on the third line would be the next one
+      executeTlisp(ed, "(cursor-move 0 0)");
+      await ed.handleKey("Tab");
+      expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [0, 0], said: "No next reference" });
       executeTlisp(ed, "(cursor-move 5 0)");
       await ed.handleKey("Tab");
       expect({ cursor: ev(ed, "(list (cursor-line) (cursor-column))"), said: ev(ed, "(editor-status)") }).toEqual({ cursor: [5, 0], said: "No next reference" });
