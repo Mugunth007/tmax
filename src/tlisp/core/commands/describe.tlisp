@@ -113,11 +113,36 @@ the variable the page describes when it is the page of one."
       (if (= line 0) (buffer-set-face 0 0 0 (length text) "help-heading"))
       (if (and (> (length text) 3) (string-prefix-p "— " text) (string-suffix-p "—" text))
         (buffer-set-face line 0 line (length text) "help-heading"))
+      ;; a title of a section followed by its text on the same line (the line of the manual of a
+      ;; special form): the title alone is bold (RFC-052, 6.5)
+      (let ((width (help-inline-title-width text)))
+        (if width (buffer-set-face line 0 line width "help-heading")))
       (if (and (> line 0) (string= (buffer-line (- line 1)) "— Source —"))
         (buffer-set-face line 0 line (length text) "help-path"))
-      (let ((found (string-match-spans-all "\\[[a-zA-Z][-a-zA-Z0-9]*\\]" text)))
-        (if (hashmap-get found "ok") (help-set-link-faces-on line (hashmap-get found "matches"))))
+      ;; the brackets of the signature of a special form (the third line of its page) are the notation
+      ;; of an optional part: they are no name to follow, and have no face (RFC-052, 6.5)
+      (if (and (= line 2) (help-page-of-form-p))
+        nil
+        (let ((found (string-match-spans-all "\\[[a-zA-Z][-a-zA-Z0-9]*\\]" text)))
+          (if (hashmap-get found "ok") (help-set-link-faces-on line (hashmap-get found "matches")))))
       (help-set-faces-from (+ line 1) last))))
+
+(defun help-page-of-form-p ()
+  "t when the page in the help buffer is the page of a special form (its title says so): the
+brackets of its signature name an optional part, not a page to follow."
+  (string-prefix-p "Special form: " (buffer-line 0)))
+
+(defun help-inline-title-width (text)
+  "The width of the title at the start of TEXT when the line goes on after it: a title of a
+section, two cells and the text it introduces (the line of the manual on the page of a special
+form). nil when the line is not one."
+  (if (string-prefix-p "— " text)
+    (let ((parts (string-split text " —  ")))
+      ;; the title has more than its two dashes: "— —" alone is no title, as on a line of its own
+      (if (and (> (length parts) 1) (> (length (nth 0 parts)) 1))
+        (+ (length (nth 0 parts)) 2)
+        nil))
+    nil))
 
 (defun help-set-faces ()
   "Set the faces of the page of the help buffer (SPEC-423)."
@@ -140,46 +165,83 @@ is nil or empty."
   (if (or (nilp items) (= (length items) 0)) ""
     (concat "\n\n— " title " —\n" (string-join sep items))))
 
-(defun help-function-text (name)
-  "Return the text of the page of the function NAME: its signature, its
-docstring, its module, its source, its key bindings, its references, the
-related names and the examples; or that NAME is not defined. NAME is a
-function-name string. The text is what `describe-function` shows in *Help*.
-Changes no buffer, no mode and no cursor."
-  (let ((resolved (describe-function-data name)))
-    (if (nilp resolved)
+;; ── Special forms and macros (RFC-052, 6.5) ───────────────────────────
+;; The page of a special form and of a macro is made from the answer of the primitive
+;; `describe-form-data`. `help-function-text` asks the primitive first: at the head of a list
+;; the evaluator runs the special form, whatever else is bound under the name.
+
+(defun help-form-text (form)
+  "Return the text of the page of the special form or the macro FORM describes: FORM is what
+`describe-form-data` answers for a name. A special form: its signature, the text of its entry
+in the T-Lisp manual and the node of that entry, or one line when the manual has no entry for
+it. A macro: the page of a function (its signature, its docstring, its module, its source
+location and its references) with Macro in the title. Changes no buffer, no mode and no cursor."
+  (let ((name (hashmap-get form "name"))
+        (text (hashmap-get form "text")))
+    (if (string= (hashmap-get form "kind") "special-form")
       (help-page-text
-        (concat "Function: " name)
-        (concat name " is not defined."))
-      (let* ((rname (hashmap-get resolved "name"))
-             (sig (hashmap-get resolved "signature"))
-             (doc (hashmap-get resolved "docstring"))
-             (mod (hashmap-get resolved "module"))
-             (full (hashmap-get resolved "documentation"))
-             (keys (hashmap-get resolved "keys"))
-             (related (hashmap-get resolved "related"))
-             (examples (hashmap-get resolved "examples"))
-             (src (help-source-location name))
-             (refs (help-symbol-references name)))
+        (concat "Special form: " name)
+        (if (nilp text)
+          (concat (hashmap-get form "signature") "\n\n"
+                  "The T-Lisp manual has no entry for this form yet.")
+          (concat (hashmap-get form "signature") "\n\n"
+                  (help-linkify text) "\n\n"
+                  "— Manual —  T-Lisp manual, node “" (hashmap-get form "node") "”")))
+      (let ((module (hashmap-get form "module")))
         (help-page-text
-          (concat "Function: " rname)
+          (concat "Macro: " name)
           (concat
-            (help-linkify sig) "\n\n"
-            (help-linkify doc)
-            (if (nilp mod) "" (concat "\n\nFrom module: " mod))
-            (help-source-section src)
-            (help-list-section "Key bindings" ", " keys)
-            (help-list-section "References" ", " refs)
-            (help-list-section "Related" ", " related)
-            (help-list-section "Examples" "\n" examples)
-            (if (nilp full) "" (concat "\n\n" (help-linkify full)))))))))
+            (hashmap-get form "signature") "\n\n"
+            (help-linkify (if (nilp text) "No documentation available" text))
+            (if (nilp module) "" (concat "\n\nFrom module: " module))
+            (help-source-section (help-source-location name))
+            (help-list-section "References" ", " (help-symbol-references name))))))))
+
+(defun help-function-text (name)
+  "Return the text of the page of NAME. For a function: its signature, its docstring, its
+module, its source, its key bindings, its references, the related names and the examples. For a
+special form and for a macro: what `help-form-text` returns (RFC-052, 6.5). Or that NAME is
+not defined. NAME is a function-name string. The text is what `describe-function` shows in
+*Help*. Changes no buffer, no mode and no cursor."
+  (let ((form (describe-form-data name)))
+    (if form
+      (help-form-text form)
+      (let ((resolved (describe-function-data name)))
+        (if (nilp resolved)
+          (help-page-text
+            (concat "Function: " name)
+            (concat name " is not defined."))
+          (let* ((rname (hashmap-get resolved "name"))
+                 (sig (hashmap-get resolved "signature"))
+                 (doc (hashmap-get resolved "docstring"))
+                 (mod (hashmap-get resolved "module"))
+                 (full (hashmap-get resolved "documentation"))
+                 (keys (hashmap-get resolved "keys"))
+                 (related (hashmap-get resolved "related"))
+                 (examples (hashmap-get resolved "examples"))
+                 (src (help-source-location name))
+                 (refs (help-symbol-references name)))
+            (help-page-text
+              (concat "Function: " rname)
+              (concat
+                (help-linkify sig) "\n\n"
+                (help-linkify doc)
+                (if (nilp mod) "" (concat "\n\nFrom module: " mod))
+                (help-source-section src)
+                (help-list-section "Key bindings" ", " keys)
+                (help-list-section "References" ", " refs)
+                (help-list-section "Related" ", " related)
+                (help-list-section "Examples" "\n" examples)
+                (if (nilp full) "" (concat "\n\n" (help-linkify full)))))))))))
 
 (defun describe-function (name)
   "Show the signature, docstring, source location + excerpt, key bindings,
-references, related, and examples for the named T-Lisp function in *Help*
-(helpful-style rich layout, SPEC-113). NAME is a function-name string.
-M-x discoverable."
-  ;; The page is the text `help-function-text` returns (RFC-052, section 7).
+references, related, and examples for the named T-Lisp function, special form
+or macro in *Help* (helpful-style rich layout, SPEC-113). NAME is a
+function-name string. M-x discoverable."
+  ;; The page is the text `help-function-text` returns (RFC-052, section 7);
+  ;; for a special form and for a macro it is what `help-form-text` returns
+  ;; (RFC-052, 6.5).
   (help-show-text (help-function-text name)))
 
 (defun documentation (name)
@@ -517,8 +579,14 @@ The key v of the help mode turns it and back (the decision of the user on how
 wide a value is written, RFC-052, 6.3).")
 
 (defun help-detect-references ()
-  "Scan the current *Help* buffer for [name] patterns; store in help-references."
-  (setq help-references (help-scan-references)))
+  "Scan the current *Help* buffer for [name] patterns; store in help-references. On the page of a
+special form the brackets of its signature (the third line) name no reference."
+  (let ((refs (help-scan-references)))
+    ;; `null`, not `nilp`: the empty list of a page without a reference stays what it is
+    (setq help-references
+      (if (or (null refs) (not (help-page-of-form-p)))
+        refs
+        (filter (lambda (ref) (not (= (nth 0 ref) 2))) refs)))))
 
 (defun help-history-push (title body &optional variable)
   "Push (title body variable one-line) onto the help navigation history before

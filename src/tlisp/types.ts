@@ -133,13 +133,24 @@ export interface TLispFunction extends TLispValue {
    * `lambda`, and the revision of the source it was defined in (RFC-043,
    * Phase 1). A TypeScript function (a builtin) has none.
    */
-  definitionLocation?: { line: number; column: number; source?: import("./source-identity.ts").SourceRevision };
+  definitionLocation?: TLispDefinitionLocation;
   /**
    * True when the defun declared `(interactive)` (Emacs parity, SPEC-115). An
    * interactive function is an M-x command candidate. Absent on built-in
    * primitives (those are surfaced as commands via key bindings instead).
    */
   interactive?: boolean;
+}
+
+/**
+ * Where a definition (a function or a macro) was written: the 0-based line
+ * and column of a form of it, and the revision of the source it was defined
+ * in (RFC-043, Phase 1). A TypeScript function (a builtin) has none.
+ */
+export interface TLispDefinitionLocation {
+  line: number;
+  column: number;
+  source?: import("./source-identity.ts").SourceRevision;
 }
 
 /**
@@ -154,6 +165,14 @@ export interface TLispMacro extends TLispValue {
   type: "macro";
   value: TLispMacroImpl;
   name?: string;
+  /**
+   * The three fields a function value has (RFC-052, 6.5), kept by `defmacro`:
+   * the docstring of the macro, its parameters as written (`&rest`
+   * included), and where its name was written.
+   */
+  docstring?: string;
+  parameters?: string[];
+  definitionLocation?: TLispDefinitionLocation;
 }
 
 /**

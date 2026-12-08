@@ -1900,6 +1900,11 @@ export class TLispEvaluator implements ModuleFormsContext, TestFormsContext {
     };
 
     const macro = createMacro(macroFunction, name.value as string);
+    // The three fields a function value has (RFC-052, 6.5): the help reads the docstring and the
+    // parameters; the location is that of the name, as for a defun.
+    if (docstring) macro.docstring = docstring.value as string;
+    macro.parameters = paramList.map((param) => param.type === "symbol" ? param.value as string : "?");
+    macro.definitionLocation = this.definitionLocationOf(name);
     env.define(name.value as string, macro);
 
     return Either.right(name);

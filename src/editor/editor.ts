@@ -88,6 +88,7 @@ import { LSPClient } from "../lsp/client.ts";
 import { createWindowOps } from "./api/window-ops.ts";
 import { createTabOps } from "./api/tab-ops.ts";
 import { createDescribeOps } from "./api/describe-ops.ts";
+import { readInfoFile, readInfoText } from "./api/info-nodes.ts";
 import { formatManPage } from "./man/manpage.ts";
 import { log } from "../utils/logger.ts";
 import { KeymapSync } from "./keymap-sync.ts";
@@ -1314,42 +1315,14 @@ export class Editor {
     });
 
     // SPEC-112 (#179): info-parse — parse a .info file into a hashmap of nodes.
-    // Each node: { name, next, prev, up, text }. Splits on \x1f; extracts
-    // Node:/Next:/Prev:/Up: from the header line (requires BOTH File: AND Node:).
+    // Each node: { name, next, prev, up, text }. The reading of the file is
+    // that of the reader of manuals (./api/info-nodes.ts), which the page of a
+    // special form shares (RFC-052, 6.5).
     defineRaw("info-parse", (args) => {
       if (args.length !== 1 || args[0]?.type !== "string") {
         throw new Error("info-parse requires 1 string argument: file-path");
       }
-      const filePath = args[0]!.value as string;
-      let content: string;
-      try { content = fs.readFileSync(filePath, "utf-8"); }
-      catch (e) { return createHashmap([]); }
-      const segments = content.split("\x1f");
-      const entries: [string, TLispValue][] = [];
-      for (let i = 1; i < segments.length; i++) {
-        const seg = segments[i]!;
-        const lines = seg.split("\n");
-        const headerLine = lines.find((l) => l.includes("File:") && l.includes("Node:"));
-        if (!headerLine) continue;
-        const extract = (field: string): string => {
-          const m = headerLine.match(new RegExp(field + ":\\s*([^,]+)"));
-          return m ? m[1]!.trim() : "";
-        };
-        const name = extract("Node");
-        const next = extract("Next");
-        const prev = extract("Prev");
-        const up = extract("Up");
-        const headerIdx = lines.indexOf(headerLine);
-        const text = lines.slice(headerIdx + 1).join("\n").replace(/^\n+/, "").trimEnd();
-        entries.push([name, createHashmap([
-          ["name", createString(name)],
-          ["next", createString(next)],
-          ["prev", createString(prev)],
-          ["up", createString(up)],
-          ["text", createString(text)],
-        ])]);
-      }
-      return createHashmap(entries);
+      return readInfoFile(args[0]!.value as string);
     });
 
     // SPEC-112 (#179): info-parse-links — extract menu items and *Note
@@ -2192,6 +2165,8 @@ export class Editor {
       // only the modules that finished loading: a module that failed may have defined some of its
       // variables before it failed, and those do not belong to a loaded module (SPEC-425, 3.2)
       listModules: () => this.interpreter.moduleRegistry.listModules().filter((record) => record.state === "loaded"),
+      // the compiled manuals are in the folder of the corpus, NAME.info: what helpgrep-docs-dir answers
+      manualText: (manual) => readInfoText(`${DOCS_TMAX_DIR}/${manual}.info`),
     });
     for (const [name, fn] of describeOps) {
       this.interpreter.defineBuiltin(name, fn);

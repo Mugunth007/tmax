@@ -32,8 +32,10 @@
  * T-Lisp layer calls.
  */
 
-import type { TLispValue, TLispFunctionImpl, TLispFunction, TLispEnvironment } from "../../tlisp/types.ts";
+import type { TLispValue, TLispFunctionImpl, TLispFunction, TLispMacro, TLispEnvironment } from "../../tlisp/types.ts";
 import { createNil, createString, createList, createHashmap } from "../../tlisp/values.ts";
+import { SPECIAL_FORMS } from "../../tlisp/evaluator/special-form-dispatch.ts";
+import { manualEntry } from "./info-nodes.ts";
 import { Either } from "../../utils/task-either.ts";
 import { validateArgsCount, validateArgType } from "../../utils/validation.ts";
 import { createValidationError, AppError } from "../../error/types.ts";
@@ -163,6 +165,8 @@ export interface DescribeOpsAccess {
   /** The loaded modules, each with the environment that holds the variables its defvar forms
    *  define (RFC-052, 6.3). */
   listModules: () => ModuleRecord[];
+  /** The text of a compiled manual (RFC-052, 6.5), by its name (`tlisp`); undefined when it is not installed. */
+  manualText: (manual: string) => string | undefined;
 }
 
 /** Regex matching a `^\(([^\s()]+)\)$` command cell, as used by callable-command-details. */
@@ -289,6 +293,52 @@ export function createDescribeOps(
     if (keys.length > 0) entry.push(["keys", createList(keys.map(k => createString(k)))]);
 
     return Either.right(createHashmap(entry));
+  });
+
+  // ── describe-form-data (NAME) → hashmap | nil ──────────────────────────
+  // RFC-052, 6.5: the page of a special form or of a macro, as facts. A
+  // special form of the table answers first: at the head of a list the
+  // evaluator runs the form, whatever else is bound under the name. A macro
+  // is reached by the resolver of a name, as a function is. Anything else
+  // answers nil.
+  api.set("describe-form-data", (args: TLispValue[]): Either<AppError, TLispValue> => {
+    const countValidation = validateArgsCount(args, 1, "describe-form-data");
+    if (Either.isLeft(countValidation)) return Either.left(countValidation.left);
+
+    const nameArg = args[0]!;
+    const typeValidation = validateArgType(nameArg, "string", 0, "describe-form-data");
+    if (Either.isLeft(typeValidation)) return Either.left(typeValidation.left);
+
+    const name = nameArg.value as string;
+    // by a property of the object itself: a name such as `constructor` is not a form
+    const form = Object.hasOwn(SPECIAL_FORMS, name) ? SPECIAL_FORMS[name] : undefined;
+    if (form) {
+      const manual = access.manualText("tlisp");
+      const entry = manual === undefined ? undefined : manualEntry(manual, name);
+      const data: [string, TLispValue][] = [
+        ["name", createString(name)],
+        ["kind", createString("special-form")],
+        ["signature", createString(form.description ?? "")],
+      ];
+      if (entry) {
+        data.push(["text", createString(entry.text)], ["node", createString(entry.node)]);
+      }
+      return Either.right(createHashmap(data));
+    }
+
+    const resolved = access.resolveCallable(name);
+    const value = resolved?.value;
+    if (!value || value.type !== "macro") return Either.right(createNil());
+    const macro = value as TLispMacro;
+    const displayName = macro.name || name;
+    const data: [string, TLispValue][] = [
+      ["name", createString(displayName)],
+      ["kind", createString("macro")],
+      ["signature", createString(`${displayName} (${(macro.parameters ?? []).join(" ")})`)],
+    ];
+    if (macro.docstring) data.push(["text", createString(macro.docstring)]);
+    if (resolved?.moduleName) data.push(["module", createString(resolved.moduleName)]);
+    return Either.right(createHashmap(data));
   });
 
   // ── describe-mode-data (&optional mode) → hashmap ─────────────────────
