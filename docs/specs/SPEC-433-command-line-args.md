@@ -1,0 +1,90 @@
+# SPEC-433: a script reads its own arguments with `command-line-args`
+
+**Status:** Proposed 2026-12-10. Issue: #433, row 1 of L1 (`L1-ORDER.md`). The form is stated by RFC-018 (`docs/rfcs/RFC-018-tlisp-scripting-primitives.md`, lines 173 to 200, Step 1.3) and by SPEC-058 (`docs/specs/SPEC-058-tlisp-adw-portability-primitives.md`): a function `command-line-args`, the words after the script or after the expression of `-e`, an option of the standalone interpreter. The user decided on 2026-12-10: the goal is L3, the first step is L1, the work is built in tmax. The user decided nothing about the name of this function or about a variable: section 5 says what stays a proposal.
+
+Every file and line of section 2 is from `main` at `0c774211`. The measures are the answers of the standalone on that code, through `bun src/tlisp/cli.ts`.
+
+## 1. Goal
+
+A script run as `tlisp script.tlisp a b` reads `a` and `b`. In T-Lisp, `(command-line-args)` gives the arguments of the program as a list of strings. The arguments are not parsed: a word that begins with a dash is a word.
+
+## 2. What is on main today
+
+- `src/tlisp/cli.ts:79` reads `const [first, second] = argv`. A script gets its text and nothing else (`runScript`, `:64`): `tlisp script.tlisp "" script.tlisp` runs the script once and the two words after it are dropped.
+- `command-line-args` is bound in no profile. In the standalone it answers `error[TL1001]: Undefined symbol: command-line-args` and the exit code 1. The name occurs in `src/`, `test/`, `bin/`, `scripts/` and `tmax-use/` nowhere; in `docs/` it occurs in RFC-018, in the index of the RFCs and in SPEC-058 only.
+- `--help` prints `Usage: tlisp [options] [script.tlisp]` and three examples. It says nothing about arguments.
+- The words of a command line are a fact of the process: T-Lisp cannot read them. So the change is a primitive of TypeScript.
+- `src/tlisp/sys-ops.ts:12` holds the options of the system primitives: `allowProcess`, `allowShell`, `exit`, `env`. `env` and `exit` are given to the profile by `src/tlisp/profiles/standalone.ts:15`.
+- `defineBuiltin` (`src/tlisp/interpreter.ts:362`) takes a name and a function, and no docstring: `(doc 'getenv)` prints `getenv` and `(no docstring)`. So no primitive of the standalone has a docstring today.
+- `defineBuiltin` registers the function in `builtinsEnv`, "so modules can see editor primitives".
+- A string prints between quotes: `(print (list "a" "b"))` prints `("a" "b")`. RFC-018 writes that `tlisp -e '(print (command-line-args))' a b c` prints `(a b c)`. With the print of today that command writes two lines, `("a" "b" "c")` and `nil`: the second is the value of the expression, which `-e` prints after every expression. Its first acceptance line, `(princ (string-join " " (command-line-args)))`, prints `a b c` as the RFC writes.
+- With a piped standard input the REPL reads the first line and drops the lines after it. This defect is before the change and is not changed by it (section 6).
+
+## 3. The rule
+
+### 3.1 The function
+
+`(command-line-args)` takes no argument and gives a list of strings: the arguments of the program, in the order of the command line, each word as it is written. It gives an empty list when there is none. One argument is an error: `command-line-args requires 0 arguments`.
+
+The function is a primitive of TypeScript in `src/tlisp/sys-ops.ts`. It parses nothing.
+
+### 3.2 Where the words come from
+
+| The command | The arguments |
+|---|---|
+| `tlisp script.tlisp a b` | `a`, `b`: every word after the name of the script |
+| `tlisp -e '(+ 1 2)' x y` | `x`, `y`: every word after the expression of `-e` (`--eval` is the same option) |
+| `tlisp` (the REPL) | none |
+| `tlisp --help`, `tlisp -h`, `tlisp --version` as the first word | none: nothing is evaluated |
+
+There is no separator (RFC-018, Q3): after the name of a script, `--help`, `-e` and `--version` are words. Before the name of a script they stay the options of `cli.ts`, as today: `-h`, `--help`, `--version` and `-e` are read by `cli.ts` and are not changed.
+
+An empty word is one argument. A word with spaces is one argument. A word that looks like a number is a string.
+
+### 3.3 The option of the interpreter
+
+`StandaloneSysOptions.argv?: string[]` is the option. `createStandaloneInterpreter({ argv })` makes the function give those words; without `argv` the list is empty. `cli.ts` gives `argv.slice(1)` to a script and `argv.slice(2)` to `-e`. The REPL is started with no `argv`.
+
+### 3.4 What does not change
+
+- The editor profile: this row adds the name in `registerSysPrimitives` only. In `src/` its one caller is `registerStandaloneProfile` (`src/tlisp/profiles/standalone.ts:105`), which `cli.ts` and `repl.ts` call and the editor does not. The name `command-line-args` is not added to the editor (section 5).
+- The behaviour of the editor with the names it has today.
+- `-e`, `-h`, `--help`, `--version` and the REPL of `cli.ts` as they read the first words of the command line.
+- No type of `src/tlisp/types.ts`, no special form, no evaluator.
+
+### 3.5 The docstring
+
+`(doc 'command-line-args)` gives the docstring of the function. `defineBuiltin` takes none, so `sys-ops.ts` puts the docstring on the function value that `defineBuiltin` made: the value that `interpreter.globalEnv.lookup` gives for the name.
+
+### 3.6 Where the user reads it
+
+`tlisp --help` says it, and the manual says it (`docs/tmax/tlisp.texinfo`: the chapter "Standalone Runtime" and its reference of the function; `tlisp.info` is built from it). `(apropos "command-line-args")` gives the name.
+
+## 4. Completion Criteria
+
+Each criterion is one test or more in `test/unit/command-line-args-433.test.ts`. A row of S-1 to S-7 and of S-9 runs the real entry point, `src/tlisp/cli.ts`, in a child process with a private `TMPDIR`, a private `HOME` and a private socket.
+
+- **S-1 — a script reads its arguments.** A script whose one form is `(princ (string-join " " (command-line-args)))`, run as `tlisp s.tlisp a b c`, prints `a b c` and exits with 0 (RFC-018, acceptance 1). A script that prints `(command-line-args)`, run as `tlisp script.tlisp --feature "add foo"`, prints `("--feature" "add foo")`: no flag is parsed.
+- **S-2 — strings, in order.** Run as `tlisp s.tlisp b 42 a`: `(length (command-line-args))` gives 3, `(command-line-args)` gives `("b" "42" "a")`, and `(stringp (nth 0 (command-line-args)))` gives `t`.
+- **S-3 — none, and the words as they are written.** With no word after the script, `(null (command-line-args))` gives `t` and the length gives 0. With the words `""`, `two words` and `x`, the list is `("" "two words" "x")`. With the words `-e`, `--help` and `(+ 1 2)` after the script, the list is `("-e" "--help" "(+ 1 2)")` and the script runs.
+- **S-4 — with `-e`.** `tlisp -e '(length (command-line-args))' x y` prints 2 (RFC-018, acceptance 2). `tlisp -e '(print (command-line-args))' a b c` writes `("a" "b" "c")` on its first line, as the body of #433 states, and `nil` on its second. `tlisp -e '(length (command-line-args))'` prints 0.
+- **S-5 — the REPL.** The entry point with no argument, on a pipe of one form `(progn (print (command-line-args)) (exit))`, prints `()` and exits with 0.
+- **S-6 — one list for the whole program.** A script loads a module by `require-module`, defines a function and prints what its own function, the function of the module and a second call give: the three read the same words.
+- **S-7 — the primitive.** `(command-line-args 1)` exits with 1 and its error names the function and says 0 arguments. `(doc 'command-line-args)` prints a docstring and not `(no docstring)`. `(apropos "command-line-args")` holds the name once.
+- **S-8 — the option of the interpreter.** `createStandaloneInterpreter()` gives the empty list; `createStandaloneInterpreter({ argv: ["--feature", "add foo"] })` gives the two words as strings, and the same on a second call. A `TLispInterpreterImpl` made alone has no such name: its error is `Undefined symbol: command-line-args`.
+- **S-9 — the help and the manual.** `tlisp --help` and `tlisp -h` exit with 0, and their text has the usage line `tlisp [options] [script.tlisp [ARG...]]`, names `command-line-args` and has the example `tlisp script.tlisp --feature "add foo"`. The chapter "Standalone Runtime" of `docs/tmax/tlisp.texinfo` names the function, and `docs/tmax/tlisp.info` names it too.
+- **S-10 — the gates.** The typecheck of the four projects; the tests of the branch; the attack on the tests by mutation; the test files that read what the change touches; the full unit suite and the sweep once, on the final code, clean against the known failures.
+- **S-11 — the live proof, recorded.** The two acceptance commands of RFC-018 and the row of S-6, run by the binary of this worktree (`bun run build:tlisp`, then `./dist/tlisp`) in a private `TMPDIR` and `HOME`, and the same script by a binary built from the source of `main` `0c774211` for the "before". The logs are under `GRADE/433/evidence/`.
+
+## 5. Open
+
+Proposals and questions. The user decides; nothing here is built.
+
+1. **A second way: a variable `*args*`.** The first plan of this row proposed a variable `*args*`, the name CLISP gives (`ext:*args*`). CL has no standard name for the arguments of a program. It is not built.
+2. **Does the editor profile get the name?** RFC-018 says that `(command-line-args)` gives `nil` in the editor, and SPEC-058 says the same. This row does not add it, as the body of #433 says: the editor has its own command line.
+3. **The name of the script is not given.** A script cannot read its own path in this row: no document states it. Row 7 (#439) says that a module still loads from the folder of the script.
+4. **A count of the arguments is not built.** RFC-018 names `(command-line-args-count)` as optional. `(length (command-line-args))` gives it.
+
+## 6. Seen on the way, not changed
+
+With a piped standard input the REPL reads the first line, drops the lines after it and does not end (measured on `main` `0c774211`: `(+ 1 2)`, `(+ 3 4)`, `(exit)` prints `3` and waits). The row of S-5 gives the REPL one form because of it. The primitives of the standalone have no docstring (`(doc 'getenv)`): only the function of this row gets one.

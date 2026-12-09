@@ -12,17 +12,23 @@ import { valueToString } from "./values.ts";
 import { renderDiagnostic } from "./diagnostic-renderer.ts";
 
 function usage(): string {
-  return `Usage: tlisp [options] [script.tlisp]
+  return `Usage: tlisp [options] [script.tlisp [ARG...]]
 
 Options:
   -e, --eval EXPR   Evaluate one T-Lisp expression
   -h, --help        Show this help message
   --version         Show version
 
+Arguments:
+  The words after the name of a script, or after the expression of -e, are the
+  arguments of the program. In T-Lisp, (command-line-args) gives them as a list
+  of strings; they are not parsed. In the REPL the list is empty.
+
 Examples:
   tlisp
   tlisp -e '(+ 1 2)'
   tlisp script.tlisp
+  tlisp script.tlisp --feature "add foo"
 `;
 }
 
@@ -43,8 +49,8 @@ function printEvalError(message: string): void {
   process.stderr.write(`Error: ${message}\n`);
 }
 
-function runEval(source: string, printNil = true): number {
-  const interpreter = createStandaloneInterpreter({ allowShell: true });
+function runEval(source: string, printNil = true, argv: string[] = []): number {
+  const interpreter = createStandaloneInterpreter({ allowShell: true, argv });
   const result = interpreter.execute(stripShebang(source));
   if (Either.isLeft(result)) {
     const err = result.left;
@@ -61,9 +67,9 @@ function runEval(source: string, printNil = true): number {
   return 0;
 }
 
-function runScript(path: string): number {
+function runScript(path: string, argv: string[]): number {
   try {
-    return runEval(readFileSync(path, "utf8"), false);
+    return runEval(readFileSync(path, "utf8"), false, argv);
   } catch (error) {
     printEvalError(error instanceof Error ? error.message : String(error));
     return 1;
@@ -92,7 +98,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         printEvalError(`${first} requires an expression`);
         return 1;
       }
-      return runEval(second);
+      return runEval(second, true, argv.slice(2));
     default:
       if (first?.startsWith("-")) {
         printEvalError(`Unknown option: ${first}`);
@@ -103,7 +109,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await runREPL({ allowShell: true });
         return 0;
       }
-      return runScript(first);
+      return runScript(first, argv.slice(1));
   }
 }
 
