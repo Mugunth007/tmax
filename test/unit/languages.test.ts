@@ -589,9 +589,13 @@ describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state:
     const editor = await createStartedEditor(LONG);
     declare(editor, 0, 4); // the last line too: the edit lands in the range
     expect(editor.getState().languageSpans?.[4]).toBeUndefined(); // the witness: `plain` has no token before the edit
-    const first = editor.getState().languageSpans;
-    expect(Object.isFrozen(first)).toBe(true);
+    const first = editor.getState().languageSpans!;
+    expect(Object.keys(first).length).toBeGreaterThan(0); // the witness: the range has tokens
     expect(editor.getState().languageSpans).toBe(first); // the same buffer: the same tokens, not made again
+    // frozen at its four levels: the map, each row, each span and the style of a span
+    const spans = Object.values(first).flat();
+    expect({ map: Object.isFrozen(first), rows: Object.values(first).every((row) => Object.isFrozen(row)), spans: spans.every((span) => Object.isFrozen(span)), styles: spans.every((span) => Object.isFrozen(span.style)) })
+      .toEqual({ map: true, rows: true, spans: true, styles: true });
     executeTlisp(editor, '(cursor-move 4 0)');
     executeTlisp(editor, '(buffer-insert "42 ")');
     const after = editor.getState().languageSpans;
@@ -600,7 +604,34 @@ describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state:
     expect(editor.getState().languageSpans).toBe(after);
   });
 
-  test("F2-7 a frame of the daemon carries the tokens of the declared lines, and a frame whose buffer declares none carries none", async () => {
+  test("F2-7 a declared range whose lines have no token is tokenized ONCE: the answer that there is none is kept, as the tokens are", () => {
+    /** The buffer behind a proxy that counts how many times its lines are read. */
+    const counted = (text: string, lastColumn: number): { buffer: TextBufferImpl; lineReads: () => number } => {
+      let reads = 0;
+      const real = TextBufferImpl.create(text).withLanguages([{ start: { line: 0, column: 0 }, end: { line: text.split("\n").length - 1, column: lastColumn }, language: "tlisp" }]) as TextBufferImpl;
+      const proxy = new Proxy(real, {
+        get(target, property) {
+          if (property === "getLine") return (...args: unknown[]) => { reads += 1; return (target.getLine as unknown as (...a: unknown[]) => unknown)(...args); };
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as TextBufferImpl;
+      return { buffer: proxy, lineReads: () => reads };
+    };
+    const tokenless = counted("plain\nplain too", 9); // no line a tokenizer of T-Lisp colours
+    expect(languageSpansOf(tokenless.buffer)).toBeUndefined();
+    expect(tokenless.lineReads()).toBeGreaterThan(0); // the witness: the lines were read to learn that there is no token
+    const reads = tokenless.lineReads();
+    expect(languageSpansOf(tokenless.buffer)).toBeUndefined();
+    expect(tokenless.lineReads()).toBe(reads); // and not read again at the next read of the same buffer
+    const tokened = counted('(defun a () "s")', 15);
+    expect(Object.keys(languageSpansOf(tokened.buffer) ?? {}).length).toBeGreaterThan(0); // the witness: tokens
+    const readsToo = tokened.lineReads();
+    expect(Object.keys(languageSpansOf(tokened.buffer) ?? {}).length).toBeGreaterThan(0);
+    expect(tokened.lineReads()).toBe(readsToo);
+  });
+
+  test("F2-7 each frame of the daemon carries the tokens of the declared lines of ITS buffer: two frames on two buffers that declare differently, whatever buffer the editor shows", async () => {
     const home = mkdtempSync(join(tmpdir(), "tmax-423p2-home-"));
     const oldHome = process.env.HOME;
     process.env.HOME = home;
@@ -619,21 +650,51 @@ describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state:
       if (response.error) throw new Error(response.error.message);
       return response.result as Record<string, unknown>;
     };
+    /** What a frame carries, as plain data. */
+    const carriedBy = async (frameId: string): Promise<unknown> => {
+      const carried = (await send("render-state", { frameId })).languageSpans;
+      return carried === undefined ? undefined : JSON.parse(JSON.stringify(carried));
+    };
+    /** The tokens of a text with a declared range, made apart from the editor: what the frame is to carry. */
+    const expectedOf = (text: string, last: number): unknown => JSON.parse(JSON.stringify(languageSpansOf(TextBufferImpl.create(text).withLanguages([{ start: { line: 0, column: 0 }, end: { line: last, column: text.split("\n")[last]!.length }, language: "tlisp" }]) as TextBufferImpl)));
+    const OTHER = '(defun b (y) "B")\nx\ny'; // another buffer: its first line alone has a token
     try {
       run('(buffer-create "a.tlisp")'); // the buffer the editor opens with is read-only
       run('(switch-to-buffer "a.tlisp")');
       run(`(buffer-insert-at-position 0 0 ${JSON.stringify(LONG)})`);
-      const frameId = server.createFrame("client-423p2", "tui");
-      expect((await send("render-state", { frameId })).languageSpans).toBeUndefined(); // no declared range
-      run('(buffer-set-languages (list (list 0 3 "tlisp")))');
-      const carried = (await send("render-state", { frameId })).languageSpans as Record<string, { start: number; end: number }[]>;
-      const held = (server as unknown as { editor: { getState(): EditorState } }).editor.getState().languageSpans as Record<string, { start: number; end: number }[]>;
-      expect(Object.keys(carried).sort()).toEqual(["0", "1", "2", "3"]); // the four declared lines have a token, and no other line
-      expect(carried).toEqual(JSON.parse(JSON.stringify(held))); // what the frame carries is what the editor holds
-      // the capture of the frame, whose window begins inside the string: the string is coloured there too
-      run("(viewport-top-set 2)");
-      const lines = (await send("capture", { frameId, width: 40, height: 4 })).lines as string[];
-      expect(lines.some((r) => plainText(r).includes('and ends here")') && r.includes(STRING))).toBe(true);
+      run(`(buffer-set-languages (list (list 0 3 "tlisp")))`);
+      run("(cursor-move 3 0)");
+      run("(viewport-top-set 2)"); // the first frame is left with its window inside the string: it begins at line 2, and the string opens on line 1
+      const frameA = server.createFrame("client-423p2-a", "tui");
+      expect(await carriedBy(frameA)).toEqual(expectedOf(LONG, 3)); // the frame on A carries the tokens of A
+      run('(buffer-create "b.tlisp")');
+      run('(switch-to-buffer "b.tlisp")');
+      run(`(buffer-insert-at-position 0 0 ${JSON.stringify(OTHER)})`);
+      const frameB = server.createFrame("client-423p2-b", "tui");
+      // B declares nothing while the editor shows B and the buffer of the other frame declares: B's frame carries none, A's still carries A's
+      expect(await carriedBy(frameB)).toBeUndefined();
+      expect(await carriedBy(frameA)).toEqual(expectedOf(LONG, 3));
+      run('(buffer-set-languages (list (list 0 2 "tlisp")))');
+      const a = await carriedBy(frameA);
+      const b = await carriedBy(frameB);
+      expect(a).toEqual(expectedOf(LONG, 3));
+      expect(b).toEqual(expectedOf(OTHER, 2));
+      expect(JSON.stringify(a)).not.toBe(JSON.stringify(b)); // the witness: the two buffers declare differently
+      // the editor shows B: the tokens of ITS state are those of B, and not those of the other frame
+      const held = JSON.parse(JSON.stringify((server as unknown as { editor: { getState(): EditorState } }).editor.getState().languageSpans));
+      expect({ heldIsB: JSON.stringify(held) === JSON.stringify(b), heldIsA: JSON.stringify(held) === JSON.stringify(a) }).toEqual({ heldIsB: true, heldIsA: false });
+      // the declarations of B are cleared: the frame on B carries none; the frame on A still carries those of A
+      run('(buffer-set-languages (list))');
+      expect(await carriedBy(frameB)).toBeUndefined();
+      expect(await carriedBy(frameA)).toEqual(expectedOf(LONG, 3));
+      // the capture of the frame left on A, whose window begins inside the string, while the editor shows B: the text of A, and its string coloured
+      const linesA = (await send("capture", { frameId: frameA, width: 40, height: 4 })).lines as string[];
+      const rowsA = linesA.filter((r) => plainText(r).includes("that goes on") || plainText(r).includes('and ends here")'));
+      expect(rowsA.length).toBe(2);
+      expect(rowsA.every((r) => r.includes(STRING))).toBe(true);
+      const linesB = (await send("capture", { frameId: frameB, width: 40, height: 4 })).lines as string[];
+      expect(linesB.some((r) => plainText(r).includes('(defun b (y) "B")'))).toBe(true); // the witness: the capture of B is of B
+      expect(linesB.some((r) => plainText(r).includes("that goes on"))).toBe(false); // and holds no text of A
     } finally {
       await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.();
       rmSync(home, { recursive: true, force: true });
