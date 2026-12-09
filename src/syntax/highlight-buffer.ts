@@ -4,7 +4,9 @@
  */
 
 import type { HighlightSpan, SpansByLine } from "../core/contracts/editor.ts";
-import { lastLineOf, type LanguageRange } from "../core/contracts/buffer.ts";
+import { Either } from "../utils/task-either.ts";
+import { lastLineOf, type LanguageRange, isFacedBuffer } from "../core/contracts/buffer.ts";
+import type { TextBuffer } from "../core/contracts/buffer.ts";
 import { tokenize } from "./tokenizer.ts";
 import { ParseState } from "./parse-state.ts";
 import type { SyntaxToken } from "../core/contracts/editor.ts";
@@ -63,6 +65,33 @@ export function declaredLanguageSpans(
     for (let n = 0; n < count; n++) if (spans[n] && spans[n]!.length > 0) { (out[range.start.line + n] ??= []).push(...spans[n]!); any = true; }
   }
   return any ? out : undefined;
+}
+
+/** The tokens of the declared lines of each buffer that has one. A buffer is a value (an edit makes another
+ * buffer), so they are made once, at the first read of the buffer: the state of the editor is read at every
+ * poll of a client, and a frame is drawn again for each key. */
+const declaredOfBuffer = new WeakMap<TextBuffer, SpansByLine>();
+
+/**
+ * The tokens of the lines a buffer declares in a language, as the state and a frame carry them: by the
+ * number of their line (`SpansByLine`), undefined for a buffer that declares none or whose declared lines
+ * have no token. They are made HERE, where the whole buffer is: a client receives only the rows of its
+ * window, and a range tokenized from rows it does not have would read an empty line where a string of
+ * several lines opens. The result is frozen, each span and its style included: it is shared by every
+ * reader of the buffer and none can change it.
+ */
+export function languageSpansOf(buffer: TextBuffer | null | undefined): SpansByLine | undefined {
+  if (!isFacedBuffer(buffer) || buffer.getLanguages().length === 0) return undefined;
+  const faced: TextBuffer = buffer;
+  const cached = declaredOfBuffer.get(faced);
+  if (cached) return cached;
+  const lineOf = (line: number): string => { const text = faced.getLine(line); return Either.isRight(text) ? text.right : ""; };
+  const spans = declaredLanguageSpans(buffer.getLanguages(), lineOf);
+  if (!spans) return undefined;
+  for (const line of Object.keys(spans)) Object.freeze(spans[Number(line)]!);
+  const frozen: SpansByLine = Object.freeze(spans);
+  declaredOfBuffer.set(buffer, frozen);
+  return frozen;
 }
 
 export function computeHighlightSpans(

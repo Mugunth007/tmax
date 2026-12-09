@@ -9,6 +9,7 @@ import { normalize } from "node:path";
 import { TLispInterpreterImpl } from "../tlisp/interpreter.ts";
 import { FileSystemImpl } from "../core/filesystem.ts";
 import { faceSpansOf } from "../syntax/faces.ts";
+import { languageSpansOf } from "../syntax/highlight-buffer.ts";
 import { languagesOf } from "../core/contracts/buffer.ts";
 import { createEditorAPI } from "./tlisp-api.ts";
 import { docstringOf } from "./api/documentation.ts";
@@ -3553,6 +3554,9 @@ export class Editor {
       visualSelection: base.mode === "visual" ? selectionForFrame(this.getSelection()) : undefined,
       // SPEC-423, piece 2: the lines the buffer declares in a language.
       bufferLanguages: languagesOf(base.currentBuffer),
+      // SPEC-423, piece 2: the tokens of those lines, made here where the whole buffer is (a client
+      // receives only the rows of its window and tokenizes none).
+      languageSpans: languageSpansOf(base.currentBuffer),
       currentMajorMode: modeState.majorMode,
       activeMinorModes: [...modeState.activeMinorModes],
       activeMinorModeLighters: modeState.activeMinorModes

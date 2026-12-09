@@ -220,6 +220,8 @@ export interface SerializedEditorState {
   searchMatches?: EditorState["searchMatches"];
   /** SPEC-423, piece 2: the ranges of lines of the buffer declared in a language. */
   bufferLanguages?: EditorState["bufferLanguages"];
+  /** SPEC-423, piece 2: the tokens of the declared lines, made on the daemon (a client has the rows of its window only). */
+  languageSpans?: EditorState["languageSpans"];
   config: EditorConfig;
   commandLine: string;
   mxCommand: string;

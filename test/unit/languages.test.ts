@@ -2,7 +2,8 @@
  * @file languages.test.ts
  * @description SPEC-423, piece 2: the lines a buffer declares to be written in a language get
  * the tokens of that language. The criteria F2-1, F2-2, F2-3, F2-5 and F2-6 (F2-4, the help page,
- * is in `test/unit/help-page-languages.test.ts`).
+ * is in `test/unit/help-page-languages.test.ts`), and F2-7: the tokens of the declared lines travel with the
+ * state, so that a client, which has the rows of its window only, tokenizes none.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -18,6 +19,11 @@ import { mergeUnderSpans } from "../../src/render/flash-merge.ts";
 import { codesAt, plainText } from "../helpers/ansi-cells.ts";
 // A namespace import: on a main without the export a test that needs it fails, not the file.
 import * as tui from "../../src/client/tui-client.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testSocketPath } from "../fixtures/server-test-helpers.ts";
+import { TmaxServer } from "../../src/server/server.ts";
 
 /** The codes of tokens in the theme (`keyword` is bold too: its cells read `[BOLD, KEYWORD]`). */
 const STRING = "\x1b[38;2;152;195;121m";
@@ -335,13 +341,17 @@ describe("SPEC-423 F2-2: a pane draws the declared lines of the buffer it shows"
       executeTlisp(editor, "(cursor-move 0 19)");
       const right = TextBufferImpl.create(TEXT).withLanguages([{ start: { line: 2, column: 0 }, end: { line: 2, column: TEXT.split("\n")[2]!.length }, language: "tlisp" }]) as TextBufferImpl;
       const screen = rows(split(editor, editor.getState().currentBuffer as TextBufferImpl, right), 60, 5);
-      const row = screen[2]!; // the third row of the screen: line 2 in each pane
-      const leftAt = plainText(row).indexOf("(defun left");
+      const row = screen[2]!; // the third row of the screen: line 2 of the right pane; the left pane has ONE line, so a filler there
+      const first = screen[0]!; // the first row of the screen: line 0 in each pane
       const rightAt = plainText(row).lastIndexOf("(defun c (y)");
-      expect(rightAt).toBeGreaterThan(leftAt);
-      expect(codesAt(row, rightAt + 1)).toEqual([BOLD, KEYWORD]);   // the right pane: line 2 of its buffer is declared
+      expect(rightAt).toBeGreaterThan(0);                            // the witness: the right pane is on this row
+      expect(plainText(row).includes("(defun left")).toBe(false);    // the left pane has no line on this row (nothing to read there)
+      const leftAt = plainText(first).indexOf("(defun left");        // the witness: the left pane (focused) is on the first row
+      expect(leftAt).toBeGreaterThanOrEqual(0);
+      expect(codesAt(row, rightAt + 1)).toEqual([BOLD, KEYWORD]);    // the right pane: line 2 of its buffer is declared
       expect(codesAt(row, rightAt + 14)).toEqual([STRING]);
-      expect(codesAt(row, leftAt + 1)).toEqual([]);                  // the left pane (focused): its buffer declares nothing
+      expect(codesAt(first, leftAt + 1)).toEqual([]);                // the left pane (focused): its one line, and its buffer declares nothing
+      expect(codesAt(first, leftAt + 15)).toEqual([]);               // the `L` of its string: no token
       expect(codesAt(screen[1]!, plainText(screen[1]!).indexOf("(b 1)") + 3)).toEqual([]); // the right pane: line 1 is not declared
     });
   }
@@ -520,5 +530,94 @@ describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text 
     for (const n of [0, 1, 2, 3]) expect(line(editor, n)).not.toContain("\x1b");
     expect(before).toBe(TEXT);
     expect(Number(executeTlisp(editor, "(buffer-line-count)").value)).toBe(4);
+  });
+});
+
+/** A buffer whose declared range holds a string of several lines, with a line after the range. */
+const LONG = '(defun a ()\n  "a string\nthat goes on\nand ends here")\nplain';
+/** The text of line N of the buffer a state shows, or `<none>` above or below what it holds. */
+const textOf = (state: EditorState, n: number): string => {
+  const line = state.currentBuffer!.getLine(n);
+  return Either.isRight(line) ? line.right : "<none>";
+};
+
+describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state: a client has the rows of its window and tokenizes none", () => {
+  for (const [renderer, rows] of RENDERERS) {
+    test(`F2-7 ${renderer}: a state deserialized from the wire, whose window begins INSIDE a string of several lines of a declared range, colours that string, cell for cell as the whole buffer does`, async () => {
+      const editor = await createStartedEditor(LONG);
+      declare(editor, 0, 3);
+      executeTlisp(editor, "(cursor-move 4 5)"); // the block cursor leaves the cells this test reads
+      const whole = frame(editor, false);
+      expect(whole.languageSpans?.[3]?.length).toBeGreaterThan(0); // the witness: the tokens are on the state of the editor
+      // the reference: the whole buffer, its window at line 2 (the client draws the same rows)
+      const reference = rows({ ...whole, viewportTop: 2 }, 40, 4);
+      expect(plainText(reference[0]!).trimEnd()).toBe("that goes on");
+      // the wire carries the rows of the window only: three rows of the buffer from line 2, and no line above or below them
+      const json = editorStateToJson({ ...whole, viewportTop: 2 }, 4, 40);
+      const onTheClient = jsonToEditorState(json as never);
+      const held = (n: number): string => textOf(onTheClient, n);
+      expect({ above: held(1), first: held(2), second: held(3), third: held(4), below: held(5) }).toEqual({ above: "", first: "that goes on", second: 'and ends here")', third: "plain", below: "" });
+      expect(onTheClient.languageSpans).toEqual(whole.languageSpans); // and yet the tokens of the range are there, those of its first lines too
+      const drawn = rows(onTheClient, 40, 4);
+      expect(plainText(drawn[0]!).trimEnd()).toBe("that goes on"); // the window begins inside the string: a line of the string only
+      expect(codesAt(drawn[0]!, 5)).toEqual([STRING]);
+      for (const i of [0, 1]) for (let c = 0; c < textOf(onTheClient, 2 + i).length; c++) expect({ i, c, codes: codesAt(drawn[i]!, c) }).toEqual({ i, c, codes: codesAt(reference[i]!, c) });
+      expect(codesAt(drawn[2]!, 3)).toEqual([]); // `plain` keeps no token
+    });
+  }
+
+  test("F2-7 the tokens of a declared range are made once for a buffer and follow its text: an edit of a declared line makes another buffer, whose tokens are read again", async () => {
+    const editor = await createStartedEditor(LONG);
+    declare(editor, 0, 4); // the last line too: the edit lands in the range
+    expect(editor.getState().languageSpans?.[4]).toBeUndefined(); // the witness: `plain` has no token before the edit
+    const first = editor.getState().languageSpans;
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(editor.getState().languageSpans).toBe(first); // the same buffer: the same tokens, not made again
+    executeTlisp(editor, '(cursor-move 4 0)');
+    executeTlisp(editor, '(buffer-insert "42 ")');
+    const after = editor.getState().languageSpans;
+    expect(after).not.toBe(first);
+    expect(after?.[4]?.some((span) => span.style.fg !== undefined)).toBe(true); // line 4 (`42 plain`) has a token now
+    expect(editor.getState().languageSpans).toBe(after);
+  });
+
+  test("F2-7 a frame of the daemon carries the tokens of the declared lines, and a frame whose buffer declares none carries none", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tmax-423p2-home-"));
+    const oldHome = process.env.HOME;
+    process.env.HOME = home;
+    const server = new TmaxServer(testSocketPath("languages-423p2"), true);
+    try {
+      await server.startEditor();
+    } finally {
+      process.env.HOME = oldHome;
+    }
+    const run = (code: string): void => {
+      const r = (server as unknown as { editor: { getInterpreter(): { execute(code: string): unknown } } }).editor.getInterpreter().execute(code);
+      if (r && typeof r === "object" && "_tag" in r && r._tag === "Left") throw new Error(`${code}: ${JSON.stringify(r)}`);
+    };
+    const send = async (method: string, params?: unknown): Promise<Record<string, unknown>> => {
+      const response = (await (server as unknown as { processRequest: (r: unknown) => Promise<unknown> }).processRequest({ jsonrpc: "2.0", id: 1, method, params })) as { result?: unknown; error?: { message: string } };
+      if (response.error) throw new Error(response.error.message);
+      return response.result as Record<string, unknown>;
+    };
+    try {
+      run('(buffer-create "a.tlisp")'); // the buffer the editor opens with is read-only
+      run('(switch-to-buffer "a.tlisp")');
+      run(`(buffer-insert-at-position 0 0 ${JSON.stringify(LONG)})`);
+      const frameId = server.createFrame("client-423p2", "tui");
+      expect((await send("render-state", { frameId })).languageSpans).toBeUndefined(); // no declared range
+      run('(buffer-set-languages (list (list 0 3 "tlisp")))');
+      const carried = (await send("render-state", { frameId })).languageSpans as Record<string, { start: number; end: number }[]>;
+      const held = (server as unknown as { editor: { getState(): EditorState } }).editor.getState().languageSpans as Record<string, { start: number; end: number }[]>;
+      expect(Object.keys(carried).sort()).toEqual(["0", "1", "2", "3"]); // the four declared lines have a token, and no other line
+      expect(carried).toEqual(JSON.parse(JSON.stringify(held))); // what the frame carries is what the editor holds
+      // the capture of the frame, whose window begins inside the string: the string is coloured there too
+      run("(viewport-top-set 2)");
+      const lines = (await send("capture", { frameId, width: 40, height: 4 })).lines as string[];
+      expect(lines.some((r) => plainText(r).includes('and ends here")') && r.includes(STRING))).toBe(true);
+    } finally {
+      await (server as unknown as { shutdown: () => Promise<void> }).shutdown?.();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

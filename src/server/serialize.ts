@@ -275,6 +275,11 @@ export function editorStateToJson(
     // of a face only.
     // SPEC-423, piece 2: the ranges of lines declared in a language ride the wire as plain objects.
     bufferLanguages: state.bufferLanguages ? state.bufferLanguages.map((r) => ({ start: { ...r.start }, end: { ...r.end }, language: r.language })) : undefined,
+    // SPEC-423, piece 2: the tokens of the declared lines ride the wire by the number of their line: a
+    // client has the rows of its window only, and tokenizes none of them.
+    languageSpans: state.languageSpans
+      ? Object.fromEntries(Object.entries(state.languageSpans).map(([line, spans]) => [line, spans.map((s) => ({ start: s.start, end: s.end, style: s.style }))]))
+      : undefined,
     faceSpans: state.faceSpans
       ? Object.fromEntries(Object.entries(state.faceSpans).map(([line, spans]) => [line, spans.map((s) => ({ start: s.start, end: s.end, style: s.style, face: s.face }))]))
       : undefined,
@@ -451,6 +456,7 @@ export function jsonToEditorState(json: SerializedEditorState | Record<string, u
     flashSpans: (record.flashSpans as EditorState["flashSpans"]) ?? undefined,
     faceSpans: (record.faceSpans as EditorState["faceSpans"]) ?? undefined,
     bufferLanguages: (record.bufferLanguages as EditorState["bufferLanguages"] | undefined) ?? undefined,
+    languageSpans: (record.languageSpans as EditorState["languageSpans"] | undefined) ?? undefined,
     ghostText: (record.ghostText as string | undefined) ?? undefined,
     ghostAnchor: (record.ghostAnchor as EditorState["ghostAnchor"]) ?? undefined,
     // SPEC-422: the matches of the search must survive the round-trip or the client never draws them.

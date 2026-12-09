@@ -302,6 +302,9 @@ export interface EditorState {
   /** SPEC-423, piece 2: the ranges of lines of the buffer marked with a language (the renderers
    * give their lines the tokens of that language). */
   bufferLanguages?: readonly LanguageRange[];
+  /** SPEC-423, piece 2: the tokens of the declared lines, made where the whole buffer is (`languageSpansOf`)
+   * and carried by the state and the wire: a client has only the rows of its window, and tokenizes none. */
+  languageSpans?: SpansByLine;
   /** RFC-029 §8.8 ghost text: the dim inline completion at the cursor
    * (single line; rendered after the cursor column on the cursor row). */
   ghostText?: string;
