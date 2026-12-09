@@ -12,10 +12,9 @@ import {
 } from "./gutter.ts";
 import { computeLayout, renderSeparators, type WindowCell } from "./window-layout.ts";
 import { wikiDisplayActive, transformWikiLine } from "./wiki-display.ts";
-import { computeHighlightSpans, declaredLanguageSpans, languageSpansOf } from "../../syntax/highlight-buffer.ts";
+import { computeHighlightSpans, languageSpansOf } from "../../syntax/highlight-buffer.ts";
 import { makeWikiLinkResolver } from "../../syntax/wiki-link-faces.ts";
 import { faceSpansOf } from "../../syntax/faces.ts";
-import { languagesOf } from "../../core/contracts/buffer.ts";
 import { mergeFlashSpans, mergeUnderSpans } from "../../render/flash-merge.ts";
 import {
   stringWidth, sliceToVisualWidth, fitToWidth, sliceFromVisualOffset, padAnsiToWidth,
@@ -1360,12 +1359,10 @@ export function renderBufferLines(
   if (!windows || windows.length <= 1) {
     // SPEC-423, piece 2: the lines the buffer declares in a language have the tokens of that
     // language (they add to the tokens of its file); the faces go under the tokens and the flash.
-    // The tokens of the declared lines come WITH the state, made where the whole buffer is: a client has
-    // only the rows of its window, and a range tokenized from rows it does not have loses a string of
-    // several lines that opens above the window. Every state the editor or the wire gives has the field
-    // (undefined when there is no token): then nothing is tokenized here. A state built by hand without
-    // the field is read from its own lines.
-    const declared = "languageSpans" in state ? state.languageSpans : declaredLanguageSpans(state.bufferLanguages, (n) => getLine(state, n));
+    // The tokens of the declared lines come WITH the state, made where the whole buffer is (languageSpansOf):
+    // a client has only the rows of its window, and a range tokenized from rows it does not have loses a
+    // string of several lines that opens above the window. Nothing is tokenized here.
+    const declared = state.languageSpans;
     // the declared tokens are cut around the tokens of the file: on every cell where both have
     // one, the token of the file is drawn; the faces go under both
     const spans = mergeUnderSpans(mergeUnderSpans(highlightSpans, declared), faceSpans);

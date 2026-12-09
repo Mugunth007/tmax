@@ -16,6 +16,7 @@ import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts"
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
 import { mergeUnderSpans } from "../../src/render/flash-merge.ts";
+import { languageSpansOf } from "../../src/syntax/highlight-buffer.ts";
 import { codesAt, plainText } from "../helpers/ansi-cells.ts";
 // A namespace import: on a main without the export a test that needs it fails, not the file.
 import * as tui from "../../src/client/tui-client.ts";
@@ -517,7 +518,12 @@ describe("SPEC-423 F2-5 and F2-6: a buffer with no declared range, and the text 
     expect(captureFrame({ ...state, bufferLanguages: undefined }, 40, 4)).toEqual(none);
     // a buffer that declares a range is the one case that differs (F2-2 proves what it draws)
     const range = { start: { line: 0, column: 0 }, end: { line: 0, column: TEXT.split("\n")[0]!.length }, language: "tlisp" };
-    expect(captureFrame({ ...state, currentBuffer: buffer.withLanguages([range]), bufferLanguages: [range] }, 40, 4)).not.toEqual(none);
+    const declared = buffer.withLanguages([range]);
+    expect(captureFrame({ ...state, currentBuffer: declared, bufferLanguages: [range], languageSpans: languageSpansOf(declared) }, 40, 4)).not.toEqual(none);
+    // the renderers read the tokens from the field of the state and tokenize nothing (F2-7): a state that
+    // carries a declared range without its tokens draws as one with no range
+    expect(captureFrame({ ...state, currentBuffer: declared, bufferLanguages: [range] }, 40, 4)).toEqual(none);
+    expect(captureFrame({ ...state, currentBuffer: declared, languageSpans: languageSpansOf(declared) }, 40, 4)).not.toEqual(none); // the ranges themselves are not read by a renderer
   });
 
   test("F2-6 the text for a program is the same text: no colour code and no marker goes into buffer-text or buffer-line", async () => {
