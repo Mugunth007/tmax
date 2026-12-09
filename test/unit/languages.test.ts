@@ -16,7 +16,7 @@ import { createStartedEditor, executeTlisp } from "../helpers/editor-fixture.ts"
 import { captureFrame } from "../../src/render/capture-frame.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
 import { mergeUnderSpans } from "../../src/render/flash-merge.ts";
-import { languageSpansOf } from "../../src/syntax/highlight-buffer.ts";
+import { computeHighlightSpans, languageSpansOf } from "../../src/syntax/highlight-buffer.ts";
 import { repaintSnapshot, shouldRepaint } from "../../src/client/repaint-decision.ts";
 import { codesAt, plainText } from "../helpers/ansi-cells.ts";
 // A namespace import: on a main without the export a test that needs it fails, not the file.
@@ -430,8 +430,18 @@ describe("SPEC-423 F2-3: a buffer with a file keeps the colours of its file name
       declare(both, 0, 0, "python");
       const row = rows(frame(both, false, "x.ts"), 40, 4)[0]!;
       expect(codesAt(row, 0)).toContain(KEYWORD);                    // `lambda`: a keyword of Python only
-      expect(codesAt(row, 12)).toEqual(codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15)); // `def`: the comment of the file
-      expect(codesAt(row, 12)).not.toContain(KEYWORD);
+      // the three cells of `def` (columns 15, 16 and 17), where the comment of the file (TypeScript) covers a
+      // keyword of the declared language (Python): the colour of the comment, and no keyword
+      const LINE_BOTH = "lambda x: 1 // def";
+      expect(LINE_BOTH.indexOf("def")).toBe(15);                     // the premise, read and not counted: where `def` begins
+      const asPython = await createStartedEditor(`${LINE_BOTH}\nplain`);
+      executeTlisp(asPython, "(cursor-move 1 0)");
+      const pythonRow = rows(frame(asPython, false, "x.py"), 40, 4)[0]!;
+      const colourOfAComment = codesAt(rows(frame(comment, false, "x.py"), 40, 3)[0]!, 15);
+      for (const c of [15, 16, 17]) {
+        expect({ c, keywordToPython: codesAt(pythonRow, c).includes(KEYWORD) }).toEqual({ c, keywordToPython: true }); // the witness: to Python alone, `def` is a keyword
+        expect({ c, codes: codesAt(row, c) }).toEqual({ c, codes: colourOfAComment }); // on the declared line of a file of TypeScript: the comment of the file
+      }
       // a cell where both tokens BEGIN on it: `# x` is a title to Markdown and a comment to
       // Python; the token of the file is drawn
       const title = await createStartedEditor("# x\nplain");
@@ -596,6 +606,14 @@ describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state:
     const spans = Object.values(first).flat();
     expect({ map: Object.isFrozen(first), rows: Object.values(first).every((row) => Object.isFrozen(row)), spans: spans.every((span) => Object.isFrozen(span)), styles: spans.every((span) => Object.isFrozen(span.style)) })
       .toEqual({ map: true, rows: true, spans: true, styles: true });
+    // the style of a span is a COPY: not the object of the theme, which the tokenizer returns as it is, and which
+    // is neither frozen nor handed out. The same token read both ways: the keyword `defun` of the first line.
+    const ofTheTokenizer = computeHighlightSpans((n) => LONG.split("\n")[n]!, 0, 1, "x.tlisp")[0]![0]!;
+    const ofTheSpan = first[0]!.find((span) => span.start === ofTheTokenizer.start && span.end === ofTheTokenizer.end); // the span of the same token
+    expect(ofTheSpan).toBeDefined();                                   // the witness: the token of the tokenizer is among the spans of the declared line
+    expect(ofTheSpan!.style).not.toBe(ofTheTokenizer.style);
+    expect(Object.isFrozen(ofTheTokenizer.style)).toBe(false);         // the object of the theme is left as it was
+    expect({ ...ofTheSpan!.style }).toEqual({ ...ofTheTokenizer.style }); // and the copy says the same
     executeTlisp(editor, '(cursor-move 4 0)');
     executeTlisp(editor, '(buffer-insert "42 ")');
     const after = editor.getState().languageSpans;

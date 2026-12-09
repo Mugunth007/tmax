@@ -159,6 +159,8 @@ Each is a test in `test/unit/languages.test.ts` or `test/unit/help-page-language
 
 Round 1 of the second count (7/10) corrected three things, all in the fix of the HIGH finding of the first count: a range whose lines have no token was tokenized again at every read (its answer is kept now); the comment promised a freeze of each span and its style that the code did not do (the map, each row, each span and a copy of its style are frozen); the row of the daemon's frame had one frame on the buffer of the editor (two frames on two buffers now).
 
+Round 2 of the second count gave 9/10 with two MEDIUM findings, both in the tests, closed after that grade (so not graded again): a cell read as the keyword `def` of `// def` was the first `/` of the comment (the three cells of `def` are read now, with Python colouring them as its witness); the row of the four levels of the freeze could not tell a copy of the style of the theme from the object of the theme (it reads the identity now, and that the object of the theme is not frozen; the mutation `t18`).
+
 ## 5. What is out of it
 
 Every other part of RFC-052: the whole definition with a way to open it, callers and callees, the 33 forms, the docstrings, the help for an agent. #421 and #422. A face defined by T-Lisp. A range that survives a buffer made anew from its text.
