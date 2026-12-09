@@ -204,11 +204,23 @@ describe("SPEC-423 F2-4: the Source section of the help page declares its lines 
     expect(languagesOf(editor)).toEqual([]);
   });
 
-  test("F2-4 the page of a variable declares none: it has no Source section today (the location of a source is looked up for functions)", async () => {
-    const editor = await openHelp("describe-variable", "vim-replace-char-count");
-    expect(line(editor, 0)).toBe("Variable: vim-replace-char-count");
+  test("F2-4 a page with no Source section declares none (a function of TypeScript: no location is looked up for it)", async () => {
+    const editor = await openHelp("describe-function", "search-forward");
+    expect(line(editor, 0)).toBe("Function: search-forward");
     expect(Array.from({ length: count(editor) }, (_, n) => line(editor, n)).includes("— Source —")).toBe(false);
     expect(languagesOf(editor)).toEqual([]);
+  });
+
+  test("F2-4 the page of a variable that has a Source section declares the lines of its source T-Lisp", async () => {
+    const editor = await openHelp("describe-variable", "vim-replace-char-count");
+    expect(line(editor, 0)).toBe("Variable: vim-replace-char-count");
+    const lines = Array.from({ length: count(editor) }, (_, n) => line(editor, n));
+    const title = lines.indexOf("— Source —"); // the line of the path, then a blank, then the excerpt
+    const next = lines.findIndex((l, n) => n > title + 2 && n > 0 && l.startsWith("— ") && l.endsWith("—"));
+    let last = -1; // the last line that is not blank before the next title of a section
+    lines.forEach((l, n) => { if (n > title + 2 && n < next && l.trim() !== "") last = n; });
+    expect({ title, path: lines[title + 1]!.endsWith("vim-replace.tlisp:12"), first: lines[title + 3], last, lastLine: lines[last] }).toEqual({ title: 6, path: true, first: "(defvar vim-replace-char-count 1)", last: 13, lastLine: "  (not (null vim-pending-replace-char)))" });
+    expect(languagesOf(editor)).toEqual([[title + 3, last, "tlisp"]]);
   });
 
   test("F2-4 a source of one line is a declared range of one line; a source that ends the page runs to its last line that is not blank", async () => {
