@@ -126,7 +126,7 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
     const run = cli(["-e", "(print (command-line-args))", "a", "b", "c"]);
     expect(run.code).toBe(0);
     // The first line is what print writes; the second is nil, the value of the expression, which -e prints.
-    expect(run.out.split("\n")[0]).toBe('("a" "b" "c")');
+    expect(run.out).toBe('("a" "b" "c")\nnil\n');
   });
 
   test("S-4: with -e and no word after the expression the list is empty", () => {
@@ -212,10 +212,22 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
     }
   });
 
-  test("S-9: the manual names the function in the chapter of the standalone runtime, and its info file names it", () => {
+  test("S-9: the manual names the function in its chapter of the standalone runtime and in its reference of the functions; its info file names it in that node and in that entry", () => {
     const texinfo = readFileSync(join(ROOT, "docs/tmax/tlisp.texinfo"), "utf8");
-    const chapter = texinfo.slice(texinfo.indexOf("@node Standalone Runtime"));
+    const start = texinfo.indexOf("@node Standalone Runtime");
+    const end = texinfo.indexOf("\n@node ", start + 1);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const chapter = texinfo.slice(start, end);
     expect(chapter).toContain("command-line-args");
-    expect(readFileSync(join(ROOT, "docs/tmax/tlisp.info")).toString("latin1")).toContain("command-line-args");
+    expect(texinfo).toContain("@deffn Function command-line-args");
+
+    const info = readFileSync(join(ROOT, "docs/tmax/tlisp.info")).toString("latin1");
+    const infoStart = info.indexOf("Node: Standalone Runtime,");
+    const infoEnd = info.indexOf("Node: Module System,", infoStart);
+    expect(infoStart).toBeGreaterThan(0);
+    expect(infoEnd).toBeGreaterThan(infoStart);
+    expect(info.slice(infoStart, infoEnd)).toContain("command-line-args");
+    expect(info).toContain("-- Function: command-line-args");
   });
 });
