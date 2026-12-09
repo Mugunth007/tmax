@@ -628,6 +628,9 @@ describe("SPEC-428 S-7 and S-8: a program reads the page; the other pages do not
       // shows. Their text is the same; their line numbers moved, so that page is the record no more.
       expect(changed.filter((label) => !ofAForm(label)).sort()).toEqual(["apropos-documentation-run form", "apropos-run describe", "apropos-run form", "helpgrep-run defun"]);
       expect(same.length).toBe(10);
+      // SPEC-433: and by its four line numbers only: with "file:NNN:" cut to "file:", the page is the record
+      const withoutLineNumbers = (text: string): string => text.replace(/:\d+(?=:)/g, "");
+      expect(withoutLineNumbers(page(ed, callOf("helpgrep-run defun")))).toBe(withoutLineNumbers(MAIN_PAGE("helpgrep-run defun")));
     } finally { fixture.dispose(); }
   });
 

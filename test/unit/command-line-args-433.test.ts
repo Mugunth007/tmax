@@ -129,6 +129,12 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
     expect(run.out).toBe('("a" "b" "c")\nnil\n');
   });
 
+  test("S-4: --eval is the same option: the words after its expression are the arguments", () => {
+    const run2 = cli(["--eval", "(length (command-line-args))", "x", "y"]);
+    expect(run2.code).toBe(0);
+    expect(words(run2)).toBe("2");
+  });
+
   test("S-4: with -e and no word after the expression the list is empty", () => {
     const run = cli(["-e", "(length (command-line-args))"]);
     expect(run.code).toBe(0);
@@ -136,6 +142,7 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
   });
 
   test("S-5: the REPL gives the empty list", () => {
+    // One form: on a pipe the REPL reads the first line only (SPEC-433, section 6).
     const run = cli([], "(progn (print (command-line-args)) (exit))\n");
     expect(run.code).toBe(0);
     expect(run.out).toContain("()\n");
@@ -196,6 +203,8 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
     expect(interpreter.execute("(command-line-args)")).toEqual(expected);
   });
 
+  // The one row of this file that passes on the code of main: it states what must stay. The name is made in
+  // registerSysPrimitives, which the editor does not call (SPEC-433, 3.4), so the editor does not get it.
   test("S-8: a TLispInterpreterImpl made alone has no such name", () => {
     const result = new TLispInterpreterImpl().execute("(command-line-args)");
     expect(result._tag).toBe("Left");
@@ -222,7 +231,7 @@ describe("SPEC-433: a script reads its own arguments with command-line-args", ()
     expect(chapter).toContain("command-line-args");
     expect(texinfo).toContain("@deffn Function command-line-args");
 
-    const info = readFileSync(join(ROOT, "docs/tmax/tlisp.info")).toString("latin1");
+    const info = readFileSync(join(ROOT, "docs/tmax/tlisp.info"), "utf8");
     const infoStart = info.indexOf("Node: Standalone Runtime,");
     const infoEnd = info.indexOf("Node: Module System,", infoStart);
     expect(infoStart).toBeGreaterThan(0);

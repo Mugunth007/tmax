@@ -56,7 +56,8 @@ function defineDocumentedBuiltin(
 ): void {
   interpreter.defineBuiltin(name, fn);
   const defined = interpreter.globalEnv.lookup(name);
-  if (defined?.type === "function") (defined as TLispFunction).docstring = docstring;
+  if (defined?.type !== "function") throw new Error(`defineDocumentedBuiltin: ${name} is not a function after defineBuiltin`);
+  (defined as TLispFunction).docstring = docstring;
 }
 
 export function registerSysPrimitives(interpreter: TLispInterpreter, options: StandaloneSysOptions = {}): void {
