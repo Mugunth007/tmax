@@ -1449,7 +1449,9 @@ export function renderBufferLines(
     // of another text, and over the faces of the pane they would hide them. (A window carries
     // no file name of its buffer, so a pane cannot make the tokens of its own buffer today.)
     const ownSpans = buf === state.currentBuffer ? highlightSpans : undefined;
-    // SPEC-423, piece 2: the lines the buffer of the pane declares in a language, whoever is focused.
+    // SPEC-423, piece 2: the tokens of the lines the buffer of the pane declares in a language, whoever is
+    // focused: made where the whole buffer is, as for the single window (a window on the wire carries an empty
+    // buffer and draws no text: it declares nothing, and nothing is tokenized).
     const paneSpans = mergeUnderSpans(mergeUnderSpans(ownSpans, languageSpansOf(buf)), faceSpansOf(win.buffer));
     // SPEC-421: the selection is the focused pane's, on the buffer the editor shows; every other pane is drawn
     // without it. Compared by NAME when the window carries the name of its buffer (a window on the wire does,

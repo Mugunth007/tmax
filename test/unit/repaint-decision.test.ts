@@ -23,6 +23,7 @@ const base: RepaintSnapshot = {
   ghostText: undefined,
   selectionJson: undefined, // SPEC-421: the selection of the visual mode
   searchJson: undefined, // SPEC-422: the matches of the search
+  languageJson: undefined, // SPEC-423, piece 2: the tokens of the lines a buffer declares in a language
   transientSegment: undefined,
 };
 const snap = (over: Partial<RepaintSnapshot> = {}): RepaintSnapshot => ({ ...base, ...over });

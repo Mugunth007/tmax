@@ -31,6 +31,9 @@ export interface RepaintSnapshot {
   /** SPEC-422: the matches of the search, compared by value — a letter that finds nothing
    * changes the matches and leaves the cursor where it was. */
   searchJson: string | undefined;
+  /** SPEC-423, piece 2: the tokens of the lines a buffer declares in a language, compared by value — the
+   * declaration changes no text, no cursor and no mode. */
+  languageJson: string | undefined;
   /** #319: the transient segment STRING — frozen onset, clear, and any
    * served change repaint (a frozen frame the client never displays
    * must not slip through on an unchanged counter pair). */
@@ -55,6 +58,7 @@ export function repaintSnapshot(
     ghostText: state.ghostText,
     selectionJson: JSON.stringify(state.visualSelection),
     searchJson: JSON.stringify(state.searchMatches),
+    languageJson: JSON.stringify(state.languageSpans),
     transientSegment: state.transientSegment,
   };
 }
@@ -76,6 +80,7 @@ export function shouldRepaint(prev: RepaintSnapshot, next: RepaintSnapshot): boo
     prev.ghostText !== next.ghostText ||
     prev.selectionJson !== next.selectionJson ||
     prev.searchJson !== next.searchJson ||
+    prev.languageJson !== next.languageJson ||
     // #319: segment onset (undefined → frozen string), clear (→
     // undefined), and any served change.
     prev.transientSegment !== next.transientSegment

@@ -17,6 +17,7 @@ import { captureFrame } from "../../src/render/capture-frame.ts";
 import { editorStateToJson, jsonToEditorState } from "../../src/server/serialize.ts";
 import { mergeUnderSpans } from "../../src/render/flash-merge.ts";
 import { languageSpansOf } from "../../src/syntax/highlight-buffer.ts";
+import { repaintSnapshot, shouldRepaint } from "../../src/client/repaint-decision.ts";
 import { codesAt, plainText } from "../helpers/ansi-cells.ts";
 // A namespace import: on a main without the export a test that needs it fails, not the file.
 import * as tui from "../../src/client/tui-client.ts";
@@ -571,6 +572,18 @@ describe("SPEC-423 F2-7: the tokens of the declared lines travel with the state:
       expect(codesAt(drawn[2]!, 3)).toEqual([]); // `plain` keeps no token
     });
   }
+
+  test("F2-7 the client repaints when the tokens of the declared lines change and nothing else does: a declaration changes no text, no cursor and no mode", async () => {
+    const editor = await createStartedEditor(LONG);
+    const none = frame(editor, false);
+    declare(editor, 0, 3);
+    const declared = frame(editor, false);
+    expect(declared.languageSpans).toBeDefined();
+    expect({ cursor: declared.cursorPosition, mode: declared.mode }).toEqual({ cursor: none.cursorPosition, mode: none.mode });
+    for (const n of [0, 1, 2, 3, 4]) expect(declared.currentBuffer!.getLine(n)).toEqual(none.currentBuffer!.getLine(n)); // the text is the same
+    expect(shouldRepaint(repaintSnapshot(none, 1, 1), repaintSnapshot(declared, 1, 1))).toBe(true);
+    expect(shouldRepaint(repaintSnapshot(declared, 1, 1), repaintSnapshot({ ...declared }, 1, 1))).toBe(false);
+  });
 
   test("F2-7 the tokens of a declared range are made once for a buffer and follow its text: an edit of a declared line makes another buffer, whose tokens are read again", async () => {
     const editor = await createStartedEditor(LONG);
