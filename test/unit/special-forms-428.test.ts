@@ -593,7 +593,7 @@ describe("SPEC-428 S-7 and S-8: a program reads the page; the other pages do not
     } finally { fixture.dispose(); }
   });
 
-  test("S-8 of the 47 pages of the record of main, the 33 pages of the forms and three pages of apropos change; each of the other eleven is the record, the page of the current mode without the docstrings SPEC-429 gave its keys", async () => {
+  test("S-8 of the 47 pages of the record of main, the 33 pages of the forms, three pages of apropos and the page of helpgrep-run defun change (SPEC-433 added lines to the manual above its matches); each of the other ten is the record, the page of the current mode without the docstrings SPEC-429 gave its keys", async () => {
     const fixture = await open();
     try {
       const ed = fixture.editor;
@@ -624,8 +624,10 @@ describe("SPEC-428 S-7 and S-8: a program reads the page; the other pages do not
       }
       const ofAForm = (label: string): boolean => label.endsWith("(a special form)");
       expect(changed.filter(ofAForm).length).toBe(33);
-      expect(changed.filter((label) => !ofAForm(label)).sort()).toEqual(["apropos-documentation-run form", "apropos-run describe", "apropos-run form"]);
-      expect(same.length).toBe(11);
+      // SPEC-433: lines were added to tlisp.texinfo above the four matches of `defun` that the page of `helpgrep-run defun`
+      // shows. Their text is the same; their line numbers moved, so that page is the record no more.
+      expect(changed.filter((label) => !ofAForm(label)).sort()).toEqual(["apropos-documentation-run form", "apropos-run describe", "apropos-run form", "helpgrep-run defun"]);
+      expect(same.length).toBe(10);
     } finally { fixture.dispose(); }
   });
 
