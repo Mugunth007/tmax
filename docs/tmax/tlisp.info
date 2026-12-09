@@ -436,9 +436,12 @@ File: tlisp.info,  Node: Standard Library,  Next: Macro System,  Prev: Quasiquot
  -- Function: filter predicate list
      Return elements of LIST for which PREDICATE is truthy.
 
- -- Function: stable-sort predicate list
+ -- Function: sort predicate list
      Return a sorted copy of LIST.  PREDICATE receives two values and
      should return true when the first should sort before the second.
+     Unlike Emacs's destructive ‘sort’, T-Lisp lists are values: the
+     original list is unchanged.  ‘stable-sort’ is an alias (the
+     original name).
 
 7.4 String Operations
 =====================
@@ -613,6 +616,12 @@ File: tlisp.info,  Node: Standard Library,  Next: Macro System,  Prev: Quasiquot
      is opt-in for standalone profile construction and enabled by the
      CLI.
 
+ -- Function: command-line-args
+     Return the arguments of the program as a list of strings, unparsed:
+     the words that follow the name of the script, or the expression of
+     ‘-e’.  In the REPL the list is empty.  Available in the standalone
+     runtime profile.
+
 7.9 Hash Maps
 =============
 
@@ -747,6 +756,17 @@ primitives, documentation helpers, and standalone module loading.
      #!/usr/bin/env tlisp
 
    The CLI strips the shebang before evaluating the file.
+
+   The words after the name of the script, or after the expression of
+‘-e’, are the arguments of the program.  In T-Lisp,
+‘(command-line-args)’ gives them as a list of strings and parses
+nothing: a word that begins with a dash is a word.  In the REPL the list
+is empty.
+
+     bin/tlisp s.tlisp a b c                   Prints ‘a b c’ with the script below
+     bin/tlisp script.tlisp --feature "add foo"  ‘(command-line-args)’ gives two words
+
+     (princ (string-join " " (command-line-args)))
 
 10.2 REPL Behavior
 ==================
@@ -947,6 +967,28 @@ File: tlisp.info,  Node: Editor API --- Cursor,  Next: Editor API --- Text Editi
      to the start of the digit run and including a leading ‘-’ only when
      preceded by a non-digit.  Returns ‘(start-col end-col-exclusive
      text)’, or nil when no number is found.
+
+ -- Function: column-after-chars text column count
+     Return the column COUNT characters after COLUMN of TEXT: the end of
+     the COUNTth character that starts at or after it, stopping at the
+     end of TEXT.  A character is what the terminal draws as one (‘😀’,
+     a family emoji, ‘e’ with a combining accent, ‘中’): never one
+     UTF-16 code unit.  A column inside a character is that character's
+     start.  TEXT is a line of the buffer (‘(buffer-line
+     (cursor-line))’) or any string.
+
+ -- Function: column-before-chars text column count
+     Return the column COUNT characters before COLUMN of TEXT: the start
+     of the COUNTth character that ends at or before it, stopping at
+     column 0.  The start of the character before the cursor is
+     ‘(column-before-chars text column 1)’.
+
+ -- Function: char-joins-before text column key
+     Return ‘t’ when KEY, put at COLUMN of TEXT, completes the character
+     before it instead of starting a new one: a combining mark, a
+     zero-width joiner, an emoji modifier, a variation selector, the
+     second half of a flag.  The replace mode (‘R’) asks it, so that
+     such a key never overwrites the next character.
 
 
 File: tlisp.info,  Node: Editor API --- Text Editing,  Next: Editor API --- Search,  Prev: Editor API --- Cursor,  Up: Top
@@ -2229,43 +2271,43 @@ Node: Evaluation6289
 Node: Special Forms6878
 Node: Quasiquote System9528
 Node: Standard Library10184
-Node: Macro System19683
-Node: Tail Call Optimization20466
-Node: Standalone Runtime21148
-Node: Module System22968
-Node: Editor API --- Buffer24422
-Node: Editor API --- Cursor27612
-Node: Editor API --- Text Editing28488
-Node: Editor API --- Search30117
-Node: Editor API --- Visual31855
-Node: Editor API --- Text Objects33037
-Node: Editor API --- Kill Ring34277
-Node: Editor API --- Undo/Redo35134
-Node: Editor API --- Modes35730
-Node: Editor API --- Files36919
-Node: Editor API --- Key Bindings37851
-Node: Editor API --- Modules38217
-Node: Editor API --- Hooks39228
-Node: Editor API --- Loading40018
-Node: Editor API --- Syntax40933
-Node: Editor API --- Major Modes41872
-Node: Editor API --- Minor Modes43328
-Node: Editor API --- Plugins45551
-Node: Editor API --- Windows46520
-Node: Editor API --- Registers47315
-Node: Editor API --- LSP48114
-Node: Editor API --- Navigation50108
-Node: Editor API --- Count Prefix52334
-Node: Editor API --- Dired52787
-Node: Editor API --- Replace53506
-Node: Editor API --- Indent54326
-Node: Editor API --- Miscellaneous54951
-Node: Editor API --- AST56149
-Node: Editor API --- Clipboard59021
-Node: Editor API --- Terminal & Viewport59758
-Node: Editor API --- Browse URL60643
-Node: Testing Framework61427
-Node: Index62352
+Node: Macro System20115
+Node: Tail Call Optimization20898
+Node: Standalone Runtime21580
+Node: Module System23911
+Node: Editor API --- Buffer25365
+Node: Editor API --- Cursor28555
+Node: Editor API --- Text Editing30645
+Node: Editor API --- Search32274
+Node: Editor API --- Visual34012
+Node: Editor API --- Text Objects35194
+Node: Editor API --- Kill Ring36434
+Node: Editor API --- Undo/Redo37291
+Node: Editor API --- Modes37887
+Node: Editor API --- Files39076
+Node: Editor API --- Key Bindings40008
+Node: Editor API --- Modules40374
+Node: Editor API --- Hooks41385
+Node: Editor API --- Loading42175
+Node: Editor API --- Syntax43090
+Node: Editor API --- Major Modes44029
+Node: Editor API --- Minor Modes45485
+Node: Editor API --- Plugins47708
+Node: Editor API --- Windows48677
+Node: Editor API --- Registers49472
+Node: Editor API --- LSP50271
+Node: Editor API --- Navigation52265
+Node: Editor API --- Count Prefix54491
+Node: Editor API --- Dired54944
+Node: Editor API --- Replace55663
+Node: Editor API --- Indent56483
+Node: Editor API --- Miscellaneous57108
+Node: Editor API --- AST58306
+Node: Editor API --- Clipboard61178
+Node: Editor API --- Terminal & Viewport61915
+Node: Editor API --- Browse URL62800
+Node: Testing Framework63584
+Node: Index64509
 
 End Tag Table
 

@@ -786,6 +786,13 @@ Run @var{command} with the host shell and return stdout.  This primitive
 is opt-in for standalone profile construction and enabled by the CLI.
 @end deffn
 
+@deffn Function command-line-args
+Return the arguments of the program as a list of strings, unparsed: the
+words that follow the name of the script, or the expression of
+@code{-e}.  In the REPL the list is empty.  Available in the standalone
+runtime profile.
+@end deffn
+
 @section Hash Maps
 
 @deffn Function hashmap key1 value1 key2 value2...
@@ -946,6 +953,23 @@ Script files may begin with a Unix shebang such as:
 @end example
 
 The CLI strips the shebang before evaluating the file.
+
+The words after the name of the script, or after the expression of
+@code{-e}, are the arguments of the program.  In T-Lisp,
+@code{(command-line-args)} gives them as a list of strings and parses
+nothing: a word that begins with a dash is a word.  In the REPL the list
+is empty.
+
+@example
+@group
+bin/tlisp s.tlisp a b c                   @r{Prints @code{a b c} with the script below}
+bin/tlisp script.tlisp --feature "add foo"  @r{@code{(command-line-args)} gives two words}
+@end group
+@end example
+
+@example
+(princ (string-join " " (command-line-args)))
+@end example
 
 @section REPL Behavior
 
