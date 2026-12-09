@@ -15,7 +15,7 @@ function usage(): string {
   return `Usage: tlisp [options] [script.tlisp [ARG...]]
 
 Options:
-  -e, --eval EXPR   Evaluate one T-Lisp expression
+  -e, --eval EXPR   Evaluate one T-Lisp expression; the words after it are its arguments
   -h, --help        Show this help message
   --version         Show version
 
