@@ -404,7 +404,7 @@ Clients can assert mode state with `tmaxclient --status --json`, which exposes `
 - ✅ **Which-key Popup**: Shows available bindings after prefix keys
 
 ### Quick Links
-- [Product Requirements Document](./specs/prd.md) - Detailed feature specifications and implementation status
+- [Product Requirements Document](./docs/specs/prd.md) - Detailed feature specifications and implementation status
 - [Development Roadmap](./docs/ROADMAP.md) - Complete phase-by-phase development plan
 
 ## Design Philosophy
